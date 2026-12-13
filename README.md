@@ -1,92 +1,73 @@
-<div align="center">
-  <img src="website/assets/logo.svg" alt="TermKite Logo" width="88" height="88" />
-  <h1>TermKite · 纸鸢</h1>
-  <p><strong>面向手机的原生 SSH 终端 · Rust 核心 · Tailscale 直连 · Material 动态配色</strong></p>
+# TermKite · 纸鸢 (v3 Native)
 
-  <p>
-    <a href="https://zhengziyi0117.github.io/termkite/">
-      <img src="https://img.shields.io/badge/Website-TermKite-5746C4?style=flat-square" alt="Website" />
-    </a>
-    <a href="https://github.com/zhengziyi0117/termkite/releases">
-      <img src="https://img.shields.io/github/v/release/zhengziyi0117/termkite?include_prereleases&style=flat-square&color=148361&label=Release" alt="Release" />
-    </a>
-    <a href="https://github.com/zhengziyi0117/termkite/actions/workflows/android.yml">
-      <img src="https://img.shields.io/github/actions/workflow/status/zhengziyi0117/termkite/android.yml?branch=main&style=flat-square&label=Android%20ARM64" alt="Android Build" />
-    </a>
-    <a href="LICENSE">
-      <img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square" alt="License" />
-    </a>
-  </p>
+> 纯原生轻量级 Android SSH & Herdr 移动终端 —— **Kotlin Jetpack Compose Material 3 + Rust (`russh` + `vt100`)**。
 
-  <p>
-    <a href="https://zhengziyi0117.github.io/termkite/">官网</a> ·
-    <a href="https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk">直接下载预览版 APK</a> ·
-    <a href="https://github.com/zhengziyi0117/termkite/releases">全部 Releases</a> ·
-    <a href="ROADMAP.md">路线图</a> ·
-    <a href="README.build.md">本地构建说明</a>
-  </p>
-</div>
+[![Android CI](https://github.com/zhengziyi0117/termkite/actions/workflows/android.yml/badge.svg)](https://github.com/zhengziyi0117/termkite/actions/workflows/android.yml)
+[![Preview APK](https://img.shields.io/badge/Download-Preview%20APK-3b5bdb)](https://github.com/zhengziyi0117/termkite/releases/tag/preview)
+[![Website](https://img.shields.io/badge/Website-termkite-0e8a61)](https://zhengziyi0117.github.io/termkite/)
 
----
+## 为什么彻底重写为 v3 原生架构？
 
-## 简介
+从 `v3.0.0` 开始，TermKite 彻底告别 React Native / Expo / WebView / 语音通话 / 应用内购等沉重包袱，使用 **纯原生 Android (Jetpack Compose Material 3) + 极简 Rust 核心** 从零构建（历史 RN 代码已归档于 [`legacy-rn`](https://github.com/zhengziyi0117/termkite/tree/legacy-rn) 分支）：
 
-**TermKite（纸鸢）** 是一款面向 Android 手机打造的开源 SSH 终端，基于 [Whip](https://github.com/kosumic/whip) 开发，在保留高性能 Rust 原生核心的同时，进一步精简了主机导航与终端操控体验，采用系统字体与 Android 动态色彩，并针对移动端的冷启动速度、包体积与 CI 编译效率进行了深度优化。
+| 指标 | 旧版 RN 架构 | TermKite v3 原生重写 |
+| --- | --- | --- |
+| 安装包体积 (arm64-v8a) | 128 MB（瘦身后 54 MB） | **~5–10 MB** |
+| CI 全量编译耗时 | ~15–20 分钟 | **~2–4 分钟** |
+| 终端渲染引擎 | WebView + xterm.js | **60fps 原生硬件加速 `Canvas` + Rust `vt100`** |
+| UI 字体与设计 | 割裂杂糅 + 16 MB 楷体 | **纯 Material 3 + 动态取色 + 系统默认字体** |
+| 终端字体 | 固定写死 | **JetBrains Mono / 系统等宽 / 导入本地 `.ttf` / `.otf`** |
 
 ## 核心特性
 
-- **原生 Rust 核心 + R8 优化**：SSH 传输、终端解析与会话管理运行在 ARM64 原生 Rust 库（`opt-level=2` + `thin-LTO` + `--gc-sections`），配合 Android R8 代码/资源裁剪与非阻塞启动字体加载，兼顾启动速度与运行流畅度。
-- **Tailscale & MagicDNS 直连**：直接复用系统已连接的 Tailscale 网络，通过 MagicDNS 名称或私网 IP 接入内网主机，无需公网暴露端口。
-- **主机列表一键恢复**：首页直观展示当前连接、延迟与主机清单，一键回到活跃终端，也支持从 Herdr 进入多会话工作区。
-- **Material 动态色彩与系统字体**：Android 12+ 自动贴合系统动态主题色，UI 使用清晰锐利的系统字体，终端与代码保持 `JetBrains Mono` 等宽排版。
-- **独立包名与离线运行**：内置离线 JS 运行时（无需 Metro），包名 `io.github.zhengziyi0117.termkite` 可与上游 Whip 同机共存。
+- **原生 Material 3 & Material You**：支持深色、浅色与 Android 12+ 壁纸动态取色，UI 全部采用系统原生默认字体，清爽利落。
+- **Rust 原生 SSH2 + VT100 引擎**：基于 `russh`（纯 Rust + `ring`）与 `vt100`，通过直接 JNI 零胶水层通信，支持密码与 Ed25519 / PEM 私钥认证、Android Keystore AES-256-GCM 加密存储、内置一键生成 Ed25519 密钥对。
+- **60fps 原生 Canvas 终端**：支持 TrueColor / 256 色 / ANSI 样式、CJK 宽字符对齐、2000 行滚动历史、双指捏合缩放字号、Android 输入法完整支持与快捷功能键栏（`ESC` / `TAB` / `CTRL` / `ALT` / 方向键 / `Ctrl+C` / 剪贴板粘贴）。
+- **终端字体完全可定制**：内置 `JetBrains Mono`，可随时切换系统等宽或导入手机本地任意 `.ttf` / `.otf` 字体，并实时预览字号、行高倍率与光标样式（竖线 / 方块 / 下划线）。
+- **可靠的 Herdr 自动探测**：自动同时检测远端 **Herdr Core (`hc`)** 与 **Legacy Herdr (`herdr`)**，覆盖 `~/.local/bin`、`~/.cargo/bin`、`~/.herdr/bin`、`~/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.nix-profile/bin`、`/snap/bin` 等非交互 SSH 常见路径，一键直连活跃会话或在终端安装。
+- **后台保活与灵动岛 / 实况通知**：内置 Foreground Service 保持长连接活跃，已接入 Android 16 Live Updates（`requestPromotedOngoing`）与小米澎湃 OS 焦点通知元数据，支持状态栏/锁屏查看延迟与一键断开。
 
-## 下载与安装（Android ARM64）
+## 下载安装
 
-### 方式一：通过官网或 GitHub Releases 直接下载（推荐）
+- **最新滚动预览版（`main` 自动构建）**：[GitHub Releases · Preview](https://github.com/zhengziyi0117/termkite/releases/tag/preview)
+- **官网介绍页**：[https://zhengziyi0117.github.io/termkite/](https://zhengziyi0117.github.io/termkite/)
+- **包名**：`io.github.zhengziyi0117.termkite`
+- **签名证书 SHA-256**：`1C:76:32:AD:DF:C9:ED:96:E6:0A:0E:5F:94:65:81:0C:19:38:5A:04:64:E4:3B:68:4C:B1:2D:4B:09:37:06:86`
 
-- **官网下载页**：https://zhengziyi0117.github.io/termkite/
-- **最新预览版直链**：[TermKite-arm64.apk](https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk)（[SHA-256 校验文件](https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk.sha256)）
-- **全部版本**：[GitHub Releases](https://github.com/zhengziyi0117/termkite/releases)
+## 项目结构
 
-### 方式二：校验安装包与签名
-
-下载 `TermKite-arm64.apk` 和 `TermKite-arm64.apk.sha256` 后可验证文件完整性：
-
-```bash
-sha256sum -c TermKite-arm64.apk.sha256
+```text
+termkite/
+├── core/                  # 极简 Rust 核心（russh + vt100 + Herdr 探测 + Ed25519 + JNI）
+├── app/                   # 纯原生 Android 应用（Kotlin + Jetpack Compose Material 3）
+│   └── src/main/
+│       ├── assets/fonts/  # 仅内置轻量 JetBrainsMono-Regular.ttf (267 KB)
+│       └── java/.../termkite/
+│           ├── nativecore/# RustBridge JNI 绑定与 DTO
+│           ├── data/      # EncryptedSharedPreferences 密钥库与 SessionManager
+│           ├── service/   # SshForegroundService（保活 + 实况通知 / 灵动岛）
+│           └── ui/        # Material 3 主题、原生 Canvas 终端、主机/终端/Herdr/设置页面
+├── website/               # GitHub Pages 静态官网
+└── .github/workflows/     # Android 自动构建发布 & Pages 部署
 ```
 
-- **Android 包名**：`io.github.zhengziyi0117.termkite`
-- **签名证书 SHA-256 指纹**：
-  ```text
-  1C:76:32:AD:DF:C9:ED:96:E6:0A:0E:5F:94:65:81:0C:19:38:5A:04:64:E4:3B:68:4C:B1:2D:4B:09:37:06:86
-  ```
-- 后续覆盖安装需沿用同一签名证书（由仓库密钥 `TERMKITE_PREVIEW_KEYSTORE` 与 `TERMKITE_PREVIEW_PASSWORD` 签发）。
+## 本地构建
 
-## 自动构建与发布流程
+需要安装 **JDK 17**、**Android SDK (API 35) & NDK r27** 以及 **Rust (`aarch64-linux-android` target)**：
 
-仓库已配置两条自动化 GitHub Actions 工作流：
+```bash
+# 1. 运行 Rust 单元测试
+cargo test --manifest-path core/Cargo.toml
 
-1. **Android 自动构建与发布（[`.github/workflows/android.yml`](.github/workflows/android.yml)）**
-   - 推送代码到 `main`（自动忽略纯文档/官网变更）：执行类型检查、本地化检查与 UI 单测，编译 Rust + ARM64 原生库 + R8 优化 APK，签名并校验后自动上传 Artifact，并滚动更新 **`preview`** GitHub Release。
-   - 推送版本标签 `v*`（例如 `git tag v2.9.0 && git push origin v2.9.0`）：自动编译签名并发布为 **正式版 Latest Release**，自动生成变更日志。
-   - 支持从 Actions 页面手动点击 **Run workflow** 触发。
-2. **官网自动部署（[`.github/workflows/pages.yml`](.github/workflows/pages.yml)）**
-   - 修改 `website/` 下的静态官网文件并推送到 `main` 后，自动部署至 GitHub Pages（`https://zhengziyi0117.github.io/termkite/`）。
+# 2. 交叉编译 arm64-v8a 原生库（配置 NDK clang linker 后）
+cargo build --manifest-path core/Cargo.toml --target aarch64-linux-android --release
+mkdir -p app/src/main/jniLibs/arm64-v8a
+cp core/target/aarch64-linux-android/release/libtermkite_core.so app/src/main/jniLibs/arm64-v8a/
 
-## 开发与本地构建
+# 3. 编译 Android Release APK
+./gradlew :app:assembleRelease
+```
 
-- 本地构建环境与命令说明见 [README.build.md](README.build.md)
-- 整体架构说明见 [ARCHITECTURE.md](ARCHITECTURE.md)
+## 开源协议
 
-## 上游与许可
-
-TermKite 基于开源项目 [Whip](https://github.com/kosumic/whip) 开发，遵守 [GNU AGPL-3.0-or-later](LICENSE) 开源协议。
-
-- [上游项目说明](README.upstream.md)
-- [软件许可（LICENSE）](LICENSE)
-- [第三方开源声明（THIRD_PARTY_NOTICES.md）](THIRD_PARTY_NOTICES.md)
-- [上游品牌与图片使用限制（BRANDING.md）](BRANDING.md)
-
-原上游发布与维护工作流归档在 `.github/upstream-workflows/`。
+基于 [AGPL-3.0-or-later](./LICENSE) 协议开源。
