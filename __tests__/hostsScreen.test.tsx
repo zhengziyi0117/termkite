@@ -10,7 +10,9 @@ jest.mock('react-native-css-interop/jsx-runtime', () =>
 );
 jest.mock('react-native', () => ({
   View: 'View',
-  FlatList: 'FlatList',
+  FlatList: ({ ListHeaderComponent }: { ListHeaderComponent: ReactNode }) => ListHeaderComponent,
+  Pressable: 'Pressable',
+  StyleSheet: {create: (styles: unknown) => styles},
   Platform: { OS: 'android' },
   NativeModules: { WhipBrowser: {} },
 }));
@@ -27,12 +29,17 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-jest.mock('lucide-react-native/icons/bell', () => (undefined));
-jest.mock('lucide-react-native/icons/bot', () => (undefined));
-jest.mock('lucide-react-native/icons/cat', () => (undefined));
+jest.mock('../src/components/ServerArt', () => ({ ServerArt: 'ServerArt' }));
+jest.mock('../src/components/ui/scaled-text', () => ({ AppText: 'Text', AppTextInput: 'Input' }));
+jest.mock('lucide-react-native/icons/terminal', () => 'Terminal');
+jest.mock('lucide-react-native/icons/arrow-right', () => 'ArrowRight');
+jest.mock('lucide-react-native/icons/search', () => 'Search');
+jest.mock('lucide-react-native/icons/layers', () => 'Layers');
+jest.mock('lucide-react-native/icons/square-terminal', () => 'SquareTerminal');
+jest.mock('lucide-react-native/icons/x', () => 'X');
 jest.mock('lucide-react-native/icons/circle-alert', () => (undefined));
 jest.mock('lucide-react-native/icons/earth', () => ('Globe2'));
-jest.mock('lucide-react-native/icons/ellipsis', () => (undefined));
+jest.mock('lucide-react-native/icons/ellipsis', () => 'Ellipsis');
 jest.mock('lucide-react-native/icons/key-round', () => ('KeyRound'));
 jest.mock('lucide-react-native/icons/lock-keyhole', () => (undefined));
 jest.mock('lucide-react-native/icons/log-in', () => (undefined));
@@ -41,15 +48,11 @@ jest.mock('lucide-react-native/icons/network', () => (undefined));
 jest.mock('lucide-react-native/icons/plus', () => ('Plus'));
 jest.mock('lucide-react-native/icons/phone', () => ('Phone'));
 jest.mock('lucide-react-native/icons/server', () => ('Server'));
-jest.mock('lucide-react-native/icons/server-off', () => (undefined));
 jest.mock('lucide-react-native/icons/trash', () => (undefined));
 jest.mock('../src/theme', () => ({
   useTheme: () => ({ colors: {} }),
 }));
 jest.mock('../src/components/app-ui', () => ({
-  ScreenHeader: ({ right }: { right: ReactNode }) => right,
-  IconButton: 'IconButton',
-  WhipMark: 'WhipMark',
   hapticPress: (handler: () => void) => handler,
 }));
 jest.mock('../src/components/GlassSurface', () => ({ GlassSurface: 'GlassSurface' }));
@@ -63,6 +66,7 @@ jest.mock('../src/services/remoteNotifications', () => ({
 
 test('unavailable optional recovery still permits manual host setup', async () => {
   const onAdd = jest.fn();
+  const onManual = jest.fn();
   let view!: ReactTestRenderer;
   try {
     await act(async () => {
@@ -71,7 +75,7 @@ test('unavailable optional recovery still permits manual host setup', async () =
         error={null}
         credentialRecovery={{ state: 'unavailable', count: 0 }}
         credentialRecoveryBusy={false}
-        onAdd={onAdd}
+        onAdd={onAdd} onManual={onManual} onResume={jest.fn()} wallpaper={false}
         onConnect={jest.fn()}
         onDelete={jest.fn()}
         onDisconnect={jest.fn()}
@@ -84,6 +88,12 @@ test('unavailable optional recovery still permits manual host setup', async () =
     const add = view.root.findByProps({ accessibilityLabel: 'hosts.add' });
     await act(async () => add.props.onPress());
     expect(onAdd).toHaveBeenCalledTimes(1);
+    const tailnet = view.root.findByProps({children:'hosts.tailscale'}).parent!;
+    await act(async () => tailnet.props.onPress());
+    const field = view.root.findByProps({accessibilityLabel:'connection.hostOrIp'});
+    await act(async () => field.props.onChangeText(' studio.example.ts.net '));
+    await act(async () => field.props.onSubmitEditing());
+    expect(onManual).toHaveBeenCalledWith('studio.example.ts.net');
   } finally {
     if (view) await act(async () => view.unmount());
   }
@@ -91,6 +101,7 @@ test('unavailable optional recovery still permits manual host setup', async () =
 
 test('the Hosts header offers global calls and reuses its browser without any connected hosts', async () => {
   const onAdd = jest.fn();
+  const onManual = jest.fn();
   const onGlobalCall = jest.fn();
   let view!: ReactTestRenderer;
   try {
@@ -101,7 +112,7 @@ test('the Hosts header offers global calls and reuses its browser without any co
           error={null}
           credentialRecovery={{ state: 'ready', count: 0 }}
           credentialRecoveryBusy={false}
-          onAdd={onAdd}
+          onAdd={onAdd} onManual={onManual} onResume={jest.fn()} wallpaper={false}
           onConnect={jest.fn()}
           onDelete={jest.fn()}
           onDisconnect={jest.fn()}
@@ -111,19 +122,24 @@ test('the Hosts header offers global calls and reuses its browser without any co
         /></GlobalCallContext>,
       );
     });
-    const browser = view.root.findByProps({ accessibilityLabel: 'terminal.openBrowser' });
+    const toggle = () => view.root.findByProps({accessibilityLabel: 'nav.more'}).props.onPress();
+    expect(view.root.findAllByProps({ accessibilityLabel: 'terminal.openBrowser' })).toHaveLength(0);
+    await act(async () => toggle());
     const call = view.root.findByProps({ accessibilityLabel: 'globalCall.open' });
     await act(async () => call.props.onPress());
     expect(onGlobalCall).toHaveBeenCalledTimes(1);
     const add = view.root.findByProps({ accessibilityLabel: 'hosts.add' });
-    expect(browser.parent).toBe(add.parent);
-    const pressBrowser = hapticPress(browser.props.onPress);
-    await act(async () => pressBrowser());
+    const pressBrowser = async () => {
+      await act(async () => toggle());
+      const browser = view.root.findByProps({ accessibilityLabel: 'terminal.openBrowser' });
+      await act(async () => hapticPress(browser.props.onPress)());
+    };
+    await pressBrowser();
     const entry = browserRegistry.entries.get(browserRegistry.visibleId!)!;
     expect(entry.reverseControl).toBe(false);
     expect(entry.controller.tabs).toHaveLength(1);
     browserRegistry.hide();
-    await act(async () => pressBrowser());
+    await pressBrowser();
     expect(browserRegistry.entries.get(browserRegistry.visibleId!)).toBe(entry);
     await act(async () => add.props.onPress());
     expect(onAdd).toHaveBeenCalledTimes(1);

@@ -1,19 +1,9 @@
 import AlertCircle from 'lucide-react-native/icons/circle-alert';
-import Bell from 'lucide-react-native/icons/bell';
-import Bot from 'lucide-react-native/icons/bot';
-import Cat from 'lucide-react-native/icons/cat';
-import Ellipsis from 'lucide-react-native/icons/ellipsis';
-import Globe2 from 'lucide-react-native/icons/earth';
-import KeyRound from 'lucide-react-native/icons/key-round';
 import LockKeyhole from 'lucide-react-native/icons/lock-keyhole';
 import LogIn from 'lucide-react-native/icons/log-in';
 import LogOut from 'lucide-react-native/icons/log-out';
-import Network from 'lucide-react-native/icons/network';
-import Plus from 'lucide-react-native/icons/plus';
-import Server from 'lucide-react-native/icons/server';
-import ServerOff from 'lucide-react-native/icons/server-off';
 import Trash2 from 'lucide-react-native/icons/trash';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { FlatList, PanResponder, Platform, View } from 'react-native';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useTranslation } from 'react-i18next';
@@ -23,10 +13,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supportsBrowserControl } from '@/src/browser/native';
 import { browserRegistry } from '@/src/browser/registry';
 import { orderByConnectionAndAgentStatusPriority } from '@/src/herdQueue';
-import { ANIMATION_VIEWABILITY_CONFIG, useViewableKeys } from '@/src/hooks/useViewableKeys';
-import { AnimationVisibilityProvider } from '@/src/lib/animationVisibility';
 import { bottomNavigationInset } from '@/src/lib/floatingChrome';
-import { DEFAULT_SSH_PORT, hostDisplayName } from '@/src/lib/hostProfiles';
+import { hostDisplayName } from '@/src/lib/hostProfiles';
 import type { HostRuntimeSummary } from '@/src/lib/hostRuntimeSummary';
 import { DEFAULT_SPRING_CONFIG } from '@/src/lib/motion';
 import {
@@ -38,20 +26,16 @@ import {
 import type { CredentialRecoveryStatus } from '@/src/services/credentialVault';
 import { reportBackgroundFailure } from '@/src/services/backgroundOperations';
 import { remoteNotificationStates, subscribeRemoteNotifications } from '@/src/services/remoteNotifications';
-import { statusColor, useTheme } from '@/src/theme';
 import type { HostProfile } from '@/src/types';
-import { AgentStatusMedallion, hapticPress, HerdrMark, IconButton, ScreenHeader, StatusBadge, WhipMark } from './app-ui';
+import { hapticPress } from './app-ui';
 import { GlassSurface } from './GlassSurface';
 import { Button } from './ui/button';
 import { Icon } from './ui/icon';
 import { Text } from './ui/text';
-import { GlobalCallButton } from './GlobalCallButton';
 
-const HOST_FEATURE_ICON_SIZE = 13;
-const HOST_FEATURE_ICON_FRAME_CLASS_NAME = 'size-5 items-center justify-center';
-const HOST_FEATURE_BADGE_CLASS_NAME = 'min-h-5 flex-row items-center gap-1';
-const HOST_FEATURE_VALUE_CLASS_NAME = 'text-[10px] font-semibold leading-[15px] text-muted-foreground';
-const HOST_FEATURE_VALUE_STYLE = { includeFontPadding: false } as const;
+import { HostCard, HostHeader, HostOverview } from './HostDashboard';
+import { GlobalCallContext } from '../lib/globalCallContext';
+import { useMaterialPalette } from '../lib/materialPalette';
 
 interface Props {
   hosts: HostProfile[];
@@ -64,6 +48,9 @@ interface Props {
   credentialRecovery: CredentialRecoveryStatus;
   credentialRecoveryBusy: boolean;
   onAdd: () => void;
+  onResume: () => void;
+  onManual: (host?: string) => void;
+  wallpaper: boolean;
   onConnect: (host: HostProfile) => void;
   onDelete: (host: HostProfile) => void;
   onDisconnect: (host: HostProfile) => void;
@@ -72,12 +59,13 @@ interface Props {
   onUnlockCredentials: () => Promise<boolean>;
 }
 
-export function HostsScreen({ hosts, connectingHostIds = [], error, activeHostId, connectedHostIds = [], latencyMsByHostId = {}, runtimeByHostId = {}, credentialRecovery, credentialRecoveryBusy, onAdd, onConnect, onDelete, onDisconnect, onEdit, onManageGlobalKeychain, onUnlockCredentials }: Props) {
+export function HostsScreen({ hosts, connectingHostIds = [], error, activeHostId, connectedHostIds = [], latencyMsByHostId = {}, runtimeByHostId = {}, credentialRecovery, credentialRecoveryBusy, onAdd, onManual, onResume, wallpaper, onConnect, onDelete, onDisconnect, onEdit, onManageGlobalKeychain, onUnlockCredentials }: Props) {
   const { t } = useTranslation();
-  const { colors } = useTheme();
+  const palette = useMaterialPalette();
+  const onCall = useContext(GlobalCallContext);
+  const [query, setQuery] = useState<string | null>(null);
   const { bottom } = useSafeAreaInsets();
   const [pushEnabledHostIds, setPushEnabledHostIds] = useState<Set<string>>(() => new Set());
-  const { viewableKeys, onViewableItemsChanged } = useViewableKeys();
   useEffect(() => {
     let active = true;
     let request = 0;
@@ -104,23 +92,15 @@ export function HostsScreen({ hosts, connectingHostIds = [], error, activeHostId
     host => connectedHostIdSet.has(host.id),
     host => runtimeByHostId[host.id]?.agentStatus ?? 'unknown',
   );
+  const current = activeHostId && connectedHostIdSet.has(activeHostId) ? hostsById.get(activeHostId) : undefined;
+  const search = query?.trim().toLowerCase();
+  const filtered = search ? orderedHosts.filter(host =>
+    [host.name, host.host, host.username].some(value => value.toLowerCase().includes(search)),
+  ) : orderedHosts;
   return (
-    <View className="flex-1">
-      <ScreenHeader
-        title="Whip"
-        subtitle={t('hosts.subtitle')}
-        left={<WhipMark size={40} />}
-        right={
-          <View className="flex-row items-center gap-2">
-            <GlobalCallButton />
-            {supportsBrowserControl() && (
-              <IconButton icon={Globe2} accessibilityLabel={t('terminal.openBrowser')} onPress={() => reportBackgroundFailure(browserRegistry.openLocal(), 'browser-open-local')} />
-            )}
-            <IconButton icon={KeyRound} accessibilityLabel={t('settings.globalKeychain')} onPress={onManageGlobalKeychain} />
-            <IconButton icon={Plus} accessibilityLabel={t('hosts.add')} onPress={onAdd} />
-          </View>
-        }
-      />
+    <View className="flex-1" style={wallpaper ? undefined : { backgroundColor: palette.canvas }}>
+      <HostHeader onKeys={onManageGlobalKeychain} onCall={onCall} onBrowser={supportsBrowserControl()
+        ? () => reportBackgroundFailure(browserRegistry.openLocal(), 'browser-open-local') : undefined} />
 
       {error ? (
         <View
@@ -151,143 +131,41 @@ export function HostsScreen({ hosts, connectingHostIds = [], error, activeHostId
 
       <FlatList
         className="flex-1"
-        contentContainerStyle={{ flexGrow: 1, padding: 16, paddingBottom: bottomNavigationInset(bottom) + 24 }}
-        data={orderedHosts}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: bottomNavigationInset(bottom) + 24 }}
+        keyboardShouldPersistTaps="handled"
+        data={filtered}
         keyExtractor={host => host.id}
-        viewabilityConfig={ANIMATION_VIEWABILITY_CONFIG}
-        onViewableItemsChanged={onViewableItemsChanged}
         ItemSeparatorComponent={HostRowSeparator}
-        ListEmptyComponent={
-          <View className="min-h-[440px] flex-1 items-center justify-center px-7">
-            <View className="size-[72px] items-center justify-center rounded-full bg-muted"><Icon as={Server} size={30} /></View>
-            <Text className="mt-5 text-[22px] font-semibold leading-7">{t('hosts.emptyTitle')}</Text>
-            <Text className="mt-2 max-w-[310px] text-center text-[15px] leading-[22px] text-muted-foreground">{t('hosts.emptyCopy')}</Text>
-            <Button className="mt-6 rounded-full" onPress={hapticPress(onAdd)}><Icon as={Plus} className="text-primary-foreground" size={17} /><Text>{t('hosts.addFirst')}</Text></Button>
-          </View>
+        ListHeaderComponent={
+          <HostOverview current={current} latency={current && latencyMsByHostId[current.id]}
+            count={hosts.length} query={query} onQuery={setQuery}
+            onAdd={onAdd} onManual={onManual} onResume={onResume} />
         }
-        ListHeaderComponent={hosts.length > 0
-          ? <Text className="mb-3 px-1 text-sm font-semibold text-muted-foreground">{t('hosts.count', { count: hosts.length })}</Text>
-          : undefined}
+        ListEmptyComponent={<Text className="p-5 text-center" style={{color:palette.secondary}}>
+          {t(search ? 'hosts.noMatch' : 'hosts.emptyCopy')}
+        </Text>}
         renderItem={({ item: host }) => {
           const connecting = connectingHostIdSet.has(host.id);
-          const active = activeHostId === host.id;
           const connected = connectedHostIdSet.has(host.id);
-          const pushEnabled = pushEnabledHostIds.has(host.id);
-          const state = connecting ? 'working' : connected ? 'done' : 'idle';
-          const label = connecting ? t('hosts.opening') : active && connected ? t('hosts.active') : connected ? t('hosts.open') : t('hosts.offline');
           const displayName = hostDisplayName(host);
           const jumpHost = host.jumpHostId ? hostsById.get(host.jumpHostId) : undefined;
-          const latencyMs = latencyMsByHostId[host.id];
           const runtime = connected ? runtimeByHostId[host.id] : undefined;
+          const details = [host.authMode === 'none' ? t('connection.tunnelAuthentication') : host.authMode === 'key' ? t('hosts.sshKey') : t('hosts.password')];
+          if (host.tailcatEnabled) details.push(t('connection.tailcat'));
+          if (jumpHost) details.push(t('hosts.jumpHost', { host: hostDisplayName(jumpHost) }));
+          if (runtime?.protocol != null) details.push(t('hosts.herdrProtocol', { version: runtime.protocol }),
+            t('hosts.agents', {count:runtime.agentTotal}), t('status.' + runtime.agentStatus));
+          if (pushEnabledHostIds.has(host.id)) details.push(t('settings.notifications'));
+          if (!connected && host.lastConnectedAt) details.push(t('hosts.lastConnected', {value:formatLastUsed(host.lastConnectedAt,t)}));
           return (
-            <AnimationVisibilityProvider enabled={viewableKeys.has(host.id)}>
-              <SwipeableHostRow
-                key={host.id}
-                connected={connected}
-                connecting={connecting}
-                displayName={displayName}
-                onConnect={() => onConnect(host)}
-                onDelete={() => onDelete(host)}
-                onDisconnect={() => onDisconnect(host)}>
-                {({ closeActions, actionsOpen }) => (
-                  <GlassSurface className="min-h-[88px] flex-row items-center rounded-lg border border-white/30 pr-2 dark:border-white/10">
-                    <Button
-                      accessibilityLabel={t('hosts.connectTo', { host: displayName })}
-                      className="h-auto min-h-[88px] min-w-0 flex-1 self-stretch justify-start gap-3 rounded-none px-3 py-3 sm:h-auto"
-                      size="content"
-                      variant="ghost"
-                      onPress={hapticPress(() => {
-                        if (actionsOpen) closeActions();
-                        else onConnect(host);
-                      })}>
-                      <AgentStatusMedallion
-                        accessibilityLabel={runtime
-                          ? t('hosts.agentStatus', { status: t(`status.${runtime.agentStatus}`) })
-                          : t('status.disconnected')}
-                        status={runtime?.agentStatus ?? 'unknown'}
-                        connected={connected}
-                        color={runtime
-                          ? statusColor(runtime.agentStatus, colors)
-                          : colors.textSecondary}
-                        icon={runtime ? undefined : ServerOff}
-                      />
-                      <View className="min-w-0 flex-1">
-                        <View className="flex-row items-center gap-2"><Text className="flex-1 text-base font-semibold" numberOfLines={1}>{displayName}</Text><StatusBadge status={state} label={label} /></View>
-                        <View className="mt-1 flex-row items-center gap-2">
-                          <Text className="min-w-0 flex-1 text-[13px] leading-[18px] text-muted-foreground" numberOfLines={1}>{host.username}@{host.host}{host.port !== DEFAULT_SSH_PORT ? `:${host.port}` : ''}</Text>
-                          <Text accessibilityLabel={latencyMs == null ? t('hosts.latencyUnavailable') : t('hosts.latency', { value: latencyMs })} className="text-[11px] leading-[18px] text-muted-foreground/70">{latencyMs == null ? '— ms' : `${latencyMs} ms`}</Text>
-                        </View>
-                        <Text className="mt-0.5 text-[11px] leading-[15px] text-muted-foreground/70" numberOfLines={1}>
-                          {host.authMode === 'none' ? t('connection.tunnelAuthentication') : host.authMode === 'key' ? t('hosts.sshKey') : t('hosts.password')}
-                          {!connected && host.lastConnectedAt
-                            ? ` · ${t('hosts.lastConnected', { value: formatLastUsed(host.lastConnectedAt, t) })}`
-                            : ''}
-                        </Text>
-                        {connected ? (
-                          <View className="mt-1.5 flex-row flex-wrap items-center gap-x-2.5 gap-y-1">
-                            {host.jumpHostId ? (
-                              <View
-                                accessible
-                                accessibilityLabel={t('hosts.jumpHost', {
-                                  host: jumpHost ? hostDisplayName(jumpHost) : t('hosts.jumpHostUnavailable'),
-                                })}
-                                className={HOST_FEATURE_BADGE_CLASS_NAME}>
-                                <View className={HOST_FEATURE_ICON_FRAME_CLASS_NAME}>
-                                  <Icon as={Network} className="text-muted-foreground" size={HOST_FEATURE_ICON_SIZE} />
-                                </View>
-                                <Text style={HOST_FEATURE_VALUE_STYLE} className={HOST_FEATURE_VALUE_CLASS_NAME}>
-                                  {jumpHost ? hostDisplayName(jumpHost) : t('hosts.jumpHostUnavailable')}
-                                </Text>
-                              </View>
-                            ) : null}
-                            <View
-                              accessible
-                              accessibilityLabel={t('hosts.agents', { count: runtime?.agentTotal ?? 0 })}
-                              className={HOST_FEATURE_BADGE_CLASS_NAME}>
-                              <View className={HOST_FEATURE_ICON_FRAME_CLASS_NAME}>
-                                <Icon as={Bot} className="text-muted-foreground" size={HOST_FEATURE_ICON_SIZE} />
-                              </View>
-                              <Text style={HOST_FEATURE_VALUE_STYLE} className={HOST_FEATURE_VALUE_CLASS_NAME}>
-                                {runtime?.agentTotal ?? 0}
-                              </Text>
-                            </View>
-                            <View
-                              accessible
-                              accessibilityLabel={runtime?.protocol == null
-                                ? t('hosts.herdrProtocolNone')
-                                : t('hosts.herdrProtocol', { version: runtime.protocol })}
-                              className={HOST_FEATURE_BADGE_CLASS_NAME}>
-                              <View className={HOST_FEATURE_ICON_FRAME_CLASS_NAME}>
-                                <HerdrMark size={HOST_FEATURE_ICON_SIZE} />
-                              </View>
-                              <Text style={HOST_FEATURE_VALUE_STYLE} className={HOST_FEATURE_VALUE_CLASS_NAME}>
-                                {runtime?.protocol == null
-                                  ? t('hosts.herdrProtocolNoneValue')
-                                  : t('hosts.herdrProtocolValue', { version: runtime.protocol })}
-                              </Text>
-                            </View>
-                            {host.tailcatEnabled ? (
-                              <View accessible accessibilityLabel={t('connection.tailcat')} className={HOST_FEATURE_ICON_FRAME_CLASS_NAME}>
-                                <Icon as={Cat} className="text-muted-foreground" size={HOST_FEATURE_ICON_SIZE} />
-                              </View>
-                            ) : null}
-                            {pushEnabled ? (
-                              <View accessible accessibilityLabel={t('settings.notifications')} className={HOST_FEATURE_ICON_FRAME_CLASS_NAME}>
-                                <Icon as={Bell} className="text-muted-foreground" size={HOST_FEATURE_ICON_SIZE} />
-                              </View>
-                            ) : null}
-                          </View>
-                        ) : null}
-                      </View>
-                    </Button>
-                    <IconButton icon={Ellipsis} accessibilityLabel={t('hosts.edit', { host: displayName })} onPress={() => {
-                      if (actionsOpen) closeActions();
-                      else onEdit(host);
-                    }} />
-                  </GlassSurface>
-                )}
-              </SwipeableHostRow>
-            </AnimationVisibilityProvider>
+            <SwipeableHostRow connected={connected} connecting={connecting} displayName={displayName}
+              onConnect={() => onConnect(host)} onDelete={() => onDelete(host)} onDisconnect={() => onDisconnect(host)}>
+              {({ closeActions, actionsOpen }) => (
+                <HostCard host={host} connected={connected} connecting={connecting} latency={latencyMsByHostId[host.id]}
+                  details={details} onConnect={actionsOpen ? closeActions : () => onConnect(host)}
+                  onEdit={actionsOpen ? closeActions : () => onEdit(host)} />
+              )}
+            </SwipeableHostRow>
           );
         }}
       />
@@ -296,7 +174,7 @@ export function HostsScreen({ hosts, connectingHostIds = [], error, activeHostId
 }
 
 function HostRowSeparator() {
-  return <View className="h-3" />;
+  return <View className="h-2" />;
 }
 
 function SwipeableHostRow({
@@ -356,7 +234,7 @@ function SwipeableHostRow({
   };
 
   return (
-    <View className="relative min-h-[88px] overflow-hidden rounded-lg">
+    <View className="relative overflow-hidden rounded-[22px]">
       <Animated.View
         accessibilityElementsHidden={!actionsOpen}
         className="absolute inset-y-0 right-0 overflow-hidden"

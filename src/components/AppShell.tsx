@@ -479,7 +479,10 @@ export function AppShell({
                             credentialRecoveryBusy={
                               hosts.credentialRecoveryBusy
                             }
+                            wallpaper={Boolean(appBackgroundImageUri)}
                             onAdd={hosts.openNewHost}
+                            onManual={host => hosts.openManualHost(false, false, host)}
+                            onResume={() => navigation.showTerminal()}
                             onConnect={host => {
                               sessions
                                 .connectSavedHost(host)
@@ -838,7 +841,6 @@ export function AppShell({
             {!immersiveTerminal && !overlaysVisible && (
               <BottomNavigation
                 activeTab={navigation.state.tab}
-                blurTarget={navigationBlurTargetRef}
                 onSelect={navigation.selectTab}
               />
             )}

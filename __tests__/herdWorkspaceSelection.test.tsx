@@ -588,16 +588,16 @@ describe('Herd workspace selection intent', () => {
         renderer = create(
           <>
             <HerdScreen {...screenProps} />
-            <BottomNavigation activeTab="herd" blurTarget={{ current: null }} onSelect={jest.fn()} />
+            <BottomNavigation activeTab="herd" onSelect={jest.fn()} />
           </>,
         );
       });
 
       const list = findHost(renderer.root, 'FlatList');
-      // The navigation container reaches 16 + 120 + bottom pixels above the
+      // The navigation container reaches 80 + bottom pixels above the
       // viewport edge. Preserve the queue's existing 32-pixel breathing room.
       expect(list.props.contentContainerStyle?.paddingBottom).toBe(
-        16 + 120 + bottom + 32,
+        80 + bottom + 32,
       );
       const navigation = renderer.root.find(
         node => String(node.type) === 'View' && node.props.className?.includes('z-30'),

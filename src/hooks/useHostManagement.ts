@@ -89,7 +89,7 @@ export interface HostManagementController {
   ) => Promise<ConnectionProfile | null>;
   openNewHost: () => void;
   closeNewHost: () => void;
-  openManualHost: () => void;
+  openManualHost: (tailcatEnabled?: boolean, tailcatSshServer?: boolean, host?: string) => void;
   openEditor: (host: HostProfile) => Promise<void>;
   closeEditor: () => void;
   saveHost: (profile: ConnectionProfile) => Promise<void>;
@@ -460,9 +460,10 @@ export function useHostManagement({
     setNewHostOpen(false);
     setError(null);
   }, []);
-  const openManualHost = useCallback((tailcatEnabled = false, tailcatSshServer = false) => {
+  const openManualHost = useCallback((tailcatEnabled = false, tailcatSshServer = false, host = '') => {
+    setError(null);
     setNewHostOpen(false);
-    setEditorProfile({ ...emptyConnectionProfile(), tailcatEnabled, tailcatSshServer, authMode: tailcatEnabled && tailcatSshServer ? 'key' : 'password' });
+    setEditorProfile({ ...emptyConnectionProfile(), host, tailcatEnabled, tailcatSshServer, authMode: tailcatEnabled && tailcatSshServer ? 'key' : 'password' });
   }, []);
   const closeEditor = useCallback(() => {
     setEditorProfile(null);

@@ -3,10 +3,10 @@ import { memo } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
-import { cn } from '../lib/utils';
 import { useCommittedCallbacks } from '../hooks/useCommittedCallbacks';
 import type { TerminalSessionStatus } from '../terminalSessions';
-import { sessionTabGlassStyle, sessionTabStatusColor, useTheme } from '../theme';
+import { sessionTabStatusColor, useTheme } from '../theme';
+import { useMaterialPalette } from '../lib/materialPalette';
 import type { AgentStatus, TabInfo } from '../types';
 import { AnimatedAgentStatusGlyph, hapticPress } from './app-ui';
 import { RailAction, RailItemButton } from './RailItemButton';
@@ -35,7 +35,18 @@ interface Props {
   onCloseTerminal: (terminalId: string) => void;
 }
 
-export function TerminalTabRail({ tabs, selectedTabId, readOnly, busy, onSelect, onNew, onRenameTab, onRenameSshTab, onCloseTab, onCloseTerminal }: Props) {
+export function TerminalTabRail({
+  tabs,
+  selectedTabId,
+  readOnly,
+  busy,
+  onSelect,
+  onNew,
+  onRenameTab,
+  onRenameSshTab,
+  onCloseTab,
+  onCloseTerminal,
+}: Props) {
   const { t } = useTranslation();
   const actions = useCommittedCallbacks({
     onNew,
@@ -55,17 +66,36 @@ export function TerminalTabRail({ tabs, selectedTabId, readOnly, busy, onSelect,
     },
   });
   return (
-    <ScrollView className="min-w-0 flex-1" horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="items-center px-1.5 gap-[5px]">
+    <ScrollView
+      style={{ minWidth: 0, flex: 1 }}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={{ alignItems: 'center', paddingHorizontal: 6, gap: 8 }}
+    >
       {tabs.length === 0 && !readOnly && (
-        <Button accessibilityLabel={t('session.newTab')} disabled={busy} variant="ghost" onPress={hapticPress(onNew)}>
+        <Button
+          accessibilityLabel={t('session.newTab')}
+          disabled={busy}
+          variant="ghost"
+          onPress={hapticPress(onNew)}
+        >
           <Text>{t('session.newTab')}</Text>
         </Button>
       )}
       {tabs.map(item => (
-        <TerminalTabPill key={item.id} id={item.id} label={item.label}
-          agentStatus={item.agentStatus} status={item.status} paneCount={item.paneCount}
-          herdr={Boolean(item.herdrTab)} active={item.id === selectedTabId}
-          readOnly={readOnly} busy={busy} {...actions} />
+        <TerminalTabPill
+          key={item.id}
+          id={item.id}
+          label={item.label}
+          agentStatus={item.agentStatus}
+          status={item.status}
+          paneCount={item.paneCount}
+          herdr={Boolean(item.herdrTab)}
+          active={item.id === selectedTabId}
+          readOnly={readOnly}
+          busy={busy}
+          {...actions}
+        />
       ))}
     </ScrollView>
   );
@@ -82,31 +112,101 @@ type TabPillProps = Pick<TerminalTab, 'id' | 'label' | 'agentStatus' | 'status' 
   onClose: (id: string) => unknown;
 };
 
-const TerminalTabPill = memo(function TabPill({ id, label, agentStatus, status, paneCount, herdr, active, readOnly, busy, onSelect, onNew, onRename, onClose }: TabPillProps) {
+const TerminalTabPill = memo(function TabPill({
+  id,
+  label,
+  agentStatus,
+  status,
+  paneCount,
+  herdr,
+  active,
+  readOnly,
+  busy,
+  onSelect,
+  onNew,
+  onRename,
+  onClose,
+}: TabPillProps) {
   const { colors } = useTheme();
+  const p = useMaterialPalette();
+  const textColor = active ? p.onContainer : p.text;
   const { t } = useTranslation();
   const isIpad = Platform.OS === 'ios' && Platform.isPad;
   return (
-    <View className={cn('h-11 flex-row items-center overflow-hidden rounded-full border', !active && (isIpad ? 'max-w-[230px]' : 'max-w-[170px]'))} style={sessionTabGlassStyle(active, colors)}>
+    <View
+      style={{
+        height: 44,
+        maxWidth: active ? undefined : isIpad ? 230 : 170,
+        overflow: 'hidden',
+        backgroundColor: active ? p.container : p.bar,
+        borderRadius: 18,
+      }}
+    >
       <RailItemButton
         label={label}
         accessibilityLabel={t('session.openTab', { tab: label })}
         accessibilityRole="radio"
         accessibilityState={{ selected: active }}
-        className={cn('h-11 justify-start gap-2 rounded-none px-[11px] py-0 active:bg-transparent active:opacity-70 dark:active:bg-transparent', isIpad && 'px-3')}
+        className="rounded-none active:bg-transparent active:opacity-70 dark:active:bg-transparent"
+        style={{
+          height: 44,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'flex-start',
+          gap: 8,
+          paddingHorizontal: 15,
+          paddingVertical: 0,
+        }}
         variant="ghost"
         onPress={() => onSelect(id)}
         actionsDisabled={readOnly || busy}
-        actions={readOnly ? undefined : [
-          { id: RailAction.NewTab, accessibilityLabel: t('session.newTab'), onPress: onNew },
-          { id: RailAction.Rename, accessibilityLabel: t('session.renameTab'), onPress: () => onRename(id) },
-          { id: RailAction.Close, accessibilityLabel: t('session.closeTab', { tab: label }), onPress: () => onClose(id) },
-        ]}
+        actions={
+          readOnly
+            ? undefined
+            : [
+                { id: RailAction.NewTab, accessibilityLabel: t('session.newTab'), onPress: onNew },
+                {
+                  id: RailAction.Rename,
+                  accessibilityLabel: t('session.renameTab'),
+                  onPress: () => onRename(id),
+                },
+                {
+                  id: RailAction.Close,
+                  accessibilityLabel: t('session.closeTab', { tab: label }),
+                  onPress: () => onClose(id),
+                },
+              ]
+        }
       >
-        {herdr ? <AnimatedAgentStatusGlyph status={agentStatus} color={sessionTabStatusColor(agentStatus, status, colors)} size={isIpad ? 16 : 12} />
-          : <SquareTerminal size={isIpad ? 16 : 12} color={sessionTabStatusColor(agentStatus, status, colors)} />}
-        <Text numberOfLines={1} ellipsizeMode="tail" className={cn('min-w-0 shrink pb-0.5 text-[11px] font-semibold leading-[18px] text-muted-foreground', isIpad && 'text-[14px] leading-5', active && 'text-primary-foreground')}>{label}</Text>
-        {paneCount > 1 && <Text numberOfLines={1} className={cn('shrink-0 font-mono text-[8px] text-muted-foreground', isIpad && 'text-[11px]', active && 'text-primary-foreground')}>{paneCount}</Text>}
+        {herdr ? (
+          <AnimatedAgentStatusGlyph
+            status={agentStatus}
+            color={sessionTabStatusColor(agentStatus, status, colors)}
+            size={isIpad ? 18 : 15}
+          />
+        ) : (
+          <SquareTerminal
+            size={isIpad ? 18 : 15}
+            color={sessionTabStatusColor(agentStatus, status, colors)}
+          />
+        )}
+        <Text
+          numberOfLines={1}
+          style={{
+            flexShrink: 1,
+            fontSize: isIpad ? 15 : 13,
+            lineHeight: 19,
+            fontWeight: '600',
+            color: textColor,
+          }}
+        >
+          {label}
+        </Text>
+        {paneCount > 1 && (
+          <Text numberOfLines={1} style={{ fontSize: 11, color: textColor }}>
+            {paneCount}
+          </Text>
+        )}
       </RailItemButton>
     </View>
   );

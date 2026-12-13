@@ -47,11 +47,11 @@ function cjkText() {
     .map(node => renderedText(node.props.children)).join('');
 }
 
-test('shared UI text covers labels and nested string children while preserving the surrounding font', () => {
+test('system labels keep native CJK and nested code uses bundled fallback', () => {
   act(() => { tree = create(<Text className="font-semibold">File {['中文\u{e0100}', <Text key="name" className="font-mono">日本語😀한국어</Text>]} {42}</Text>); });
   expect(renderedText(tree.toJSON())).toBe('File 中文\u{e0100}日本語😀한국어 42');
-  expect(cjkText()).toBe('中文\u{e0100}日本語');
-  expect(tree.root.findAllByType(NativeText).map(node => node.props.style?.[0]?.fontFamily)).toEqual(expect.arrayContaining([guiFontFamilies.semiBold, guiFontFamilies.mono]));
+  expect(cjkText()).toBe('日本語');
+  expect(tree.root.findAllByType(NativeText).map(node => node.props.style?.[0]?.fontFamily)).toEqual(expect.arrayContaining([undefined, guiFontFamilies.mono]));
   expect(renderCjkText('ASCII 😀한국어')).toBe('ASCII 😀한국어');
 });
 

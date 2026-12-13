@@ -59,7 +59,7 @@ function Text({ className, asChild = false, appFontScaling = true, variant = 'de
       style={fontFamily ? [{ fontFamily }, style] : style}
       {...props}
     >
-      {asChild ? children : renderCjkText(children)}
+      {asChild || !fontFamily ? children : renderCjkText(children)}
     </AppText>
   );
 }
