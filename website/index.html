@@ -43,7 +43,7 @@
             <span class="accent-text" data-i18n="heroTitleLine2">掌上掌控每一台主机</span>
           </h1>
           <p class="hero-lead" data-i18n="heroLead">
-            TermKite（纸鸢）是面向手机设计的原生 SSH 终端。基于 Rust 核心构建，支持从主机列表一键恢复会话、直连 Tailscale MagicDNS，以及 Material 动态色彩与系统字体体验。
+            TermKite（纸鸢）是纯原生 Kotlin Jetpack Compose + Rust 打造的超轻量 Android SSH 终端。60fps 原生 Canvas 渲染、多路径自动探测 Herdr、支持自定义终端字体与实况通知 / 灵动岛保活。
           </p>
           <div class="hero-cta">
             <a id="primary-download" class="btn btn-primary" href="https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk">
@@ -59,7 +59,7 @@
             </a>
           </div>
           <p class="hero-meta" id="release-meta" data-i18n="heroMetaFallback">
-            独立签名包 · 离线内置 JS 运行时 · 可与 Whip 共存
+            纯原生 Kotlin Compose + Rust · 超轻量单包 · 独立签名
           </p>
         </div>
 
@@ -143,38 +143,38 @@
         <div class="bento-grid">
           <article class="card">
             <div class="card-icon">⚡</div>
-            <h3 data-i18n="f1Title">Rust 原生核心 + R8 优化</h3>
-            <p data-i18n="f1Desc">SSH 协议栈、终端解析与会话管理运行在 ARM64 原生 Rust 库（thin-LTO 优化），配合 Android R8 裁剪与异步字体加载，冷启动快、内存稳。</p>
+            <h3 data-i18n="f1Title">极简 Rust 核心 + 原生 Compose</h3>
+            <p data-i18n="f1Desc">彻底告别 WebView 与 JS 运行时。基于 Rust (russh + vt100) 与直接 JNI 驱动 60fps 原生 Canvas 终端，安装包极度轻巧、冷启动毫秒级响应。</p>
           </article>
 
           <article class="card">
             <div class="card-icon">🌐</div>
             <h3 data-i18n="f2Title">Tailscale &amp; MagicDNS 直连</h3>
-            <p data-i18n="f2Desc">复用系统已连接的 Tailscale 网络，直接输入 MagicDNS 主机名或私网 IP 快速接入内网服务器，免去繁琐端口映射。</p>
+            <p data-i18n="f2Desc">复用本机已连接的 Tailscale 网络，直接输入 MagicDNS 主机名或 100.x 私网 IP 秒连内网服务器，内置 Ed25519 密钥生成与 Keystore 加密存储。</p>
           </article>
 
           <article class="card">
             <div class="card-icon">🧭</div>
-            <h3 data-i18n="f3Title">主机列表与秒速恢复</h3>
-            <p data-i18n="f3Desc">首页直观呈现当前在线会话、延迟与主机清单，支持一键恢复活跃终端，也支持从 Herdr 无缝切换多会话工作区。</p>
+            <h3 data-i18n="f3Title">可靠 Herdr 多路径自动探测</h3>
+            <p data-i18n="f3Desc">自动同时识别远端 Herdr Core (hc) 与 Legacy (herdr)，覆盖 ~/.local/bin、~/.cargo/bin、Homebrew 与 Nix 等常见路径，一键直连活跃会话。</p>
           </article>
 
           <article class="card">
             <div class="card-icon">🎨</div>
-            <h3 data-i18n="f4Title">Material 动态色彩与系统字体</h3>
-            <p data-i18n="f4Desc">在 Android 12+ 自动贴合系统莫奈动态配色，界面回归清晰锐利的系统字体，代码与终端保持 JetBrains Mono 等宽排版。</p>
+            <h3 data-i18n="f4Title">Material You + 终端字体自定义</h3>
+            <p data-i18n="f4Desc">UI 采用系统原生默认字体与 Android 12+ 动态配色；终端内置 JetBrains Mono，并支持切换系统等宽或导入手机本地 .ttf / .otf 字体与实时预览。</p>
           </article>
 
           <article class="card">
-            <div class="card-icon">⌨️</div>
-            <h3 data-i18n="f5Title">单手友好的终端操控</h3>
-            <p data-i18n="f5Desc">精简底部导航与终端控制栏，支持常用组合键、语音/剪贴板输入、远程文件浏览与代码预览，手机上也能高效排障。</p>
+            <div class="card-icon">🏝️</div>
+            <h3 data-i18n="f5Title">后台保活与灵动岛 / 实况通知</h3>
+            <p data-i18n="f5Desc">内置前台保活服务，适配 Android 16 Live Updates 与澎湃焦点通知元数据，状态栏/锁屏实时展示当前主机、延迟与一键断开按钮。</p>
           </article>
 
           <article class="card">
             <div class="card-icon">🔓</div>
-            <h3 data-i18n="f6Title">完全开源 · 独立包名共存</h3>
-            <p data-i18n="f6Desc">基于 AGPL-3.0 开源协议，离线内置完整 JS 运行时，包名 <code>io.github.zhengziyi0117.termkite</code> 可与上游 Whip 同机共存。</p>
+            <h3 data-i18n="f6Title">纯粹开源 · 零商业冗余</h3>
+            <p data-i18n="f6Desc">基于 AGPL-3.0 开源协议，无内购、无语音冗余、无第三方追踪，专注于把移动端 SSH 终端做到轻快、顺手、好看。</p>
           </article>
         </div>
       </div>
@@ -280,7 +280,7 @@
         <span>TermKite · 纸鸢</span>
       </div>
       <p class="footer-note" data-i18n="footerNote">
-        基于 <a href="https://github.com/kosumic/whip" target="_blank" rel="noopener">Whip</a> 开源项目开发 · 采用 AGPL-3.0-or-later 许可。
+        TermKite v3 原生架构（Kotlin Compose + Rust）· 采用 AGPL-3.0-or-later 开源许可。
       </p>
       <div class="footer-links">
         <a href="https://github.com/zhengziyi0117/termkite" target="_blank" rel="noopener" data-i18n="footerSource">源码</a>
