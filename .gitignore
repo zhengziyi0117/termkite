@@ -1,0 +1,18 @@
+# Build outputs
+/build/
+/app/build/
+/.gradle/
+/core/target/
+/app/src/main/jniLibs/
+
+# IDE & OS
+/.idea/
+*.iml
+.DS_Store
+local.properties
+*.apk
+*.aab
+*.sha256
+*.keystore
+*.jks
+*.p12
