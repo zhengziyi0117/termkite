@@ -2,8 +2,13 @@ package io.github.zhengziyi0117.termkite.data
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import io.github.zhengziyi0117.termkite.nativecore.ConnectRequestDto
+import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
+import io.github.zhengziyi0117.termkite.nativecore.HerdrOutputDto
 import io.github.zhengziyi0117.termkite.nativecore.RustBridge
+import io.github.zhengziyi0117.termkite.nativecore.SftpDirListingDto
+import io.github.zhengziyi0117.termkite.nativecore.SftpFileContentDto
 import io.github.zhengziyi0117.termkite.service.SshForegroundService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +21,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class SessionManager(private val context: Context) {
     private val store = SecureStore(context)
@@ -41,6 +47,9 @@ class SessionManager(private val context: Context) {
 
     private val _bannerError = MutableStateFlow<String?>(null)
     val bannerError: StateFlow<String?> = _bannerError.asStateFlow()
+
+    private val _herdrDashboards = MutableStateFlow<Map<Long, HerdrDashboardDto>>(emptyMap())
+    val herdrDashboards: StateFlow<Map<Long, HerdrDashboardDto>> = _herdrDashboards.asStateFlow()
 
     init {
         startHealthLoop()
@@ -174,7 +183,7 @@ class SessionManager(private val context: Context) {
         profile: HostProfile,
         initialCommand: String? = null,
         isHerdrTab: Boolean = false,
-        onConnected: (Long) -> Unit = {},
+        onConnected: (ActiveSession) -> Unit = {},
     ) {
         if (_connectingHostIds.value.contains(profile.id) && initialCommand == null) return
         _bannerError.value = null
@@ -219,9 +228,15 @@ class SessionManager(private val context: Context) {
                 _sessions.update { it + session }
                 _activeSessionId.value = session.sessionId
                 syncLiveService()
-                withContext(Dispatchers.Main) { onConnected(session.sessionId) }
+
+                // Immediately capture structured Herdr data in the background if installed.
+                if (resp.herdr.installed) {
+                    scope.launch { refreshHerdrDashboard(session.sessionId) }
+                }
+
+                withContext(Dispatchers.Main) { onConnected(session) }
             }.onFailure { err ->
-                _bannerError.value = err.message ?: "Failed to connect to ${profile.displayTitle}"
+                _bannerError.value = err.message ?: "连接 ${profile.displayTitle} 失败"
             }
         }
     }
@@ -231,6 +246,9 @@ class SessionManager(private val context: Context) {
             RustBridge.probeHerdr(sessionId).onSuccess { probe ->
                 _sessions.update { list ->
                     list.map { if (it.sessionId == sessionId) it.copy(herdr = probe) else it }
+                }
+                if (probe.installed) {
+                    refreshHerdrDashboard(sessionId)
                 }
             }
             RustBridge.ping(sessionId)?.let { rtt ->
@@ -242,18 +260,138 @@ class SessionManager(private val context: Context) {
         }
     }
 
-    fun attachHerdrInNewTab(session: ActiveSession, sessionName: String? = null, onOpened: () -> Unit) {
+    suspend fun refreshHerdrDashboard(sessionId: Long): Result<HerdrDashboardDto> = withContext(Dispatchers.IO) {
+        val result = RustBridge.herdrDashboard(sessionId)
+        result.onSuccess { dash ->
+            _herdrDashboards.update { it + (sessionId to dash) }
+            _sessions.update { list ->
+                list.map { s ->
+                    if (s.sessionId == sessionId && dash.running) {
+                        s.copy(herdr = s.herdr.copy(installed = true, running = true, backend = dash.backend))
+                    } else s
+                }
+            }
+        }
+        result
+    }
+
+    suspend fun readHerdrOutput(sessionId: Long, targetId: String, lines: Int = 250): Result<HerdrOutputDto> =
+        withContext(Dispatchers.IO) {
+            RustBridge.herdrReadOutput(sessionId, targetId, lines)
+        }
+
+    suspend fun sendHerdrInput(sessionId: Long, targetId: String, text: String, submit: Boolean = true): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            RustBridge.herdrSendInput(sessionId, targetId, text, submit)
+        }
+
+    suspend fun sendHerdrKeys(sessionId: Long, targetId: String, keys: List<String>): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            RustBridge.herdrSendKeys(sessionId, targetId, keys)
+        }
+
+    suspend fun runHerdrItem(sessionId: Long, name: String, command: String, cwd: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val res = RustBridge.herdrRunItem(sessionId, name, command, cwd)
+            if (res.isSuccess) {
+                refreshHerdrDashboard(sessionId)
+            }
+            res
+        }
+
+    suspend fun killHerdrItem(sessionId: Long, targetId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val res = RustBridge.herdrKillItem(sessionId, targetId)
+            if (res.isSuccess) {
+                refreshHerdrDashboard(sessionId)
+            }
+            res
+        }
+
+    fun attachHerdrInNewTab(session: ActiveSession, targetId: String? = null, onOpened: () -> Unit) {
         val host = _hosts.value.find { it.id == session.hostId } ?: return
         val cmd = when (session.herdr.backend) {
             "core" -> {
                 val bin = shellQuote(session.herdr.binaryPath.ifBlank { "hc" })
-                if (!sessionName.isNullOrBlank()) "$bin attach --session ${shellQuote(sessionName)}"
+                if (!targetId.isNullOrBlank()) "$bin attach ${shellQuote(targetId)}"
                 else "$bin attach"
             }
             "legacy" -> shellQuote(session.herdr.binaryPath.ifBlank { "herdr" })
             else -> session.herdr.attachCommand
         }
         connect(host, initialCommand = cmd, isHerdrTab = true) { onOpened() }
+    }
+
+    // --- Native SFTP Operations ---
+
+    suspend fun sftpListDir(sessionId: Long, path: String): Result<SftpDirListingDto> =
+        withContext(Dispatchers.IO) {
+            RustBridge.sftpListDir(sessionId, path)
+        }
+
+    suspend fun sftpReadText(sessionId: Long, path: String): Result<SftpFileContentDto> =
+        withContext(Dispatchers.IO) {
+            RustBridge.sftpReadText(sessionId, path)
+        }
+
+    suspend fun sftpWriteText(sessionId: Long, path: String, content: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            RustBridge.sftpWriteText(sessionId, path, content)
+        }
+
+    suspend fun sftpDownloadToUri(sessionId: Long, remotePath: String, destUri: Uri): Result<Long> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val temp = File.createTempFile("sftp_dl_", ".tmp", context.cacheDir)
+                try {
+                    val bytes = RustBridge.sftpDownloadFile(sessionId, remotePath, temp.absolutePath).getOrThrow()
+                    context.contentResolver.openOutputStream(destUri)?.use { out ->
+                        temp.inputStream().use { inp -> inp.copyTo(out) }
+                    } ?: error("无法写入所选保存路径")
+                    bytes
+                } finally {
+                    temp.delete()
+                }
+            }
+        }
+
+    suspend fun sftpUploadFromUri(sessionId: Long, srcUri: Uri, remoteDir: String): Result<Pair<String, Long>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val fileName = resolveUriFileName(srcUri) ?: "upload_${System.currentTimeMillis()}"
+                val remotePath = if (remoteDir == "/") "/$fileName" else "${remoteDir.trimEnd('/')}/$fileName"
+                val temp = File.createTempFile("sftp_ul_", ".tmp", context.cacheDir)
+                try {
+                    context.contentResolver.openInputStream(srcUri)?.use { inp ->
+                        temp.outputStream().use { out -> inp.copyTo(out) }
+                    } ?: error("无法读取所选本地文件")
+                    val bytes = RustBridge.sftpUploadFile(sessionId, temp.absolutePath, remotePath).getOrThrow()
+                    fileName to bytes
+                } finally {
+                    temp.delete()
+                }
+            }
+        }
+
+    suspend fun sftpMkdir(sessionId: Long, path: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            RustBridge.sftpMkdir(sessionId, path)
+        }
+
+    suspend fun sftpRename(sessionId: Long, oldPath: String, newPath: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            RustBridge.sftpRename(sessionId, oldPath, newPath)
+        }
+
+    suspend fun sftpDelete(sessionId: Long, path: String, isDir: Boolean): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            RustBridge.sftpDelete(sessionId, path, isDir)
+        }
+
+    private fun resolveUriFileName(uri: Uri): String? {
+        return context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
     }
 
     fun runCommandInSession(sessionId: Long, command: String) {
@@ -265,6 +403,7 @@ class SessionManager(private val context: Context) {
             RustBridge.disconnect(sessionId)
         }
         _sessions.update { list -> list.filterNot { it.sessionId == sessionId } }
+        _herdrDashboards.update { it - sessionId }
         if (_activeSessionId.value == sessionId) {
             _activeSessionId.value = _sessions.value.lastOrNull()?.sessionId
         }
@@ -274,6 +413,7 @@ class SessionManager(private val context: Context) {
     fun disconnectAll() {
         val ids = _sessions.value.map { it.sessionId }
         _sessions.value = emptyList()
+        _herdrDashboards.value = emptyMap()
         _activeSessionId.value = null
         syncLiveService()
         scope.launch {

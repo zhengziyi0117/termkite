@@ -28,6 +28,68 @@ data class HerdrProbeDto(
     val running: Boolean = false,
     val sessions: List<String> = emptyList(),
     @SerialName("attach_command") val attachCommand: String = "",
+    @SerialName("socket_path") val socketPath: String = "",
+)
+
+@Serializable
+data class HerdrItemDto(
+    val id: String,
+    val name: String = "",
+    val title: String = "",
+    val workspace: String = "Default",
+    val command: String = "",
+    val cwd: String = "",
+    val pid: Int? = null,
+    @SerialName("is_agent") val isAgent: Boolean = false,
+    @SerialName("agent_kind") val agentKind: String = "",
+    val status: String = "idle",
+    @SerialName("status_message") val statusMessage: String = "",
+    val progress: Int? = null,
+    @SerialName("exit_code") val exitCode: Int? = null,
+    @SerialName("created_ms") val createdMs: Long = 0L,
+)
+
+@Serializable
+data class HerdrDashboardDto(
+    val backend: String = "none",
+    val version: String = "",
+    val running: Boolean = false,
+    val workspaces: List<String> = emptyList(),
+    val items: List<HerdrItemDto> = emptyList(),
+    val note: String = "",
+)
+
+@Serializable
+data class HerdrOutputDto(
+    val id: String,
+    @SerialName("plain_text") val plainText: String = "",
+    val complete: Boolean = true,
+)
+
+@Serializable
+data class SftpEntryDto(
+    val name: String,
+    val path: String,
+    @SerialName("is_dir") val isDir: Boolean = false,
+    @SerialName("is_symlink") val isSymlink: Boolean = false,
+    val size: Long = 0L,
+    val permissions: String = "",
+    @SerialName("modified_sec") val modifiedSec: Long = 0L,
+)
+
+@Serializable
+data class SftpDirListingDto(
+    val path: String,
+    val entries: List<SftpEntryDto> = emptyList(),
+)
+
+@Serializable
+data class SftpFileContentDto(
+    val path: String,
+    val content: String = "",
+    val size: Long = 0L,
+    val truncated: Boolean = false,
+    @SerialName("is_binary") val isBinary: Boolean = false,
 )
 
 @Serializable
@@ -122,15 +184,59 @@ object RustBridge {
     @JvmStatic
     private external fun nativeGenerateEd25519Key(comment: String): String
 
-    fun connect(request: ConnectRequestDto): Result<ConnectResponseDto> = runCatching {
-        val raw = nativeConnect(json.encodeToString(request))
-        val envelope = json.decodeFromString<ApiEnvelope<ConnectResponseDto>>(raw)
+    @JvmStatic
+    private external fun nativeHerdrDashboard(sessionId: Long): String
+
+    @JvmStatic
+    private external fun nativeHerdrReadOutput(sessionId: Long, targetId: String, lines: Int): String
+
+    @JvmStatic
+    private external fun nativeHerdrSendInput(sessionId: Long, targetId: String, text: String, submit: Boolean): String
+
+    @JvmStatic
+    private external fun nativeHerdrSendKeys(sessionId: Long, targetId: String, keysJson: String): String
+
+    @JvmStatic
+    private external fun nativeHerdrRunItem(sessionId: Long, name: String, command: String, cwd: String): String
+
+    @JvmStatic
+    private external fun nativeHerdrKillItem(sessionId: Long, targetId: String): String
+
+    @JvmStatic
+    private external fun nativeSftpListDir(sessionId: Long, path: String): String
+
+    @JvmStatic
+    private external fun nativeSftpReadText(sessionId: Long, path: String, maxBytes: Int): String
+
+    @JvmStatic
+    private external fun nativeSftpWriteText(sessionId: Long, path: String, content: String): String
+
+    @JvmStatic
+    private external fun nativeSftpDownloadFile(sessionId: Long, remotePath: String, localPath: String): String
+
+    @JvmStatic
+    private external fun nativeSftpUploadFile(sessionId: Long, localPath: String, remotePath: String): String
+
+    @JvmStatic
+    private external fun nativeSftpMkdir(sessionId: Long, path: String): String
+
+    @JvmStatic
+    private external fun nativeSftpRename(sessionId: Long, oldPath: String, newPath: String): String
+
+    @JvmStatic
+    private external fun nativeSftpDelete(sessionId: Long, path: String, isDir: Boolean): String
+
+    private inline fun <reified T> decodeResult(raw: String, fallbackError: String): Result<T> = runCatching {
+        val envelope = json.decodeFromString<ApiEnvelope<T>>(raw)
         if (envelope.ok && envelope.data != null) {
             envelope.data
         } else {
-            error(envelope.error ?: "Connection failed")
+            error(envelope.error ?: fallbackError)
         }
     }
+
+    fun connect(request: ConnectRequestDto): Result<ConnectResponseDto> =
+        decodeResult(nativeConnect(json.encodeToString(request)), "Connection failed")
 
     fun sendInput(sessionId: Long, data: ByteArray) {
         if (data.isNotEmpty()) nativeSendInput(sessionId, data)
@@ -159,15 +265,8 @@ object RustBridge {
         if (envelope.ok) envelope.data else null
     }.getOrNull()
 
-    fun probeHerdr(sessionId: Long): Result<HerdrProbeDto> = runCatching {
-        val raw = nativeProbeHerdr(sessionId)
-        val envelope = json.decodeFromString<ApiEnvelope<HerdrProbeDto>>(raw)
-        if (envelope.ok && envelope.data != null) {
-            envelope.data
-        } else {
-            error(envelope.error ?: "Herdr probe failed")
-        }
-    }
+    fun probeHerdr(sessionId: Long): Result<HerdrProbeDto> =
+        decodeResult(nativeProbeHerdr(sessionId), "Herdr probe failed")
 
     fun ping(sessionId: Long): Long? = runCatching {
         val raw = nativePing(sessionId)
@@ -179,13 +278,52 @@ object RustBridge {
         nativeDisconnect(sessionId)
     }
 
-    fun generateEd25519Key(comment: String): Result<GeneratedKeypairDto> = runCatching {
-        val raw = nativeGenerateEd25519Key(comment)
-        val envelope = json.decodeFromString<ApiEnvelope<GeneratedKeypairDto>>(raw)
-        if (envelope.ok && envelope.data != null) {
-            envelope.data
-        } else {
-            error(envelope.error ?: "Key generation failed")
-        }
-    }
+    fun generateEd25519Key(comment: String): Result<GeneratedKeypairDto> =
+        decodeResult(nativeGenerateEd25519Key(comment), "Key generation failed")
+
+    // --- Native Herdr Data Capture & Control ---
+
+    fun herdrDashboard(sessionId: Long): Result<HerdrDashboardDto> =
+        decodeResult(nativeHerdrDashboard(sessionId), "Failed to capture Herdr data")
+
+    fun herdrReadOutput(sessionId: Long, targetId: String, lines: Int = 250): Result<HerdrOutputDto> =
+        decodeResult(nativeHerdrReadOutput(sessionId, targetId, lines), "Failed to read Herdr output")
+
+    fun herdrSendInput(sessionId: Long, targetId: String, text: String, submit: Boolean = true): Result<Unit> =
+        decodeResult<Boolean>(nativeHerdrSendInput(sessionId, targetId, text, submit), "Failed to send input").map { }
+
+    fun herdrSendKeys(sessionId: Long, targetId: String, keys: List<String>): Result<Unit> =
+        decodeResult<Boolean>(nativeHerdrSendKeys(sessionId, targetId, json.encodeToString(keys)), "Failed to send keys").map { }
+
+    fun herdrRunItem(sessionId: Long, name: String, command: String, cwd: String): Result<String> =
+        decodeResult(nativeHerdrRunItem(sessionId, name, command, cwd), "Failed to start Herdr item")
+
+    fun herdrKillItem(sessionId: Long, targetId: String): Result<Unit> =
+        decodeResult<Boolean>(nativeHerdrKillItem(sessionId, targetId), "Failed to stop Herdr item").map { }
+
+    // --- Native SFTP Operations ---
+
+    fun sftpListDir(sessionId: Long, path: String): Result<SftpDirListingDto> =
+        decodeResult(nativeSftpListDir(sessionId, path), "Failed to list directory")
+
+    fun sftpReadText(sessionId: Long, path: String, maxBytes: Int = 512 * 1024): Result<SftpFileContentDto> =
+        decodeResult(nativeSftpReadText(sessionId, path, maxBytes), "Failed to read remote file")
+
+    fun sftpWriteText(sessionId: Long, path: String, content: String): Result<Unit> =
+        decodeResult<Boolean>(nativeSftpWriteText(sessionId, path, content), "Failed to save remote file").map { }
+
+    fun sftpDownloadFile(sessionId: Long, remotePath: String, localPath: String): Result<Long> =
+        decodeResult(nativeSftpDownloadFile(sessionId, remotePath, localPath), "Failed to download file")
+
+    fun sftpUploadFile(sessionId: Long, localPath: String, remotePath: String): Result<Long> =
+        decodeResult(nativeSftpUploadFile(sessionId, localPath, remotePath), "Failed to upload file")
+
+    fun sftpMkdir(sessionId: Long, path: String): Result<Unit> =
+        decodeResult<Boolean>(nativeSftpMkdir(sessionId, path), "Failed to create folder").map { }
+
+    fun sftpRename(sessionId: Long, oldPath: String, newPath: String): Result<Unit> =
+        decodeResult<Boolean>(nativeSftpRename(sessionId, oldPath, newPath), "Failed to rename item").map { }
+
+    fun sftpDelete(sessionId: Long, path: String, isDir: Boolean): Result<Unit> =
+        decodeResult<Boolean>(nativeSftpDelete(sessionId, path, isDir), "Failed to delete item").map { }
 }

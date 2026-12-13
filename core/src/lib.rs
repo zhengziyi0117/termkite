@@ -1,12 +1,14 @@
 mod herdr;
+mod herdr_client;
 mod keygen;
+mod sftp;
 mod ssh;
 mod terminal;
 
 use std::sync::OnceLock;
 
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jint, jlong, jstring};
+use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use serde::Serialize;
 use tokio::runtime::Runtime;
@@ -201,6 +203,312 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
     let comment_str = get_string(&mut env, &comment).unwrap_or_default();
     let json = match keygen::generate_ed25519(&comment_str) {
         Ok(kp) => ok_json(kp),
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrDashboard(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+) -> jstring {
+    let json = match runtime().block_on(registry().herdr_dashboard(session_id as u64)) {
+        Ok(dash) => ok_json(dash),
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrReadOutput(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    target_id: JString,
+    lines: jint,
+) -> jstring {
+    let json = match get_string(&mut env, &target_id) {
+        Ok(id) => match runtime().block_on(registry().herdr_read_output(
+            session_id as u64,
+            &id,
+            lines.max(20) as u32,
+        )) {
+            Ok(out) => ok_json(out),
+            Err(e) => err_json(e),
+        },
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrSendInput(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    target_id: JString,
+    text: JString,
+    submit: jboolean,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &target_id),
+        get_string(&mut env, &text),
+    ) {
+        (Ok(id), Ok(body)) => match runtime().block_on(registry().herdr_send_input(
+            session_id as u64,
+            &id,
+            &body,
+            submit != 0,
+        )) {
+            Ok(()) => ok_json(true),
+            Err(e) => err_json(e),
+        },
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrSendKeys(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    target_id: JString,
+    keys_json: JString,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &target_id),
+        get_string(&mut env, &keys_json),
+    ) {
+        (Ok(id), Ok(raw_keys)) => match serde_json::from_str::<Vec<String>>(&raw_keys) {
+            Ok(keys) => match runtime().block_on(registry().herdr_send_keys(
+                session_id as u64,
+                &id,
+                &keys,
+            )) {
+                Ok(()) => ok_json(true),
+                Err(e) => err_json(e),
+            },
+            Err(e) => err_json(format!("Invalid keys JSON: {e}")),
+        },
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrRunItem(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    name: JString,
+    command: JString,
+    cwd: JString,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &name),
+        get_string(&mut env, &command),
+        get_string(&mut env, &cwd),
+    ) {
+        (Ok(n), Ok(cmd), Ok(dir)) => match runtime().block_on(registry().herdr_run_item(
+            session_id as u64,
+            &n,
+            &cmd,
+            &dir,
+        )) {
+            Ok(created_id) => ok_json(created_id),
+            Err(e) => err_json(e),
+        },
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrKillItem(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    target_id: JString,
+) -> jstring {
+    let json = match get_string(&mut env, &target_id) {
+        Ok(id) => match runtime().block_on(registry().herdr_kill_item(session_id as u64, &id)) {
+            Ok(()) => ok_json(true),
+            Err(e) => err_json(e),
+        },
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSftpListDir(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    path: JString,
+) -> jstring {
+    let json = match get_string(&mut env, &path) {
+        Ok(p) => match runtime().block_on(registry().sftp_list_dir(session_id as u64, &p)) {
+            Ok(listing) => ok_json(listing),
+            Err(e) => err_json(e),
+        },
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSftpReadText(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    path: JString,
+    max_bytes: jint,
+) -> jstring {
+    let json = match get_string(&mut env, &path) {
+        Ok(p) => match runtime().block_on(registry().sftp_read_text(
+            session_id as u64,
+            &p,
+            max_bytes.max(4096) as usize,
+        )) {
+            Ok(content) => ok_json(content),
+            Err(e) => err_json(e),
+        },
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSftpWriteText(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    path: JString,
+    content: JString,
+) -> jstring {
+    let json = match (get_string(&mut env, &path), get_string(&mut env, &content)) {
+        (Ok(p), Ok(body)) => {
+            match runtime().block_on(registry().sftp_write_text(session_id as u64, &p, &body)) {
+                Ok(()) => ok_json(true),
+                Err(e) => err_json(e),
+            }
+        }
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSftpDownloadFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    remote_path: JString,
+    local_path: JString,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &remote_path),
+        get_string(&mut env, &local_path),
+    ) {
+        (Ok(r), Ok(l)) => match runtime().block_on(registry().sftp_download_file(
+            session_id as u64,
+            &r,
+            &l,
+        )) {
+            Ok(bytes) => ok_json(bytes),
+            Err(e) => err_json(e),
+        },
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSftpUploadFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    local_path: JString,
+    remote_path: JString,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &local_path),
+        get_string(&mut env, &remote_path),
+    ) {
+        (Ok(l), Ok(r)) => match runtime().block_on(registry().sftp_upload_file(
+            session_id as u64,
+            &l,
+            &r,
+        )) {
+            Ok(bytes) => ok_json(bytes),
+            Err(e) => err_json(e),
+        },
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSftpMkdir(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    path: JString,
+) -> jstring {
+    let json = match get_string(&mut env, &path) {
+        Ok(p) => match runtime().block_on(registry().sftp_mkdir(session_id as u64, &p)) {
+            Ok(()) => ok_json(true),
+            Err(e) => err_json(e),
+        },
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSftpRename(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    old_path: JString,
+    new_path: JString,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &old_path),
+        get_string(&mut env, &new_path),
+    ) {
+        (Ok(old), Ok(new)) => {
+            match runtime().block_on(registry().sftp_rename(session_id as u64, &old, &new)) {
+                Ok(()) => ok_json(true),
+                Err(e) => err_json(e),
+            }
+        }
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSftpDelete(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    path: JString,
+    is_dir: jboolean,
+) -> jstring {
+    let json = match get_string(&mut env, &path) {
+        Ok(p) => match runtime().block_on(registry().sftp_delete(
+            session_id as u64,
+            &p,
+            is_dir != 0,
+        )) {
+            Ok(()) => ok_json(true),
+            Err(e) => err_json(e),
+        },
         Err(e) => err_json(e),
     };
     to_jstring(&mut env, &json)
