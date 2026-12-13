@@ -55,15 +55,13 @@ export function useWhipMarkdownStyle(variant: Props['variant'] = 'default'): Mar
     () => ({
       paragraph: {
         color: colors.text,
-        fontFamily: guiFontFamilies.regular,
         fontSize: 14 * fontScale,
         lineHeight: 22 * fontScale,
         marginBottom: 10,
       },
       h1: {
         color: colors.text,
-        fontFamily: guiFontFamilies.bold,
-        fontWeight: 'normal',
+        fontWeight: '700',
         fontSize: 24 * fontScale,
         lineHeight: 30 * fontScale,
         marginBottom: 12,
@@ -71,8 +69,7 @@ export function useWhipMarkdownStyle(variant: Props['variant'] = 'default'): Mar
       },
       h2: {
         color: colors.text,
-        fontFamily: guiFontFamilies.bold,
-        fontWeight: 'normal',
+        fontWeight: '700',
         fontSize: 20 * fontScale,
         lineHeight: 26 * fontScale,
         marginBottom: 10,
@@ -80,8 +77,7 @@ export function useWhipMarkdownStyle(variant: Props['variant'] = 'default'): Mar
       },
       h3: {
         color: colors.text,
-        fontFamily: guiFontFamilies.semiBold,
-        fontWeight: 'normal',
+        fontWeight: '600',
         fontSize: 17 * fontScale,
         lineHeight: 23 * fontScale,
         marginBottom: 8,
@@ -89,8 +85,7 @@ export function useWhipMarkdownStyle(variant: Props['variant'] = 'default'): Mar
       },
       h4: {
         color: colors.text,
-        fontFamily: guiFontFamilies.semiBold,
-        fontWeight: 'normal',
+        fontWeight: '600',
         fontSize: 15 * fontScale,
         lineHeight: 21 * fontScale,
         marginBottom: 7,
@@ -98,23 +93,20 @@ export function useWhipMarkdownStyle(variant: Props['variant'] = 'default'): Mar
       },
       h5: {
         color: colors.text,
-        fontFamily: guiFontFamilies.semiBold,
-        fontWeight: 'normal',
+        fontWeight: '600',
         fontSize: 14 * fontScale,
         lineHeight: 20 * fontScale,
         marginBottom: 6,
       },
       h6: {
         color: colors.textSecondary,
-        fontFamily: guiFontFamilies.semiBold,
-        fontWeight: 'normal',
+        fontWeight: '600',
         fontSize: 12 * fontScale,
         lineHeight: 18 * fontScale,
         marginBottom: 6,
       },
       blockquote: {
         color: colors.textSecondary,
-        fontFamily: guiFontFamilies.regular,
         borderColor: colors.primary,
         borderWidth: 3,
         gapWidth: 12,
@@ -124,7 +116,6 @@ export function useWhipMarkdownStyle(variant: Props['variant'] = 'default'): Mar
       },
       list: {
         color: colors.text,
-        fontFamily: guiFontFamilies.regular,
         bulletColor: colors.primary,
         markerColor: colors.primary,
         markerFontWeight: '600',
@@ -136,7 +127,6 @@ export function useWhipMarkdownStyle(variant: Props['variant'] = 'default'): Mar
       },
       link: {
         color: colors.link,
-        fontFamily: guiFontFamilies.medium,
         underline: true,
       },
       linkVariants: {
@@ -147,12 +137,10 @@ export function useWhipMarkdownStyle(variant: Props['variant'] = 'default'): Mar
       },
       strong: {
         color: colors.text,
-        fontFamily: guiFontFamilies.semiBold,
-        fontWeight: 'normal',
+        fontWeight: '600',
       },
       em: {
         color: colors.text,
-        fontFamily: guiFontFamilies.regular,
         fontStyle: 'italic',
       },
       code: {
@@ -199,14 +187,12 @@ export function useWhipMarkdownStyle(variant: Props['variant'] = 'default'): Mar
       },
       table: {
         color: colors.text,
-        fontFamily: guiFontFamilies.regular,
         borderColor: colors.divider,
         borderRadius: 10,
         borderWidth: 1,
         cellPaddingHorizontal: 10,
         cellPaddingVertical: 8,
         headerBackgroundColor: colors.surfaceRaised,
-        headerFontFamily: guiFontFamilies.semiBold,
         headerTextColor: colors.text,
         rowEvenBackgroundColor: colors.surface,
         rowOddBackgroundColor: colors.canvas,

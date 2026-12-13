@@ -88,6 +88,8 @@ set_target_properties(my_rust_lib PROPERTIES IMPORTED_LOCATION ${MY_RUST_LIB})
 target_link_options(react_codegen_WhipSshSpec PRIVATE
   "LINKER:--exclude-libs,$<TARGET_FILE_NAME:my_rust_lib>"
   "LINKER:--gc-sections"
+  "LINKER:--icf=safe"
+  "LINKER:--strip-debug"
 )
 
 # Add ReactAndroid libraries, being careful to account for different versions.

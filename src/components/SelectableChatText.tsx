@@ -30,7 +30,7 @@ export function SelectableChatText({ text, color, fontSize = 14, lineHeight = 20
   const markdownStyle = useMemo<MarkdownStyle>(() => ({
     paragraph: {
       color: color ?? colors.text,
-      fontFamily: mono ? guiFontFamilies.mono : guiFontFamilies.regular,
+      fontFamily: mono ? guiFontFamilies.mono : undefined,
       fontSize: fontSize * fontScale,
       lineHeight: lineHeight * fontScale,
       marginTop: 0,

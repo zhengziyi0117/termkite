@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next';
 import { useCommittedCallbacks } from '../hooks/useCommittedCallbacks';
 import type { TerminalSessionStatus } from '../terminalSessions';
 import { sessionTabStatusColor, useTheme } from '../theme';
-import { useMaterialPalette } from '../lib/materialPalette';
 import type { AgentStatus, TabInfo } from '../types';
 import { AnimatedAgentStatusGlyph, hapticPress } from './app-ui';
 import { RailAction, RailItemButton } from './RailItemButton';
@@ -127,19 +126,27 @@ const TerminalTabPill = memo(function TabPill({
   onRename,
   onClose,
 }: TabPillProps) {
-  const { colors } = useTheme();
-  const p = useMaterialPalette();
-  const textColor = active ? p.onContainer : p.text;
+  const { colors, isDark } = useTheme();
+  const activeBg = colors.surfaceRaised ?? (isDark ? '#292E42' : '#EAEEF2');
+  const inactiveBg = colors.surface ?? (isDark ? '#24283B' : '#F6F8FA');
+  const activeBorder = colors.primary ?? (isDark ? '#7AA2F7' : '#0969DA');
+  const inactiveBorder = colors.divider ?? (isDark ? '#414868' : '#D0D7DE');
+  const textColor = active
+    ? colors.text ?? (isDark ? '#C0CAF5' : '#24292F')
+    : colors.textSecondary ?? (isDark ? '#A9B1D6' : '#57606A');
   const { t } = useTranslation();
   const isIpad = Platform.OS === 'ios' && Platform.isPad;
+  const tabHeight = isIpad ? 40 : 36;
   return (
     <View
       style={{
-        height: 44,
-        maxWidth: active ? undefined : isIpad ? 230 : 170,
+        height: tabHeight,
+        maxWidth: active ? undefined : isIpad ? 220 : 164,
         overflow: 'hidden',
-        backgroundColor: active ? p.container : p.bar,
-        borderRadius: 18,
+        backgroundColor: active ? activeBg : inactiveBg,
+        borderColor: active ? activeBorder : inactiveBorder,
+        borderWidth: 1,
+        borderRadius: 10,
       }}
     >
       <RailItemButton
@@ -149,12 +156,12 @@ const TerminalTabPill = memo(function TabPill({
         accessibilityState={{ selected: active }}
         className="rounded-none active:bg-transparent active:opacity-70 dark:active:bg-transparent"
         style={{
-          height: 44,
+          height: tabHeight,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'flex-start',
-          gap: 8,
-          paddingHorizontal: 15,
+          gap: 6,
+          paddingHorizontal: isIpad ? 12 : 10,
           paddingVertical: 0,
         }}
         variant="ghost"
@@ -182,11 +189,11 @@ const TerminalTabPill = memo(function TabPill({
           <AnimatedAgentStatusGlyph
             status={agentStatus}
             color={sessionTabStatusColor(agentStatus, status, colors)}
-            size={isIpad ? 18 : 15}
+            size={isIpad ? 15 : 13}
           />
         ) : (
           <SquareTerminal
-            size={isIpad ? 18 : 15}
+            size={isIpad ? 15 : 13}
             color={sessionTabStatusColor(agentStatus, status, colors)}
           />
         )}
@@ -194,16 +201,16 @@ const TerminalTabPill = memo(function TabPill({
           numberOfLines={1}
           style={{
             flexShrink: 1,
-            fontSize: isIpad ? 15 : 13,
-            lineHeight: 19,
-            fontWeight: '600',
+            fontSize: isIpad ? 14 : 12,
+            lineHeight: 16,
+            fontWeight: active ? '600' : '500',
             color: textColor,
           }}
         >
           {label}
         </Text>
         {paneCount > 1 && (
-          <Text numberOfLines={1} style={{ fontSize: 11, color: textColor }}>
+          <Text numberOfLines={1} style={{ fontSize: 10, opacity: 0.75, color: textColor }}>
             {paneCount}
           </Text>
         )}

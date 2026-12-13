@@ -33,7 +33,7 @@ jobs:
       CARGO_PROFILE_RELEASE_DEBUG: '0'
       CARGO_PROFILE_RELEASE_LTO: 'thin'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 's'
       CARGO_BUILD_JOBS: '4'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -97,9 +97,9 @@ jobs:
         id: rust-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          key: android-rust-opt2-thin-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'packages/react-native-whip-ssh/rust/Cargo.lock', 'patches/uniffi*', 'packages/react-native-whip-ssh/rust/build-android.sh') }}
+          key: android-rust-opts-thin-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'packages/react-native-whip-ssh/rust/Cargo.lock', 'patches/uniffi*', 'packages/react-native-whip-ssh/rust/build-android.sh') }}
           restore-keys: |
-            android-rust-opt2-thin-${{ runner.arch }}-
+            android-rust-opts-thin-${{ runner.arch }}-
           path: &rust-paths |
             ~/.cargo/registry
             ~/.cargo/git

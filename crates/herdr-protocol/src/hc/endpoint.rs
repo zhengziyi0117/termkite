@@ -54,9 +54,14 @@ pub fn discover_command(
     let socket = explicit_socket.map_or_else(String::new, quote);
     let script = format!(
         r#"printf 'whip-hc-endpoint-v1\000'
+PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.herdr/bin:$HOME/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.nix-profile/bin"
 whip_hc_session={session}
 whip_hc_command={command}
-if [ "$whip_hc_command" = hc ] && ! command -v hc >/dev/null 2>&1 && [ -x "$HOME/.local/bin/hc" ]; then whip_hc_command="$HOME/.local/bin/hc"; fi
+if [ "$whip_hc_command" = hc ] && ! command -v hc >/dev/null 2>&1; then
+  for whip_dir in "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/.herdr/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin "$HOME/.nix-profile/bin"; do
+    if [ -x "$whip_dir/hc" ]; then whip_hc_command="$whip_dir/hc"; break; fi
+  done
+fi
 whip_hc_socket={socket}
 whip_hc_state="${{XDG_STATE_HOME:-$HOME/.local/state}}/herdr-core/$whip_hc_session"
 if [ -z "$whip_hc_socket" ]; then
@@ -186,8 +191,13 @@ pub fn posix_command(script: &str) -> String {
 
 pub fn legacy_version_command() -> String {
     posix_command(
-        r#"whip_legacy=herdr
-if ! command -v "$whip_legacy" >/dev/null 2>&1 && [ -x "$HOME/.local/bin/$whip_legacy" ]; then whip_legacy="$HOME/.local/bin/$whip_legacy"; fi
+        r#"PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.herdr/bin:$HOME/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.nix-profile/bin"
+whip_legacy=herdr
+if ! command -v "$whip_legacy" >/dev/null 2>&1; then
+  for whip_dir in "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/.herdr/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin "$HOME/.nix-profile/bin"; do
+    if [ -x "$whip_dir/$whip_legacy" ]; then whip_legacy="$whip_dir/$whip_legacy"; break; fi
+  done
+fi
 exec "$whip_legacy" --version"#,
     )
 }

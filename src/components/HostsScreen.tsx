@@ -35,7 +35,7 @@ import { Text } from './ui/text';
 
 import { HostCard, HostHeader, HostOverview } from './HostDashboard';
 import { GlobalCallContext } from '../lib/globalCallContext';
-import { useMaterialPalette } from '../lib/materialPalette';
+import { useTheme } from '../theme';
 
 interface Props {
   hosts: HostProfile[];
@@ -61,7 +61,9 @@ interface Props {
 
 export function HostsScreen({ hosts, connectingHostIds = [], error, activeHostId, connectedHostIds = [], latencyMsByHostId = {}, runtimeByHostId = {}, credentialRecovery, credentialRecoveryBusy, onAdd, onManual, onResume, wallpaper, onConnect, onDelete, onDisconnect, onEdit, onManageGlobalKeychain, onUnlockCredentials }: Props) {
   const { t } = useTranslation();
-  const palette = useMaterialPalette();
+  const { colors, isDark } = useTheme();
+  const canvasColor = colors.canvas ?? (isDark ? '#1A1B26' : '#FFFFFF');
+  const secondaryTextColor = colors.textSecondary ?? (isDark ? '#A9B1D6' : '#57606A');
   const onCall = useContext(GlobalCallContext);
   const [query, setQuery] = useState<string | null>(null);
   const { bottom } = useSafeAreaInsets();
@@ -98,7 +100,7 @@ export function HostsScreen({ hosts, connectingHostIds = [], error, activeHostId
     [host.name, host.host, host.username].some(value => value.toLowerCase().includes(search)),
   ) : orderedHosts;
   return (
-    <View className="flex-1" style={wallpaper ? undefined : { backgroundColor: palette.canvas }}>
+    <View className="flex-1" style={wallpaper ? undefined : { backgroundColor: canvasColor }}>
       <HostHeader onKeys={onManageGlobalKeychain} onCall={onCall} onBrowser={supportsBrowserControl()
         ? () => reportBackgroundFailure(browserRegistry.openLocal(), 'browser-open-local') : undefined} />
 
@@ -141,7 +143,7 @@ export function HostsScreen({ hosts, connectingHostIds = [], error, activeHostId
             count={hosts.length} query={query} onQuery={setQuery}
             onAdd={onAdd} onManual={onManual} onResume={onResume} />
         }
-        ListEmptyComponent={<Text className="p-5 text-center" style={{color:palette.secondary}}>
+        ListEmptyComponent={<Text className="p-5 text-center" style={{color:secondaryTextColor}}>
           {t(search ? 'hosts.noMatch' : 'hosts.emptyCopy')}
         </Text>}
         renderItem={({ item: host }) => {

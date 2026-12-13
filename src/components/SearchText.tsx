@@ -1,7 +1,5 @@
-import { Fragment, createContext, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { Text } from 'react-native';
-import { chatFontRuns } from '../lib/chatCjkFont';
-import { chatCjkFontFamily } from '../lib/guiFonts';
 
 export const ChatSearchQuery = createContext('');
 export const SEARCH_HIGHLIGHT_COLOR = '#ffbf4766';
@@ -49,19 +47,7 @@ function renderHighlightRun(text: string, ranges: HighlightRange[], expandTabs: 
 }
 
 function renderHighlights(text: string, ranges: HighlightRange[], expandTabs = false) {
-  let offset = 0;
-  return chatFontRuns(text).map((run, index) => {
-    const start = offset;
-    offset += run.text.length;
-    const localRanges = ranges.map(range => ({
-      start: Math.max(0, range.start - start),
-      end: Math.min(run.text.length, range.end - start),
-    })).filter(range => range.end > range.start);
-    const content = renderHighlightRun(run.text, localRanges, expandTabs);
-    return run.cjk
-      ? <Text key={index} style={{ fontFamily: chatCjkFontFamily }}>{content}</Text>
-      : <Fragment key={index}>{content}</Fragment>;
-  });
+  return renderHighlightRun(text, ranges, expandTabs);
 }
 
 export function SearchText({ text }: { text: string }) {

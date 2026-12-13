@@ -22,6 +22,7 @@
     <a href="https://zhengziyi0117.github.io/termkite/">官网</a> ·
     <a href="https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk">直接下载预览版 APK</a> ·
     <a href="https://github.com/zhengziyi0117/termkite/releases">全部 Releases</a> ·
+    <a href="ROADMAP.md">路线图</a> ·
     <a href="README.build.md">本地构建说明</a>
   </p>
 </div>

@@ -253,8 +253,14 @@ pub(super) fn resolve_executable_script(configured: &str) -> String {
     };
     let fallback = if command == DEFAULT_HERDR_COMMAND {
         r#"
-if ! command -v "$whip_herdr" >/dev/null 2>&1 && [ -x "$HOME/.local/bin/herdr" ]; then
-    whip_herdr="$HOME/.local/bin/herdr"
+PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.herdr/bin:$HOME/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.nix-profile/bin"
+if ! command -v "$whip_herdr" >/dev/null 2>&1; then
+    for whip_dir in "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/.herdr/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin "$HOME/.nix-profile/bin"; do
+        if [ -x "$whip_dir/herdr" ]; then
+            whip_herdr="$whip_dir/herdr"
+            break
+        fi
+    done
 fi"#
     } else {
         ""

@@ -85,13 +85,9 @@ const jetBrainsMonoLicense = resolve(
   terminalFonts,
   fontManifest.text.licenseFile,
 );
-const cjkRegular = resolve(terminalFonts, fontManifest.cjk.regularFile);
-const cjkLicense = resolve(terminalFonts, fontManifest.cjk.licenseFile);
-const cjkRanges = JSON.parse(await readFile(resolve(root, 'assets/gui-fonts/WhipChatCJK.ranges.json'), 'utf8')) as [number, number][];
 const cssUnicodeRange = (ranges: [number, number][]) => ranges.map(([start, end]) =>
   `U+${start.toString(16)}${start === end ? '' : '-' + end.toString(16)}`,
 ).join(', ');
-const cjkUnicodeRange = cssUnicodeRange(cjkRanges);
 // A bundled monochrome glyph can win before the WebView tries its system emoji font.
 const emojiPresentation = /\p{Emoji_Presentation}/u;
 const maxUnicodeCodePoint = 0x10ffff;
@@ -106,14 +102,7 @@ for (let codePoint = 0; codePoint <= maxUnicodeCodePoint; codePoint += 1) {
 symbolRanges.push([symbolRangeStart, maxUnicodeCodePoint]);
 const symbolUnicodeRange = cssUnicodeRange(symbolRanges);
 const previewFontFaces = `
-    @font-face { font-family: WhipInter; src: url('markdown-Inter-Regular.ttf'); font-weight: 400; }
-    @font-face { font-family: WhipInter; src: url('markdown-Inter-Bold.ttf'); font-weight: 700; }
-    @font-face {
-      font-family: WhipChatCJK;
-      src: url('${fontManifest.cjk.bundledRegularFile}') format('${fontManifest.cjk.format}');
-      unicode-range: ${cjkUnicodeRange};
-    }
-    :root { --whip-preview-font-family: WhipChatCJK, WhipInter, system-ui, sans-serif; }`;
+    :root { --whip-preview-font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }`;
 const diagramStyles = await readFile(resolve(root, 'scripts/diagram-preview.css'), 'utf8');
 const nerdSymbolsRegular = resolve(
   terminalFonts,
@@ -129,7 +118,6 @@ const terminalFontFamily = (fallback: { cssFamily: string }) => [
   fontManifest.emoji.cssFamily,
   fontManifest.symbols.cssFamily,
   fontManifest.unicodeSymbols.cssFamily,
-  fontManifest.cjk.cssFamily,
   fallback.cssFamily,
 ].map(family => family.endsWith('monospace') ? family : `"${family}"`).join(', ');
 const androidTerminalFontFamily = terminalFontFamily(fontManifest.fallback.android);
@@ -138,8 +126,17 @@ if (!checkOnly) {
   await mkdir(assets, { recursive: true });
   await mkdir(iosAssets, { recursive: true });
 }
-// Remove assets replaced by the shared font and Pele renderer.
-await Promise.all([assets, iosAssets].flatMap(directory => ['arphic-ukai-hk.woff2', 'mermaid.min.js', 'mermaid-LICENSE.txt'].map(async name => {
+// Remove retired font and diagram assets so they are not packaged into the APK.
+await Promise.all([assets, iosAssets].flatMap(directory => [
+  'arphic-ukai-hk.woff2',
+  'arphic-ukai-hk.ttf',
+  'arphic-ukai-LICENSE.txt',
+  'markdown-Inter-Regular.ttf',
+  'markdown-Inter-Bold.ttf',
+  'chat-cjk-codepoints.bin',
+  'mermaid.min.js',
+  'mermaid-LICENSE.txt',
+].map(async name => {
   const retired = resolve(directory, name);
   if (!checkOnly) {
     await rm(retired, { force: true });
@@ -171,9 +168,6 @@ await Promise.all([
   copyTerminalAsset(resolve(root, 'node_modules/dompurify/dist/purify.min.js'), 'purify.min.js'),
   copyTerminalAsset(resolve(root, 'scripts/markdown-preview-runtime.js'), 'markdown-preview.js'),
   copyTerminalAsset(resolve(root, 'scripts/diagram-renderer.js'), 'diagram-renderer.js'),
-  copyTerminalAsset(resolve(root, 'assets/gui-fonts/Inter-Regular.ttf'), 'markdown-Inter-Regular.ttf'),
-  copyTerminalAsset(resolve(root, 'assets/gui-fonts/Inter-Bold.ttf'), 'markdown-Inter-Bold.ttf'),
-  copyTerminalAsset(resolve(root, 'assets/gui-fonts/WhipChatCJK.bin'), 'chat-cjk-codepoints.bin'),
   copyTerminalAsset(
     resolve(root, 'node_modules/@xterm/xterm/lib/xterm.js'),
     'xterm.js',
@@ -223,8 +217,6 @@ await Promise.all([
     jetBrainsMonoLicense,
     fontManifest.text.bundledLicenseFile,
   ),
-  copyTerminalAsset(cjkRegular, fontManifest.cjk.bundledRegularFile),
-  copyTerminalAsset(cjkLicense, fontManifest.cjk.bundledLicenseFile),
   copyTerminalAsset(
     nerdSymbolsRegular,
     fontManifest.symbols.bundledRegularFile,
@@ -348,13 +340,6 @@ const terminalSessionHtml = `<!doctype html>
       font-display: block;
       unicode-range: ${symbolUnicodeRange};
     }
-    @font-face {
-      font-family: '${fontManifest.cjk.cssFamily}';
-      src: url('${fontManifest.cjk.bundledRegularFile}') format('${fontManifest.cjk.format}');
-      font-style: normal;
-      font-weight: 400;
-      font-display: block;
-    }
     html, body, #terminal-geometry, #terminal { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
     html { -webkit-text-size-adjust: none; text-size-adjust: none; }
     #terminal-background-layer { position: fixed; inset: 0; z-index: 2; display: none; mix-blend-mode: screen; pointer-events: none; }
@@ -420,7 +405,6 @@ const terminalSessionHtml = `<!doctype html>
           document.fonts.load('700 8px "${fontManifest.text.cssFamily}"'),
           document.fonts.load('400 8px "${fontManifest.symbols.cssFamily}"', '\\uf120'),
           document.fonts.load('400 8px "${fontManifest.unicodeSymbols.cssFamily}"', '\\u23f5'),
-          document.fonts.load('400 8px "${fontManifest.cjk.cssFamily}"', '\\u4e2d'),
         ]).then(() => document.fonts.ready)
       : Promise.resolve();
     const initializeTerminal = () => {

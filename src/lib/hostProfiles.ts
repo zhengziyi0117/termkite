@@ -26,7 +26,7 @@ export const emptyConnectionProfile = (): ConnectionProfile => {
     secret: '',
     passphrase: '',
     herdrEnabled: true,
-    herdrBackend: 'legacy',
+    herdrBackend: 'auto',
     herdrCommand: DEFAULT_HERDR_COMMAND,
     herdrSocketPath: '',
     sessionName: '',

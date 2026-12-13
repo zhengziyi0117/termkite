@@ -10,10 +10,10 @@ export interface TerminalViewportLayout {
   terminalInsets: VisualContentInsets;
 }
 
-export const BOTTOM_NAVIGATION_BASE_HEIGHT = 80;
+export const BOTTOM_NAVIGATION_BASE_HEIGHT = 62;
 export const BOTTOM_NAVIGATION_BOTTOM_OFFSET = 0;
 export const TERMINAL_CONTROL_BAR_BASE_HEIGHT = 50;
-export const SESSION_TAB_BAR_HEIGHT = 55;
+export const SESSION_TAB_BAR_HEIGHT = 46;
 export const SESSION_PANE_BAR_HEIGHT = 44;
 export const TERMINAL_FLOATING_ACTION_GAP = 12;
 export const TERMINAL_CURSOR_CLEARANCE = 8;

@@ -12,9 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { AppShell } from './src/components/AppShell';
 import { PhonePhotoCapture } from './src/browser/PhonePhotoCapture';
 import { ReducedMotionProvider } from './src/components/app-ui';
-import { chatCjkFontFamily, guiFontFamilies } from './src/lib/guiFonts';
 import { bundledAsset } from './src/lib/bundledAsset';
-import { chatCjkFontAsset } from './src/services/chatFontAsset';
 import { terminalFontFamily } from './src/lib/terminalFonts';
 import { reportBackgroundFailure } from './src/services/backgroundOperations';
 import { useAgentNotifications } from './src/hooks/useAgentNotifications';
@@ -45,11 +43,6 @@ import { beginAppPerformanceTrace, endAppPerformanceTrace } from './src/services
 const appLoadingStyle = { backgroundColor: LAUNCH_BACKGROUND_COLOR };
 
 const guiFontAssets = {
-  [chatCjkFontFamily]: chatCjkFontAsset,
-  [guiFontFamilies.regular]: bundledAsset(require('./assets/gui-fonts/Inter-Regular.ttf')),
-  [guiFontFamilies.medium]: bundledAsset(require('./assets/gui-fonts/Inter-Medium.ttf')),
-  [guiFontFamilies.semiBold]: bundledAsset(require('./assets/gui-fonts/Inter-SemiBold.ttf')),
-  [guiFontFamilies.bold]: bundledAsset(require('./assets/gui-fonts/Inter-Bold.ttf')),
   [terminalFontFamily]: bundledAsset(require('./assets/terminal-fonts/JetBrainsMono-Regular.ttf')),
 };
 

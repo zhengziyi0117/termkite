@@ -47,10 +47,10 @@ function cjkText() {
     .map(node => renderedText(node.props.children)).join('');
 }
 
-test('system labels keep native CJK and nested code uses bundled fallback', () => {
+test('system labels keep native CJK and nested code uses monospace font', () => {
   act(() => { tree = create(<Text className="font-semibold">File {['中文\u{e0100}', <Text key="name" className="font-mono">日本語😀한국어</Text>]} {42}</Text>); });
   expect(renderedText(tree.toJSON())).toBe('File 中文\u{e0100}日本語😀한국어 42');
-  expect(cjkText()).toBe('日本語');
+  expect(cjkText()).toBe('');
   expect(tree.root.findAllByType(NativeText).map(node => node.props.style?.[0]?.fontFamily)).toEqual(expect.arrayContaining([undefined, guiFontFamilies.mono]));
   expect(renderCjkText('ASCII 😀한국어')).toBe('ASCII 😀한국어');
 });
@@ -61,16 +61,16 @@ test('asChild leaves the supplied element intact', () => {
   expect(tree.root.findByType(Slot).props.children).toBe(child);
 });
 
-test('plain-text previews apply UKai without dropping trailing blank lines', () => {
+test('plain-text previews use system CJK without dropping trailing blank lines', () => {
   act(() => { tree = create(<RemoteTextPreview content={content} progressIdentity={progressIdentity} />); });
-  expect(cjkText()).toBe('中文\u{e0100}日本語');
+  expect(cjkText()).toBe('');
   expect(renderedText(tree.toJSON())).toContain(content);
 });
 
-test('ANSI output retains colors and emphasis around UKai spans', () => {
+test('ANSI output retains colors and emphasis with system CJK fonts', () => {
   act(() => { tree = create(<AnsiOutput value={'prompt 😀 \u001b[31;1m中文\u001b[0m 日本語한국어'} />); });
   expect(renderedText(tree.toJSON())).toBe('prompt 😀 中文 日本語한국어');
-  expect(cjkText()).toBe('中文日本語');
-  const marked = tree.root.findAllByType(NativeText).find(node => node.props.style?.fontFamily === chatCjkFontFamily && node.props.children === '中文')!;
-  expect(marked.parent?.props.style).toMatchObject({ color: '#f7768e', fontWeight: '700' });
+  expect(cjkText()).toBe('');
+  const marked = tree.root.findAllByType(NativeText).find(node => node.props.children === '中文')!;
+  expect(marked.props.style).toMatchObject({ color: '#f7768e', fontWeight: '700' });
 });
