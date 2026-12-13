@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-arm64-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,8 +26,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: 'off'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
-      CARGO_BUILD_JOBS: '2'
-      SCCACHE_GHA_ENABLED: 'true'
+      CARGO_BUILD_JOBS: '4'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -74,28 +73,30 @@ jobs:
           } >> "$GITHUB_ENV"
           df -h .
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: v0.16.0
       - name: Cache Rust dependencies and UniFFI generator
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: rust-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          key: android-rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'packages/react-native-whip-ssh/rust/Cargo.lock', 'patches/uniffi*', '.github/workflows/android.yml') }}
-          path: |
+          key: android-rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'packages/react-native-whip-ssh/rust/Cargo.lock', 'patches/uniffi*', 'packages/react-native-whip-ssh/rust/build-android.sh') }}
+          path: &rust-paths |
             ~/.cargo/registry
             ~/.cargo/git
             packages/react-native-whip-ssh/rust/target
             node_modules/uniffi-bindgen-react-native/target
       - name: Compile SSH library and generate bindings before starting Gradle
         run: bash packages/react-native-whip-ssh/rust/build-android.sh
-      - name: Build standalone ARM64 APK
-        run: |
-          df -h .
-          android/gradlew -p android :app:assembleRelease \
-            --init-script "$GITHUB_WORKSPACE/.github/gradle/android-ci.gradle" \
-            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" \
-            -PreactNativeArchitectures=arm64-v8a -Pwhip.previewSigning=true -Pwhip.skipR8=true \
-            --max-workers=2 --no-parallel --build-cache --no-daemon
+      - name: Save Rust cache before Gradle
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: *rust-paths
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Bundle JavaScript and application assets
+        run: bash .github/gradle/preview.sh :app:createBundleReleaseJsAndAssets
+      - name: Compile and merge ARM64 native libraries
+        run: bash .github/gradle/preview.sh :app:mergeReleaseNativeLibs
+      - name: Compile Android code and assemble standalone APK
+        run: bash .github/gradle/preview.sh :app:assembleRelease
       - name: Sign with the TermKite preview key
         env:
           PREVIEW_KEYSTORE: ${{ secrets.TERMKITE_PREVIEW_KEYSTORE }}

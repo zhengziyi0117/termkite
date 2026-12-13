@@ -10,7 +10,7 @@ def memoryBudget = gradle.sharedServices.registerIfAbsent('whipCiMemoryBudget', 
 def compilePool = 'whip_ci_compile'
 def linkPool = 'whip_ci_link'
 def compileJobs = gradle.startParameter.maxWorkerCount
-def compilerLauncher = System.getenv('SCCACHE_PATH') ?: 'sccache'
+def compilerLauncher = System.getenv('SCCACHE_PATH') ?: ''
 
 gradle.beforeProject { project ->
     project.tasks.configureEach { task ->
