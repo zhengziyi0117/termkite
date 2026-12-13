@@ -63,7 +63,7 @@ fun MainShell(
             .sumOf { s -> herdrDashboards[s.sessionId]?.items?.size ?: 0 }
         if (itemSum > 0) itemSum else sessions.filter { it.connected && it.herdr.installed }.distinctBy { it.hostId }.size
     }
-    val hideBottomBar = currentTab == MainTab.TERMINAL && WindowInsets.isImeVisible
+    val hideBottomBar = (currentTab == MainTab.TERMINAL || currentTab == MainTab.HERDR) && WindowInsets.isImeVisible
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,

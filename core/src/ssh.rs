@@ -15,6 +15,7 @@ use crate::herdr::{parse_probe_output, probe_script, HerdrProbeResult};
 use crate::herdr_client::{self, HerdrDashboard, HerdrOutput};
 use crate::sftp::{self, SftpDirListing, SftpFileContent};
 use crate::terminal::{TerminalEmulator, TerminalSnapshot};
+use crate::transcript::{self, HerdrChatSnapshot};
 
 #[derive(Debug, Deserialize)]
 pub struct ConnectRequest {
@@ -392,6 +393,16 @@ impl SessionRegistry {
         herdr_client::kill_item(&session.handle, &probe, target_id).await
     }
 
+    pub async fn herdr_chat_snapshot(
+        &self,
+        session_id: u64,
+        target_id: &str,
+    ) -> Result<HerdrChatSnapshot, String> {
+        let session = self.get(session_id)?;
+        let probe = session.herdr_probe.lock().clone();
+        transcript::fetch_chat_snapshot(&session.handle, &probe, target_id).await
+    }
+
     async fn get_sftp(&self, session: &ActiveSession) -> Result<Arc<SftpSession>, String> {
         let mut guard = session.sftp.lock().await;
         if let Some(existing) = guard.as_ref() {
@@ -521,7 +532,7 @@ impl SessionRegistry {
     }
 }
 
-async fn exec_on_handle(
+pub(crate) async fn exec_on_handle(
     handle: &Handle<ClientHandler>,
     command: &str,
     timeout: Duration,

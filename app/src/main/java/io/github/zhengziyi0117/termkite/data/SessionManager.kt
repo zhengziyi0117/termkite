@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import io.github.zhengziyi0117.termkite.nativecore.ConnectRequestDto
+import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrOutputDto
 import io.github.zhengziyi0117.termkite.nativecore.RustBridge
@@ -267,13 +268,18 @@ class SessionManager(private val context: Context) {
             _sessions.update { list ->
                 list.map { s ->
                     if (s.sessionId == sessionId && dash.running) {
-                        s.copy(herdr = s.herdr.copy(installed = true, running = true, backend = dash.backend))
+                        s.copy(herdr = s.herdr.copy(installed = true, running = true))
                     } else s
                 }
             }
         }
         result
     }
+
+    suspend fun fetchHerdrChatSnapshot(sessionId: Long, targetId: String): Result<HerdrChatSnapshotDto> =
+        withContext(Dispatchers.IO) {
+            RustBridge.herdrChatSnapshot(sessionId, targetId)
+        }
 
     suspend fun readHerdrOutput(sessionId: Long, targetId: String, lines: Int = 250): Result<HerdrOutputDto> =
         withContext(Dispatchers.IO) {
@@ -310,15 +316,8 @@ class SessionManager(private val context: Context) {
 
     fun attachHerdrInNewTab(session: ActiveSession, targetId: String? = null, onOpened: () -> Unit) {
         val host = _hosts.value.find { it.id == session.hostId } ?: return
-        val cmd = when (session.herdr.backend) {
-            "core" -> {
-                val bin = shellQuote(session.herdr.binaryPath.ifBlank { "hc" })
-                if (!targetId.isNullOrBlank()) "$bin attach ${shellQuote(targetId)}"
-                else "$bin attach"
-            }
-            "legacy" -> shellQuote(session.herdr.binaryPath.ifBlank { "herdr" })
-            else -> session.herdr.attachCommand
-        }
+        val bin = shellQuote(session.herdr.binaryPath.ifBlank { "hc" })
+        val cmd = if (!targetId.isNullOrBlank()) "$bin attach ${shellQuote(targetId)}" else "$bin attach"
         connect(host, initialCommand = cmd, isHerdrTab = true) { onOpened() }
     }
 

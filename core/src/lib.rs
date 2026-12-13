@@ -4,6 +4,7 @@ mod keygen;
 mod sftp;
 mod ssh;
 mod terminal;
+mod transcript;
 
 use std::sync::OnceLock;
 
@@ -336,6 +337,23 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
     let json = match get_string(&mut env, &target_id) {
         Ok(id) => match runtime().block_on(registry().herdr_kill_item(session_id as u64, &id)) {
             Ok(()) => ok_json(true),
+            Err(e) => err_json(e),
+        },
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrChatSnapshot(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    target_id: JString,
+) -> jstring {
+    let json = match get_string(&mut env, &target_id) {
+        Ok(id) => match runtime().block_on(registry().herdr_chat_snapshot(session_id as u64, &id)) {
+            Ok(chat) => ok_json(chat),
             Err(e) => err_json(e),
         },
         Err(e) => err_json(e),

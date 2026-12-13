@@ -3,8 +3,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HerdrProbeResult {
     pub installed: bool,
-    /// "core" | "legacy" | "none"
-    pub backend: String,
     pub binary_path: String,
     pub version: String,
     pub running: bool,
@@ -14,39 +12,33 @@ pub struct HerdrProbeResult {
     pub socket_path: String,
 }
 
-const PROBE_MARKER: &str = "TERMKITE_HERDR_PROBE_V2";
+const PROBE_MARKER: &str = "TERMKITE_HC_PROBE_V3";
+pub const HC_INSTALL_COMMAND: &str = "curl -fsSL https://releases.herdr.dev/core/install.sh | sh";
 
 pub fn probe_script() -> &'static str {
     r#"/bin/sh -c '
 PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.herdr/bin:$HOME/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/snap/bin"
-find_bin() {
-  name="$1"
-  if found=$(command -v "$name" 2>/dev/null); then
+find_hc() {
+  if found=$(command -v hc 2>/dev/null); then
     printf "%s" "$found"
     return 0
   fi
-  for d in "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/.herdr/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin "$HOME/.nix-profile/bin" /run/current-system/sw/bin; do
-    if [ -x "$d/$name" ]; then
-      printf "%s" "$d/$name"
+  for d in "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/.herdr/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin "$HOME/.nix-profile/bin" /run/current-system/sw/bin /snap/bin; do
+    if [ -x "$d/hc" ]; then
+      printf "%s" "$d/hc"
       return 0
     fi
   done
   return 1
 }
 
-hc_bin=$(find_bin hc || true)
-herdr_bin=$(find_bin herdr || true)
-
-backend="none"
-bin=""
+hc_bin=$(find_hc || true)
 ver=""
 running="0"
 sessions=""
 socket_path=""
 
 if [ -n "$hc_bin" ]; then
-  backend="core"
-  bin="$hc_bin"
   ver=$("$hc_bin" --version 2>/dev/null | head -n 1 || true)
   if [ -n "${HC_SOCKET:-}" ]; then
     socket_path="$HC_SOCKET"
@@ -93,36 +85,14 @@ if [ -n "$hc_bin" ]; then
       socket_path="$state_root/default/default.sock"
     fi
   fi
-elif [ -n "$herdr_bin" ]; then
-  backend="legacy"
-  bin="$herdr_bin"
-  ver=$("$herdr_bin" --version 2>/dev/null | head -n 1 || true)
-  if [ -S "$HOME/.config/herdr/herdr.sock" ]; then
-    running="1"
-    socket_path="$HOME/.config/herdr/herdr.sock"
-    sessions="default"
-  fi
-  if [ -d "$HOME/.config/herdr/sessions" ]; then
-    for d in "$HOME/.config/herdr/sessions"/*; do
-      [ -d "$d" ] || continue
-      sname=$(basename "$d")
-      if [ -S "$d/herdr.sock" ]; then
-        running="1"
-        [ -z "$socket_path" ] && socket_path="$d/herdr.sock"
-      fi
-      sessions="${sessions}${sessions:+,}${sname}"
-    done
-  fi
-  [ -z "$socket_path" ] && socket_path="$HOME/.config/herdr/herdr.sock"
 fi
 
-printf "%s\nBACKEND=%s\nBIN=%s\nVER=%s\nRUNNING=%s\nSESSIONS=%s\nSOCKET=%s\n" "TERMKITE_HERDR_PROBE_V2" "$backend" "$bin" "$ver" "$running" "$sessions" "$socket_path"
+printf "%s\nBIN=%s\nVER=%s\nRUNNING=%s\nSESSIONS=%s\nSOCKET=%s\n" "TERMKITE_HC_PROBE_V3" "$hc_bin" "$ver" "$running" "$sessions" "$socket_path"
 '"#
 }
 
 pub fn parse_probe_output(stdout: &str) -> HerdrProbeResult {
     let mut in_block = false;
-    let mut backend = "none".to_owned();
     let mut binary_path = String::new();
     let mut version = String::new();
     let mut running = false;
@@ -138,9 +108,7 @@ pub fn parse_probe_output(stdout: &str) -> HerdrProbeResult {
         if !in_block {
             continue;
         }
-        if let Some(v) = trimmed.strip_prefix("BACKEND=") {
-            backend = v.trim().to_owned();
-        } else if let Some(v) = trimmed.strip_prefix("BIN=") {
+        if let Some(v) = trimmed.strip_prefix("BIN=") {
             binary_path = v.trim().to_owned();
         } else if let Some(v) = trimmed.strip_prefix("VER=") {
             version = v.trim().to_owned();
@@ -158,23 +126,15 @@ pub fn parse_probe_output(stdout: &str) -> HerdrProbeResult {
         }
     }
 
-    let installed = backend != "none" && !binary_path.is_empty();
-    let attach_command = match backend.as_str() {
-        "core" => {
-            let quoted = shell_quote(&binary_path);
-            if let Some(first) = sessions.first() {
-                format!("{quoted} attach --session {}", shell_quote(first))
-            } else {
-                format!("{quoted} attach")
-            }
-        }
-        "legacy" => shell_quote(&binary_path),
-        _ => "curl -fsSL https://releases.herdr.dev/core/install.sh | sh".to_owned(),
+    let installed = !binary_path.is_empty();
+    let attach_command = if installed {
+        format!("{} attach", shell_quote(&binary_path))
+    } else {
+        HC_INSTALL_COMMAND.to_owned()
     };
 
     HerdrProbeResult {
         installed,
-        backend,
         binary_path,
         version,
         running,
@@ -193,13 +153,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_core_and_legacy_probe_outputs() {
-        let out = "motd noise\nTERMKITE_HERDR_PROBE_V2\nBACKEND=core\nBIN=/home/u/.cargo/bin/hc\nVER=hc 0.4.2\nRUNNING=1\nSESSIONS=default,work\nSOCKET=/run/user/1000/herdr-core/default.sock\n";
+    fn parses_herdr_core_probe_output() {
+        let out = "banner\nTERMKITE_HC_PROBE_V3\nBIN=/home/u/.cargo/bin/hc\nVER=hc 0.5.0\nRUNNING=1\nSESSIONS=default,work\nSOCKET=/run/user/1000/herdr-core/default.sock\n";
         let res = parse_probe_output(out);
         assert!(res.installed);
-        assert_eq!(res.backend, "core");
         assert_eq!(res.binary_path, "/home/u/.cargo/bin/hc");
-        assert_eq!(res.version, "hc 0.4.2");
+        assert_eq!(res.version, "hc 0.5.0");
         assert!(res.running);
         assert_eq!(res.sessions, vec!["default", "work"]);
         assert_eq!(res.socket_path, "/run/user/1000/herdr-core/default.sock");

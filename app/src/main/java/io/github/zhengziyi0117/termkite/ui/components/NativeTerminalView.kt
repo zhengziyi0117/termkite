@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.text.Editable
 import android.text.InputType
+import android.text.SpannableStringBuilder
 import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.KeyEvent
@@ -200,8 +202,14 @@ class TerminalCanvasView(context: Context) : View(context) {
     }
 
     fun showKeyboard() {
-        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+        isFocusable = true
+        isFocusableInTouchMode = true
+        requestFocus()
+        post {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.restartInput(this)
+            imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+        }
     }
 
     fun hideKeyboard() {
@@ -240,18 +248,38 @@ class TerminalCanvasView(context: Context) : View(context) {
     override fun onCheckIsTextEditor(): Boolean = true
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+        // Full IME compatibility for Gboard, Sogou, Baidu, HyperOS/MIUI, Huawei & AOSP default keyboards.
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
-        return object : BaseInputConnection(this, false) {
+        val composingBuffer = SpannableStringBuilder()
+        return object : BaseInputConnection(this, true) {
+            override fun getEditable(): Editable = composingBuffer
+
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                val str = text?.toString().orEmpty()
-                if (str.isNotEmpty() && sessionId > 0L) {
-                    sendModifiedString(str)
+                // Flush any committed characters directly to the remote PTY and reset IME buffer.
+                super.commitText(text, newCursorPosition)
+                val committed = composingBuffer.toString()
+                composingBuffer.clear()
+                if (committed.isNotEmpty() && sessionId > 0L) {
+                    sendModifiedString(committed)
                 }
                 return true
             }
 
+            override fun finishComposingText(): Boolean {
+                val res = super.finishComposingText()
+                val remaining = composingBuffer.toString()
+                composingBuffer.clear()
+                if (remaining.isNotEmpty() && sessionId > 0L) {
+                    sendModifiedString(remaining)
+                }
+                return res
+            }
+
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                if (composingBuffer.isNotEmpty()) {
+                    return super.deleteSurroundingText(beforeLength, afterLength)
+                }
                 if (sessionId > 0L && beforeLength > 0) {
                     val bytes = ByteArray(beforeLength) { 0x7F }
                     RustBridge.sendInput(sessionId, bytes)
@@ -259,8 +287,39 @@ class TerminalCanvasView(context: Context) : View(context) {
                 return true
             }
 
+            override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                return deleteSurroundingText(beforeLength, afterLength)
+            }
+
+            override fun performEditorAction(editorAction: Int): Boolean {
+                if (sessionId > 0L) {
+                    val remaining = composingBuffer.toString()
+                    composingBuffer.clear()
+                    if (remaining.isNotEmpty()) {
+                        sendModifiedString(remaining)
+                    }
+                    RustBridge.sendInput(sessionId, byteArrayOf('\r'.code.toByte()))
+                }
+                return true
+            }
+
             override fun sendKeyEvent(event: KeyEvent): Boolean {
+                if (event.action == KeyEvent.ACTION_MULTIPLE && !event.characters.isNullOrEmpty()) {
+                    if (sessionId > 0L) sendModifiedString(event.characters)
+                    return true
+                }
                 if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (event.keyCode == KeyEvent.KEYCODE_DEL && composingBuffer.isNotEmpty()) {
+                        composingBuffer.delete(composingBuffer.length - 1, composingBuffer.length)
+                        return true
+                    }
+                    if (composingBuffer.isNotEmpty() &&
+                        (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
+                    ) {
+                        val remaining = composingBuffer.toString()
+                        composingBuffer.clear()
+                        if (sessionId > 0L) sendModifiedString(remaining)
+                    }
                     handleKeyDown(event)
                 }
                 return true

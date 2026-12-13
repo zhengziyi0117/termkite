@@ -22,7 +22,6 @@ data class ConnectRequestDto(
 @Serializable
 data class HerdrProbeDto(
     val installed: Boolean = false,
-    val backend: String = "none",
     @SerialName("binary_path") val binaryPath: String = "",
     val version: String = "",
     val running: Boolean = false,
@@ -51,7 +50,6 @@ data class HerdrItemDto(
 
 @Serializable
 data class HerdrDashboardDto(
-    val backend: String = "none",
     val version: String = "",
     val running: Boolean = false,
     val workspaces: List<String> = emptyList(),
@@ -64,6 +62,32 @@ data class HerdrOutputDto(
     val id: String,
     @SerialName("plain_text") val plainText: String = "",
     val complete: Boolean = true,
+)
+
+@Serializable
+data class ChatToolCallDto(
+    val name: String = "",
+    val summary: String = "",
+)
+
+@Serializable
+data class ChatMessageDto(
+    val id: String = "",
+    val role: String = "assistant",
+    val text: String = "",
+    val thinking: String = "",
+    val tools: List<ChatToolCallDto> = emptyList(),
+)
+
+@Serializable
+data class HerdrChatSnapshotDto(
+    @SerialName("target_id") val targetId: String = "",
+    val source: String = "terminal_parsed",
+    @SerialName("agent_kind") val agentKind: String = "",
+    val status: String = "idle",
+    @SerialName("status_message") val statusMessage: String = "",
+    val messages: List<ChatMessageDto> = emptyList(),
+    @SerialName("raw_tail") val rawTail: String = "",
 )
 
 @Serializable
@@ -203,6 +227,9 @@ object RustBridge {
     private external fun nativeHerdrKillItem(sessionId: Long, targetId: String): String
 
     @JvmStatic
+    private external fun nativeHerdrChatSnapshot(sessionId: Long, targetId: String): String
+
+    @JvmStatic
     private external fun nativeSftpListDir(sessionId: Long, path: String): String
 
     @JvmStatic
@@ -300,6 +327,9 @@ object RustBridge {
 
     fun herdrKillItem(sessionId: Long, targetId: String): Result<Unit> =
         decodeResult<Boolean>(nativeHerdrKillItem(sessionId, targetId), "Failed to stop Herdr item").map { }
+
+    fun herdrChatSnapshot(sessionId: Long, targetId: String): Result<HerdrChatSnapshotDto> =
+        decodeResult(nativeHerdrChatSnapshot(sessionId, targetId), "Failed to fetch AI chat transcript")
 
     // --- Native SFTP Operations ---
 
