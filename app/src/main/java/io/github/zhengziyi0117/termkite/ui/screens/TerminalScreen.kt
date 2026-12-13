@@ -6,13 +6,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,6 +60,7 @@ import io.github.zhengziyi0117.termkite.ui.components.NativeTerminalSurface
 import io.github.zhengziyi0117.termkite.ui.components.TerminalCanvasView
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TerminalScreen(
     sessions: List<ActiveSession>,
@@ -133,7 +137,7 @@ fun TerminalScreen(
 
     var ctrlActive by remember { mutableStateOf(false) }
     var altActive by remember { mutableStateOf(false) }
-    var keyboardRequested by remember { mutableStateOf(false) }
+    val imeVisible = WindowInsets.isImeVisible
     var terminalViewRef by remember { mutableStateOf<TerminalCanvasView?>(null) }
     val terminalTheme = remember(preferences.terminalThemeId) {
         TerminalThemes.byId(preferences.terminalThemeId)
@@ -278,13 +282,10 @@ fun TerminalScreen(
             onToggleKeyboard = {
                 val view = terminalViewRef
                 if (view != null) {
-                    if (keyboardRequested) {
+                    if (imeVisible) {
                         view.hideKeyboard()
-                        keyboardRequested = false
                     } else {
-                        view.requestFocus()
                         view.showKeyboard()
-                        keyboardRequested = true
                     }
                 }
             },

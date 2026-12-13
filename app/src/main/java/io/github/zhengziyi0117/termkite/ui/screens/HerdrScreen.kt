@@ -1,6 +1,7 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
 import android.graphics.Typeface
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -20,41 +21,48 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -75,12 +83,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -88,8 +93,11 @@ import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
+import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
+import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
+import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.delay
@@ -97,7 +105,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HerdrScreen(
     sessions: List<ActiveSession>,
@@ -121,13 +128,13 @@ fun HerdrScreen(
         liveByHost.find { it.sessionId == selectedSessionId } ?: liveByHost.firstOrNull()
     }
 
+    var activeChatItem by remember(currentSession?.sessionId) { mutableStateOf<HerdrItemDto?>(null) }
     var loading by remember { mutableStateOf(false) }
-    var filterMode by remember { mutableStateOf("all") } // "all" | "agents" | workspace name
-    var inspectingItem by remember { mutableStateOf<HerdrItemDto?>(null) }
-    var showCreateDialog by remember { mutableStateOf(false) }
+    var filterMode by remember { mutableStateOf("all") }
+    var showNewChatDialog by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
-    // Auto-capture live Herdr data every 3s while viewing this screen (zero terminal needed!).
+    // Keep Herdr Core dashboard synced automatically in the background.
     LaunchedEffect(currentSession?.sessionId) {
         val sid = currentSession?.sessionId ?: return@LaunchedEffect
         loading = true
@@ -139,12 +146,42 @@ fun HerdrScreen(
         }
     }
 
+    if (liveByHost.isEmpty() || currentSession == null) {
+        EmptyHerdrNoHostCard(onOpenHosts = onOpenHosts)
+        return
+    }
+
+    // If user opened a conversation, show full-screen ChatGPT-like AI Chat view!
+    val openedItem = activeChatItem
+    if (openedItem != null) {
+        val latestItem = dashboards[currentSession.sessionId]?.items?.find { it.id == openedItem.id } ?: openedItem
+        BackHandler { activeChatItem = null }
+        HerdrAiChatView(
+            session = currentSession,
+            item = latestItem,
+            preferences = preferences,
+            sessionManager = sessionManager,
+            onBack = { activeChatItem = null },
+            onOpenRawTerminal = { onAttachRawTerminal(currentSession, latestItem.id) },
+            onKillConversation = {
+                scope.launch {
+                    sessionManager.killHerdrItem(currentSession.sessionId, latestItem.id)
+                    activeChatItem = null
+                }
+            },
+        )
+        return
+    }
+
+    val dashboard = dashboards[currentSession.sessionId]
+    val probe = currentSession.herdr
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(cs.background),
     ) {
-        // Top Header
+        // Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -160,7 +197,7 @@ fun HerdrScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Layers,
+                    imageVector = Icons.Rounded.AutoAwesome,
                     contentDescription = null,
                     tint = cs.onTertiaryContainer,
                     modifier = Modifier.size(20.dp),
@@ -168,47 +205,39 @@ fun HerdrScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Herdr 控制台",
+                    text = "Herdr AI",
                     style = MaterialTheme.typography.titleLarge,
                     color = cs.onBackground,
                 )
                 Text(
-                    text = "原生捕捉实时数据与输出，无需进入终端",
+                    text = "Herdr Core · 原生对话式 AI 协作（免看终端）",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
             }
-            if (currentSession != null) {
-                IconButton(
-                    onClick = {
-                        scope.launch {
-                            loading = true
-                            sessionManager.refreshHerdr(currentSession.sessionId)
-                            sessionManager.refreshHerdrDashboard(currentSession.sessionId)
-                            loading = false
-                        }
-                    },
-                ) {
-                    if (loading) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = cs.onSurfaceVariant)
+            IconButton(
+                onClick = {
+                    scope.launch {
+                        loading = true
+                        sessionManager.refreshHerdr(currentSession.sessionId)
+                        sessionManager.refreshHerdrDashboard(currentSession.sessionId)
+                        loading = false
                     }
+                },
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = cs.onSurfaceVariant)
                 }
-                if (currentSession.herdr.installed) {
-                    FilledTonalIconButton(onClick = { showCreateDialog = true }) {
-                        Icon(Icons.Rounded.Add, contentDescription = "New Herdr task")
-                    }
+            }
+            if (probe.installed || dashboard?.running == true) {
+                FilledTonalIconButton(onClick = { showNewChatDialog = true }) {
+                    Icon(Icons.Rounded.Add, contentDescription = "New AI Chat")
                 }
             }
         }
 
-        if (liveByHost.isEmpty() || currentSession == null) {
-            EmptyHerdrNoHostCard(onOpenHosts = onOpenHosts)
-            return
-        }
-
-        // Host switcher pills (if multiple hosts connected)
         if (liveByHost.size > 1) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -228,9 +257,6 @@ fun HerdrScreen(
             }
         }
 
-        val dashboard = dashboards[currentSession.sessionId]
-        val probe = currentSession.herdr
-
         AnimatedVisibility(visible = statusBanner != null) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -249,15 +275,13 @@ fun HerdrScreen(
                         color = cs.onPrimaryContainer,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { statusBanner = null }) {
-                        Text("关闭", fontSize = 12.sp)
-                    }
+                    TextButton(onClick = { statusBanner = null }) { Text("关闭", fontSize = 12.sp) }
                 }
             }
         }
 
         if (!probe.installed && dashboard?.running != true) {
-            HerdrNotInstalledCard(
+            HerdrCoreInstallCard(
                 session = currentSession,
                 onInstall = { onInstallHerdr(currentSession) },
                 onRetry = {
@@ -273,9 +297,9 @@ fun HerdrScreen(
         }
 
         val allItems = dashboard?.items.orEmpty()
-        val waitingCount = allItems.count { it.status == "waiting" || it.status == "blocked" }
-        val workingCount = allItems.count { it.status == "working" }
         val agentCount = allItems.count { it.isAgent }
+        val workingCount = allItems.count { it.status == "working" }
+        val waitingCount = allItems.count { it.status == "waiting" }
 
         val visibleItems = remember(allItems, filterMode) {
             when (filterMode) {
@@ -290,8 +314,8 @@ fun HerdrScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Compact Live Telemetry Card
-            item(key = "summary") {
+            // Compact Telemetry Strip
+            item(key = "telemetry") {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = cs.surfaceContainer,
@@ -300,7 +324,7 @@ fun HerdrScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -322,49 +346,20 @@ fun HerdrScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             BadgePill(
-                                text = if ((dashboard?.backend ?: probe.backend) == "core") "Herdr Core" else "Legacy",
+                                text = probe.version.ifBlank { "Herdr Core" },
                                 containerColor = cs.tertiaryContainer,
                                 contentColor = cs.onTertiaryContainer,
                             )
-                            if (dashboard?.running == true) {
-                                BadgePill(
-                                    text = "实时捕捉",
-                                    containerColor = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
-                                    contentColor = SemanticColors.Emerald,
-                                )
-                            }
                         }
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            MetricTile(
-                                label = "总实例",
-                                value = "${allItems.size}",
-                                accent = cs.primary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            MetricTile(
-                                label = "Agent",
-                                value = "$agentCount",
-                                accent = SemanticColors.Violet,
-                                modifier = Modifier.weight(1f),
-                            )
-                            MetricTile(
-                                label = "运行中",
-                                value = "$workingCount",
-                                accent = SemanticColors.Emerald,
-                                modifier = Modifier.weight(1f),
-                            )
-                            MetricTile(
-                                label = "待确认",
-                                value = "$waitingCount",
-                                accent = SemanticColors.Amber,
-                                modifier = Modifier.weight(1f),
-                            )
+                            MetricTile("AI 对话", "$agentCount", SemanticColors.Violet, Modifier.weight(1f))
+                            MetricTile("思考中", "$workingCount", SemanticColors.Emerald, Modifier.weight(1f))
+                            MetricTile("待确认", "$waitingCount", SemanticColors.Amber, Modifier.weight(1f))
+                            MetricTile("总会话", "${allItems.size}", cs.primary, Modifier.weight(1f))
                         }
-
                         if (!dashboard?.note.isNullOrBlank()) {
                             Text(
                                 text = dashboard?.note.orEmpty(),
@@ -376,7 +371,7 @@ fun HerdrScreen(
                 }
             }
 
-            // Filter Chips Row
+            // Filter Pills
             if (allItems.isNotEmpty()) {
                 item(key = "filters") {
                     Row(
@@ -397,7 +392,7 @@ fun HerdrScreen(
                                 leadingIcon = {
                                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
                                 },
-                                label = { Text("Agent ($agentCount)") },
+                                label = { Text("仅 AI ($agentCount)") },
                             )
                         }
                         dashboard?.workspaces.orEmpty().forEach { ws ->
@@ -412,9 +407,9 @@ fun HerdrScreen(
             }
 
             if (visibleItems.isEmpty()) {
-                item(key = "empty_items") {
+                item(key = "empty_chats") {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = cs.surfaceContainerLow,
                         border = BorderStroke(1.dp, cs.outlineVariant),
                         modifier = Modifier.fillMaxWidth(),
@@ -422,67 +417,47 @@ fun HerdrScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 28.dp),
+                                .padding(horizontal = 24.dp, vertical = 32.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Layers,
-                                contentDescription = null,
-                                tint = cs.primary,
-                                modifier = Modifier.size(30.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .background(cs.tertiaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = cs.onTertiaryContainer,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                            Text("开始你的第一个 AI 对话", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = if (dashboard?.running == true) "当前没有活跃的 Herdr 会话或任务" else "Herdr 守护进程尚未启动",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = cs.onSurface,
-                            )
-                            Text(
-                                text = "可以直接点击下方按钮新建一个受管任务或 Agent（无需打开终端），也可以在服务器启动后点右上角刷新。",
+                                "直接启动远端 Claude Code / Codex / OpenCode，像使用 ChatGPT 一样自然对话、查看代码与审批操作，全程不用看终端。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(
-                                    onClick = { showCreateDialog = true },
-                                    shape = RoundedCornerShape(12.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(17.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("新建 Herdr 任务")
-                                }
-                                OutlinedButton(
-                                    onClick = { onAttachRawTerminal(currentSession, null) },
-                                    shape = RoundedCornerShape(12.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("原始终端")
-                                }
+                            Button(
+                                onClick = { showNewChatDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("新建 AI 对话")
                             }
                         }
                     }
                 }
             } else {
                 items(visibleItems, key = { it.id }) { item ->
-                    HerdrItemCard(
+                    ConversationListCard(
                         item = item,
                         isDark = isDark,
-                        onInspect = { inspectingItem = item },
-                        onInterrupt = {
-                            scope.launch {
-                                sessionManager.sendHerdrKeys(currentSession.sessionId, item.id, listOf("C-c"))
-                                    .onSuccess { statusBanner = "已向 ${item.title} 发送 Ctrl+C" }
-                                    .onFailure { statusBanner = "中断失败：${it.message}" }
-                            }
-                        },
-                        onKill = {
-                            scope.launch {
-                                sessionManager.killHerdrItem(currentSession.sessionId, item.id)
-                                    .onSuccess { statusBanner = "已结束 ${item.title}" }
-                                    .onFailure { statusBanner = "结束失败：${it.message}" }
-                            }
-                        },
+                        onOpenChat = { activeChatItem = item },
                     )
                 }
             }
@@ -490,30 +465,25 @@ fun HerdrScreen(
             item { Spacer(Modifier.height(16.dp)) }
         }
 
-        // Native Live Output Inspector Bottom Sheet (NO TERMINAL NEEDED!)
-        inspectingItem?.let { target ->
-            HerdrLiveInspectorSheet(
-                session = currentSession,
-                item = target,
-                preferences = preferences,
-                sessionManager = sessionManager,
-                onDismiss = { inspectingItem = null },
-                onOpenRawTerminal = {
-                    inspectingItem = null
-                    onAttachRawTerminal(currentSession, target.id)
-                },
-            )
-        }
-
-        if (showCreateDialog) {
-            CreateHerdrTaskDialog(
-                onDismiss = { showCreateDialog = false },
-                onCreate = { name, cmd, cwd ->
-                    showCreateDialog = false
+        if (showNewChatDialog) {
+            NewAiChatDialog(
+                onDismiss = { showNewChatDialog = false },
+                onStart = { name, cmd, cwd, openingPrompt ->
+                    showNewChatDialog = false
                     scope.launch {
                         sessionManager.runHerdrItem(currentSession.sessionId, name, cmd, cwd)
-                            .onSuccess { id ->
-                                statusBanner = if (id.isNotBlank()) "已启动 Herdr 实例 $id" else "已启动新任务"
+                            .onSuccess { createdId ->
+                                val fresh = sessionManager.refreshHerdrDashboard(currentSession.sessionId).getOrNull()
+                                val found = fresh?.items?.find { it.id == createdId }
+                                if (found != null) {
+                                    activeChatItem = found
+                                    if (openingPrompt.isNotBlank()) {
+                                        delay(1_200)
+                                        sessionManager.sendHerdrInput(currentSession.sessionId, found.id, openingPrompt, true)
+                                    }
+                                } else {
+                                    statusBanner = "已启动 $name ($createdId)"
+                                }
                             }
                             .onFailure { err ->
                                 statusBanner = "启动失败：${err.message}"
@@ -523,6 +493,784 @@ fun HerdrScreen(
             )
         }
     }
+}
+
+@Composable
+private fun ConversationListCard(
+    item: HerdrItemDto,
+    isDark: Boolean,
+    onOpenChat: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val (statusLabel, statusColor, statusBg) = statusBadgeStyle(item.status, item.exitCode, isDark, cs.onSurfaceVariant, cs.surfaceContainerHigh)
+    val borderColor = when (item.status) {
+        "waiting" -> SemanticColors.Amber.copy(alpha = 0.7f)
+        "working" -> SemanticColors.Emerald.copy(alpha = 0.45f)
+        else -> cs.outlineVariant
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = cs.surfaceContainer,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenChat),
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (item.isAgent) {
+                            if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg
+                        } else {
+                            cs.surfaceContainerHigh
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (item.isAgent) Icons.Rounded.AutoAwesome else Icons.Rounded.Layers,
+                    contentDescription = null,
+                    tint = if (item.isAgent) SemanticColors.Violet else cs.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = item.title.ifBlank { item.id },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    BadgePill(statusLabel, statusBg, statusColor)
+                }
+
+                if (item.statusMessage.isNotBlank()) {
+                    Text(
+                        text = item.statusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (item.agentKind.isNotBlank()) {
+                        BadgePill(
+                            text = item.agentKind,
+                            containerColor = if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg,
+                            contentColor = SemanticColors.Violet,
+                        )
+                    }
+                    if (item.cwd.isNotBlank()) {
+                        Icon(
+                            Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = item.cwd,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HerdrAiChatView(
+    session: ActiveSession,
+    item: HerdrItemDto,
+    preferences: AppPreferences,
+    sessionManager: SessionManager,
+    onBack: () -> Unit,
+    onOpenRawTerminal: () -> Unit,
+    onKillConversation: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val isDark = cs.background.luminance() < 0.5f
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    var chatSnapshot by remember(item.id) { mutableStateOf<HerdrChatSnapshotDto?>(null) }
+    var optimisticUserMsg by remember(item.id) { mutableStateOf<String?>(null) }
+    var composerText by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var showRawPeek by remember { mutableStateOf(false) }
+
+    val codeFont = remember(preferences.terminalFontFamily, preferences.customFontPath) {
+        when (preferences.terminalFontFamily) {
+            TerminalFontFamily.JETBRAINS_MONO -> runCatching {
+                FontFamily(Typeface.createFromAsset(context.assets, "fonts/JetBrainsMono-Regular.ttf"))
+            }.getOrElse { FontFamily.Monospace }
+            TerminalFontFamily.CUSTOM -> preferences.customFontPath
+                ?.takeIf { File(it).isFile }
+                ?.let { runCatching { FontFamily(Typeface.createFromFile(it)) }.getOrNull() }
+                ?: FontFamily.Monospace
+            TerminalFontFamily.SYSTEM_MONO -> FontFamily.Monospace
+        }
+    }
+
+    suspend fun pollChat() {
+        sessionManager.fetchHerdrChatSnapshot(session.sessionId, item.id)
+            .onSuccess { snap ->
+                chatSnapshot = snap
+                val pending = optimisticUserMsg
+                if (pending != null && snap.messages.any { it.role == "user" && it.text.contains(pending.take(24)) }) {
+                    optimisticUserMsg = null
+                }
+            }
+    }
+
+    LaunchedEffect(item.id) {
+        pollChat()
+        while (isActive) {
+            delay(1_500)
+            pollChat()
+        }
+    }
+
+    val liveStatus = chatSnapshot?.status ?: item.status
+    val agentName = (chatSnapshot?.agentKind?.ifBlank { null } ?: item.agentKind.ifBlank { null } ?: "AI 助手")
+    val messages = remember(chatSnapshot, optimisticUserMsg) {
+        val base = chatSnapshot?.messages.orEmpty()
+        val pending = optimisticUserMsg
+        if (pending != null) {
+            base + ChatMessageDto(id = "optimistic-user", role = "user", text = pending)
+        } else {
+            base
+        }
+    }
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    val (statusLabel, statusColor, statusBg) = statusBadgeStyle(liveStatus, item.exitCode, isDark, cs.onSurfaceVariant, cs.surfaceContainerHigh)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(cs.background)
+            .imePadding(),
+    ) {
+        // ChatGPT-style Top Bar
+        Surface(
+            color = cs.surfaceContainerLow,
+            tonalElevation = 1.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = item.title.ifBlank { agentName },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        BadgePill(statusLabel, statusBg, statusColor)
+                    }
+                    Text(
+                        text = item.cwd.ifBlank { "$agentName · ${item.id}" },
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = { showRawPeek = true }) {
+                    Icon(
+                        Icons.Rounded.Code,
+                        contentDescription = "Raw output peek",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = onKillConversation) {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = "End conversation",
+                        tint = cs.error,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
+
+        // Message Feed (Pure ChatGPT / Claude Style!)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (messages.isEmpty()) {
+                item(key = "chat_welcome") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(cs.tertiaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = cs.onTertiaryContainer,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                        Text(
+                            text = "已连接到 $agentName",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cs.onSurface,
+                        )
+                        Text(
+                            text = "在下方直接发送问题或开发任务，对话内容会以原生格式实时呈现在这里。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                items(messages, key = { it.id }) { msg ->
+                    if (msg.role == "user") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(
+                                    topStart = 20.dp,
+                                    topEnd = 20.dp,
+                                    bottomStart = 20.dp,
+                                    bottomEnd = 6.dp,
+                                ),
+                                color = cs.primaryContainer,
+                                modifier = Modifier.widthIn(max = 310.dp),
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = msg.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = cs.onPrimaryContainer,
+                                        lineHeight = 21.sp,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        AssistantChatTurn(
+                            agentName = agentName,
+                            message = msg,
+                            codeFont = codeFont,
+                            isDark = isDark,
+                        )
+                    }
+                }
+            }
+
+            if (liveStatus == "working") {
+                item(key = "thinking_indicator") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = SemanticColors.Emerald,
+                        )
+                        Text(
+                            text = chatSnapshot?.statusMessage?.ifBlank { null } ?: "$agentName 正在思考与执行…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        // One-Tap Approval Card when Agent asks for permission!
+        AnimatedVisibility(visible = liveStatus == "waiting") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg,
+                border = BorderStroke(1.dp, SemanticColors.Amber.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = chatSnapshot?.statusMessage?.ifBlank { null } ?: "$agentName 正在等待你的确认或授权",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SemanticColors.Amber,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    sessionManager.sendHerdrKeys(session.sessionId, item.id, listOf("y", "Enter"))
+                                    delay(300)
+                                    pollChat()
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("允许 (y)", fontSize = 12.5.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    sessionManager.sendHerdrKeys(session.sessionId, item.id, listOf("n", "Enter"))
+                                    delay(300)
+                                    pollChat()
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("拒绝 (n)", fontSize = 12.5.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    sessionManager.sendHerdrKeys(session.sessionId, item.id, listOf("Enter"))
+                                    delay(300)
+                                    pollChat()
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text("回车", fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // ChatGPT-style Bottom Composer
+        Surface(
+            color = cs.surfaceContainerLow,
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = composerText,
+                    onValueChange = { composerText = it },
+                    placeholder = { Text("给 $agentName 发消息…") },
+                    maxLines = 5,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.weight(1f),
+                )
+
+                if (liveStatus == "working" && composerText.isBlank()) {
+                    FilledIconButton(
+                        onClick = {
+                            scope.launch {
+                                sessionManager.sendHerdrKeys(session.sessionId, item.id, listOf("C-c"))
+                                delay(300)
+                                pollChat()
+                            }
+                        },
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = cs.errorContainer,
+                            contentColor = cs.onErrorContainer,
+                        ),
+                        modifier = Modifier.size(46.dp),
+                    ) {
+                        Icon(Icons.Rounded.Stop, contentDescription = "Stop")
+                    }
+                } else {
+                    FilledIconButton(
+                        enabled = !sending && composerText.isNotBlank(),
+                        onClick = {
+                            val text = composerText.trim()
+                            if (text.isEmpty()) return@FilledIconButton
+                            composerText = ""
+                            optimisticUserMsg = text
+                            scope.launch {
+                                sending = true
+                                sessionManager.sendHerdrInput(session.sessionId, item.id, text, true)
+                                delay(500)
+                                pollChat()
+                                sending = false
+                            }
+                        },
+                        modifier = Modifier.size(46.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
+                    }
+                }
+            }
+        }
+    }
+
+    // Optional Raw Output Peek Sheet (only opened if user explicitly taps the `</>` icon!)
+    if (showRawPeek) {
+        val termTheme = remember(preferences.terminalThemeId) { TerminalThemes.byId(preferences.terminalThemeId) }
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showRawPeek = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.8f)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text("原始输出快照", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "数据源：${chatSnapshot?.source ?: "herdr-core"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showRawPeek = false
+                            onOpenRawTerminal()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("原始终端", fontSize = 12.sp)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(termTheme.background),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(bottom = 16.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp),
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = chatSnapshot?.rawTail?.ifBlank { "(暂无输出)" } ?: "(暂无输出)",
+                                fontFamily = codeFont,
+                                fontSize = 11.5.sp,
+                                lineHeight = 17.sp,
+                                color = Color(termTheme.foreground),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantChatTurn(
+    agentName: String,
+    message: ChatMessageDto,
+    codeFont: FontFamily,
+    isDark: Boolean,
+) {
+    val cs = MaterialTheme.colorScheme
+    var thinkingExpanded by remember(message.id) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Assistant Header
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = SemanticColors.Violet,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Text(
+                text = agentName,
+                style = MaterialTheme.typography.labelLarge,
+                color = cs.onSurface,
+            )
+        }
+
+        // Collapsible Thinking Pill (like ChatGPT / Claude reasoning)
+        if (message.thinking.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = cs.surfaceContainer,
+                border = BorderStroke(1.dp, cs.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { thinkingExpanded = !thinkingExpanded },
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Psychology,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = "思考过程",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = if (thinkingExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    AnimatedVisibility(visible = thinkingExpanded) {
+                        Text(
+                            text = message.thinking,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Compact Tool Calls Strip (e.g. Bash · cargo test, Read · Theme.kt)
+        if (message.tools.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                message.tools.forEach { tool ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = cs.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Build,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = tool.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.primary,
+                            )
+                            if (tool.summary.isNotBlank()) {
+                                Text(
+                                    text = tool.summary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Main Markdown Prose + Copyable Code Blocks
+        if (message.text.isNotBlank()) {
+            MarkdownMessage(
+                markdown = message.text,
+                codeFontFamily = codeFont,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NewAiChatDialog(
+    onDismiss: () -> Unit,
+    onStart: (name: String, command: String, cwd: String, openingPrompt: String) -> Unit,
+) {
+    var selectedAgent by remember { mutableStateOf("claude") }
+    var customCmd by remember { mutableStateOf("") }
+    var cwd by remember { mutableStateOf("") }
+    var openingPrompt by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("新建 Herdr AI 对话") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("选择 AI 助手", style = MaterialTheme.typography.labelMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(
+                        "claude" to "Claude Code",
+                        "codex" to "Codex",
+                        "opencode" to "OpenCode",
+                        "agy" to "Agy",
+                        "custom" to "自定义",
+                    ).forEach { (cmd, label) ->
+                        FilterChip(
+                            selected = selectedAgent == cmd,
+                            onClick = { selectedAgent = cmd },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                if (selectedAgent == "custom") {
+                    OutlinedTextField(
+                        value = customCmd,
+                        onValueChange = { customCmd = it },
+                        label = { Text("启动命令") },
+                        placeholder = { Text("例如：claude --continue") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                OutlinedTextField(
+                    value = cwd,
+                    onValueChange = { cwd = it },
+                    label = { Text("项目目录（可选）") },
+                    placeholder = { Text("例如：~/projects/myapp") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = openingPrompt,
+                    onValueChange = { openingPrompt = it },
+                    label = { Text("首条消息（可选）") },
+                    placeholder = { Text("例如：帮我看看最新报错并修复") },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val cmd = if (selectedAgent == "custom") customCmd.trim() else selectedAgent
+                    val title = if (selectedAgent == "custom") cmd.ifBlank { "AI" } else selectedAgent
+                    onStart(title, cmd, cwd, openingPrompt.trim())
+                },
+            ) {
+                Text("开始对话")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }
 
 @Composable
@@ -558,519 +1306,34 @@ private fun MetricTile(
     }
 }
 
-@Composable
-private fun HerdrItemCard(
-    item: HerdrItemDto,
+private fun statusBadgeStyle(
+    status: String,
+    exitCode: Int?,
     isDark: Boolean,
-    onInspect: () -> Unit,
-    onInterrupt: () -> Unit,
-    onKill: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val (statusLabel, statusColor, statusBg) = when (item.status) {
-        "waiting", "blocked" -> Triple(
-            "等待确认",
-            SemanticColors.Amber,
-            if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg,
-        )
-        "working" -> Triple(
-            "运行中",
-            SemanticColors.Emerald,
-            if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
-        )
-        "done" -> Triple(
-            "已完成",
-            SemanticColors.Indigo,
-            if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
-        )
-        "exited" -> Triple(
-            if (item.exitCode != null && item.exitCode != 0) "异常退出 (${item.exitCode})" else "已退出",
-            cs.onSurfaceVariant,
-            cs.surfaceContainerHigh,
-        )
-        else -> Triple("空闲", cs.onSurfaceVariant, cs.surfaceContainerHigh)
-    }
-
-    val highlightBorder = when (item.status) {
-        "waiting", "blocked" -> SemanticColors.Amber.copy(alpha = 0.65f)
-        "working" -> SemanticColors.Emerald.copy(alpha = 0.45f)
-        else -> cs.outlineVariant
-    }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = cs.surfaceContainer,
-        border = BorderStroke(1.dp, highlightBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onInspect),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(
-                            if (item.isAgent) {
-                                if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg
-                            } else {
-                                cs.surfaceContainerHigh
-                            },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (item.isAgent) Icons.Rounded.AutoAwesome else Icons.Rounded.Terminal,
-                        contentDescription = null,
-                        tint = if (item.isAgent) SemanticColors.Violet else cs.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = item.title.ifBlank { item.id },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        BadgePill(
-                            text = statusLabel,
-                            containerColor = statusBg,
-                            contentColor = statusColor,
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (item.isAgent && item.agentKind.isNotBlank()) {
-                            Text(
-                                text = item.agentKind,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SemanticColors.Violet,
-                            )
-                            Text("·", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                        }
-                        Text(
-                            text = item.command.ifBlank { item.id },
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.5.sp,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            if (item.statusMessage.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = cs.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = item.statusMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    )
-                }
-            }
-
-            item.progress?.let { pct ->
-                LinearProgressIndicator(
-                    progress = { (pct.coerceIn(0, 100)) / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape),
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (item.cwd.isNotBlank()) {
-                    Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
-                        contentDescription = null,
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = item.cwd,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-
-                FilledTonalButton(
-                    onClick = onInspect,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.height(32.dp),
-                ) {
-                    Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("实时输出", fontSize = 12.sp)
-                }
-
-                if (item.status != "exited") {
-                    IconButton(onClick = onInterrupt, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            Icons.Rounded.StopCircle,
-                            contentDescription = "Interrupt",
-                            tint = SemanticColors.Amber,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-                IconButton(onClick = onKill, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        Icons.Rounded.DeleteOutline,
-                        contentDescription = "Close",
-                        tint = cs.error,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HerdrLiveInspectorSheet(
-    session: ActiveSession,
-    item: HerdrItemDto,
-    preferences: AppPreferences,
-    sessionManager: SessionManager,
-    onDismiss: () -> Unit,
-    onOpenRawTerminal: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    var outputText by remember { mutableStateOf("正在捕捉实时输出…") }
-    var livePolling by remember { mutableStateOf(true) }
-    var promptInput by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var copied by remember { mutableStateOf(false) }
-
-    val scrollState = rememberScrollState()
-    val termTheme = remember(preferences.terminalThemeId) {
-        TerminalThemes.byId(preferences.terminalThemeId)
-    }
-    val monoFont = remember(preferences.terminalFontFamily, preferences.customFontPath) {
-        when (preferences.terminalFontFamily) {
-            TerminalFontFamily.JETBRAINS_MONO -> runCatching {
-                FontFamily(Typeface.createFromAsset(context.assets, "fonts/JetBrainsMono-Regular.ttf"))
-            }.getOrElse { FontFamily.Monospace }
-            TerminalFontFamily.CUSTOM -> preferences.customFontPath
-                ?.takeIf { File(it).isFile }
-                ?.let { runCatching { FontFamily(Typeface.createFromFile(it)) }.getOrNull() }
-                ?: FontFamily.Monospace
-            TerminalFontFamily.SYSTEM_MONO -> FontFamily.Monospace
-        }
-    }
-
-    suspend fun fetchOnce() {
-        sessionManager.readHerdrOutput(session.sessionId, item.id, 280)
-            .onSuccess { res ->
-                outputText = res.plainText.ifBlank { "(当前暂无输出内容)" }
-            }
-            .onFailure { err ->
-                outputText = "捕捉失败：${err.message}"
-            }
-    }
-
-    LaunchedEffect(item.id, livePolling) {
-        fetchOnce()
-        while (isActive && livePolling) {
-            delay(1_500)
-            fetchOnce()
-        }
-    }
-
-    LaunchedEffect(outputText) {
-        if (livePolling) {
-            scrollState.scrollTo(scrollState.maxValue)
-        }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.88f)
-                .imePadding()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // Inspector Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.title.ifBlank { item.id },
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${item.id} · ${item.cwd.ifBlank { item.command }}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = { livePolling = !livePolling }) {
-                    Icon(
-                        imageVector = if (livePolling) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (livePolling) "Pause live capture" else "Resume live capture",
-                        tint = if (livePolling) SemanticColors.Emerald else cs.onSurfaceVariant,
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(outputText))
-                        copied = true
-                    },
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy output",
-                        tint = if (copied) SemanticColors.Emerald else cs.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onOpenRawTerminal) {
-                    Icon(
-                        imageVector = Icons.Rounded.Terminal,
-                        contentDescription = "Open raw terminal",
-                        tint = cs.onSurfaceVariant,
-                    )
-                }
-            }
-
-            // Native Selectable Live Output Viewport
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color(termTheme.background),
-                border = BorderStroke(1.dp, cs.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState)
-                        .padding(12.dp),
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = outputText,
-                            fontFamily = monoFont,
-                            fontSize = (preferences.terminalFontSizeSp - 1f).coerceIn(10f, 18f).sp,
-                            lineHeight = ((preferences.terminalFontSizeSp - 1f).coerceIn(10f, 18f) * preferences.terminalLineHeight).sp,
-                            color = Color(termTheme.foreground),
-                        )
-                    }
-                }
-            }
-
-            // Quick Native Control Keys (approve / reject / interrupt without opening terminal!)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                listOf(
-                    "Enter" to listOf("Enter"),
-                    "同意 (y)" to listOf("y", "Enter"),
-                    "拒绝 (n)" to listOf("n", "Enter"),
-                    "Ctrl+C" to listOf("C-c"),
-                    "Esc" to listOf("Escape"),
-                    "Tab" to listOf("Tab"),
-                ).forEach { (label, keys) ->
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = cs.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, cs.outlineVariant),
-                        modifier = Modifier.clickable {
-                            scope.launch {
-                                sessionManager.sendHerdrKeys(session.sessionId, item.id, keys)
-                                delay(250)
-                                fetchOnce()
-                            }
-                        },
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = cs.onSurface,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-            }
-
-            // Native Prompt / Command Sender
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = promptInput,
-                    onValueChange = { promptInput = it },
-                    placeholder = { Text("发送指令或回复给 ${item.title.ifBlank { item.id }}…") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = {
-                        val text = promptInput
-                        if (text.isNotBlank() && !sending) {
-                            promptInput = ""
-                            scope.launch {
-                                sending = true
-                                sessionManager.sendHerdrInput(session.sessionId, item.id, text, true)
-                                delay(300)
-                                fetchOnce()
-                                sending = false
-                            }
-                        }
-                    }),
-                    modifier = Modifier.weight(1f),
-                )
-                FilledTonalIconButton(
-                    enabled = !sending && promptInput.isNotBlank(),
-                    onClick = {
-                        val text = promptInput
-                        promptInput = ""
-                        scope.launch {
-                            sending = true
-                            sessionManager.sendHerdrInput(session.sessionId, item.id, text, true)
-                            delay(300)
-                            fetchOnce()
-                            sending = false
-                        }
-                    },
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CreateHerdrTaskDialog(
-    onDismiss: () -> Unit,
-    onCreate: (name: String, command: String, cwd: String) -> Unit,
-) {
-    var name by remember { mutableStateOf("") }
-    var command by remember { mutableStateOf("") }
-    var cwd by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("新建 Herdr 任务 / Agent") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf("claude", "codex", "opencode", "bash", "htop").forEach { preset ->
-                        FilterChip(
-                            selected = command == preset,
-                            onClick = {
-                                command = preset
-                                if (name.isBlank()) name = preset
-                            },
-                            label = { Text(preset) },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("名称（可选）") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = command,
-                    onValueChange = { command = it },
-                    label = { Text("运行命令（留空则启动默认 Shell）") },
-                    placeholder = { Text("例如：claude / codex / npm run dev") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = cwd,
-                    onValueChange = { cwd = it },
-                    label = { Text("工作目录（可选）") },
-                    placeholder = { Text("例如：~/projects/app") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onCreate(name, command, cwd) }) {
-                Text("启动")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
+    mutedFg: Color,
+    mutedBg: Color,
+): Triple<String, Color, Color> = when (status) {
+    "waiting" -> Triple(
+        "等待确认",
+        SemanticColors.Amber,
+        if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg,
     )
+    "working" -> Triple(
+        "思考中",
+        SemanticColors.Emerald,
+        if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
+    )
+    "done" -> Triple(
+        "已完成",
+        SemanticColors.Indigo,
+        if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
+    )
+    "exited" -> Triple(
+        if (exitCode != null && exitCode != 0) "异常退出" else "已结束",
+        mutedFg,
+        mutedBg,
+    )
+    else -> Triple("空闲", mutedFg, mutedBg)
 }
 
 @Composable
@@ -1095,21 +1358,21 @@ private fun EmptyHerdrNoHostCard(onOpenHosts: () -> Unit) {
             ) {
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(54.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(cs.tertiaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Layers,
+                        imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
                         tint = cs.onTertiaryContainer,
                         modifier = Modifier.size(28.dp),
                     )
                 }
-                Text("尚未连接任何主机", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
+                Text("连接主机以开启 Herdr AI", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
                 Text(
-                    "连接 SSH 主机后，TermKite 会直接通过 Herdr Core / Legacy 协议捕捉所有 Agent 与工作区数据，直接在原生卡片里查看输出与交互，无需进入终端。",
+                    "TermKite 专注新版 Herdr Core (hc)，连接后直接以 ChatGPT 风格的原生气泡界面与远端 Claude / Codex / OpenCode 对话，完全不需要看终端。",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
@@ -1123,7 +1386,7 @@ private fun EmptyHerdrNoHostCard(onOpenHosts: () -> Unit) {
 }
 
 @Composable
-private fun HerdrNotInstalledCard(
+private fun HerdrCoreInstallCard(
     session: ActiveSession,
     onInstall: () -> Unit,
     onRetry: () -> Unit,
@@ -1146,12 +1409,12 @@ private fun HerdrNotInstalledCard(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "${session.label.removeSuffix(" · Herdr")} 未检测到 Herdr",
+                    text = "${session.label.removeSuffix(" · Herdr")} 未检测到 Herdr Core (hc)",
                     style = MaterialTheme.typography.titleMedium,
                     color = cs.onSurface,
                 )
                 Text(
-                    text = "已自动扫描默认 PATH、~/.local/bin、~/.cargo/bin、~/.herdr/bin、Homebrew 与 Nix 路径，未发现 hc 或 herdr。",
+                    text = "TermKite 仅支持新版 Herdr Core (hc)。已自动扫描常见 PATH、~/.local/bin、~/.cargo/bin、~/.herdr/bin、Homebrew 与 Nix 路径。",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
@@ -1163,7 +1426,7 @@ private fun HerdrNotInstalledCard(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("安装 Herdr Core")
+                        Text("一键安装 Herdr Core")
                     }
                     OutlinedButton(onClick = onRetry, shape = RoundedCornerShape(12.dp)) {
                         Text("重新探测")
