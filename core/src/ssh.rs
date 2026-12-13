@@ -7,10 +7,13 @@ use parking_lot::Mutex;
 use russh::client::{self, Handle};
 use russh::keys::{decode_secret_key, HashAlg, PrivateKeyWithHashAlg};
 use russh::{ChannelMsg, Disconnect};
+use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use crate::herdr::{parse_probe_output, probe_script, HerdrProbeResult};
+use crate::herdr_client::{self, HerdrDashboard, HerdrOutput};
+use crate::sftp::{self, SftpDirListing, SftpFileContent};
 use crate::terminal::{TerminalEmulator, TerminalSnapshot};
 
 #[derive(Debug, Deserialize)]
@@ -64,7 +67,7 @@ enum ShellControl {
     Close,
 }
 
-struct ClientHandler;
+pub(crate) struct ClientHandler;
 
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
@@ -82,6 +85,8 @@ struct ActiveSession {
     emulator: Arc<Mutex<TerminalEmulator>>,
     control_tx: mpsc::UnboundedSender<ShellControl>,
     status: Arc<Mutex<SessionStatus>>,
+    herdr_probe: Mutex<HerdrProbeResult>,
+    sftp: tokio::sync::Mutex<Option<Arc<SftpSession>>>,
 }
 
 pub struct SessionRegistry {
@@ -245,19 +250,21 @@ impl SessionRegistry {
             }
         });
 
-        let session = Arc::new(ActiveSession {
-            handle: handle.clone(),
-            emulator,
-            control_tx,
-            status,
-        });
-        self.sessions.lock().insert(session_id, session);
-
         // Probe Herdr right away over a separate exec channel (non-fatal if probe fails).
         let herdr = match exec_on_handle(&handle, probe_script(), Duration::from_secs(6)).await {
             Ok(out) => parse_probe_output(&out),
             Err(_) => parse_probe_output(""),
         };
+
+        let session = Arc::new(ActiveSession {
+            handle: handle.clone(),
+            emulator,
+            control_tx,
+            status,
+            herdr_probe: Mutex::new(herdr.clone()),
+            sftp: tokio::sync::Mutex::new(None),
+        });
+        self.sessions.lock().insert(session_id, session);
 
         Ok(ConnectResponse {
             session_id,
@@ -314,7 +321,174 @@ impl SessionRegistry {
         let out = exec_on_handle(&session.handle, probe_script(), Duration::from_secs(8)).await?;
         let rtt = started.elapsed().as_millis() as u64;
         session.status.lock().latency_ms = Some(rtt);
-        Ok(parse_probe_output(&out))
+        let probe = parse_probe_output(&out);
+        *session.herdr_probe.lock() = probe.clone();
+        Ok(probe)
+    }
+
+    pub async fn herdr_dashboard(&self, session_id: u64) -> Result<HerdrDashboard, String> {
+        let session = self.get(session_id)?;
+        let mut probe = session.herdr_probe.lock().clone();
+        if !probe.installed {
+            if let Ok(out) =
+                exec_on_handle(&session.handle, probe_script(), Duration::from_secs(6)).await
+            {
+                probe = parse_probe_output(&out);
+                *session.herdr_probe.lock() = probe.clone();
+            }
+        }
+        herdr_client::fetch_dashboard(&session.handle, &probe).await
+    }
+
+    pub async fn herdr_read_output(
+        &self,
+        session_id: u64,
+        target_id: &str,
+        lines: u32,
+    ) -> Result<HerdrOutput, String> {
+        let session = self.get(session_id)?;
+        let probe = session.herdr_probe.lock().clone();
+        herdr_client::read_output(&session.handle, &probe, target_id, lines).await
+    }
+
+    pub async fn herdr_send_input(
+        &self,
+        session_id: u64,
+        target_id: &str,
+        text: &str,
+        submit: bool,
+    ) -> Result<(), String> {
+        let session = self.get(session_id)?;
+        let probe = session.herdr_probe.lock().clone();
+        herdr_client::send_input(&session.handle, &probe, target_id, text, submit).await
+    }
+
+    pub async fn herdr_send_keys(
+        &self,
+        session_id: u64,
+        target_id: &str,
+        keys: &[String],
+    ) -> Result<(), String> {
+        let session = self.get(session_id)?;
+        let probe = session.herdr_probe.lock().clone();
+        herdr_client::send_keys(&session.handle, &probe, target_id, keys).await
+    }
+
+    pub async fn herdr_run_item(
+        &self,
+        session_id: u64,
+        name: &str,
+        command: &str,
+        cwd: &str,
+    ) -> Result<String, String> {
+        let session = self.get(session_id)?;
+        let probe = session.herdr_probe.lock().clone();
+        herdr_client::run_item(&session.handle, &probe, name, command, cwd).await
+    }
+
+    pub async fn herdr_kill_item(&self, session_id: u64, target_id: &str) -> Result<(), String> {
+        let session = self.get(session_id)?;
+        let probe = session.herdr_probe.lock().clone();
+        herdr_client::kill_item(&session.handle, &probe, target_id).await
+    }
+
+    async fn get_sftp(&self, session: &ActiveSession) -> Result<Arc<SftpSession>, String> {
+        let mut guard = session.sftp.lock().await;
+        if let Some(existing) = guard.as_ref() {
+            return Ok(existing.clone());
+        }
+        let opened = sftp::open_sftp(&session.handle).await?;
+        *guard = Some(opened.clone());
+        Ok(opened)
+    }
+
+    async fn reset_sftp(&self, session: &ActiveSession) {
+        *session.sftp.lock().await = None;
+    }
+
+    pub async fn sftp_list_dir(&self, session_id: u64, path: &str) -> Result<SftpDirListing, String> {
+        let session = self.get(session_id)?;
+        let client = self.get_sftp(&session).await?;
+        match sftp::list_dir(&client, path).await {
+            Ok(res) => Ok(res),
+            Err(_) => {
+                self.reset_sftp(&session).await;
+                let fresh = self.get_sftp(&session).await?;
+                sftp::list_dir(&fresh, path).await
+            }
+        }
+    }
+
+    pub async fn sftp_read_text(
+        &self,
+        session_id: u64,
+        path: &str,
+        max_bytes: usize,
+    ) -> Result<SftpFileContent, String> {
+        let session = self.get(session_id)?;
+        let client = self.get_sftp(&session).await?;
+        sftp::read_text(&client, path, max_bytes).await
+    }
+
+    pub async fn sftp_write_text(
+        &self,
+        session_id: u64,
+        path: &str,
+        content: &str,
+    ) -> Result<(), String> {
+        let session = self.get(session_id)?;
+        let client = self.get_sftp(&session).await?;
+        sftp::write_text(&client, path, content).await
+    }
+
+    pub async fn sftp_download_file(
+        &self,
+        session_id: u64,
+        remote_path: &str,
+        local_path: &str,
+    ) -> Result<u64, String> {
+        let session = self.get(session_id)?;
+        let client = self.get_sftp(&session).await?;
+        sftp::download_file(&client, remote_path, local_path).await
+    }
+
+    pub async fn sftp_upload_file(
+        &self,
+        session_id: u64,
+        local_path: &str,
+        remote_path: &str,
+    ) -> Result<u64, String> {
+        let session = self.get(session_id)?;
+        let client = self.get_sftp(&session).await?;
+        sftp::upload_file(&client, local_path, remote_path).await
+    }
+
+    pub async fn sftp_mkdir(&self, session_id: u64, path: &str) -> Result<(), String> {
+        let session = self.get(session_id)?;
+        let client = self.get_sftp(&session).await?;
+        sftp::mkdir(&client, path).await
+    }
+
+    pub async fn sftp_rename(
+        &self,
+        session_id: u64,
+        old_path: &str,
+        new_path: &str,
+    ) -> Result<(), String> {
+        let session = self.get(session_id)?;
+        let client = self.get_sftp(&session).await?;
+        sftp::rename(&client, old_path, new_path).await
+    }
+
+    pub async fn sftp_delete(
+        &self,
+        session_id: u64,
+        path: &str,
+        is_dir: bool,
+    ) -> Result<(), String> {
+        let session = self.get(session_id)?;
+        let client = self.get_sftp(&session).await?;
+        sftp::delete(&client, path, is_dir).await
     }
 
     pub async fn ping(&self, session_id: u64) -> Result<u64, String> {
