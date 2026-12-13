@@ -15,10 +15,16 @@ log="$RUNNER_TEMP/termkite-gradle.log"
   done
 ) &
 monitor=$!
-trap 'kill "$monitor" 2>/dev/null || true' EXIT
+trap 'pkill -P "$monitor" 2>/dev/null || true; kill "$monitor" 2>/dev/null || true' EXIT
+
+jvm_args="${GRADLE_JVMARGS:--Xmx3g -XX:MaxMetaspaceSize=768m}"
+max_workers="${GRADLE_MAX_WORKERS:-2}"
+
 android/gradlew -p android "$@" \
   --init-script "$GITHUB_WORKSPACE/.github/gradle/android-ci.gradle" \
-  -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g" \
+  -Dorg.gradle.jvmargs="$jvm_args" \
   -Pkotlin.compiler.execution.strategy=in-process \
-  -PreactNativeArchitectures=arm64-v8a -Pwhip.previewSigning=true -Pwhip.skipR8=true \
-  --max-workers=3 --no-parallel --build-cache --console=plain --stacktrace | tee "$log"
+  -PreactNativeArchitectures=arm64-v8a \
+  -Pwhip.previewSigning=true \
+  -Pwhip.prebuiltRust=true \
+  --max-workers="$max_workers" --no-parallel --no-daemon --build-cache --console=plain --stacktrace | tee "$log"

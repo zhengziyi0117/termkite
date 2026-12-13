@@ -50,8 +50,6 @@ const guiFontAssets = {
   [guiFontFamilies.medium]: bundledAsset(require('./assets/gui-fonts/Inter-Medium.ttf')),
   [guiFontFamilies.semiBold]: bundledAsset(require('./assets/gui-fonts/Inter-SemiBold.ttf')),
   [guiFontFamilies.bold]: bundledAsset(require('./assets/gui-fonts/Inter-Bold.ttf')),
-  [guiFontFamilies.extraBold]: bundledAsset(require('./assets/gui-fonts/Inter-ExtraBold.ttf')),
-  [guiFontFamilies.black]: bundledAsset(require('./assets/gui-fonts/Inter-Black.ttf')),
   [terminalFontFamily]: bundledAsset(require('./assets/terminal-fonts/JetBrainsMono-Regular.ttf')),
 };
 
@@ -75,7 +73,7 @@ function App() {
       <KeyboardProvider statusBarTranslucent navigationBarTranslucent preserveEdgeToEdge preload={false}>
         <QueryClientProvider client={appQueryClient}>
           <ReducedMotionProvider>
-            <AppContent fontsReady={fontsReady} />
+            <AppContent />
           </ReducedMotionProvider>
         </QueryClientProvider>
       </KeyboardProvider>
@@ -97,7 +95,7 @@ function AppLoadingScreen() {
   );
 }
 
-function AppContent({ fontsReady }: { fontsReady: boolean }) {
+function AppContent() {
   useUsageTracking();
   const { t } = useTranslation();
   const startupStorage = useStartupStorage();
@@ -138,7 +136,8 @@ function AppContent({ fontsReady }: { fontsReady: boolean }) {
       if (operation) reportBackgroundFailure(operation, 'delete-connected-host');
     },
   });
-  const appReady = fontsReady && hosts.profilesLoaded && preferencesLoaded;
+  // System fonts render the initial Hosts shell; let custom Markdown/CJK fonts finish in the background.
+  const appReady = hosts.profilesLoaded && preferencesLoaded;
 
   const navigation = useAppNavigation({
     appReady,

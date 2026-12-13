@@ -55,9 +55,22 @@ endif()
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O2")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -frtti")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fstack-protector-all")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fstack-protector-strong")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror")
+
+# Allow the linker to discard unused sections across the generated bridge and Rust archive.
+target_compile_options(react_codegen_WhipSshSpec PRIVATE
+  -ffunction-sections
+  -fdata-sections
+)
+
+# Generated UniFFI JSI bindings are thin marshaling glue in one huge translation unit.
+# Compiling it at -O1 -g0 cuts compile time and peak clang++ RAM dramatically while
+# keeping handwritten hot paths (terminal-native.cpp, markdown-highlighting.cpp) at -O2.
+set_source_files_properties(../cpp/generated/whip_ssh.cpp PROPERTIES
+  COMPILE_OPTIONS "-O1;-g0"
+)
 
 # Set linker flags for 16KB page size alignment (required for Android 15+)
 set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
@@ -74,6 +87,7 @@ set_target_properties(my_rust_lib PROPERTIES IMPORTED_LOCATION ${MY_RUST_LIB})
 # while preserving the C++ bridge and JNI exports from this shared library.
 target_link_options(react_codegen_WhipSshSpec PRIVATE
   "LINKER:--exclude-libs,$<TARGET_FILE_NAME:my_rust_lib>"
+  "LINKER:--gc-sections"
 )
 
 # Add ReactAndroid libraries, being careful to account for different versions.

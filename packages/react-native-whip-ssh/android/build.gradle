@@ -83,6 +83,8 @@ def generatedRustBindings = files(
   file("../cpp/generated/whip_ssh.cpp"),
   file("../cpp/generated/whip_ssh.hpp"),
 )
+def prebuiltRust = (rootProject.findProperty("whip.prebuiltRust") ?: "false").toBoolean()
+def expectedRustOutputs = [rustArchive] + generatedRustBindings.files.toList()
 
 def appSourceGuard = gradle.sharedServices.registerIfAbsent('whipAppSourceGuard', WhipAppSourceGuard) {
   parameters.rootDirectory.set(rootProject.layout.projectDirectory.dir('..'))
@@ -99,6 +101,15 @@ def buildRustArm64 = tasks.register("buildRustArm64", Exec) {
   group = "build"
   dependsOn captureAppSources
   usesService appSourceGuard
+
+  onlyIf {
+    if (!prebuiltRust) return true
+    def missing = expectedRustOutputs.findAll { !it.isFile() }
+    if (!missing.isEmpty()) {
+      throw new GradleException("whip.prebuiltRust=true requires prebuilt Rust outputs: ${missing.join(', ')}")
+    }
+    return false
+  }
 
   workingDir rustDirectory
   commandLine "bash", rustBuildScript.absolutePath
@@ -140,10 +151,13 @@ tasks.named("generateCodegenSchemaFromJavaScript").configure {
 
 rootProject.project(":app").tasks.configureEach { task ->
   if (task.name.startsWith("createBundle") && task.name.endsWith("JsAndAssets")) {
-    task.dependsOn buildRustArm64
+    task.dependsOn captureAppSources, buildRustArm64
     task.usesService appSourceGuard
     task.doFirst { appSourceGuard.get().verify() }
     task.doLast { appSourceGuard.get().verify() }
+  }
+  if (task.name.startsWith("configureCMake") || task.name.startsWith("buildCMake")) {
+    task.dependsOn buildRustArm64
   }
   if (task.name == 'packageRelease' || task.name == 'assembleRelease' || task.name == 'bundleRelease') {
     task.dependsOn captureAppSources
@@ -192,10 +206,15 @@ android {
     buildFeatures {
       prefab true
     }
-    externalNativeBuild {
-      cmake {
-        arguments '-DANDROID_STL=c++_shared'
-        abiFilters (*reactNativeArchitectures())
+    // Under New Architecture, :app compiles CMakeLists.txt directly via React Native
+    // autolinking (react-native.config.js). Skip building the same shared library a
+    // second time inside the library module.
+    if (!isNewArchitectureEnabled()) {
+      externalNativeBuild {
+        cmake {
+          arguments '-DANDROID_STL=c++_shared'
+          abiFilters (*reactNativeArchitectures())
+        }
       }
     }
     ndk {
@@ -203,9 +222,11 @@ android {
     }
   }
 
-  externalNativeBuild {
-    cmake {
-      path "CMakeLists.txt"
+  if (!isNewArchitectureEnabled()) {
+    externalNativeBuild {
+      cmake {
+        path "CMakeLists.txt"
+      }
     }
   }
 

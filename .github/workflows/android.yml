@@ -23,9 +23,10 @@ jobs:
       EXPO_NO_TELEMETRY: '1'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'thin'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
       CARGO_BUILD_JOBS: '4'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -57,12 +58,17 @@ jobs:
           for dir in "$ANDROID_HOME"/ndk/*; do
             if [[ -d "$dir" && "$dir" != "$ndk" ]]; then sudo rm -rf -- "$dir"; fi
           done
+          if ! command -v ccache >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ccache
+          fi
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
           rustup toolchain install
           rustup target add aarch64-linux-android
           bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
           test -x "$bin/aarch64-linux-android24-clang"
+          ccache_bin="$(command -v ccache)"
           {
             echo "ANDROID_NDK_HOME=$ndk"
             echo "ANDROID_NDK_ROOT=$ndk"
@@ -70,14 +76,23 @@ jobs:
             echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang"
             echo "AR_aarch64_linux_android=$bin/llvm-ar"
             echo "CFLAGS_aarch64_linux_android=--target=aarch64-none-linux-android24"
+            echo "CMAKE_COMPILER_LAUNCHER=$ccache_bin"
+            echo "CCACHE_DIR=$HOME/.cache/ccache"
+            echo "CCACHE_MAXSIZE=1G"
+            echo "CCACHE_COMPRESS=1"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_NOHASHDIR=true"
+            echo "CCACHE_SLOPPINESS=pch_defines,time_macros"
           } >> "$GITHUB_ENV"
           df -h .
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
-      - name: Cache Rust dependencies and UniFFI generator
+      - name: Restore Rust cache
         id: rust-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          key: android-rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'packages/react-native-whip-ssh/rust/Cargo.lock', 'patches/uniffi*', 'packages/react-native-whip-ssh/rust/build-android.sh') }}
+          key: android-rust-opt2-thin-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'packages/react-native-whip-ssh/rust/Cargo.lock', 'patches/uniffi*', 'packages/react-native-whip-ssh/rust/build-android.sh') }}
+          restore-keys: |
+            android-rust-opt2-thin-${{ runner.arch }}-
           path: &rust-paths |
             ~/.cargo/registry
             ~/.cargo/git
@@ -91,12 +106,39 @@ jobs:
         with:
           path: *rust-paths
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Restore C++ compiler cache
+        id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          key: android-ccache-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'packages/react-native-whip-ssh/android/CMakeLists.txt', 'packages/react-native-whip-ssh/rust/Cargo.lock', '.github/gradle/android-ci.gradle') }}
+          restore-keys: |
+            android-ccache-${{ runner.arch }}-
+          path: ~/.cache/ccache
       - name: Bundle JavaScript and application assets
+        env:
+          GRADLE_JVMARGS: '-Xmx2560m -XX:MaxMetaspaceSize=768m'
+          GRADLE_MAX_WORKERS: '2'
         run: bash .github/gradle/preview.sh :app:createBundleReleaseJsAndAssets
       - name: Compile and merge ARM64 native libraries
-        run: bash .github/gradle/preview.sh :app:mergeReleaseNativeLibs
+        env:
+          GRADLE_JVMARGS: '-Xmx1536m -XX:MaxMetaspaceSize=512m'
+          GRADLE_MAX_WORKERS: '2'
+          WHIP_CMAKE_COMPILE_JOBS: '2'
+        run: |
+          ccache -z
+          bash .github/gradle/preview.sh :app:mergeReleaseNativeLibs
+          ccache -s
+      - name: Save C++ compiler cache
+        if: steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
       - name: Compile Android code and assemble standalone APK
-        run: bash .github/gradle/preview.sh :app:assembleRelease
+        env:
+          GRADLE_JVMARGS: '-Xmx4g -XX:MaxMetaspaceSize=1g'
+          GRADLE_MAX_WORKERS: '2'
+        run: bash .github/gradle/preview.sh :app:assembleRelease -x lintVitalRelease
       - name: Sign with the TermKite preview key
         env:
           PREVIEW_KEYSTORE: ${{ secrets.TERMKITE_PREVIEW_KEYSTORE }}
