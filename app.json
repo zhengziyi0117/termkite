@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "Whip",
+    "name": "TermKite",
     "slug": "herdr-remote",
     "icon": "./assets/icon.png",
-    "scheme": "whip",
+    "scheme": "termkite",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
     "plugins": [
@@ -93,7 +93,7 @@
         "ACCESS_NETWORK_STATE"
       ],
       "allowBackup": true,
-      "package": "io.github.kaminarios.whip"
+      "package": "io.github.zhengziyi0117.termkite"
     },
     "web": {
       "bundler": "metro"

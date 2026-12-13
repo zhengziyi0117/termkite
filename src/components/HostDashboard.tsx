@@ -61,7 +61,7 @@ export function HostHeader({
           <Terminal strokeWidth={2.6} color={p.onPrimary} size={23} />
         </View>
         <Text accessibilityRole="header" style={[styles.wordmark, { color: p.text }]}>
-          Whip
+          TermKite
         </Text>
         <Action accessibilityLabel={t('settings.globalKeychain')} onPress={onKeys}>
           <KeyRound size={21} color={p.secondary} />

@@ -1,0 +1,104 @@
+name: TermKite Android
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      NODE_ENV: production
+      WHIP_DISTRIBUTION_CHANNEL: github
+      EXPO_NO_TELEMETRY: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '2'
+      SCCACHE_GHA_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Check app and run UI tests
+        run: |
+          npm run check:app-version
+          npm run check:localization
+          node_modules/.bin/tsc --noEmit
+          NODE_ENV=test npm test -- --runInBand --runTestsByPath \
+            __tests__/{materialPalette.test.ts,hostsScreen.test.tsx,guiFonts.test.ts,cjkText.test.tsx,railMenus.test.tsx,terminalControls.test.ts,i18n.test.ts}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install APK inspection and signing tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"'
+      - name: Set up Android SDK, NDK, JDK and Rust
+        uses: ./.github/actions/setup-android-nix
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
+      - name: Cache Rust dependencies and UniFFI generator
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          key: android-rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'packages/react-native-whip-ssh/rust/Cargo.lock', 'patches/uniffi*', 'flake.lock') }}
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/react-native-whip-ssh/rust/target
+            node_modules/uniffi-bindgen-react-native/target
+      - name: Build standalone ARM64 APK
+        run: |
+          df -h .
+          nix develop .#default -c android/gradlew -p android :app:assembleRelease \
+            --init-script "$GITHUB_WORKSPACE/.github/gradle/android-ci.gradle" \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" \
+            -PreactNativeArchitectures=arm64-v8a -Pwhip.previewSigning=true -Pwhip.skipR8=true \
+            --max-workers=2 --no-parallel --build-cache --no-daemon
+      - name: Sign with the TermKite preview key
+        env:
+          PREVIEW_KEYSTORE: ${{ secrets.TERMKITE_PREVIEW_KEYSTORE }}
+          PREVIEW_PASSWORD: ${{ secrets.TERMKITE_PREVIEW_PASSWORD }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/termkite.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$PREVIEW_KEYSTORE" | base64 --decode > "$key"
+          unset PREVIEW_KEYSTORE
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$key" \
+            --ks-pass env:PREVIEW_PASSWORD --ks-key-alias termkite \
+            --out TermKite-arm64.apk android/app/build/outputs/apk/release/app-release.apk
+      - name: Verify signature, version, package and bundled runtime
+        run: |
+          apk=TermKite-arm64.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          bash scripts/verify-android-version.sh "$apk"
+          test "$(apkanalyzer manifest application-id "$apk")" = io.github.zhengziyi0117.termkite
+          unzip -tq "$apk" assets/index.android.bundle assets/herdr-terminal.html lib/arm64-v8a/libreact-native-whip-ssh.so
+          sha256sum "$apk" | tee "$apk.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: TermKite-arm64-${{ github.run_number }}
+          path: |
+            TermKite-arm64.apk
+            TermKite-arm64.apk.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

@@ -13,7 +13,7 @@ const textProps = new Set([
   'label', 'copy', 'confirmLabel', 'cancelLabel', 'emptyText', 'message',
 ]);
 // Proper names have the same spelling in every locale.
-const properNames = new Set(['Whip', 'OpenAI', 'GitHub', 'Google', 'DuckDuckGo', 'Bing', 'Brave']);
+const properNames = new Set(['Whip', 'TermKite', 'OpenAI', 'GitHub', 'Google', 'DuckDuckGo', 'Bing', 'Brave']);
 
 function untranslatedUiStrings(filename, source) {
   const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
