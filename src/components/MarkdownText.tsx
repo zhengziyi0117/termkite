@@ -137,7 +137,7 @@ export function useWhipMarkdownStyle(variant: Props['variant'] = 'default'): Mar
       },
       strong: {
         color: colors.text,
-        fontWeight: '600',
+        fontWeight: 'bold',
       },
       em: {
         color: colors.text,
