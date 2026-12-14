@@ -15,14 +15,21 @@ data class GroupedModelFamily(
     val variants: List<EffortVariant>,
     val standaloneOption: ModelOption?,
     val isFastModel: Boolean,
+    val isOrchestrator: Boolean = false,
+    val subtitle: String = "",
 ) {
     val hasEffortVariants: Boolean get() = variants.size > 1
 }
 
 object ModelCatalogGrouper {
     private val EFFORT_ORDER = listOf("low", "medium", "high", "xhigh", "max")
+    private val ORCHESTRATOR_ORDER = listOf("neon", "carbon", "argon")
     private val ID_EFFORT_SUFFIX_RE = Regex("""^(.+?)-(low|medium|high|xhigh|max)$""", RegexOption.IGNORE_CASE)
     private val LABEL_EFFORT_PAREN_RE = Regex("""^(.+?)\s*\((low|medium|med|high|xhigh|max)\)\s*$""", RegexOption.IGNORE_CASE)
+    private val ORCHESTRATOR_LABEL_RE = Regex("""^orchestrator\s*\(([^)]+)\)\s*$""", RegexOption.IGNORE_CASE)
+    private val ORCHESTRATOR_ID_RE = Regex("""^.*orchestrator(?:-([a-z0-9]+))?$""", RegexOption.IGNORE_CASE)
+    // Strict token boundary matching so "gemini" NEVER matches "mini".
+    private val FAST_TOKEN_RE = Regex("""(?:^|[\s\-_./(])(fast|flash|mini|haiku|lite|spark|turbo)(?:$|[\s\-_./)])""", RegexOption.IGNORE_CASE)
 
     fun effortDisplayLabel(effortKey: String): String = when (effortKey.trim().lowercase()) {
         "low" -> "Low"
@@ -30,12 +37,13 @@ object ModelCatalogGrouper {
         "high" -> "High"
         "xhigh" -> "xHigh"
         "max" -> "Max"
-        else -> effortKey
+        else -> effortKey.replaceFirstChar { it.uppercase() }
     }
 
     fun extractEffortFromModel(modelIdOrLabel: String): String? {
         val trimmed = modelIdOrLabel.trim()
         if (trimmed.isEmpty()) return null
+        if (isOrchestratorModel(trimmed, trimmed)) return null
         ID_EFFORT_SUFFIX_RE.matchEntire(trimmed)?.let { m ->
             return normalizeEffortKey(m.groupValues[2])
         }
@@ -45,15 +53,33 @@ object ModelCatalogGrouper {
         return null
     }
 
+    fun isOrchestratorModel(id: String, label: String): Boolean {
+        val lowerId = id.trim().lowercase()
+        val lowerLabel = label.trim().lowercase()
+        return lowerId.contains("orchestrator") || lowerLabel.startsWith("orchestrator")
+    }
+
+    fun extractOrchestratorTier(id: String, label: String): Pair<String, String>? {
+        if (!isOrchestratorModel(id, label)) return null
+        ORCHESTRATOR_LABEL_RE.matchEntire(label.trim())?.let { m ->
+            val raw = m.groupValues[1].trim()
+            if (raw.isNotEmpty()) {
+                return raw.lowercase() to raw.replaceFirstChar { it.uppercase() }
+            }
+        }
+        ORCHESTRATOR_ID_RE.matchEntire(id.trim())?.let { m ->
+            val suffix = m.groupValues[1].trim().lowercase()
+            return if (suffix.isEmpty()) {
+                "carbon" to "Carbon"
+            } else {
+                suffix to suffix.replaceFirstChar { it.uppercase() }
+            }
+        }
+        return "default" to "Default"
+    }
+
     fun isFastStyleModel(id: String, label: String): Boolean {
-        val probe = "$id $label".lowercase()
-        return probe.contains("fast") ||
-            probe.contains("flash") ||
-            probe.contains("mini") ||
-            probe.contains("haiku") ||
-            probe.contains("lite") ||
-            probe.contains("spark") ||
-            probe.contains("turbo")
+        return FAST_TOKEN_RE.containsMatchIn(id) || FAST_TOKEN_RE.containsMatchIn(label)
     }
 
     fun resolveBrandKey(id: String, label: String, fallbackAgent: String): String {
@@ -74,14 +100,39 @@ object ModelCatalogGrouper {
             val familyKey: String,
             var displayName: String,
             val brandKey: String,
-            val variantsByEffort: LinkedHashMap<String, EffortVariant> = LinkedHashMap(),
+            val variantsByKey: LinkedHashMap<String, EffortVariant> = LinkedHashMap(),
             var standalone: ModelOption? = null,
             var isFast: Boolean = false,
+            var isOrchestrator: Boolean = false,
+            var subtitle: String = "",
         )
 
         val families = LinkedHashMap<String, MutableFamily>()
 
         for (opt in options) {
+            val orchTier = extractOrchestratorTier(opt.id, opt.label)
+            if (orchTier != null) {
+                val (tierKey, tierLabel) = orchTier
+                val fam = families.getOrPut("gemini-pro-orchestrator") {
+                    MutableFamily(
+                        familyKey = "gemini-pro-orchestrator",
+                        displayName = "Orchestrator",
+                        brandKey = "gemini",
+                        isFast = false,
+                        isOrchestrator = true,
+                        subtitle = "智能调度 · 选择具体子模型",
+                    )
+                }
+                if (!fam.variantsByKey.containsKey(tierKey)) {
+                    fam.variantsByKey[tierKey] = EffortVariant(
+                        effortKey = tierKey,
+                        effortLabel = tierLabel,
+                        option = opt,
+                    )
+                }
+                continue
+            }
+
             val idMatch = ID_EFFORT_SUFFIX_RE.matchEntire(opt.id.trim())
             val labelMatch = LABEL_EFFORT_PAREN_RE.matchEntire(opt.label.trim())
 
@@ -106,8 +157,8 @@ object ModelCatalogGrouper {
                 if (fam.displayName == fam.familyKey && baseLabel != baseId) {
                     fam.displayName = baseLabel
                 }
-                if (!fam.variantsByEffort.containsKey(effortKey)) {
-                    fam.variantsByEffort[effortKey] = EffortVariant(
+                if (!fam.variantsByKey.containsKey(effortKey)) {
+                    fam.variantsByKey[effortKey] = EffortVariant(
                         effortKey = effortKey,
                         effortLabel = effortDisplayLabel(effortKey),
                         option = opt,
@@ -128,8 +179,9 @@ object ModelCatalogGrouper {
         }
 
         return families.values.map { fam ->
-            val sortedVariants = fam.variantsByEffort.values.sortedBy { variant ->
-                val pos = EFFORT_ORDER.indexOf(variant.effortKey)
+            val orderList = if (fam.isOrchestrator) ORCHESTRATOR_ORDER else EFFORT_ORDER
+            val sortedVariants = fam.variantsByKey.values.sortedBy { variant ->
+                val pos = orderList.indexOf(variant.effortKey)
                 if (pos >= 0) pos else 99
             }
             GroupedModelFamily(
@@ -139,6 +191,8 @@ object ModelCatalogGrouper {
                 variants = sortedVariants,
                 standaloneOption = fam.standalone ?: sortedVariants.singleOrNull()?.option,
                 isFastModel = fam.isFast,
+                isOrchestrator = fam.isOrchestrator,
+                subtitle = fam.subtitle,
             )
         }
     }
@@ -163,6 +217,10 @@ object ModelCatalogGrouper {
 
     fun pickBestVariant(family: GroupedModelFamily, preferredEffort: String): ModelOption? {
         if (family.variants.isEmpty()) return family.standaloneOption
+        if (family.isOrchestrator) {
+            return family.variants.firstOrNull { it.effortKey == "neon" }?.option
+                ?: family.variants.first().option
+        }
         val norm = normalizeEffortKey(preferredEffort)
         if (norm.isNotEmpty()) {
             family.variants.firstOrNull { it.effortKey == norm }?.let { return it.option }
@@ -174,7 +232,8 @@ object ModelCatalogGrouper {
     }
 
     /**
-     * Produces a compact top-bar display string such as `Gemini 4 Neon · High` or `gpt-6.2-sol · xHigh · Fast`.
+     * Produces a compact top-bar display string such as `Gemini 4 Neon · High`,
+     * `Orchestrator · Neon`, or `gpt-6.2-sol · xHigh · Fast`.
      */
     fun formatCompactHeaderModel(
         activeModel: String,
@@ -183,6 +242,11 @@ object ModelCatalogGrouper {
     ): String {
         val base = activeModel.trim()
         if (base.isEmpty()) return "选择模型"
+
+        val orchTier = extractOrchestratorTier(base, base)
+        if (orchTier != null) {
+            return "Orchestrator · ${orchTier.second}"
+        }
 
         val embeddedEffort = extractEffortFromModel(base)
         val cleanBase = LABEL_EFFORT_PAREN_RE.matchEntire(base)?.groupValues?.get(1)?.trim()

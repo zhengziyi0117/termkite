@@ -111,6 +111,8 @@ struct ParsedTranscript {
     messages: Vec<ChatMessage>,
     context: ChatContextInfo,
     activities: Vec<BackgroundActivity>,
+    compacting: bool,
+    compacted_freshly: bool,
 }
 
 #[derive(Clone)]
@@ -258,11 +260,11 @@ pub async fn fetch_chat_snapshot_cached(
         .as_ref()
         .map(|i| i.agent_kind.clone())
         .unwrap_or_default();
-    let status = item
+    let mut status = item
         .as_ref()
         .map(|i| i.status.clone())
         .unwrap_or_else(|| "idle".to_owned());
-    let status_message = item
+    let mut status_message = item
         .as_ref()
         .map(|i| i.status_message.clone())
         .unwrap_or_default();
@@ -297,7 +299,22 @@ pub async fn fetch_chat_snapshot_cached(
                     parsed.context.permission_mode =
                         normalize_permission_mode(&parsed.context.permission_mode);
                 }
+                let fresh_compact_pct = if parsed.compacted_freshly {
+                    Some(parsed.context.context_percent)
+                } else {
+                    None
+                };
                 enrich_context_from_status_bar(&mut parsed.context, &raw_tail);
+                if let Some(pct) = fresh_compact_pct {
+                    if pct >= 0 {
+                        parsed.context.context_percent = pct;
+                    }
+                }
+                let tail_compacting = tail_indicates_compacting(&raw_tail);
+                if parsed.compacting || tail_compacting {
+                    status = "working".to_owned();
+                    status_message = "正在压缩上下文…".to_owned();
+                }
                 parsed.context.turn_count = parsed.messages.len() as u32;
                 return Ok((
                     HerdrChatSnapshot {
@@ -1083,6 +1100,8 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
         messages,
         context: ctx,
         activities: activities.finish(),
+        compacting: false,
+        compacted_freshly: false,
     }
 }
 
@@ -1413,6 +1432,8 @@ fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
         messages,
         context: ctx,
         activities: activities.finish(),
+        compacting: false,
+        compacted_freshly: false,
     }
 }
 
@@ -1422,6 +1443,8 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
     let mut pending_tools: VecDeque<(usize, usize, Option<String>)> = VecDeque::new();
     let mut activities = ActivityTracker::default();
     let mut act_seq = 0usize;
+    let mut compacting = false;
+    let mut compacted_freshly = false;
     let mut ctx = ChatContextInfo {
         context_percent: -1,
         ..Default::default()
@@ -1444,8 +1467,11 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
         match rec_type {
             "USER_INPUT" => {
                 pending_tools.clear();
+                compacted_freshly = false;
                 if let Some(content) = val.get("content").and_then(Value::as_str) {
                     let cleaned = extract_agy_user_request(content);
+                    let trimmed_cmd = cleaned.trim();
+                    compacting = trimmed_cmd == "/compact" || trimmed_cmd.starts_with("/compact ");
                     if !cleaned.is_empty() {
                         seq += 1;
                         out.push(ChatMessage {
@@ -1459,6 +1485,8 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                 }
             }
             "PLANNER_RESPONSE" => {
+                compacting = false;
+                compacted_freshly = false;
                 if let Some(model) = val.get("model").and_then(Value::as_str) {
                     if !model.is_empty() {
                         ctx.model = model.to_owned();
@@ -1738,14 +1766,51 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                     }
                 }
             }
+            "CHECKPOINT" => {
+                pending_tools.clear();
+                let step_status = val.get("status").and_then(Value::as_str).unwrap_or_default();
+                let in_tok = val.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                let out_tok = val.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                if step_status.eq_ignore_ascii_case("RUNNING") {
+                    compacting = true;
+                    compacted_freshly = false;
+                } else {
+                    compacting = false;
+                    compacted_freshly = true;
+                    if out_tok > 0 {
+                        ctx.context_tokens = out_tok;
+                    } else if in_tok > 0 {
+                        ctx.context_tokens = (in_tok / 10).max(1024);
+                    }
+                    seq += 1;
+                    let summary_text = if in_tok > 0 && out_tok > 0 {
+                        format!(
+                            "✦ 上下文已压缩（{} → {}）",
+                            format_compact_tokens(in_tok),
+                            format_compact_tokens(out_tok)
+                        )
+                    } else {
+                        "✦ 上下文已压缩".to_owned()
+                    };
+                    out.push(ChatMessage {
+                        id: format!("a-compact-{seq}"),
+                        role: "assistant".to_owned(),
+                        text: summary_text,
+                        thinking: String::new(),
+                        tools: Vec::new(),
+                    });
+                }
+            }
             _ => {}
         }
     }
 
-    if ctx.context_tokens > 0 && ctx.context_window == 0 {
-        ctx.context_window = infer_context_window(&ctx.model, 1_000_000);
-        ctx.context_percent = ((ctx.context_tokens.saturating_mul(100)) / ctx.context_window)
-            .min(100) as i32;
+    if ctx.context_tokens > 0 {
+        if ctx.context_window == 0 {
+            ctx.context_window = infer_context_window(&ctx.model, 1_000_000);
+        }
+        ctx.context_percent = ((ctx.context_tokens.saturating_mul(100)) / ctx.context_window.max(1))
+            .clamp(1, 100) as i32;
     }
 
     let messages = if out.len() > 80 {
@@ -1758,7 +1823,28 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
         messages,
         context: ctx,
         activities: activities.finish(),
+        compacting,
+        compacted_freshly,
     }
+}
+
+fn format_compact_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        format!("{:.1}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}K", tokens as f64 / 1_000.0)
+    } else {
+        format!("{tokens}")
+    }
+}
+
+fn tail_indicates_compacting(raw_tail: &str) -> bool {
+    raw_tail.lines().rev().take(12).any(|line| {
+        let lower = line.to_ascii_lowercase();
+        lower.contains("compacting")
+            || lower.contains("summarizing conversation")
+            || lower.contains("正在压缩上下文")
+    })
 }
 
 /// Extract live Context % and model name hints from bottom terminal status lines
@@ -2859,5 +2945,30 @@ Do you trust the contents of this project?
         assert_eq!(claude_parsed.activities[1].kind, "subagent");
         assert_eq!(claude_parsed.activities[1].status, "done");
         assert_eq!(claude_parsed.activities[1].title, "Explore API");
+    }
+
+    #[test]
+    fn parses_agy_compaction_checkpoint_and_updates_context_immediately() {
+        // Phase 1: /compact sent, CHECKPOINT not written yet -> compacting = true
+        let pending_raw = r#"
+{"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":5000,"cache_read_tokens":305000,"output_tokens":400,"content":"Done"}
+{"type":"USER_INPUT","content":"<USER_REQUEST>\n/compact\n</USER_REQUEST>"}
+"#;
+        let pending = parse_agy_jsonl_full(pending_raw);
+        assert!(pending.compacting);
+        assert!(!pending.compacted_freshly);
+        assert_eq!(pending.context.context_percent, 31);
+
+        // Phase 2: CHECKPOINT DONE written -> context drops immediately and summary message emitted
+        let done_raw = format!(
+            "{pending_raw}{}\n",
+            r##"{"type":"CHECKPOINT","status":"DONE","input_tokens":312109,"output_tokens":4729,"content":"# Resuming from a compaction"}"##
+        );
+        let done = parse_agy_jsonl_full(&done_raw);
+        assert!(!done.compacting);
+        assert!(done.compacted_freshly);
+        assert_eq!(done.context.context_tokens, 4729);
+        assert_eq!(done.context.context_percent, 1);
+        assert!(done.messages.last().unwrap().text.contains("上下文已压缩"));
     }
 }

@@ -1149,9 +1149,8 @@ fun ModelPickerSheet(
         val q = search.trim().lowercase()
         families.filter { fam ->
             val filterMatch = when (familyFilter) {
-                "fast" -> fam.isFastModel || fam.variants.any { it.effortKey == "low" }
-                "deep" -> fam.variants.any { it.effortKey == "high" || it.effortKey == "xhigh" || it.effortKey == "max" }
-                "gemini" -> fam.brandKey == "gemini"
+                "gemini" -> fam.brandKey == "gemini" && !fam.isOrchestrator
+                "orchestrator" -> fam.isOrchestrator
                 "claude" -> fam.brandKey == "claude"
                 else -> true
             }
@@ -1211,7 +1210,14 @@ fun ModelPickerSheet(
                 )
             }
 
-            // Unified Reasoning Effort & Fast Mode control card
+            // Context-aware Reasoning Effort / Orchestrator Tier / Fast Mode control card
+            val activeOrchVariant = remember(activeFamily, activeModel) {
+                if (activeFamily?.isOrchestrator == true) {
+                    ModelCatalogGrouper.findActiveVariant(activeFamily, activeModel)
+                } else {
+                    null
+                }
+            }
             if (isAgy || isClaude || isCodex) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -1222,13 +1228,14 @@ fun ModelPickerSheet(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        val isAgyOrch = isAgy && activeFamily?.isOrchestrator == true
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "推理强度 (Effort)",
+                                text = if (isAgyOrch) "调度目标模型 (Orchestrator)" else "推理强度 (Effort)",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = cs.onSurfaceVariant,
                             )
@@ -1255,7 +1262,15 @@ fun ModelPickerSheet(
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                     )
                                 }
-                            } else if (reasoningEffort.isNotBlank()) {
+                            } else if (isAgyOrch && activeOrchVariant != null) {
+                                Text(
+                                    text = activeOrchVariant.effortLabel,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
+                                    color = cs.primary,
+                                )
+                            } else if (!isAgyOrch && reasoningEffort.isNotBlank()) {
                                 Text(
                                     text = ModelCatalogGrouper.effortDisplayLabel(reasoningEffort),
                                     fontFamily = FontFamily.Monospace,
@@ -1266,16 +1281,27 @@ fun ModelPickerSheet(
                             }
                         }
 
-                        val effortOptions = if (isCodex) {
-                            listOf(
+                        val effortOptions = when {
+                            isAgyOrch -> activeFamily?.variants.orEmpty().map {
+                                SegmentedOption(it.effortKey, it.effortLabel)
+                            }
+                            isAgy && activeFamily?.hasEffortVariants == true -> activeFamily.variants.map {
+                                SegmentedOption(it.effortKey, it.effortLabel)
+                            }
+                            isAgy -> listOf(
+                                SegmentedOption("low", "Low"),
+                                SegmentedOption("medium", "Med"),
+                                SegmentedOption("high", "High"),
+                                SegmentedOption("xhigh", "xHigh"),
+                            )
+                            isCodex -> listOf(
                                 SegmentedOption("", "默认"),
                                 SegmentedOption("low", "Low"),
                                 SegmentedOption("medium", "Med"),
                                 SegmentedOption("high", "High"),
                                 SegmentedOption("xhigh", "xHigh"),
                             )
-                        } else {
-                            listOf(
+                            else -> listOf(
                                 SegmentedOption("low", "Low"),
                                 SegmentedOption("medium", "Med"),
                                 SegmentedOption("high", "High"),
@@ -1284,36 +1310,48 @@ fun ModelPickerSheet(
                             )
                         }
 
-                        ExpressiveSegmentedGroup(
-                            options = effortOptions,
-                            selected = reasoningEffort,
-                            onSelect = { level ->
-                                reasoningEffort = level
-                                when {
-                                    isAgy -> {
-                                        // If active model family has an exact effort variant, switch seamlessly to that variant.
-                                        val matchedVariant = activeFamily?.variants?.firstOrNull { it.effortKey == level }
-                                        onDismiss()
-                                        if (matchedVariant != null) {
-                                            onSelectModelCommand(
-                                                "/model ${matchedVariant.option.commandValue}",
-                                                matchedVariant.option.label,
-                                            )
-                                        } else {
+                        if (effortOptions.isNotEmpty()) {
+                            ExpressiveSegmentedGroup(
+                                options = effortOptions,
+                                selected = if (isAgyOrch) activeOrchVariant?.effortKey.orEmpty() else reasoningEffort,
+                                onSelect = { level ->
+                                    when {
+                                        isAgyOrch -> {
+                                            val matched = activeFamily?.variants?.firstOrNull { it.effortKey == level }
+                                            if (matched != null) {
+                                                onDismiss()
+                                                onSelectModelCommand(
+                                                    "/model ${matched.option.commandValue}",
+                                                    matched.option.label,
+                                                )
+                                            }
+                                        }
+                                        isAgy -> {
+                                            reasoningEffort = level
+                                            val matchedVariant = activeFamily?.variants?.firstOrNull { it.effortKey == level }
+                                            onDismiss()
+                                            if (matchedVariant != null) {
+                                                onSelectModelCommand(
+                                                    "/model ${matchedVariant.option.commandValue}",
+                                                    matchedVariant.option.label,
+                                                )
+                                            } else {
+                                                onSelectEffort(level)
+                                            }
+                                        }
+                                        isClaude -> {
+                                            reasoningEffort = level
+                                            onDismiss()
                                             onSelectEffort(level)
                                         }
+                                        isCodex -> {
+                                            reasoningEffort = level
+                                        }
                                     }
-                                    isClaude -> {
-                                        onDismiss()
-                                        onSelectEffort(level)
-                                    }
-                                    isCodex -> {
-                                        // User can tap "应用到当前模型" or pick any model below with this effort.
-                                    }
-                                }
-                            },
-                            height = 34.dp,
-                        )
+                                },
+                                height = 34.dp,
+                            )
+                        }
 
                         if (supportsFastToggle) {
                             Row(
@@ -1370,7 +1408,7 @@ fun ModelPickerSheet(
                 }
             }
 
-            if (isAgy && families.size > 3) {
+            if (isAgy && families.size > 2) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1378,27 +1416,21 @@ fun ModelPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val filterItems = listOf(
-                        "all" to "全部",
-                        "fast" to "极速 (Low)",
-                        "deep" to "深度 (High+)",
-                        "gemini" to "Gemini",
-                        "claude" to "Claude",
-                    )
+                    val hasOrch = families.any { it.isOrchestrator }
+                    val filterItems = buildList {
+                        add("all" to "全部")
+                        add("gemini" to "Gemini")
+                        if (hasOrch) add("orchestrator" to "Orchestrator")
+                        add("claude" to "Claude")
+                    }
                     filterItems.forEach { (key, label) ->
                         val selected = familyFilter == key
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
-                                .clickable {
-                                    familyFilter = key
-                                    if (key == "fast") reasoningEffort = "low"
-                                    else if (key == "deep" && (reasoningEffort.isBlank() || reasoningEffort == "low")) {
-                                        reasoningEffort = "high"
-                                    }
-                                }
-                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                                .clickable { familyFilter = key }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             Text(
                                 text = label,
@@ -1498,7 +1530,15 @@ fun ModelPickerSheet(
                                             }
                                         }
                                     }
-                                    if (!family.hasEffortVariants) {
+                                    if (family.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = family.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    } else if (!family.hasEffortVariants) {
                                         val singleId = family.standaloneOption?.id.orEmpty()
                                         if (singleId.isNotBlank() && !singleId.equals(family.displayName, ignoreCase = true)) {
                                             Text(
