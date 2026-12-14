@@ -81,6 +81,20 @@ data class ChatMessageDto(
 )
 
 @Serializable
+data class ChatContextInfoDto(
+    val model: String = "",
+    @SerialName("session_id") val sessionId: String = "",
+    val cwd: String = "",
+    @SerialName("context_tokens") val contextTokens: Long = 0L,
+    @SerialName("context_window") val contextWindow: Long = 0L,
+    @SerialName("context_percent") val contextPercent: Int = -1,
+    @SerialName("output_tokens") val outputTokens: Long = 0L,
+    @SerialName("turn_count") val turnCount: Int = 0,
+    @SerialName("permission_mode") val permissionMode: String = "",
+    @SerialName("available_models") val availableModels: List<String> = emptyList(),
+)
+
+@Serializable
 data class HerdrChatSnapshotDto(
     @SerialName("target_id") val targetId: String = "",
     val source: String = "terminal_parsed",
@@ -89,6 +103,7 @@ data class HerdrChatSnapshotDto(
     @SerialName("status_message") val statusMessage: String = "",
     val messages: List<ChatMessageDto> = emptyList(),
     @SerialName("raw_tail") val rawTail: String = "",
+    val context: ChatContextInfoDto = ChatContextInfoDto(),
 )
 
 @Serializable

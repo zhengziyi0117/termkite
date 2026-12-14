@@ -2,8 +2,11 @@ package io.github.zhengziyi0117.termkite.ui.screens
 
 import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -35,21 +38,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,7 +92,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -91,13 +103,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AppPreferences
+import io.github.zhengziyi0117.termkite.data.ChatAttachment
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
+import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
+import io.github.zhengziyi0117.termkite.ui.components.AttachmentActionSheet
+import io.github.zhengziyi0117.termkite.ui.components.ChatContextSheet
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
+import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
+import io.github.zhengziyi0117.termkite.ui.components.RemoteFilePickerSheet
+import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSheet
+import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSpec
+import io.github.zhengziyi0117.termkite.ui.components.formatByteSize
+import io.github.zhengziyi0117.termkite.ui.components.formatTokenCount
+import io.github.zhengziyi0117.termkite.ui.components.slashCommandsForAgent
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.delay
@@ -623,7 +646,16 @@ private fun HerdrAiChatView(
     var optimisticUserMsg by remember(item.id) { mutableStateOf<String?>(null) }
     var composerText by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
+    var uploadingAttachment by remember { mutableStateOf(false) }
+    var uploadError by remember { mutableStateOf<String?>(null) }
+    var pendingAttachments by remember(item.id) { mutableStateOf<List<ChatAttachment>>(emptyList()) }
+
     var showRawPeek by remember { mutableStateOf(false) }
+    var showContextSheet by remember { mutableStateOf(false) }
+    var showModelSheet by remember { mutableStateOf(false) }
+    var showSlashSheet by remember { mutableStateOf(false) }
+    var showAttachmentSheet by remember { mutableStateOf(false) }
+    var showRemoteFileSheet by remember { mutableStateOf(false) }
 
     val codeFont = remember(preferences.terminalFontFamily, preferences.customFontPath) {
         when (preferences.terminalFontFamily) {
@@ -649,6 +681,67 @@ private fun HerdrAiChatView(
             }
     }
 
+    fun dispatchPrompt(promptText: String, showOptimistic: Boolean = true) {
+        val clean = promptText.trim()
+        if (clean.isEmpty()) return
+        if (showOptimistic) {
+            optimisticUserMsg = clean
+        }
+        scope.launch {
+            sending = true
+            sessionManager.sendHerdrInput(session.sessionId, item.id, clean, true)
+                .onFailure { err ->
+                    uploadError = "发送失败：${err.message}"
+                }
+            delay(500)
+            pollChat()
+            sending = false
+        }
+    }
+
+    fun applySlashSpec(spec: SlashCommandSpec) {
+        if (spec.command == "/model") {
+            showModelSheet = true
+            return
+        }
+        if (spec.immediate) {
+            composerText = ""
+            dispatchPrompt(spec.command, showOptimistic = true)
+        } else {
+            composerText = "${spec.command} "
+        }
+    }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                uploadingAttachment = true
+                uploadError = null
+                sessionManager.sftpUploadChatAttachment(session.sessionId, uri, isImageHint = true)
+                    .onSuccess { att -> pendingAttachments = pendingAttachments + att }
+                    .onFailure { err -> uploadError = "图片上传失败：${err.message}" }
+                uploadingAttachment = false
+            }
+        }
+    }
+
+    val localFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                uploadingAttachment = true
+                uploadError = null
+                sessionManager.sftpUploadChatAttachment(session.sessionId, uri, isImageHint = false)
+                    .onSuccess { att -> pendingAttachments = pendingAttachments + att }
+                    .onFailure { err -> uploadError = "文件上传失败：${err.message}" }
+                uploadingAttachment = false
+            }
+        }
+    }
+
     LaunchedEffect(item.id) {
         pollChat()
         while (isActive) {
@@ -659,6 +752,18 @@ private fun HerdrAiChatView(
 
     val liveStatus = chatSnapshot?.status ?: item.status
     val agentName = (chatSnapshot?.agentKind?.ifBlank { null } ?: item.agentKind.ifBlank { null } ?: "AI 助手")
+    val contextInfo = chatSnapshot?.context ?: ChatContextInfoDto(cwd = item.cwd)
+    val allSlashCommands = remember(agentName) { slashCommandsForAgent(agentName) }
+    val inlineSlashMatches = remember(composerText, allSlashCommands) {
+        val trimmed = composerText.trimStart()
+        if (trimmed.startsWith("/") && !trimmed.contains('\n') && !trimmed.contains(' ')) {
+            val q = trimmed.lowercase()
+            allSlashCommands.filter { it.command.lowercase().startsWith(q) || it.command.lowercase().contains(q) }.take(6)
+        } else {
+            emptyList()
+        }
+    }
+
     val messages = remember(chatSnapshot, optimisticUserMsg) {
         val base = chatSnapshot?.messages.orEmpty()
         val pending = optimisticUserMsg
@@ -676,6 +781,13 @@ private fun HerdrAiChatView(
     }
 
     val (statusLabel, statusColor, statusBg) = statusBadgeStyle(liveStatus, item.exitCode, isDark, cs.onSurfaceVariant, cs.surfaceContainerHigh)
+    val contextPct = contextInfo.contextPercent.coerceIn(-1, 100)
+    val contextAccent = when {
+        contextPct >= 85 -> cs.error
+        contextPct >= 60 -> SemanticColors.Amber
+        contextPct >= 0 -> SemanticColors.Emerald
+        else -> cs.onSurfaceVariant
+    }
 
     Column(
         modifier = Modifier
@@ -689,55 +801,162 @@ private fun HerdrAiChatView(
             tonalElevation = 1.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = item.title.ifBlank { agentName },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            BadgePill(statusLabel, statusBg, statusColor)
+                        }
                         Text(
-                            text = item.title.ifBlank { agentName },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = cs.onSurface,
+                            text = item.cwd.ifBlank { "$agentName · ${item.id}" },
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = cs.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        BadgePill(statusLabel, statusBg, statusColor)
                     }
-                    Text(
-                        text = item.cwd.ifBlank { "$agentName · ${item.id}" },
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    IconButton(onClick = { showRawPeek = true }) {
+                        Icon(
+                            Icons.Rounded.Code,
+                            contentDescription = "Raw output peek",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = onKillConversation) {
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            contentDescription = "End conversation",
+                            tint = cs.error,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
-                IconButton(onClick = { showRawPeek = true }) {
-                    Icon(
-                        Icons.Rounded.Code,
-                        contentDescription = "Raw output peek",
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                IconButton(onClick = onKillConversation) {
-                    Icon(
-                        Icons.Rounded.DeleteOutline,
-                        contentDescription = "End conversation",
-                        tint = cs.error,
-                        modifier = Modifier.size(20.dp),
-                    )
+
+                // Compact Model + Context + Slash Command Telemetry Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Model Selector Pill
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = cs.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, cs.outlineVariant),
+                        modifier = Modifier.clickable { showModelSheet = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = SemanticColors.Violet,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = contextInfo.model.ifBlank { "选择模型" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+
+                    // Context Window Pill
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = cs.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            if (contextPct >= 60) contextAccent.copy(alpha = 0.6f) else cs.outlineVariant,
+                        ),
+                        modifier = Modifier.clickable { showContextSheet = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Memory,
+                                contentDescription = null,
+                                tint = contextAccent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            val ctxLabel = when {
+                                contextPct >= 0 && contextInfo.contextTokens > 0 ->
+                                    "上下文 $contextPct% · ${formatTokenCount(contextInfo.contextTokens)}"
+                                contextPct >= 0 -> "上下文 $contextPct%"
+                                contextInfo.contextTokens > 0 -> "上下文 ${formatTokenCount(contextInfo.contextTokens)}"
+                                else -> "上下文"
+                            }
+                            Text(
+                                text = ctxLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurface,
+                            )
+                        }
+                    }
+
+                    // Slash Command Palette Pill
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = cs.primaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.clickable { showSlashSheet = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = cs.onPrimaryContainer,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = "/ 命令",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onPrimaryContainer,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -917,7 +1136,198 @@ private fun HerdrAiChatView(
             }
         }
 
-        // ChatGPT-style Bottom Composer
+        // Inline Upload/Send Error Banner
+        AnimatedVisibility(visible = uploadError != null) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = cs.errorContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = uploadError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { uploadError = null }, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(15.dp), tint = cs.onErrorContainer)
+                    }
+                }
+            }
+        }
+
+        // Live Inline Slash Command Suggestions when typing "/"
+        AnimatedVisibility(visible = inlineSlashMatches.isNotEmpty()) {
+            Surface(
+                color = cs.surfaceContainer,
+                tonalElevation = 3.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(inlineSlashMatches, key = { it.command }) { spec ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = cs.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, cs.outlineVariant),
+                                modifier = Modifier.clickable { applySlashSpec(spec) },
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text(
+                                            text = spec.command,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            color = cs.primary,
+                                        )
+                                        Text(
+                                            text = spec.title,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurface,
+                                        )
+                                    }
+                                    Text(
+                                        text = spec.description,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pending Attachments Preview Strip (Images with real thumbnails, uploaded files, @remote refs)
+        AnimatedVisibility(visible = uploadingAttachment || pendingAttachments.isNotEmpty()) {
+            Surface(
+                color = cs.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (uploadingAttachment) {
+                            item(key = "uploading_spinner") {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = cs.primaryContainer,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = cs.onPrimaryContainer,
+                                        )
+                                        Text(
+                                            text = "正在上传到远端主机…",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onPrimaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        items(pendingAttachments, key = { it.id }) { att ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = cs.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, cs.outlineVariant),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    val thumb = att.thumbnail
+                                    if (att.isImage && thumb != null) {
+                                        Image(
+                                            bitmap = thumb.asImageBitmap(),
+                                            contentDescription = att.displayName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(8.dp)),
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (att.isRemoteRef) cs.tertiaryContainer else cs.secondaryContainer),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (att.isRemoteRef) Icons.Rounded.Code else Icons.Rounded.Description,
+                                                contentDescription = null,
+                                                tint = if (att.isRemoteRef) cs.onTertiaryContainer else cs.onSecondaryContainer,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.widthIn(max = 150.dp)) {
+                                        Text(
+                                            text = if (att.isRemoteRef) "@${att.displayName}" else att.displayName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = if (att.isRemoteRef) "项目文件" else formatByteSize(att.sizeBytes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { pendingAttachments = pendingAttachments.filterNot { it.id == att.id } },
+                                        modifier = Modifier.size(22.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "Remove attachment",
+                                            modifier = Modifier.size(14.dp),
+                                            tint = cs.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ChatGPT-style Bottom Composer with Image Upload, Attachments & Slash Commands
         Surface(
             color = cs.surfaceContainerLow,
             tonalElevation = 2.dp,
@@ -926,20 +1336,44 @@ private fun HerdrAiChatView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                IconButton(
+                    onClick = { showAttachmentSheet = true },
+                    modifier = Modifier.size(42.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Add,
+                        contentDescription = "Add attachment",
+                        tint = cs.onSurfaceVariant,
+                    )
+                }
+
+                IconButton(
+                    onClick = { imagePickerLauncher.launch("image/*") },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.PhotoLibrary,
+                        contentDescription = "Upload image",
+                        tint = cs.primary,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+
                 OutlinedTextField(
                     value = composerText,
                     onValueChange = { composerText = it },
-                    placeholder = { Text("给 $agentName 发消息…") },
+                    placeholder = { Text("给 $agentName 发消息，或输入 / 命令…") },
                     maxLines = 5,
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier.weight(1f),
                 )
 
-                if (liveStatus == "working" && composerText.isBlank()) {
+                val canSend = !sending && !uploadingAttachment && (composerText.isNotBlank() || pendingAttachments.isNotEmpty())
+                if (liveStatus == "working" && composerText.isBlank() && pendingAttachments.isEmpty()) {
                     FilledIconButton(
                         onClick = {
                             scope.launch {
@@ -952,33 +1386,117 @@ private fun HerdrAiChatView(
                             containerColor = cs.errorContainer,
                             contentColor = cs.onErrorContainer,
                         ),
-                        modifier = Modifier.size(46.dp),
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Icon(Icons.Rounded.Stop, contentDescription = "Stop")
                     }
                 } else {
                     FilledIconButton(
-                        enabled = !sending && composerText.isNotBlank(),
+                        enabled = canSend,
                         onClick = {
-                            val text = composerText.trim()
-                            if (text.isEmpty()) return@FilledIconButton
+                            val rawText = composerText.trim()
+                            val atts = pendingAttachments
+                            val composed = buildString {
+                                val remoteRefs = atts.filter { it.isRemoteRef }
+                                val uploaded = atts.filterNot { it.isRemoteRef }
+                                if (remoteRefs.isNotEmpty()) {
+                                    append(remoteRefs.joinToString(" ") { "@${it.displayName}" })
+                                    append("\n")
+                                }
+                                if (rawText.isNotEmpty()) {
+                                    append(rawText)
+                                } else if (uploaded.any { it.isImage }) {
+                                    append("请查看以下图片并分析：")
+                                } else if (uploaded.isNotEmpty()) {
+                                    append("请查看以下附件文件：")
+                                }
+                                if (uploaded.isNotEmpty()) {
+                                    append("\n")
+                                    uploaded.forEach { u ->
+                                        val tag = if (u.isImage) "[图片]" else "[附件]"
+                                        append("$tag ${u.remotePath}\n")
+                                    }
+                                }
+                            }.trim()
+
+                            if (composed.isEmpty()) return@FilledIconButton
                             composerText = ""
-                            optimisticUserMsg = text
-                            scope.launch {
-                                sending = true
-                                sessionManager.sendHerdrInput(session.sessionId, item.id, text, true)
-                                delay(500)
-                                pollChat()
-                                sending = false
-                            }
+                            pendingAttachments = emptyList()
+                            dispatchPrompt(composed, showOptimistic = true)
                         },
-                        modifier = Modifier.size(46.dp),
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
                     }
                 }
             }
         }
+    }
+
+    // Context Window & Session Telemetry Sheet
+    if (showContextSheet) {
+        ChatContextSheet(
+            agentName = agentName,
+            source = chatSnapshot?.source ?: "herdr",
+            contextInfo = contextInfo,
+            onDismiss = { showContextSheet = false },
+            onRunSlashCommand = { cmd -> dispatchPrompt(cmd, showOptimistic = true) },
+            onOpenRemoteFilePicker = { showRemoteFileSheet = true },
+            onOpenModelPicker = { showModelSheet = true },
+        )
+    }
+
+    // Model Switcher Sheet
+    if (showModelSheet) {
+        ModelPickerSheet(
+            agentName = agentName,
+            activeModel = contextInfo.model,
+            discoveredModels = contextInfo.availableModels,
+            onDismiss = { showModelSheet = false },
+            onSelectModelCommand = { cmd -> dispatchPrompt(cmd, showOptimistic = true) },
+        )
+    }
+
+    // Slash Command Palette Sheet
+    if (showSlashSheet) {
+        SlashCommandSheet(
+            agentName = agentName,
+            onDismiss = { showSlashSheet = false },
+            onSelectCommand = { spec -> applySlashSpec(spec) },
+        )
+    }
+
+    // Attachment Action Sheet (+ button)
+    if (showAttachmentSheet) {
+        AttachmentActionSheet(
+            onDismiss = { showAttachmentSheet = false },
+            onPickImage = { imagePickerLauncher.launch("image/*") },
+            onPickLocalFile = { localFileLauncher.launch(arrayOf("*/*")) },
+            onPickRemoteFile = { showRemoteFileSheet = true },
+        )
+    }
+
+    // Remote Project File Picker Sheet (@file context reference)
+    if (showRemoteFileSheet) {
+        RemoteFilePickerSheet(
+            sessionId = session.sessionId,
+            baseCwd = contextInfo.cwd.ifBlank { item.cwd },
+            sessionManager = sessionManager,
+            onDismiss = { showRemoteFileSheet = false },
+            onSelectRemoteFile = { relPath, fullPath, size ->
+                val ref = ChatAttachment(
+                    id = "ref_${System.currentTimeMillis()}_${relPath.hashCode()}",
+                    displayName = relPath,
+                    remotePath = fullPath,
+                    sizeBytes = size,
+                    isImage = false,
+                    isRemoteRef = true,
+                )
+                if (pendingAttachments.none { it.remotePath == fullPath }) {
+                    pendingAttachments = pendingAttachments + ref
+                }
+            },
+        )
     }
 
     // Optional Raw Output Peek Sheet (only opened if user explicitly taps the `</>` icon!)
@@ -1198,6 +1716,8 @@ private fun NewAiChatDialog(
 ) {
     var selectedAgent by remember { mutableStateOf("claude") }
     var customCmd by remember { mutableStateOf("") }
+    var modelOverride by remember { mutableStateOf("") }
+    var continueLast by remember { mutableStateOf(false) }
     var cwd by remember { mutableStateOf("") }
     var openingPrompt by remember { mutableStateOf("") }
 
@@ -1214,13 +1734,16 @@ private fun NewAiChatDialog(
                     listOf(
                         "claude" to "Claude Code",
                         "codex" to "Codex",
-                        "opencode" to "OpenCode",
                         "agy" to "Agy",
+                        "opencode" to "OpenCode",
                         "custom" to "自定义",
                     ).forEach { (cmd, label) ->
                         FilterChip(
                             selected = selectedAgent == cmd,
-                            onClick = { selectedAgent = cmd },
+                            onClick = {
+                                selectedAgent = cmd
+                                modelOverride = ""
+                            },
                             label = { Text(label) },
                         )
                     }
@@ -1235,6 +1758,27 @@ private fun NewAiChatDialog(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                } else {
+                    if (selectedAgent == "claude" || selectedAgent == "codex") {
+                        OutlinedTextField(
+                            value = modelOverride,
+                            onValueChange = { modelOverride = it },
+                            label = { Text("指定模型（可选）") },
+                            placeholder = {
+                                Text(if (selectedAgent == "claude") "如：opus / sonnet / haiku" else "如：gpt-6.2-sol / gpt-5.4")
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        FilterChip(
+                            selected = continueLast,
+                            onClick = { continueLast = !continueLast },
+                            label = {
+                                Text(if (selectedAgent == "claude") "继续上次会话 (--continue)" else "恢复上次会话 (resume --last)")
+                            },
+                        )
+                    }
                 }
                 OutlinedTextField(
                     value = cwd,
@@ -1259,7 +1803,21 @@ private fun NewAiChatDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val cmd = if (selectedAgent == "custom") customCmd.trim() else selectedAgent
+                    val m = modelOverride.trim()
+                    val cmd = when (selectedAgent) {
+                        "custom" -> customCmd.trim()
+                        "claude" -> buildString {
+                            append("claude")
+                            if (continueLast) append(" --continue")
+                            if (m.isNotEmpty()) append(" --model $m")
+                        }
+                        "codex" -> buildString {
+                            append("codex")
+                            if (continueLast) append(" resume --last")
+                            if (m.isNotEmpty()) append(" -m $m")
+                        }
+                        else -> selectedAgent
+                    }
                     val title = if (selectedAgent == "custom") cmd.ifBlank { "AI" } else selectedAgent
                     onStart(title, cmd, cwd, openingPrompt.trim())
                 },

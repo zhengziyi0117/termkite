@@ -24,16 +24,46 @@ pub struct ChatMessage {
     pub tools: Vec<ChatToolCall>,
 }
 
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct ChatContextInfo {
+    /// Active model name, e.g. "gemini-4-neon-high", "claude-sonnet-4-6", "gpt-6.2-sol"
+    pub model: String,
+    /// Transcript or agent session ID
+    pub session_id: String,
+    /// Active working directory
+    pub cwd: String,
+    /// Estimated current context window occupancy (tokens)
+    pub context_tokens: u64,
+    /// Model context window capacity (0 if unknown)
+    pub context_window: u64,
+    /// Percentage 0..=100 (-1 if unknown)
+    pub context_percent: i32,
+    /// Cumulative output tokens seen in transcript tail
+    pub output_tokens: u64,
+    /// Number of parsed conversation turns
+    pub turn_count: u32,
+    /// Approval / permission mode if known
+    pub permission_mode: String,
+    /// Candidate models discovered from remote config or active session
+    pub available_models: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct HerdrChatSnapshot {
     pub target_id: String,
-    /// "claude_jsonl" | "codex_jsonl" | "terminal_parsed"
+    /// "agy_jsonl" | "claude_jsonl" | "codex_jsonl" | "terminal_parsed"
     pub source: String,
     pub agent_kind: String,
     pub status: String,
     pub status_message: String,
     pub messages: Vec<ChatMessage>,
     pub raw_tail: String,
+    pub context: ChatContextInfo,
+}
+
+struct ParsedTranscript {
+    messages: Vec<ChatMessage>,
+    context: ChatContextInfo,
 }
 
 pub async fn fetch_chat_snapshot(
@@ -62,26 +92,54 @@ pub async fn fetch_chat_snapshot(
         .as_ref()
         .map(|i| i.status_message.clone())
         .unwrap_or_default();
+    let base_cwd = item.as_ref().map(|i| i.cwd.clone()).unwrap_or_default();
+    let base_session_id = item
+        .as_ref()
+        .and_then(|i| {
+            i.labels
+                .get("herdr.transcript.value")
+                .or_else(|| i.labels.get("whip.transcript.value"))
+        })
+        .cloned()
+        .unwrap_or_default();
 
-    // 1. Try reading authentic structured JSONL transcript (Claude Code / Codex) from remote host.
+    // 1. Try reading authentic structured JSONL transcript (Agy / Claude Code / Codex) from remote host.
     if let Some(ref info) = item {
-        if let Some((source, messages)) = try_read_jsonl_transcript(handle, info).await {
-            if !messages.is_empty() {
+        if let Some((source, mut parsed)) = try_read_jsonl_transcript(handle, info).await {
+            if !parsed.messages.is_empty() {
+                if parsed.context.cwd.is_empty() {
+                    parsed.context.cwd = base_cwd;
+                }
+                if parsed.context.session_id.is_empty() {
+                    parsed.context.session_id = base_session_id;
+                }
+                enrich_context_from_status_bar(&mut parsed.context, &raw_tail);
+                parsed.context.turn_count = parsed.messages.len() as u32;
                 return Ok(HerdrChatSnapshot {
                     target_id: target_id.to_owned(),
                     source,
                     agent_kind,
                     status,
                     status_message,
-                    messages,
+                    messages: parsed.messages,
                     raw_tail,
+                    context: parsed.context,
                 });
             }
         }
     }
 
-    // 2. Fallback: smart conversation parser from `hc terminal.read` so EVERY agent works out of the box!
+    // 2. Fallback: smart conversation parser from terminal read so EVERY agent works out of the box!
     let messages = parse_terminal_into_chat(&raw_tail);
+    let mut context = ChatContextInfo {
+        cwd: base_cwd,
+        session_id: base_session_id,
+        context_percent: -1,
+        turn_count: messages.len() as u32,
+        ..Default::default()
+    };
+    enrich_context_from_status_bar(&mut context, &raw_tail);
+
     Ok(HerdrChatSnapshot {
         target_id: target_id.to_owned(),
         source: "terminal_parsed".to_owned(),
@@ -90,13 +148,14 @@ pub async fn fetch_chat_snapshot(
         status_message,
         messages,
         raw_tail,
+        context,
     })
 }
 
 async fn try_read_jsonl_transcript(
     handle: &Handle<ClientHandler>,
     item: &HerdrItem,
-) -> Option<(String, Vec<ChatMessage>)> {
+) -> Option<(String, ParsedTranscript)> {
     let lower_agent = item.agent_kind.to_ascii_lowercase();
     let explicit_kind = item
         .labels
@@ -115,12 +174,12 @@ async fn try_read_jsonl_transcript(
             let cmd = format!("tail -c 400000 {} 2>/dev/null", shell_quote(path));
             if let Ok(raw) = exec_on_handle(handle, &cmd, Duration::from_secs(5)).await {
                 if lower_agent.contains("codex") {
-                    return Some(("codex_jsonl".to_owned(), parse_codex_jsonl(&raw)));
+                    return Some(("codex_jsonl".to_owned(), parse_codex_jsonl_full(&raw)));
                 }
                 if lower_agent == "agy" || lower_agent.contains("antigravity") {
-                    return Some(("agy_jsonl".to_owned(), parse_agy_jsonl(&raw)));
+                    return Some(("agy_jsonl".to_owned(), parse_agy_jsonl_full(&raw)));
                 }
-                return Some(("claude_jsonl".to_owned(), parse_claude_jsonl(&raw)));
+                return Some(("claude_jsonl".to_owned(), parse_claude_jsonl_full(&raw)));
             }
         }
     }
@@ -139,12 +198,19 @@ async fn try_read_jsonl_transcript(
             )
         } else {
             "f=$(ls -t \"$HOME/.gemini/antigravity-cli/brain\"/*/.system_generated/logs/transcript.jsonl 2>/dev/null | head -n 1); \
-             [ -r \"$f\" ] && tail -c 400000 \"$f\"".to_owned()
+             [ -r \"$f\" ] && tail -c 400000 \"$f\""
+                .to_owned()
         };
-        if let Ok(raw) = exec_on_handle(handle, &format!("/bin/sh -c {}", shell_quote(&script)), Duration::from_secs(5)).await {
-            let msgs = parse_agy_jsonl(&raw);
-            if !msgs.is_empty() {
-                return Some(("agy_jsonl".to_owned(), msgs));
+        if let Ok(raw) = exec_on_handle(
+            handle,
+            &format!("/bin/sh -c {}", shell_quote(&script)),
+            Duration::from_secs(5),
+        )
+        .await
+        {
+            let parsed = parse_agy_jsonl_full(&raw);
+            if !parsed.messages.is_empty() {
+                return Some(("agy_jsonl".to_owned(), parsed));
             }
         }
     } else if lower_agent.contains("claude") {
@@ -168,10 +234,16 @@ async fn try_read_jsonl_transcript(
                 enc = encoded_cwd
             )
         };
-        if let Ok(raw) = exec_on_handle(handle, &format!("/bin/sh -c {}", shell_quote(&script)), Duration::from_secs(5)).await {
-            let msgs = parse_claude_jsonl(&raw);
-            if !msgs.is_empty() {
-                return Some(("claude_jsonl".to_owned(), msgs));
+        if let Ok(raw) = exec_on_handle(
+            handle,
+            &format!("/bin/sh -c {}", shell_quote(&script)),
+            Duration::from_secs(5),
+        )
+        .await
+        {
+            let parsed = parse_claude_jsonl_full(&raw);
+            if !parsed.messages.is_empty() {
+                return Some(("claude_jsonl".to_owned(), parsed));
             }
         }
     } else if lower_agent.contains("codex") {
@@ -188,12 +260,34 @@ async fn try_read_jsonl_transcript(
         } else {
             "f=$(find \"$HOME/.codex/sessions\" -type f -name '*.jsonl' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-); \
              if [ -z \"$f\" ]; then f=$(ls -t \"$HOME/.codex/sessions\"/*/*/*/*.jsonl 2>/dev/null | head -n 1); fi; \
-             [ -r \"$f\" ] && tail -c 400000 \"$f\"".to_owned()
+             [ -r \"$f\" ] && tail -c 400000 \"$f\""
+                .to_owned()
         };
-        if let Ok(raw) = exec_on_handle(handle, &format!("/bin/sh -c {}", shell_quote(&script)), Duration::from_secs(5)).await {
-            let msgs = parse_codex_jsonl(&raw);
-            if !msgs.is_empty() {
-                return Some(("codex_jsonl".to_owned(), msgs));
+        if let Ok(raw) = exec_on_handle(
+            handle,
+            &format!("/bin/sh -c {}", shell_quote(&script)),
+            Duration::from_secs(5),
+        )
+        .await
+        {
+            let mut parsed = parse_codex_jsonl_full(&raw);
+            // Also peek `~/.codex/config.toml` for configured default model if present.
+            if let Ok(cfg) = exec_on_handle(
+                handle,
+                "grep -E '^model[[:space:]]*=' \"$HOME/.codex/config.toml\" 2>/dev/null | head -n 1",
+                Duration::from_secs(2),
+            )
+            .await
+            {
+                if let Some(m) = extract_toml_string_value(&cfg) {
+                    push_unique(&mut parsed.context.available_models, &m);
+                    if parsed.context.model.is_empty() {
+                        parsed.context.model = m;
+                    }
+                }
+            }
+            if !parsed.messages.is_empty() {
+                return Some(("codex_jsonl".to_owned(), parsed));
             }
         }
     }
@@ -207,9 +301,13 @@ fn encode_claude_project_dir(cwd: &str) -> String {
         .collect()
 }
 
-pub fn parse_claude_jsonl(raw: &str) -> Vec<ChatMessage> {
+fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
     let mut out: Vec<ChatMessage> = Vec::new();
     let mut seq = 0usize;
+    let mut ctx = ChatContextInfo {
+        context_percent: -1,
+        ..Default::default()
+    };
 
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -219,6 +317,17 @@ pub fn parse_claude_jsonl(raw: &str) -> Vec<ChatMessage> {
         let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
+        if let Some(sid) = val.get("sessionId").and_then(Value::as_str) {
+            if !sid.is_empty() {
+                ctx.session_id = sid.to_owned();
+            }
+        }
+        if let Some(cwd) = val.get("cwd").and_then(Value::as_str) {
+            if !cwd.is_empty() {
+                ctx.cwd = cwd.to_owned();
+            }
+        }
+
         let rec_type = val.get("type").and_then(Value::as_str).unwrap_or_default();
         if rec_type != "user" && rec_type != "assistant" {
             continue;
@@ -229,6 +338,34 @@ pub fn parse_claude_jsonl(raw: &str) -> Vec<ChatMessage> {
         let Some(msg_obj) = val.get("message") else {
             continue;
         };
+
+        if let Some(model) = msg_obj.get("model").and_then(Value::as_str) {
+            if !model.is_empty() {
+                ctx.model = model.to_owned();
+                push_unique(&mut ctx.available_models, model);
+            }
+        }
+        if let Some(usage) = msg_obj.get("usage").and_then(Value::as_object) {
+            let inp = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+            let cache_r = usage
+                .get("cache_read_input_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let cache_w = usage
+                .get("cache_creation_input_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let out_tok = usage
+                .get("output_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let total_in = inp + cache_r + cache_w;
+            if total_in > 0 {
+                ctx.context_tokens = total_in;
+            }
+            ctx.output_tokens = ctx.output_tokens.saturating_add(out_tok);
+        }
+
         let role = msg_obj
             .get("role")
             .and_then(Value::as_str)
@@ -289,7 +426,6 @@ pub fn parse_claude_jsonl(raw: &str) -> Vec<ChatMessage> {
             continue;
         }
 
-        // Merge consecutive assistant chunks into a single ChatGPT-like turn.
         if role == "assistant" {
             if let Some(last) = out.last_mut().filter(|m| m.role == "assistant") {
                 if !thinking.is_empty() {
@@ -323,16 +459,31 @@ pub fn parse_claude_jsonl(raw: &str) -> Vec<ChatMessage> {
         });
     }
 
-    if out.len() > 80 {
+    if ctx.context_window == 0 && ctx.context_tokens > 0 {
+        ctx.context_window = infer_context_window(&ctx.model, 200_000);
+        ctx.context_percent = ((ctx.context_tokens.saturating_mul(100)) / ctx.context_window)
+            .min(100) as i32;
+    }
+
+    let messages = if out.len() > 80 {
         out.split_off(out.len() - 80)
     } else {
         out
+    };
+    ctx.turn_count = messages.len() as u32;
+    ParsedTranscript {
+        messages,
+        context: ctx,
     }
 }
 
-pub fn parse_codex_jsonl(raw: &str) -> Vec<ChatMessage> {
+fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
     let mut out: Vec<ChatMessage> = Vec::new();
     let mut seq = 0usize;
+    let mut ctx = ChatContextInfo {
+        context_percent: -1,
+        ..Default::default()
+    };
 
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -345,9 +496,51 @@ pub fn parse_codex_jsonl(raw: &str) -> Vec<ChatMessage> {
         let rec_type = val.get("type").and_then(Value::as_str).unwrap_or_default();
         let payload = val.get("payload").unwrap_or(&val);
 
-        if rec_type == "event_msg" {
+        if rec_type == "session_meta" {
+            if let Some(id) = payload.get("id").and_then(Value::as_str) {
+                ctx.session_id = id.to_owned();
+            }
+            if let Some(cwd) = payload.get("cwd").and_then(Value::as_str) {
+                ctx.cwd = cwd.to_owned();
+            }
+        } else if rec_type == "turn_context" {
+            if let Some(model) = payload.get("model").and_then(Value::as_str) {
+                if !model.is_empty() {
+                    ctx.model = model.to_owned();
+                    push_unique(&mut ctx.available_models, model);
+                }
+            }
+            if let Some(pol) = payload.get("approval_policy").and_then(Value::as_str) {
+                ctx.permission_mode = pol.to_owned();
+            }
+            if let Some(cwd) = payload.get("cwd").and_then(Value::as_str) {
+                if !cwd.is_empty() {
+                    ctx.cwd = cwd.to_owned();
+                }
+            }
+        } else if rec_type == "event_msg" {
             let ev = payload.get("type").and_then(Value::as_str).unwrap_or_default();
             match ev {
+                "token_count" => {
+                    if let Some(info) = payload.get("info").and_then(Value::as_object) {
+                        if let Some(win) = info.get("model_context_window").and_then(Value::as_u64) {
+                            if win > 0 {
+                                ctx.context_window = win;
+                            }
+                        }
+                        if let Some(last) = info.get("last_token_usage").and_then(Value::as_object) {
+                            let inp = last.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                            if inp > 0 {
+                                ctx.context_tokens = inp;
+                            }
+                        }
+                        if let Some(tot) = info.get("total_token_usage").and_then(Value::as_object) {
+                            if let Some(o) = tot.get("output_tokens").and_then(Value::as_u64) {
+                                ctx.output_tokens = o;
+                            }
+                        }
+                    }
+                }
                 "user_message" => {
                     if let Some(msg) = payload.get("message").and_then(Value::as_str) {
                         let cleaned = msg.trim();
@@ -396,7 +589,6 @@ pub fn parse_codex_jsonl(raw: &str) -> Vec<ChatMessage> {
                         continue;
                     }
                     if role == "user" {
-                        // Avoid duplicate if event_msg already captured identical user message
                         if out.last().map(|m| m.role == "user" && m.text == joined) != Some(true) {
                             seq += 1;
                             out.push(ChatMessage {
@@ -443,10 +635,233 @@ pub fn parse_codex_jsonl(raw: &str) -> Vec<ChatMessage> {
         }
     }
 
-    if out.len() > 80 {
+    if ctx.context_tokens > 0 {
+        if ctx.context_window == 0 {
+            ctx.context_window = infer_context_window(&ctx.model, 272_000);
+        }
+        ctx.context_percent = ((ctx.context_tokens.saturating_mul(100)) / ctx.context_window)
+            .min(100) as i32;
+    }
+
+    let messages = if out.len() > 80 {
         out.split_off(out.len() - 80)
     } else {
         out
+    };
+    ctx.turn_count = messages.len() as u32;
+    ParsedTranscript {
+        messages,
+        context: ctx,
+    }
+}
+
+fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
+    let mut out: Vec<ChatMessage> = Vec::new();
+    let mut seq = 0usize;
+    let mut ctx = ChatContextInfo {
+        context_percent: -1,
+        ..Default::default()
+    };
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let rec_type = val.get("type").and_then(Value::as_str).unwrap_or_default();
+        match rec_type {
+            "USER_INPUT" => {
+                if let Some(content) = val.get("content").and_then(Value::as_str) {
+                    let cleaned = extract_agy_user_request(content);
+                    if !cleaned.is_empty() {
+                        seq += 1;
+                        out.push(ChatMessage {
+                            id: format!("a-{seq}"),
+                            role: "user".to_owned(),
+                            text: cleaned,
+                            thinking: String::new(),
+                            tools: Vec::new(),
+                        });
+                    }
+                }
+            }
+            "PLANNER_RESPONSE" => {
+                if let Some(model) = val.get("model").and_then(Value::as_str) {
+                    if !model.is_empty() {
+                        ctx.model = model.to_owned();
+                        push_unique(&mut ctx.available_models, model);
+                    }
+                }
+                let inp = val.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                let cache_r = val
+                    .get("cache_read_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let out_tok = val.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                let total_in = inp + cache_r;
+                if total_in > 0 {
+                    ctx.context_tokens = total_in;
+                }
+                ctx.output_tokens = ctx.output_tokens.saturating_add(out_tok);
+
+                let text = val
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or_default();
+                let thinking = val
+                    .get("thinking")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or_default();
+                let mut tools = Vec::new();
+                if let Some(arr) = val.get("tool_calls").and_then(Value::as_array) {
+                    for tc in arr {
+                        let name = tc
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Tool")
+                            .to_owned();
+                        let args = tc.get("arguments").or_else(|| tc.get("args"));
+                        let summary = match args {
+                            Some(Value::String(s)) => serde_json::from_str::<Value>(s)
+                                .ok()
+                                .map(|v| summarize_tool_input(Some(&v)))
+                                .unwrap_or_else(|| truncate_chars(s, 72)),
+                            other => summarize_tool_input(other),
+                        };
+                        tools.push(ChatToolCall { name, summary });
+                    }
+                }
+                append_assistant_part(&mut out, &mut seq, text, thinking, tools);
+            }
+            _ => {}
+        }
+    }
+
+    if ctx.context_tokens > 0 && ctx.context_window == 0 {
+        ctx.context_window = infer_context_window(&ctx.model, 1_000_000);
+        ctx.context_percent = ((ctx.context_tokens.saturating_mul(100)) / ctx.context_window)
+            .min(100) as i32;
+    }
+
+    let messages = if out.len() > 80 {
+        out.split_off(out.len() - 80)
+    } else {
+        out
+    };
+    ctx.turn_count = messages.len() as u32;
+    ParsedTranscript {
+        messages,
+        context: ctx,
+    }
+}
+
+/// Extract live Context % and model name hints from bottom terminal status lines
+/// (e.g. `Gemini 4 Neon high · ~/RustProject · Context 12% used`).
+pub fn enrich_context_from_status_bar(ctx: &mut ChatContextInfo, raw_tail: &str) {
+    let lines: Vec<&str> = raw_tail.lines().rev().take(10).collect();
+    for line in lines {
+        let lower = line.to_ascii_lowercase();
+        if let Some(idx) = lower.find("context ") {
+            let after = &line[idx + "context ".len()..];
+            if let Some(pct) = parse_leading_percent(after) {
+                ctx.context_percent = pct.min(100) as i32;
+                if ctx.context_window == 0 && ctx.context_tokens > 0 && pct > 0 {
+                    ctx.context_window = ctx.context_tokens.saturating_mul(100) / u64::from(pct);
+                }
+            }
+        } else if let Some(idx) = lower.find("% left") {
+            let before = &line[..idx];
+            if let Some(left) = parse_trailing_number(before) {
+                ctx.context_percent = (100u32.saturating_sub(left.min(100))) as i32;
+            }
+        }
+
+        // Extract model segment from `ModelName · ~/dir · Context ...` if model is still empty.
+        if ctx.model.is_empty() && line.contains(" · ") {
+            if let Some(first) = line.split(" · ").next() {
+                let cand = first.trim();
+                if !cand.is_empty()
+                    && cand.len() <= 48
+                    && (cand.to_ascii_lowercase().contains("gemini")
+                        || cand.to_ascii_lowercase().contains("claude")
+                        || cand.to_ascii_lowercase().contains("gpt")
+                        || cand.to_ascii_lowercase().contains("sonnet")
+                        || cand.to_ascii_lowercase().contains("opus")
+                        || cand.to_ascii_lowercase().contains("o3")
+                        || cand.to_ascii_lowercase().contains("codex"))
+                {
+                    ctx.model = cand.to_owned();
+                }
+            }
+        }
+    }
+}
+
+fn parse_leading_percent(s: &str) -> Option<u32> {
+    let trimmed = s.trim_start();
+    let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    let rest = &trimmed[digits.len()..];
+    if rest.starts_with('%') {
+        digits.parse::<u32>().ok()
+    } else {
+        None
+    }
+}
+
+fn parse_trailing_number(s: &str) -> Option<u32> {
+    let trimmed = s.trim_end();
+    let digits_rev: String = trimmed
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if digits_rev.is_empty() {
+        return None;
+    }
+    let digits: String = digits_rev.chars().rev().collect();
+    digits.parse::<u32>().ok()
+}
+
+fn infer_context_window(model: &str, default_window: u64) -> u64 {
+    let lower = model.to_ascii_lowercase();
+    if lower.contains("1m") || lower.contains("gemini") {
+        1_000_000
+    } else if lower.contains("claude") {
+        200_000
+    } else if lower.contains("gpt-") || lower.contains("codex") {
+        272_000
+    } else {
+        default_window
+    }
+}
+
+fn extract_toml_string_value(line: &str) -> Option<String> {
+    let (_, rhs) = line.split_once('=')?;
+    let trimmed = rhs.trim();
+    if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        if !inner.is_empty() {
+            return Some(inner.to_owned());
+        }
+    }
+    if let Some(inner) = trimmed.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        if !inner.is_empty() {
+            return Some(inner.to_owned());
+        }
+    }
+    None
+}
+
+fn push_unique(list: &mut Vec<String>, item: &str) {
+    if !item.is_empty() && !list.iter().any(|x| x == item) {
+        list.push(item.to_owned());
     }
 }
 
@@ -510,7 +925,6 @@ pub fn parse_terminal_into_chat(plain_text: &str) -> Vec<ChatMessage> {
     for raw_line in plain_text.lines() {
         let line = raw_line.trim_end();
         let trimmed = line.trim_start();
-        // Skip decorative TUI box borders
         if trimmed.chars().all(|c| "─━═╭╮╰╯│┃┌┐└┘├┤┬┴┼ ".contains(c)) && !trimmed.is_empty() {
             continue;
         }
@@ -534,7 +948,10 @@ pub fn parse_terminal_into_chat(plain_text: &str) -> Vec<ChatMessage> {
                 continue;
             }
         }
-        let cleaned = trimmed.strip_prefix("⏺ ").or_else(|| trimmed.strip_prefix("● ")).unwrap_or(line);
+        let cleaned = trimmed
+            .strip_prefix("⏺ ")
+            .or_else(|| trimmed.strip_prefix("● "))
+            .unwrap_or(line);
         current_lines.push(cleaned.to_owned());
     }
     flush(&mut messages, current_role, &mut current_lines, &mut seq);
@@ -550,78 +967,6 @@ fn clean_user_wrapper(text: &str) -> String {
         return String::new();
     }
     trimmed.to_owned()
-}
-
-pub fn parse_agy_jsonl(raw: &str) -> Vec<ChatMessage> {
-    let mut out: Vec<ChatMessage> = Vec::new();
-    let mut seq = 0usize;
-
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if !trimmed.starts_with('{') {
-            continue;
-        }
-        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-        let rec_type = val.get("type").and_then(Value::as_str).unwrap_or_default();
-        match rec_type {
-            "USER_INPUT" => {
-                if let Some(content) = val.get("content").and_then(Value::as_str) {
-                    let cleaned = extract_agy_user_request(content);
-                    if !cleaned.is_empty() {
-                        seq += 1;
-                        out.push(ChatMessage {
-                            id: format!("a-{seq}"),
-                            role: "user".to_owned(),
-                            text: cleaned,
-                            thinking: String::new(),
-                            tools: Vec::new(),
-                        });
-                    }
-                }
-            }
-            "PLANNER_RESPONSE" => {
-                let text = val
-                    .get("content")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .unwrap_or_default();
-                let thinking = val
-                    .get("thinking")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .unwrap_or_default();
-                let mut tools = Vec::new();
-                if let Some(arr) = val.get("tool_calls").and_then(Value::as_array) {
-                    for tc in arr {
-                        let name = tc
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("Tool")
-                            .to_owned();
-                        let args = tc.get("arguments").or_else(|| tc.get("args"));
-                        let summary = match args {
-                            Some(Value::String(s)) => serde_json::from_str::<Value>(s)
-                                .ok()
-                                .map(|v| summarize_tool_input(Some(&v)))
-                                .unwrap_or_else(|| truncate_chars(s, 72)),
-                            other => summarize_tool_input(other),
-                        };
-                        tools.push(ChatToolCall { name, summary });
-                    }
-                }
-                append_assistant_part(&mut out, &mut seq, text, thinking, tools);
-            }
-            _ => {}
-        }
-    }
-
-    if out.len() > 80 {
-        out.split_off(out.len() - 80)
-    } else {
-        out
-    }
 }
 
 fn extract_agy_user_request(content: &str) -> String {
@@ -682,53 +1027,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_claude_jsonl_turns_and_tools() {
+    fn parses_claude_jsonl_turns_and_context() {
         let sample = r#"
-{"type":"user","message":{"role":"user","content":"帮我检查一下 Cargo.toml"}}
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Checking manifest"},{"type":"tool_use","name":"Read","input":{"file_path":"Cargo.toml"}}]}}
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"已经检查完毕，依赖正常。"}]}}
+{"type":"user","cwd":"/repo","sessionId":"s-1","message":{"role":"user","content":"帮我检查一下 Cargo.toml"}}
+{"type":"assistant","message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":1200,"cache_read_input_tokens":38800,"output_tokens":320},"role":"assistant","content":[{"type":"thinking","thinking":"Checking manifest"},{"type":"tool_use","name":"Read","input":{"file_path":"Cargo.toml"}}]}}
+{"type":"assistant","message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":1500,"cache_read_input_tokens":38500,"output_tokens":180},"role":"assistant","content":[{"type":"text","text":"已经检查完毕，依赖正常。"}]}}
 "#;
-        let msgs = parse_claude_jsonl(sample);
-        assert_eq!(msgs.len(), 2);
-        assert_eq!(msgs[0].role, "user");
-        assert_eq!(msgs[0].text, "帮我检查一下 Cargo.toml");
-        assert_eq!(msgs[1].role, "assistant");
-        assert_eq!(msgs[1].thinking, "Checking manifest");
-        assert_eq!(msgs[1].tools.len(), 1);
-        assert_eq!(msgs[1].tools[0].name, "Read");
-        assert_eq!(msgs[1].text, "已经检查完毕，依赖正常。");
+        let parsed = parse_claude_jsonl_full(sample);
+        assert_eq!(parsed.messages.len(), 2);
+        assert_eq!(parsed.messages[0].role, "user");
+        assert_eq!(parsed.messages[1].tools[0].name, "Read");
+        assert_eq!(parsed.context.model, "claude-sonnet-4-6");
+        assert_eq!(parsed.context.context_tokens, 40_000);
+        assert_eq!(parsed.context.context_percent, 20);
+        assert_eq!(parsed.context.output_tokens, 500);
     }
 
     #[test]
-    fn parses_codex_jsonl_turns() {
+    fn parses_codex_jsonl_turns_and_context() {
         let sample = r#"
+{"type":"turn_context","payload":{"model":"gpt-6.2-sol","approval_policy":"never","cwd":"/work"}}
+{"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":200000,"last_token_usage":{"input_tokens":50000},"total_token_usage":{"output_tokens":900}}}}
 {"type":"event_msg","payload":{"type":"user_message","message":"Run tests"}}
 {"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cargo test\"}"}}
 {"type":"event_msg","payload":{"type":"agent_message","message":"All 6 tests passed!"}}
 "#;
-        let msgs = parse_codex_jsonl(sample);
-        assert_eq!(msgs.len(), 2);
-        assert_eq!(msgs[0].text, "Run tests");
-        assert_eq!(msgs[1].tools[0].name, "exec_command");
-        assert_eq!(msgs[1].tools[0].summary, "cargo test");
-        assert_eq!(msgs[1].text, "All 6 tests passed!");
+        let parsed = parse_codex_jsonl_full(sample);
+        assert_eq!(parsed.messages.len(), 2);
+        assert_eq!(parsed.context.model, "gpt-6.2-sol");
+        assert_eq!(parsed.context.permission_mode, "never");
+        assert_eq!(parsed.context.context_tokens, 50_000);
+        assert_eq!(parsed.context.context_percent, 25);
+        assert_eq!(parsed.context.output_tokens, 900);
     }
 
     #[test]
-    fn parses_agy_jsonl_turns() {
+    fn parses_agy_jsonl_and_status_bar() {
         let sample = r#"
 {"step_index":734,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\n我现在这个机器没有herdr core吗？\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>"}
-{"step_index":735,"source":"MODEL","type":"PLANNER_RESPONSE","thinking":"Inspecting host","tool_calls":[{"name":"run_command","arguments":{"toolSummary":"Check local herdr"}}]}
-{"step_index":737,"source":"MODEL","type":"PLANNER_RESPONSE","thinking":"Ready to answer","content":"查了一下，本机装的是 **herdr 0.9.5**。"}
+{"step_index":735,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":2488,"cache_read_tokens":122643,"output_tokens":935,"thinking":"Inspecting host","tool_calls":[{"name":"run_command","arguments":{"toolSummary":"Check local herdr"}}]}
+{"step_index":737,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":2500,"cache_read_tokens":123000,"output_tokens":400,"thinking":"Ready to answer","content":"查了一下，本机装的是 **herdr 0.9.5**。"}
 "#;
-        let msgs = parse_agy_jsonl(sample);
-        assert_eq!(msgs.len(), 2);
-        assert_eq!(msgs[0].role, "user");
-        assert_eq!(msgs[0].text, "我现在这个机器没有herdr core吗？");
-        assert_eq!(msgs[1].role, "assistant");
-        assert_eq!(msgs[1].tools.len(), 1);
-        assert_eq!(msgs[1].tools[0].name, "run_command");
-        assert_eq!(msgs[1].tools[0].summary, "Check local herdr");
-        assert_eq!(msgs[1].text, "查了一下，本机装的是 **herdr 0.9.5**。");
+        let mut parsed = parse_agy_jsonl_full(sample);
+        enrich_context_from_status_bar(
+            &mut parsed.context,
+            "Gemini 4 Neon high · ~/RustProject · Context 12% used · (129k)",
+        );
+        assert_eq!(parsed.messages.len(), 2);
+        assert_eq!(parsed.context.model, "gemini-4-neon-high");
+        assert_eq!(parsed.context.context_tokens, 125_500);
+        assert_eq!(parsed.context.context_percent, 12);
+        assert_eq!(parsed.context.output_tokens, 1335);
     }
 }

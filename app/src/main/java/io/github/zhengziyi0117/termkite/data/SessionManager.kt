@@ -1,8 +1,11 @@
 package io.github.zhengziyi0117.termkite.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import io.github.zhengziyi0117.termkite.nativecore.ConnectRequestDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
@@ -23,6 +26,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+data class ChatAttachment(
+    val id: String,
+    val displayName: String,
+    val remotePath: String,
+    val sizeBytes: Long = 0L,
+    val isImage: Boolean = false,
+    val isRemoteRef: Boolean = false,
+    val thumbnail: Bitmap? = null,
+)
 
 class SessionManager(private val context: Context) {
     private val store = SecureStore(context)
@@ -376,6 +389,71 @@ class SessionManager(private val context: Context) {
                 }
             }
         }
+
+    suspend fun sftpUploadChatAttachment(
+        sessionId: Long,
+        srcUri: Uri,
+        isImageHint: Boolean,
+    ): Result<ChatAttachment> = withContext(Dispatchers.IO) {
+        runCatching {
+            val remoteDir = "/tmp/termkite-uploads"
+            // Create upload dir if it doesn't already exist; ignore error if present.
+            RustBridge.sftpMkdir(sessionId, remoteDir)
+
+            val mime = context.contentResolver.getType(srcUri).orEmpty()
+            val isImage = isImageHint || mime.startsWith("image/")
+            val rawName = resolveUriFileName(srcUri)?.takeIf { it.isNotBlank() }
+            val extFromMime = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+                ?.takeIf { it.isNotBlank() }
+                ?: if (isImage) "png" else "bin"
+
+            val sanitizedBase = (rawName ?: "${if (isImage) "image" else "file"}.$extFromMime")
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .takeLast(64)
+            val finalName = if (sanitizedBase.contains('.')) {
+                sanitizedBase
+            } else {
+                "$sanitizedBase.$extFromMime"
+            }
+
+            val stamp = System.currentTimeMillis()
+            val remoteName = "${if (isImage) "img" else "att"}_${stamp}_$finalName"
+            val remotePath = "$remoteDir/$remoteName"
+
+            val temp = File.createTempFile("chat_att_", "_$finalName", context.cacheDir)
+            try {
+                context.contentResolver.openInputStream(srcUri)?.use { inp ->
+                    temp.outputStream().use { out -> inp.copyTo(out) }
+                } ?: error("无法读取所选本地文件")
+
+                val bytes = RustBridge.sftpUploadFile(sessionId, temp.absolutePath, remotePath).getOrThrow()
+                val thumb = if (isImage) decodeSafeThumbnail(temp, 160) else null
+                ChatAttachment(
+                    id = "att_$stamp",
+                    displayName = rawName ?: finalName,
+                    remotePath = remotePath,
+                    sizeBytes = bytes,
+                    isImage = isImage,
+                    isRemoteRef = false,
+                    thumbnail = thumb,
+                )
+            } finally {
+                temp.delete()
+            }
+        }
+    }
+
+    private fun decodeSafeThumbnail(file: File, maxDim: Int): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+    }.getOrNull()
 
     suspend fun sftpMkdir(sessionId: Long, path: String): Result<Unit> =
         withContext(Dispatchers.IO) {
