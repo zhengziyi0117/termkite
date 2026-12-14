@@ -786,14 +786,23 @@ fn summarize_bg_result(body: &str) -> (String, String) {
     if lower.contains("still running") {
         return ("running".to_owned(), truncate_chars(body, 220));
     }
-    let is_err = lower.contains("exited with code ")
-        && !lower.contains("exited with code 0")
-        || lower.contains("timed out")
-        || lower.contains("failed with");
-    let status = if is_err { "error" } else { "done" };
-    // Strip verbose wrapper prefix `Task id "..." finished with result:`
+    let is_killed = lower.contains("was canceled") || lower.contains("was cancelled");
+    let is_err = !is_killed
+        && (lower.contains("exited with code ") && !lower.contains("exited with code 0")
+            || lower.contains("timed out")
+            || lower.contains("failed with"));
+    let status = if is_killed {
+        "killed"
+    } else if is_err {
+        "error"
+    } else {
+        "done"
+    };
+    // Strip verbose wrapper prefix `Task id "..." finished/was canceled with result:`
     let cleaned = if let Some(idx) = body.find("finished with result:") {
         body[idx + "finished with result:".len()..].trim()
+    } else if let Some(idx) = body.find("was canceled with result:") {
+        body[idx + "was canceled with result:".len()..].trim()
     } else {
         body.trim()
     };
@@ -1691,37 +1700,37 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                             .unwrap_or_default();
                         tc.output_detail = truncate_detail(raw_out, 8000);
 
-                        if let Some((task_id, desc, log_path)) = extract_agy_bg_task_info(raw_out) {
-                            tc.status = "running".to_owned();
-                            let title = if !tc.summary.is_empty() {
-                                tc.summary.clone()
-                            } else if !desc.is_empty() {
-                                desc.clone()
-                            } else {
-                                task_id.rsplit('/').next().unwrap_or(&task_id).to_owned()
-                            };
-                            activities.upsert(BackgroundActivity {
-                                id: task_id,
-                                kind: if linked_act_id.as_deref().map(|s| s.starts_with("schedule-")).unwrap_or(false) {
-                                    "schedule".to_owned()
-                                } else if linked_act_id.as_deref().map(|s| s.starts_with("workflow-")).unwrap_or(false) {
-                                    "workflow".to_owned()
+                        if step_is_running {
+                            if let Some((task_id, desc, log_path)) = extract_agy_bg_task_info(raw_out) {
+                                tc.status = "running".to_owned();
+                                let title = if !tc.summary.is_empty() {
+                                    tc.summary.clone()
+                                } else if !desc.is_empty() {
+                                    desc.clone()
                                 } else {
-                                    "task".to_owned()
-                                },
-                                title,
-                                status: "running".to_owned(),
-                                subtitle: desc,
-                                log_path,
-                                output_preview: String::new(),
-                                updated_at: ts.clone(),
-                            });
-                        } else {
-                            tc.status = if step_is_running {
-                                "running".to_owned()
+                                    task_id.rsplit('/').next().unwrap_or(&task_id).to_owned()
+                                };
+                                activities.upsert(BackgroundActivity {
+                                    id: task_id,
+                                    kind: if linked_act_id.as_deref().map(|s| s.starts_with("schedule-")).unwrap_or(false) {
+                                        "schedule".to_owned()
+                                    } else if linked_act_id.as_deref().map(|s| s.starts_with("workflow-")).unwrap_or(false) {
+                                        "workflow".to_owned()
+                                    } else {
+                                        "task".to_owned()
+                                    },
+                                    title,
+                                    status: "running".to_owned(),
+                                    subtitle: desc,
+                                    log_path,
+                                    output_preview: String::new(),
+                                    updated_at: ts.clone(),
+                                });
                             } else {
-                                infer_tool_output_status(&tc.output_detail, step_is_err)
-                            };
+                                tc.status = "running".to_owned();
+                            }
+                        } else {
+                            tc.status = infer_tool_output_status(&tc.output_detail, step_is_err);
                             if let Some(aid) = linked_act_id {
                                 if tc.name.eq_ignore_ascii_case("invoke_subagent") {
                                     if let Some(conv_id) = extract_conversation_id_from_output(raw_out) {
@@ -1730,7 +1739,7 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                                     if step_is_err {
                                         activities.update_status(&aid, "error", Some(truncate_detail(raw_out, 400)), &ts);
                                     }
-                                } else if tc.name.eq_ignore_ascii_case("run_workflow") && !step_is_running {
+                                } else if tc.name.eq_ignore_ascii_case("run_workflow") {
                                     let st = if step_is_err { "error" } else { "done" };
                                     activities.update_status(&aid, st, Some(truncate_detail(raw_out, 400)), &ts);
                                 }
@@ -2970,5 +2979,19 @@ Do you trust the contents of this project?
         assert_eq!(done.context.context_tokens, 4729);
         assert_eq!(done.context.context_percent, 1);
         assert!(done.messages.last().unwrap().text.contains("上下文已压缩"));
+    }
+
+    #[test]
+    fn ignores_completed_file_reads_mentioning_bg_task_id_and_marks_canceled_tasks_killed() {
+        let raw = r#"
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-14T10:50:00Z","tool_calls":[{"name":"read_file","arguments":{"Path":"/tmp/test.rs"}},{"name":"run_command","arguments":{"CommandLine":"gh run watch","toolSummary":"Watch CI"}}]}
+{"type":"GENERIC","status":"DONE","created_at":"2026-12-14T10:50:01Z","content":"example: Tool is running as a background task with task id: fake/task-999\nTask Description: test"}
+{"type":"GENERIC","status":"RUNNING","created_at":"2026-12-14T10:50:02Z","content":"Tool is running as a background task with task id: conv-1/task-2841\nTask Description: gh run watch"}
+{"type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-14T10:52:00Z","content":"<SYSTEM_MESSAGE>\n[Message] sender=conv-1/task-2841 content=Task id \"conv-1/task-2841\" was canceled with result:\nTool execution was canceled\n</SYSTEM_MESSAGE>"}
+"#;
+        let parsed = parse_agy_jsonl_full(raw);
+        assert_eq!(parsed.activities.len(), 1);
+        assert_eq!(parsed.activities[0].id, "conv-1/task-2841");
+        assert_eq!(parsed.activities[0].status, "killed");
     }
 }
