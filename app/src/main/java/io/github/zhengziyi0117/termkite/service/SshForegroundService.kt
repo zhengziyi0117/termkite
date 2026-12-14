@@ -338,16 +338,16 @@ class SshForegroundService : Service() {
 
             val contentText = buildString {
                 when {
-                    isWaiting -> append(state.agentStatusMessage.ifBlank { "${state.hostTitle} · 等待你确认下一步操作" })
-                    isWorking -> append(state.agentStatusMessage.ifBlank { "${state.hostTitle} · 正在思考并执行任务…" })
-                    hasAgent -> append(state.agentStatusMessage.ifBlank { "${state.hostTitle} · 就绪" })
+                    isWaiting -> append(state.agentStatusMessage.ifBlank { "等待你确认下一步操作" })
+                    isWorking -> append(state.agentStatusMessage.ifBlank { "正在思考并执行任务…" })
+                    hasAgent -> append(state.agentStatusMessage.ifBlank { "就绪" })
                     else -> append(state.subtitle.ifBlank { "SSH 已连接" })
                 }
                 if (state.contextPercent in 0..100 && hasAgent) {
                     append(" · 上下文 ${state.contextPercent}%")
                 }
                 if (state.sessionCount > 1 && !state.isPreview) {
-                    append(" · ${state.sessionCount} 会话")
+                    append(" · ${state.sessionCount} 台主机")
                 }
             }
 
@@ -355,7 +355,8 @@ class SshForegroundService : Service() {
                 state.isPreview -> "灵动岛预览"
                 isWaiting -> "${state.hostTitle} · 需要审批"
                 isWorking -> "${state.hostTitle} · AI 运行中"
-                state.activeAgentCount > 0 -> "${state.hostTitle} · ${state.activeAgentCount} 个 AI 会话"
+                state.activeAgentCount > 1 -> "${state.hostTitle} · ${state.activeAgentCount} 个 AI 会话"
+                hasAgent -> state.hostTitle
                 else -> "SSH 在线"
             }
 
@@ -427,11 +428,14 @@ class SshForegroundService : Service() {
                 putBundle("miui.focus.actions", actionsBundle)
             }
 
+            // Avoid setting largeIcon on the standard notification card: ROM lock-screen and
+            // shade templates already render smallIcon prominently on the left, so adding
+            // largeIcon duplicates the exact same agent logo on both left and right sides.
+            // The circular badgeBitmap is kept exclusively for HyperIsland (`miui.focus.pics`).
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(
                     if (hasAgent && brand.monoDrawableRes != null) brand.monoDrawableRes else R.drawable.ic_stat_termkite,
                 )
-                .setLargeIcon(badgeBitmap)
                 .setColor(accentInt)
                 .setColorized(false)
                 .setContentTitle(contentTitle)
@@ -517,7 +521,9 @@ class SshForegroundService : Service() {
                     put("enableFloat", isWaiting || state.isPreview)
                     put("isShowNotification", true)
                     put("islandFirstFloat", isWaiting || state.isPreview)
-                    put("showSmallIcon", true)
+                    // baseInfo already carries picFunction; hiding the extra small icon avoids
+                    // rendering two competing icons on the focus card.
+                    put("showSmallIcon", false)
                     put("aodTitle", pillText)
                     put("aodPic", PIC_AGENT_KEY)
 

@@ -92,6 +92,7 @@ class LiveIslandSelectorTest {
         assertFalse("Must not emit fabricated progressInfo when taskProgress is -1", json.contains("\"progressInfo\""))
         assertFalse("Must not fabricate magic progress 65", json.contains(":65"))
         assertTrue("Context percent should still be clearly shown in subtitle", json.contains("上下文 37%"))
+        assertTrue("Focus card must hide redundant smallIcon when picFunction is set", json.contains("\"showSmallIcon\":false"))
     }
 
     @Test

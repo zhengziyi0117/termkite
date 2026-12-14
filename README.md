@@ -3,6 +3,7 @@
 > 纯原生轻量级 Android SSH & Herdr 移动终端 —— **Kotlin Jetpack Compose Material 3 + Rust (`russh` + `vt100`)**。
 
 [![Android CI](https://github.com/zhengziyi0117/termkite/actions/workflows/android.yml/badge.svg)](https://github.com/zhengziyi0117/termkite/actions/workflows/android.yml)
+[![Latest Release](https://img.shields.io/github/v/release/zhengziyi0117/termkite?label=Release&color=2257d6)](https://github.com/zhengziyi0117/termkite/releases/latest)
 [![Preview APK](https://img.shields.io/badge/Download-Preview%20APK-3b5bdb)](https://github.com/zhengziyi0117/termkite/releases/tag/preview)
 [![Website](https://img.shields.io/badge/Website-termkite-0e8a61)](https://zhengziyi0117.github.io/termkite/)
 
@@ -29,6 +30,7 @@
 
 ## 下载安装
 
+- **最新正式版（`v*` 标签构建）**：[GitHub Releases · Latest](https://github.com/zhengziyi0117/termkite/releases/latest)
 - **最新滚动预览版（`main` 自动构建）**：[GitHub Releases · Preview](https://github.com/zhengziyi0117/termkite/releases/tag/preview)
 - **官网介绍页**：[https://zhengziyi0117.github.io/termkite/](https://zhengziyi0117.github.io/termkite/)
 - **包名**：`io.github.zhengziyi0117.termkite`
