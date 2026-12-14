@@ -1,10 +1,13 @@
 package io.github.zhengziyi0117.termkite.data
 
+import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HerdrDtoDecodingTest {
@@ -79,5 +82,44 @@ class HerdrDtoDecodingTest {
         )
         assertEquals("", minimalSnap.sessionTitle)
         assertEquals("", minimalSnap.sessionSummary)
+    }
+
+    @Test
+    fun decodesAgentCapabilitiesOrchestratorAndMissingFieldsSafely() {
+        val fullCapsJson = """
+            {
+              "agent_kind": "Agy",
+              "default_model": "Orchestrator (Neon)",
+              "default_permission_mode": "auto",
+              "default_effort": "high",
+              "fast_mode": false,
+              "credits_summary": "42",
+              "cli_version": "1.5.30",
+              "orchestrator": {
+                "planner": "claude-opus-5-5-high",
+                "executor": "gemini-4-hydrogen-medium",
+                "supports_role_config": true,
+                "future_field": "ignored"
+              },
+              "models": [],
+              "commands": [],
+              "quotas": [],
+              "unknown_top_level": 99
+            }
+        """.trimIndent()
+        val full = json.decodeFromString(AgentCapabilitiesDto.serializer(), fullCapsJson)
+        assertEquals("1.5.30", full.cliVersion)
+        assertEquals("claude-opus-5-5-high", full.orchestrator.planner)
+        assertEquals("gemini-4-hydrogen-medium", full.orchestrator.executor)
+        assertTrue(full.orchestrator.supportsRoleConfig)
+
+        val legacyCaps = json.decodeFromString(
+            AgentCapabilitiesDto.serializer(),
+            """{"agent_kind":"Agy","default_model":"gemini-4-neon-high"}""",
+        )
+        assertEquals("", legacyCaps.cliVersion)
+        assertEquals("", legacyCaps.orchestrator.planner)
+        assertEquals("", legacyCaps.orchestrator.executor)
+        assertFalse(legacyCaps.orchestrator.supportsRoleConfig)
     }
 }

@@ -1963,21 +1963,33 @@ pub fn enrich_context_from_status_bar(ctx: &mut ChatContextInfo, raw_tail: &str)
             }
         }
 
-        // Extract model segment from `ModelName · ~/dir · Context ...` if model is still empty.
-        if ctx.model.is_empty() && line.contains(" · ") {
+        // Extract model segment from `ModelName · ~/dir · Context ...`.
+        // When the live status bar explicitly indicates Orchestrator mode, prefer that over an
+        // underlying executor model recorded on the last transcript turn (e.g. `gemini-4-hydrogen-high`).
+        if line.contains(" · ") {
             if let Some(first) = line.split(" · ").next() {
                 let cand = first.trim();
-                if !cand.is_empty()
-                    && cand.len() <= 48
-                    && (cand.to_ascii_lowercase().contains("gemini")
-                        || cand.to_ascii_lowercase().contains("claude")
-                        || cand.to_ascii_lowercase().contains("gpt")
-                        || cand.to_ascii_lowercase().contains("sonnet")
-                        || cand.to_ascii_lowercase().contains("opus")
-                        || cand.to_ascii_lowercase().contains("o3")
-                        || cand.to_ascii_lowercase().contains("codex"))
-                {
-                    ctx.model = cand.to_owned();
+                let cand_lower = cand.to_ascii_lowercase();
+                let is_status_bar_line = lower.contains("context ")
+                    || lower.contains("% left")
+                    || lower.contains("ctx ")
+                    || line.contains(" · ~/")
+                    || line.contains(" · /");
+                if !cand.is_empty() && cand.len() <= 56 {
+                    if is_status_bar_line && cand_lower.starts_with("orchestrator") {
+                        ctx.model = cand.to_owned();
+                    } else if ctx.model.is_empty()
+                        && (cand_lower.contains("orchestrator")
+                            || cand_lower.contains("gemini")
+                            || cand_lower.contains("claude")
+                            || cand_lower.contains("gpt")
+                            || cand_lower.contains("sonnet")
+                            || cand_lower.contains("opus")
+                            || cand_lower.contains("o3")
+                            || cand_lower.contains("codex"))
+                    {
+                        ctx.model = cand.to_owned();
+                    }
                 }
             }
         }
@@ -3127,5 +3139,19 @@ Do you trust the contents of this project?
         let parsed = parse_agy_jsonl_full(raw);
         assert_eq!(parsed.activities.len(), 1);
         assert_eq!(parsed.activities[0].status, "error");
+    }
+
+    #[test]
+    fn status_bar_orchestrator_overrides_raw_executor_model() {
+        let mut ctx = ChatContextInfo {
+            model: "gemini-4-hydrogen-high".to_owned(),
+            ..Default::default()
+        };
+        enrich_context_from_status_bar(
+            &mut ctx,
+            "Orchestrator (Gemini 4 Neon) · ~/RustProject/termkite · Context 18% used\n",
+        );
+        assert_eq!(ctx.model, "Orchestrator (Gemini 4 Neon)");
+        assert_eq!(ctx.context_percent, 18);
     }
 }

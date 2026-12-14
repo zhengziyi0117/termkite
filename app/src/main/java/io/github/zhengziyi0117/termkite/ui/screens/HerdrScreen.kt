@@ -151,6 +151,7 @@ import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
+import io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.ui.components.ActiveBackgroundActivityStrip
 import io.github.zhengziyi0117.termkite.ui.components.AgentBrandAvatar
@@ -199,6 +200,7 @@ import io.github.zhengziyi0117.termkite.ui.components.formatByteSize
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.looksLikeFilePath
 import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
+import io.github.zhengziyi0117.termkite.ui.components.modelOptionsForAgent
 import io.github.zhengziyi0117.termkite.ui.components.parseFileLinkTarget
 import io.github.zhengziyi0117.termkite.ui.components.pickHeadlineQuota
 import io.github.zhengziyi0117.termkite.ui.components.resolveAgentBrand
@@ -1410,6 +1412,7 @@ private fun HerdrAiChatView(
                                 activeModel = activeModel,
                                 activeEffort = activeEffort,
                                 fastMode = activeFastMode,
+                                orchestratorPlanner = capabilities?.orchestrator?.planner.orEmpty(),
                             ),
                             fontSize = 11.5.sp,
                             color = cs.onSurfaceVariant,
@@ -1530,6 +1533,7 @@ private fun HerdrAiChatView(
                                             activeModel = activeModel,
                                             activeEffort = activeEffort,
                                             fastMode = activeFastMode,
+                                            orchestratorPlanner = capabilities?.orchestrator?.planner.orEmpty(),
                                         )
                                         else -> "新会话已就绪"
                                     },
@@ -2260,6 +2264,7 @@ private fun HerdrAiChatView(
                 activeModel = activeModel,
                 activeEffort = activeEffort,
                 fastMode = activeFastMode,
+                orchestratorPlanner = capabilities?.orchestrator?.planner.orEmpty(),
             ),
             permissionMode = effectivePermissionMode,
             contextPercent = contextPct,
@@ -2317,6 +2322,8 @@ private fun HerdrAiChatView(
             activeModel = activeModel,
             activeEffort = activeEffort,
             activeFastMode = activeFastMode,
+            cliVersion = capabilities?.cliVersion.orEmpty(),
+            orchestratorConfig = capabilities?.orchestrator ?: OrchestratorConfigDto(),
             discoveredLive = capabilities?.models.orEmpty(),
             transcriptModels = contextInfo.availableModels,
             loadingCapabilities = loadingCapabilities,
@@ -2330,6 +2337,34 @@ private fun HerdrAiChatView(
             },
             onToggleFastMode = { enabled ->
                 executeHarnessInput(if (enabled) "/fast on" else "/fast off", fromMenuClick = false)
+            },
+            onApplyOrchestratorConfig = { planner, executor ->
+                sessionManager.setAgyOrchestratorConfig(
+                    sessionId = session.sessionId,
+                    planner = planner.id,
+                    executor = executor.id,
+                ).map { saved ->
+                    capabilities = capabilities?.copy(orchestrator = saved)
+                    val allOpts = modelOptionsForAgent(
+                        agentKind = agentName,
+                        activeModel = activeModel,
+                        discoveredLive = capabilities?.models.orEmpty(),
+                        transcriptModels = contextInfo.availableModels,
+                    )
+                    val orchFam = ModelCatalogGrouper.groupModels(allOpts, agentName)
+                        .firstOrNull { it.isOrchestrator }
+                    val (cmd, label) = ModelCatalogGrouper.resolveOrchestratorCommand(
+                        orchestratorFamily = orchFam,
+                        plannerOption = planner,
+                        executorOption = executor,
+                    )
+                    executeHarnessInput(cmd, fromMenuClick = false, displayModelOverride = label)
+                    commandFeedback = if (planner.id.equals(executor.id, ignoreCase = true)) {
+                        "已切换为单模型 → ${planner.label}"
+                    } else {
+                        "已更新 Orchestrator：${planner.label} → ${executor.label}"
+                    }
+                }
             },
         )
     }

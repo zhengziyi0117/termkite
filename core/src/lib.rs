@@ -233,6 +233,28 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrSetAgyOrchestrator(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    planner: JString,
+    executor: JString,
+) -> jstring {
+    let json = match (get_string(&mut env, &planner), get_string(&mut env, &executor)) {
+        (Ok(p), Ok(e)) => match runtime().block_on(registry().herdr_set_agy_orchestrator(
+            session_id as u64,
+            &p,
+            &e,
+        )) {
+            Ok(cfg) => ok_json(cfg),
+            Err(err) => err_json(err),
+        },
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrDashboard(
     mut env: JNIEnv,
     _class: JClass,

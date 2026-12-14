@@ -151,6 +151,13 @@ data class QuotaBucketDto(
 )
 
 @Serializable
+data class OrchestratorConfigDto(
+    val planner: String = "",
+    val executor: String = "",
+    @SerialName("supports_role_config") val supportsRoleConfig: Boolean = false,
+)
+
+@Serializable
 data class AgentCapabilitiesDto(
     @SerialName("agent_kind") val agentKind: String = "",
     @SerialName("default_model") val defaultModel: String = "",
@@ -158,6 +165,8 @@ data class AgentCapabilitiesDto(
     @SerialName("default_effort") val defaultEffort: String = "",
     @SerialName("fast_mode") val fastMode: Boolean = false,
     @SerialName("credits_summary") val creditsSummary: String = "",
+    @SerialName("cli_version") val cliVersion: String = "",
+    val orchestrator: OrchestratorConfigDto = OrchestratorConfigDto(),
     val models: List<DiscoveredModelDto> = emptyList(),
     val commands: List<DiscoveredCommandDto> = emptyList(),
     val quotas: List<QuotaBucketDto> = emptyList(),
@@ -384,6 +393,9 @@ object RustBridge {
     private external fun nativeHerdrAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): String
 
     @JvmStatic
+    private external fun nativeHerdrSetAgyOrchestrator(sessionId: Long, planner: String, executor: String): String
+
+    @JvmStatic
     private external fun nativeHerdrGitDiff(sessionId: Long, cwd: String): String
 
     @JvmStatic
@@ -507,6 +519,9 @@ object RustBridge {
 
     fun herdrAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): Result<AgentCapabilitiesDto> =
         decodeResult(nativeHerdrAgentCapabilities(sessionId, agentKind, cwd), "Failed to discover remote agent capabilities")
+
+    fun herdrSetAgyOrchestrator(sessionId: Long, planner: String, executor: String): Result<OrchestratorConfigDto> =
+        decodeResult(nativeHerdrSetAgyOrchestrator(sessionId, planner, executor), "Failed to save Agy orchestrator settings")
 
     fun herdrGitDiff(sessionId: Long, cwd: String): Result<GitDiffSnapshotDto> =
         decodeResult(nativeHerdrGitDiff(sessionId, cwd), "Failed to read remote Git diff")

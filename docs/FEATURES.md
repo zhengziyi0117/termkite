@@ -17,7 +17,7 @@
   - **4 种权限/运行模式** `标准安全审批 (DEFAULT)`、`自动放行安全操作 (AUTO)`、`规划模式 (PLAN)`、`权限全放开 (YOLO)`（自动拼装 `--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox` / `--permission-mode` / `-s read-only` 等原生参数）。
   - 支持开启「续接上次会话（`--continue` / `resume --last`）」、自定义默认 Agent / 默认权限模式 / 默认模型（持久化在设置页）。
 - [x] **远端真实能力自动发现（`core/src/agent_meta.rs`）**
-  - 自动探测远端真实可用模型列表与默认配置（`agy` / `claude` / `codex`）。
+  - 自动探测远端真实可用模型列表、CLI 版本与默认配置（`agy` / `claude` / `codex`），并在 `agy >= 1.5.14` 上原生支持 Orchestrator 双模型调度（按账号真实可用模型动态选配 Planner / Executor 及其 Effort 并原子写回远端 `settings.json`，旧版自动回退预设别名）。
   - 自动扫描远端项目级与用户级自定义斜杠命令及 Skills，与内置斜杠命令智能合并（`SlashCommandSheet`）。
   - 自动拉取并展示模型配额/用量额度（`QuotaBucket`，含剩余百分比、5h/weekly 窗口与重置时间，支持按当前模型高亮展示）。
 - [x] **类 ChatGPT 原生富文本对话流**
