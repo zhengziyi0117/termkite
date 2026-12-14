@@ -11,7 +11,7 @@
 
 - [x] **Herdr Core 探测与零终端接入**
   - 产品以新版 Herdr Core 为目标，现有 `hc` 和 `herdr` 两条通信路径见[架构说明](ARCHITECTURE.md)。自动探测远端安装与运行状态。未安装时提供清晰引导卡片。
-  - 免进终端直接展示全部 AI 会话列表（下拉刷新 + Shimmer 骨架屏）、支持新建会话与关闭/销毁会话。
+  - 免进终端直接展示全部 AI 会话列表（下拉刷新 + Shimmer 骨架屏、自动读取 Herdr 元数据及精确绑定的 Agy/Codex/Claude 会话标题与简介）、支持新建会话与关闭/销毁会话。
 - [x] **多 AI CLI 适配、品牌图标与启动控制**
   - 原生支持 **`agy`（Antigravity）**、**`claude`（Claude Code）**、**`codex`**、**`gemini`**、**`opencode`**、**`deepseek`** 及自定义命令启动，全链路配备专属矢量品牌图标（会话列表、对话顶栏、AI 回复头像、新建对话、模型列表、设置页与灵动岛通知徽章统一一致）。
   - **4 种权限/运行模式** `标准安全审批 (DEFAULT)`、`自动放行安全操作 (AUTO)`、`规划模式 (PLAN)`、`权限全放开 (YOLO)`（自动拼装 `--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox` / `--permission-mode` / `-s read-only` 等原生参数）。
@@ -65,6 +65,6 @@
 
 - [x] 主机配置支持增删改查，可使用密码认证 / SSH 私钥认证（密钥库关联或内联私钥 + 口令）、自定义端口、启动命令、Tailscale 标记与最近连接记录。
 - [x] SSH 主机密钥首次连接（TOFU）SHA-256 指纹核验与密钥变更前高危拦截，使用 `EncryptedSharedPreferences` + Android Keystore 加密存储凭据（Keystore 不可用时仅内存临时态且严禁明文回退，恢复后自动迁移遗留降级数据并读回校验后清理），支持客户端本地生成 Ed25519 密钥对、一键复制公钥、指纹展示与密钥管理。
-- [x] 外观与偏好设置支持跟随系统 / 深色 / 浅色主题、Android 12+ Material You 动态取色、终端字体与配色预览、AI 默认 Agent / 默认权限模式 / 默认续接会话配置。
+- [x] 外观与偏好设置支持跟随系统 / 深色 / 浅色主题、Android 12+ Material You 动态取色、Android 13+ 桌面图标莫奈单色取色（Themed Icon）、终端字体与配色预览、AI 默认 Agent / 默认权限模式 / 默认续接会话配置。
 - [ ] SSH 本地/远程端口转发（`-L` / `-R`）与跳板机（ProxyJump）（规划）。
 - [ ] Tailscale 设备自动发现 & 导入 `~/.ssh/config` 一键同步多台主机（规划）。

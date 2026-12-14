@@ -771,12 +771,13 @@ private fun ConversationRowItem(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                val displayTitle = stripLeadingHarnessPrefix(item.title, item.agentKind).ifBlank { item.id }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = stripLeadingHarnessPrefix(item.title, item.agentKind).ifBlank { item.id },
+                        text = displayTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = cs.onSurface,
                         maxLines = 1,
@@ -793,13 +794,24 @@ private fun ConversationRowItem(
                     }
                 }
 
+                val summaryText = item.summary.trim().takeIf { it.isNotEmpty() && it != displayTitle }
+                if (summaryText != null) {
+                    Text(
+                        text = summaryText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
                 val subline = item.statusMessage.ifBlank { shortPath(item.cwd) }
                 if (subline.isNotBlank()) {
                     Text(
                         text = subline,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = if (summaryText != null) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                         fontFamily = if (item.statusMessage.isBlank()) FontFamily.Monospace else FontFamily.Default,
-                        color = cs.onSurfaceVariant,
+                        color = if (summaryText != null) cs.onSurfaceVariant.copy(alpha = 0.8f) else cs.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -910,6 +922,8 @@ private fun HerdrAiChatView(
     val harness = remember(agentName) { AgentHarness.fromAgentKind(agentName) }
     val contextInfo = chatSnapshot?.context ?: ChatContextInfoDto(cwd = item.cwd)
     val effectiveCwd = contextInfo.cwd.ifBlank { item.cwd }
+    val effectiveTitle = chatSnapshot?.sessionTitle?.takeIf { it.isNotBlank() } ?: item.title
+    val effectiveSummary = chatSnapshot?.sessionSummary?.takeIf { it.isNotBlank() } ?: item.summary
     val effectivePermissionMode = contextInfo.permissionMode.ifBlank { capabilities?.defaultPermissionMode.orEmpty() }
     val activeModel = optimisticModelLabel?.takeIf { it.isNotBlank() }
         ?: contextInfo.model.ifBlank { capabilities?.defaultModel.orEmpty() }
@@ -1129,7 +1143,7 @@ private fun HerdrAiChatView(
         session.hostId,
         item.id,
         agentName,
-        item.title,
+        effectiveTitle,
         liveStatus,
         chatSnapshot?.statusMessage,
         contextInfo.contextPercent,
@@ -1139,7 +1153,7 @@ private fun HerdrAiChatView(
             hostId = session.hostId,
             itemId = item.id,
             agentKind = agentName,
-            title = item.title.ifBlank { item.name },
+            title = effectiveTitle.ifBlank { item.name },
             status = liveStatus,
             statusMessage = chatSnapshot?.statusMessage.orEmpty().ifBlank { item.statusMessage },
             contextPercent = contextInfo.contextPercent,
@@ -1354,7 +1368,7 @@ private fun HerdrAiChatView(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = stripLeadingHarnessPrefix(item.title, agentName)
+                            text = stripLeadingHarnessPrefix(effectiveTitle, agentName)
                                 .ifBlank { shortPath(effectiveCwd).ifBlank { "对话" } },
                             style = MaterialTheme.typography.titleMedium,
                             color = cs.onSurface,
@@ -2221,7 +2235,8 @@ private fun HerdrAiChatView(
     if (showControlSheet) {
         ChatControlSheet(
             agentName = agentName,
-            sessionTitle = item.title.ifBlank { shortPath(effectiveCwd).ifBlank { "对话" } },
+            sessionTitle = effectiveTitle.ifBlank { shortPath(effectiveCwd).ifBlank { "对话" } },
+            sessionSummary = effectiveSummary,
             hostLabel = session.label.removeSuffix(" · Herdr"),
             hostAddress = session.address,
             connected = session.connected,

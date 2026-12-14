@@ -188,6 +188,7 @@ struct ActiveSession {
     status: Arc<Mutex<SessionStatus>>,
     herdr_probe: Mutex<HerdrProbeResult>,
     herdr_dashboard_cache: Mutex<Option<(Instant, HerdrDashboard)>>,
+    session_title_cache: Mutex<HashMap<String, (Instant, herdr_client::SessionTitleMeta)>>,
     transcript_cache: Mutex<HashMap<String, TranscriptCacheEntry>>,
     sftp: tokio::sync::Mutex<Option<Arc<SftpSession>>>,
 }
@@ -398,6 +399,7 @@ impl SessionRegistry {
             status,
             herdr_probe: Mutex::new(herdr.clone()),
             herdr_dashboard_cache: Mutex::new(None),
+            session_title_cache: Mutex::new(HashMap::new()),
             transcript_cache: Mutex::new(HashMap::new()),
             sftp: tokio::sync::Mutex::new(None),
         });
@@ -471,6 +473,59 @@ impl SessionRegistry {
         Ok(probe)
     }
 
+    async fn enrich_session_titles(
+        &self,
+        session: &ActiveSession,
+        items: &mut [herdr_client::HerdrItem],
+    ) {
+        const TITLE_HIT_TTL: Duration = Duration::from_secs(60);
+        const TITLE_MISS_TTL: Duration = Duration::from_secs(8);
+
+        let mut pending_queries: Vec<herdr_client::SessionTitleQuery> = Vec::new();
+        let mut seen_keys = std::collections::HashSet::new();
+        let item_queries: Vec<Option<herdr_client::SessionTitleQuery>> = items
+            .iter()
+            .map(herdr_client::session_title_query_for_item)
+            .collect();
+
+        {
+            let cache = session.session_title_cache.lock();
+            for q in item_queries.iter().flatten() {
+                let fresh = cache.get(&q.cache_key).is_some_and(|(ts, meta)| {
+                    let ttl = if !meta.title.is_empty() || !meta.summary.is_empty() {
+                        TITLE_HIT_TTL
+                    } else {
+                        TITLE_MISS_TTL
+                    };
+                    ts.elapsed() < ttl
+                });
+                if !fresh && seen_keys.insert(q.cache_key.clone()) {
+                    pending_queries.push(q.clone());
+                }
+            }
+        }
+
+        if !pending_queries.is_empty() {
+            let fetched =
+                herdr_client::fetch_session_titles_batch(&session.handle, &pending_queries).await;
+            let now = Instant::now();
+            let mut cache = session.session_title_cache.lock();
+            for q in &pending_queries {
+                let meta = fetched.get(&q.cache_key).cloned().unwrap_or_default();
+                cache.insert(q.cache_key.clone(), (now, meta));
+            }
+        }
+
+        let cache = session.session_title_cache.lock();
+        for (item, q_opt) in items.iter_mut().zip(item_queries.iter()) {
+            if let Some(q) = q_opt {
+                if let Some((_, meta)) = cache.get(&q.cache_key) {
+                    herdr_client::apply_session_title_meta(item, meta);
+                }
+            }
+        }
+    }
+
     pub async fn herdr_dashboard(&self, session_id: u64) -> Result<HerdrDashboard, String> {
         let session = self.get(session_id)?;
         let mut probe = session.herdr_probe.lock().clone();
@@ -482,7 +537,8 @@ impl SessionRegistry {
                 *session.herdr_probe.lock() = probe.clone();
             }
         }
-        let dash = herdr_client::fetch_dashboard(&session.handle, &probe).await?;
+        let mut dash = herdr_client::fetch_dashboard(&session.handle, &probe).await?;
+        self.enrich_session_titles(&session, &mut dash.items).await;
         *session.herdr_dashboard_cache.lock() = Some((Instant::now(), dash.clone()));
         Ok(dash)
     }
@@ -578,11 +634,11 @@ impl SessionRegistry {
             }
         });
         let cached_transcript = session.transcript_cache.lock().get(target_id).cloned();
-        let (snapshot, updated_cache) = transcript::fetch_chat_snapshot_cached(
+        let (mut snapshot, updated_cache) = transcript::fetch_chat_snapshot_cached(
             &session.handle,
             &probe,
             target_id,
-            cached_item,
+            cached_item.clone(),
             cached_transcript,
         )
         .await?;
@@ -594,6 +650,85 @@ impl SessionRegistry {
         } else {
             session.transcript_cache.lock().remove(target_id);
         }
+
+        // Enrich open chat snapshot with exact bound session title/summary (TTL-cached).
+        let live_query = cached_item
+            .as_ref()
+            .and_then(herdr_client::session_title_query_for_item)
+            .or_else(|| {
+                let sid = snapshot.context.session_id.trim();
+                if sid.is_empty() {
+                    return None;
+                }
+                let lower = snapshot.agent_kind.trim().to_ascii_lowercase();
+                let agent = if lower == "agy" || lower.contains("antigravity") {
+                    "agy"
+                } else if lower.contains("claude") {
+                    "claude"
+                } else if lower.contains("codex") {
+                    "codex"
+                } else {
+                    return None;
+                };
+                let kind = if sid.contains('/') { "path" } else { "id" };
+                Some(herdr_client::SessionTitleQuery {
+                    cache_key: format!("{agent}|{kind}|{sid}"),
+                    agent: agent.to_owned(),
+                    kind: kind.to_owned(),
+                    value: sid.to_owned(),
+                })
+            });
+        if let Some(q) = live_query {
+            const TITLE_HIT_TTL: Duration = Duration::from_secs(60);
+            const TITLE_MISS_TTL: Duration = Duration::from_secs(8);
+            let cached_meta = {
+                let cache = session.session_title_cache.lock();
+                cache.get(&q.cache_key).and_then(|(ts, meta)| {
+                    let ttl = if !meta.title.is_empty() || !meta.summary.is_empty() {
+                        TITLE_HIT_TTL
+                    } else {
+                        TITLE_MISS_TTL
+                    };
+                    if ts.elapsed() < ttl {
+                        Some(meta.clone())
+                    } else {
+                        None
+                    }
+                })
+            };
+            let meta = match cached_meta {
+                Some(m) => m,
+                None => {
+                    let fetched = herdr_client::fetch_session_titles_batch(
+                        &session.handle,
+                        std::slice::from_ref(&q),
+                    )
+                    .await;
+                    let m = fetched.get(&q.cache_key).cloned().unwrap_or_default();
+                    session
+                        .session_title_cache
+                        .lock()
+                        .insert(q.cache_key.clone(), (Instant::now(), m.clone()));
+                    m
+                }
+            };
+            let explicit = cached_item.as_ref().is_some_and(|i| i.has_explicit_title);
+            if !explicit && !meta.title.is_empty() {
+                snapshot.session_title = meta.title.clone();
+                snapshot.session_summary = if !meta.summary.is_empty() && meta.summary != meta.title {
+                    meta.summary
+                } else {
+                    String::new()
+                };
+            } else if explicit {
+                if !meta.title.is_empty() && meta.title != snapshot.session_title {
+                    snapshot.session_summary = meta.title;
+                } else if !meta.summary.is_empty() && meta.summary != snapshot.session_title {
+                    snapshot.session_summary = meta.summary;
+                }
+            }
+        }
+
         Ok(snapshot)
     }
 
