@@ -23,11 +23,11 @@
 - [x] **类 ChatGPT 原生富文本对话流**
   - **GFM Markdown 渲染** 标题、列表、引用、行内代码、链接，以及**横向可滚动宽表**（`ScrollableMarkdownTable`）。
   - **增强代码块** 35+ 语言语法高亮、固定行号栏、行数徽章、超长自动折叠、一键复制、**全屏 Rosemoe Sora Editor 视图**。
-  - **离线 Mermaid 图表** 深浅色主题同步、高度自适应、图表 ↔ 源码切换、全屏双指缩放查看。
+  - **离线 Mermaid 图表** 深浅色主题同步、高度自适应、图表 ↔ 源码切换、全屏双指缩放查看。通过官方 `WebViewAssetLoader` + `securityLevel: 'strict'` 沙箱加载内置静态资源，拒绝外部网络请求/导航并使用 `textContent` 安全回退。
   - **原生 LaTeX 数学公式** 支持 `$$...$$` 块级公式及 `latex`/`math`/`tex` 代码块原生渲染。
   - **GitHub 风格 Diff 卡片** `diff`/`patch` 按 `+`（绿）/ `-`（红）/ `@@`（靛蓝）着色并统计 `+N / -M`，超长自动折叠。
   - **思考过程 & 可点击工具调用详情** 思考过程带字数统计与左侧强调条可折叠展示。连续 `>=2` 个工具调用自动收起为「已执行 N 步」时间线卡片并按 Bash/Edit/Read/Search/Web/MCP 分类配图标。**每一步工具调用均可点击展开详情 Sheet**，查看可用的调用参数/指令、执行输出、异常状态与一键复制/直达打开文件。
-  - **草稿持久化与防丢消息发送** `SecureStore` 保存草稿文本，`SessionManager` 在内存中管理待发附件、当前会话和发送队列。切 Tab 时保留输入，重连及进程重启需单独验证。消息发送运行在独立长生命周期协程并自动重试，支持「发送中 / 已发送 / 失败重试」状态展示，Rust 侧在 fallback 提交时插入 150 ms 间隔以减少 TUI 吞回车的情况。
+  - **严格会话绑定、增量读取与单次防重复发送** 结构化日志仅在精确路径或会话 ID（及 Claude 单文件目录）可核验时绑定，禁止按全局最新文件猜测，未绑定时稳定回退到当前窗口实时视图；已绑定日志按 inode/offset 增量读取，并修复 Codex 任意事件顺序的去重同时保留用户连续相同提问。草稿按 `hostId::targetId` 持久化、附件与发件队列按 `sessionId|targetId` 隔离，发送运行在独立长生命周期协程且超时后先对账绝不盲目双发，支持「发送中 / 已发送 / 超时待确认 / 失败恢复草稿与重试」状态。
   - **回复操作栏 & 智能贴底** 每条 AI 回复支持一键复制。新消息到达时处于底部自动跟随，上滑翻阅历史时不抢滚动。
 - [x] **交互菜单、附件与远程文件联动**
   - **原生交互式菜单捕捉（`NativeInteractiveMenuCard`）** 自动识别远端 CLI 弹出的交互选择/审批菜单，转化为原生卡片点选交互（替代进终端按上下键）。
@@ -43,28 +43,28 @@
 - [x] 复用已建立的加密 SSH 通道，零二次认证，支持多主机切换。
 - [x] 面包屑路径导航、目录搜索与排序、下拉刷新与 Shimmer 骨架屏。
 - [x] 文件上传（手机 → 远端）、下载（远端 → 手机）、新建文件夹、重命名、删除。
-- [x] **Rosemoe Sora Editor 在线查看与编辑** 支持行号、双指缩放字号、自动换行开关、文件内搜索定位、Undo/Redo、修改后直接 SFTP 写回保存。
+- [x] **Rosemoe Sora Editor 在线查看与安全编辑** 支持行号、双指缩放字号、自动换行开关、文件内搜索定位、Undo/Redo；与聊天文件弹层共用 `RemoteFileEditorController`，分离读取/保存错误、失败保留编辑器和草稿，经同目录临时文件 + 字节完整性校验 + 权限保留 + `posix-rename@openssh.com` 原子替换安全保存，并对符号链接及非 UTF-8 文件自动锁定只读保护。
 - [x] **多格式预览** `.md` 支持 Markdown 预览 ↔ 源码编辑切换。常见图片格式支持采样预览与双指缩放查看。
 - [ ] 批量多选操作（批量下载/删除）与大文件传输进度通知增强（规划）。
 
 ## 4 原生终端（目标 60 fps，`TerminalScreen` + `NativeTerminalView`）
 
-- [x] Rust `vt100` 完整终端状态机 + 原生 Canvas 渲染，支持多会话 Tab 切换与历史回滚（Scrollback）。
+- [x] Rust `vt100` 完整终端状态机 + 紧凑 CJK/ASCII 合并 span + 后台线程快照解码 + 原生 Canvas 网格渲染，支持多会话 Tab 切换（按 `sessionId` 独立同步 PTY 尺寸）与历史回滚（Scrollback）。
 - [x] 支持 Android 系统默认输入法键盘（中文/英文/粘贴）+ 底部扩展快捷键栏（`ExtraKeysBar`：`Esc`、`Tab`、`Ctrl`、`Alt`、方向键、常用符号等）。
 - [x] 终端支持多套内置配色主题（如 Tokyo Night 等）、内置 `JetBrains Mono` / 系统等宽 / 导入本地 `.ttf` `.otf` 自定义字体、字号/行高/光标样式（竖线/方块/下划线）实时调节。
 - [ ] 长按拖选文本复制、自动识别终端内 URL 点击打开、鼠标上报模式 SGR 1006（规划）。
 
 ## 5 后台保活、实况通知与灵动岛（`SshForegroundService`）
 
-- [x] 前台服务用于维持 SSH 长连接，需覆盖系统超时和进程重启，支持保持屏幕常亮开关。
-- [x] 已接入 **Android 16 Live Updates**（`POST_PROMOTED_NOTIFICATIONS`、`setRequestPromotedOngoing`、`setShortCriticalText`）与 **小米澎湃超级岛 / 焦点通知（`miui.focus.param` protocol v3 + `miui.focus.pics` + `miui.focus.actions`）**，请求展示 Agent 图标、运行和待确认状态，实际效果需按系统版本与设备验证。
-- [x] 设置页内置设备灵动岛能力诊断、一键「测试灵动岛效果」（预览 `Agy 运行中` / `Claude 待审批`）及通知/超级岛权限直达入口。
+- [x] 前台服务维持 SSH 长连接并覆盖 Android 15 `onTimeout` 优雅收尾与前台恢复提示，支持保持屏幕常亮开关。
+- [x] 已接入 **Android 16 Live Updates**（`POST_PROMOTED_NOTIFICATIONS`、`setRequestPromotedOngoing`、`setShortCriticalText`）与 **小米澎湃超级岛 / 焦点通知（`miui.focus.param` protocol v3 + `miui.focus.pics` + `miui.focus.actions`）**，保留真实来源主机/会话/对话路由、支持点击「立即审批」直达对应会话、锁屏隐私脱敏摘要，并将上下文占用与真实任务进度明确分离（不伪造固定进度）。
+- [x] 设置页内置设备灵动岛能力诊断、独立通知 ID 的一键「测试灵动岛效果」（自动 15 秒消退且关闭预览绝不影响正式 SSH 保活服务）及通知/超级岛权限直达入口。
 - [ ] 进一步适配 OPPO ColorOS 流体云、vivo OriginOS 原子岛专属扩展模板与通知栏直接发送审批指令（规划）。
 
 ## 6 主机、密钥、设置与网络能力（`HostsScreen` / `HostEditorSheet` / `KeychainSheet` / `SettingsScreen`）
 
 - [x] 主机配置支持增删改查，可使用密码认证 / SSH 私钥认证（密钥库关联或内联私钥 + 口令）、自定义端口、启动命令、Tailscale 标记与最近连接记录。
-- [x] 正常路径使用 `EncryptedSharedPreferences` 和 Android Keystore（初始化失败时的降级风险见[评审](TermKite-v3.8.0-3756e65-review.md)），支持客户端本地生成 Ed25519 密钥对、一键复制公钥、指纹展示与密钥管理。
+- [x] SSH 主机密钥首次连接（TOFU）SHA-256 指纹核验与密钥变更前高危拦截，使用 `EncryptedSharedPreferences` + Android Keystore 加密存储凭据（Keystore 不可用时仅内存临时态且严禁明文回退，恢复后自动迁移遗留降级数据并读回校验后清理），支持客户端本地生成 Ed25519 密钥对、一键复制公钥、指纹展示与密钥管理。
 - [x] 外观与偏好设置支持跟随系统 / 深色 / 浅色主题、Android 12+ Material You 动态取色、终端字体与配色预览、AI 默认 Agent / 默认权限模式 / 默认续接会话配置。
 - [ ] SSH 本地/远程端口转发（`-L` / `-R`）与跳板机（ProxyJump）（规划）。
 - [ ] Tailscale 设备自动发现 & 导入 `~/.ssh/config` 一键同步多台主机（规划）。

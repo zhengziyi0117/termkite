@@ -67,6 +67,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,8 +92,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
+import io.github.zhengziyi0117.termkite.data.RemoteFileEditorController
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatToolCallDto
@@ -1745,44 +1748,47 @@ fun ChatRemoteFileViewerSheet(
         fileExt in setOf("md", "markdown", "mdx")
     }
 
-    var loading by remember(fileLink.path) { mutableStateOf(true) }
-    var errorMsg by remember(fileLink.path) { mutableStateOf<String?>(null) }
-    var textContent by remember(fileLink.path) { mutableStateOf("") }
-    var fileSize by remember(fileLink.path) { mutableStateOf(0L) }
-    var truncated by remember(fileLink.path) { mutableStateOf(false) }
-    var isBinary by remember(fileLink.path) { mutableStateOf(false) }
-    var previewBitmap by remember(fileLink.path) { mutableStateOf<Bitmap?>(null) }
+    val fileEditor = remember(sessionId, fileLink.path) {
+        RemoteFileEditorController(
+            readFile = { sessionManager.sftpReadText(sessionId, fileLink.path) },
+            writeFile = { content, expectedMtime, expectedSize ->
+                sessionManager.sftpWriteText(sessionId, fileLink.path, content, expectedMtime, expectedSize)
+            },
+        )
+    }
+    val editorUi by fileEditor.state.collectAsStateWithLifecycle()
 
-    var editMode by remember(fileLink.path) { mutableStateOf(false) }
+    var imageLoading by remember(fileLink.path) { mutableStateOf(isImageExt) }
+    var imageError by remember(fileLink.path) { mutableStateOf<String?>(null) }
+    var previewBitmap by remember(fileLink.path) { mutableStateOf<Bitmap?>(null) }
     var markdownPreview by remember(fileLink.path) { mutableStateOf(isMarkdownExt && fileLink.startLine == null) }
     var searchOpen by remember(fileLink.path) { mutableStateOf(false) }
     var wordWrap by remember(fileLink.path) { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    var statusToast by remember { mutableStateOf<String?>(null) }
+    var copyToast by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(sessionId, fileLink.path) {
-        loading = true
-        errorMsg = null
-        statusToast = null
+        copyToast = null
         if (isImageExt) {
+            imageLoading = true
+            imageError = null
+            previewBitmap = null
             sessionManager.sftpLoadImagePreview(sessionId, fileLink.path)
-                .onSuccess { bmp ->
-                    previewBitmap = bmp
-                    isBinary = true
-                }
-                .onFailure { err -> errorMsg = err.message ?: "无法加载图片" }
+                .onSuccess { bmp -> previewBitmap = bmp }
+                .onFailure { err -> imageError = err.message ?: "无法加载图片" }
+            imageLoading = false
         } else {
-            sessionManager.sftpReadText(sessionId, fileLink.path)
-                .onSuccess { res ->
-                    textContent = res.content
-                    fileSize = res.size
-                    truncated = res.truncated
-                    isBinary = res.isBinary
-                }
-                .onFailure { err -> errorMsg = err.message ?: "无法读取文件" }
+            fileEditor.load()
         }
-        loading = false
     }
+
+    val isLoading = if (isImageExt) imageLoading else editorUi.loading
+    val readError = if (isImageExt) imageError else editorUi.readError
+    val loadedContent = editorUi.content
+    val isBinary = isImageExt || loadedContent?.isBinary == true
+    val fileSize = loadedContent?.size ?: 0L
+    val editMode = editorUi.editMode
+    val saving = editorUi.saving
+    val textContent = if (editMode) editorUi.draftText else loadedContent?.content.orEmpty()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1841,7 +1847,7 @@ fun ChatRemoteFileViewerSheet(
                     )
                 }
 
-                if (!isImageExt && !isBinary && textContent.isNotEmpty()) {
+                if (!isImageExt && !isBinary && loadedContent != null) {
                     if (isMarkdownExt && !editMode) {
                         ExpressiveIconButton(
                             icon = if (markdownPreview) Icons.Rounded.Code else Icons.Rounded.Visibility,
@@ -1907,40 +1913,37 @@ fun ChatRemoteFileViewerSheet(
                         onDismiss()
                     },
                 )
-                if (!isImageExt && !isBinary && textContent.isNotEmpty()) {
+                if (!isImageExt && !isBinary && loadedContent != null) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.ContentCopy,
                         contentDescription = "复制",
                         size = 34.dp,
                         iconSize = 18.dp,
                         onClick = {
-                            val latest = if (editMode) editorController.currentText() else textContent
+                            val latest = if (editMode) {
+                                editorController.readTextOrNull() ?: editorUi.draftText
+                            } else {
+                                loadedContent.content
+                            }
                             clipboard.setText(AnnotatedString(latest))
-                            statusToast = "已复制"
+                            copyToast = "已复制"
                         },
                     )
-                    if (!truncated) {
+                    if (editorUi.canEdit) {
                         if (editMode) {
                             ExpressiveIconButton(
                                 icon = Icons.Rounded.Save,
                                 contentDescription = "保存",
-                                enabled = !saving,
+                                enabled = !saving && editorController.isAttached,
                                 containerColor = cs.primaryContainer,
                                 contentColor = cs.onPrimaryContainer,
                                 size = 34.dp,
                                 iconSize = 18.dp,
                                 onClick = {
-                                    val updated = editorController.currentText()
+                                    val snapshot = editorController.readTextOrNull()
                                     scope.launch {
-                                        saving = true
-                                        sessionManager.sftpWriteText(sessionId, fileLink.path, updated)
-                                            .onSuccess {
-                                                textContent = updated
-                                                editMode = false
-                                                statusToast = "已保存"
-                                            }
-                                            .onFailure { err -> statusToast = "保存失败：${err.message}" }
-                                        saving = false
+                                        copyToast = null
+                                        fileEditor.save(snapshot)
                                     }
                                 },
                             )
@@ -1952,7 +1955,8 @@ fun ChatRemoteFileViewerSheet(
                                 iconSize = 18.dp,
                                 onClick = {
                                     markdownPreview = false
-                                    editMode = true
+                                    copyToast = null
+                                    fileEditor.enterEditMode()
                                 },
                             )
                         }
@@ -1960,16 +1964,41 @@ fun ChatRemoteFileViewerSheet(
                 }
             }
 
-            if (statusToast != null) {
-                Text(
-                    text = statusToast.orEmpty(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SemanticColors.Emerald,
-                )
+            if (!editorUi.saveError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = cs.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = editorUi.saveError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = fileEditor::clearSaveError) {
+                            Text("知道了")
+                        }
+                    }
+                }
+            } else {
+                val toastText = copyToast ?: editorUi.statusNotice
+                if (!toastText.isNullOrBlank()) {
+                    Text(
+                        text = toastText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SemanticColors.Emerald,
+                    )
+                }
             }
 
             when {
-                loading -> {
+                isLoading -> {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1980,14 +2009,14 @@ fun ChatRemoteFileViewerSheet(
                     }
                 }
 
-                errorMsg != null -> {
+                readError != null -> {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = cs.errorContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = errorMsg.orEmpty(),
+                            text = readError.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onErrorContainer,
                             modifier = Modifier.padding(14.dp),
@@ -2059,6 +2088,13 @@ fun ChatRemoteFileViewerSheet(
                 }
 
                 else -> {
+                    if (editorUi.readOnlyReason != null) {
+                        Text(
+                            text = editorUi.readOnlyReason.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SemanticColors.Amber,
+                        )
+                    }
                     SoraCodeViewerEditor(
                         text = textContent,
                         fileNameOrLang = fileLink.fileName,

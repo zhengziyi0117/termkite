@@ -123,6 +123,7 @@ import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.ChatAttachment
+import io.github.zhengziyi0117.termkite.data.ConversationKeys
 import io.github.zhengziyi0117.termkite.data.OutgoingMessageState
 import io.github.zhengziyi0117.termkite.data.PendingOutgoingMessage
 import io.github.zhengziyi0117.termkite.data.SessionManager
@@ -210,14 +211,27 @@ fun HerdrScreen(
     var prefillNewChatPerm by remember { mutableStateOf<AiPermissionMode?>(null) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(currentSession?.sessionId) {
+    val expectedPrefix = currentSession?.let { "${it.sessionId}|" }.orEmpty()
+    val persistedItemId = if (expectedPrefix.isNotEmpty()) {
+        activeConversationKey?.takeIf { it.startsWith(expectedPrefix) }?.removePrefix(expectedPrefix)
+    } else null
+    val openedItem = remember(persistedItemId, currentSession?.sessionId, dashboards, cachedOpenedItem) {
+        val sid = currentSession?.sessionId ?: return@remember null
+        if (persistedItemId == null) null
+        else dashboards[sid]?.items?.find { it.id == persistedItemId }
+            ?: cachedOpenedItem?.takeIf { it.id == persistedItemId }
+    }
+
+    // Only poll the session list when the list view itself is visible (eliminates redundant list+chat overlap).
+    LaunchedEffect(currentSession?.sessionId, openedItem != null) {
         val sid = currentSession?.sessionId ?: return@LaunchedEffect
-        loading = true
-        sessionManager.refreshHerdrDashboard(sid)
+        if (openedItem != null) return@LaunchedEffect
+        loading = dashboards[sid] == null
+        sessionManager.refreshHerdrDashboard(sid, force = false)
         loading = false
         while (isActive) {
-            delay(3_000)
-            sessionManager.refreshHerdrDashboard(sid)
+            delay(3_500)
+            sessionManager.refreshHerdrDashboard(sid, force = false)
         }
     }
 
@@ -239,19 +253,11 @@ fun HerdrScreen(
         return
     }
 
-    // Active native Chat view (restored automatically across Tab switches via SessionManager)
-    val expectedPrefix = "${currentSession.sessionId}:"
-    val persistedItemId = activeConversationKey?.takeIf { it.startsWith(expectedPrefix) }?.removePrefix(expectedPrefix)
-    val openedItem = remember(persistedItemId, dashboards[currentSession.sessionId], cachedOpenedItem) {
-        if (persistedItemId == null) null
-        else dashboards[currentSession.sessionId]?.items?.find { it.id == persistedItemId }
-            ?: cachedOpenedItem?.takeIf { it.id == persistedItemId }
-    }
     if (openedItem != null) {
         val latestItem = dashboards[currentSession.sessionId]?.items?.find { it.id == openedItem.id } ?: openedItem
         BackHandler {
             cachedOpenedItem = null
-            sessionManager.setActiveHerdrConversation(null)
+            sessionManager.setActiveHerdrConversation(null, null)
         }
         HerdrAiChatView(
             session = currentSession,
@@ -260,19 +266,19 @@ fun HerdrScreen(
             sessionManager = sessionManager,
             onBack = {
                 cachedOpenedItem = null
-                sessionManager.setActiveHerdrConversation(null)
+                sessionManager.setActiveHerdrConversation(null, null)
             },
             onOpenRawTerminal = { onAttachRawTerminal(currentSession, latestItem.id) },
             onKillConversation = {
                 scope.launch {
                     sessionManager.killHerdrItem(currentSession.sessionId, latestItem.id)
                     cachedOpenedItem = null
-                    sessionManager.setActiveHerdrConversation(null)
+                    sessionManager.setActiveHerdrConversation(null, null)
                 }
             },
             onStartNewYoloSession = { agentId, cwd ->
                 cachedOpenedItem = null
-                sessionManager.setActiveHerdrConversation(null)
+                sessionManager.setActiveHerdrConversation(null, null)
                 prefillNewChatAgent = agentId
                 prefillNewChatCwd = cwd
                 prefillNewChatPerm = AiPermissionMode.YOLO
@@ -494,7 +500,7 @@ fun HerdrScreen(
                             shape = groupedItemShape(idx, visibleItems.size),
                             onOpenChat = {
                                 cachedOpenedItem = item
-                                sessionManager.setActiveHerdrConversation("${currentSession.sessionId}:${item.id}")
+                                sessionManager.setActiveHerdrConversation(currentSession.sessionId, item.id)
                             },
                         )
                     }
@@ -525,14 +531,20 @@ fun HerdrScreen(
                     scope.launch {
                         sessionManager.runHerdrItem(currentSession.sessionId, name, cmd, cwd)
                             .onSuccess { createdId ->
-                                val fresh = sessionManager.refreshHerdrDashboard(currentSession.sessionId).getOrNull()
+                                val fresh = sessionManager.refreshHerdrDashboard(currentSession.sessionId, force = true).getOrNull()
                                 val found = fresh?.items?.find { it.id == createdId }
                                 if (found != null) {
                                     cachedOpenedItem = found
-                                    sessionManager.setActiveHerdrConversation("${currentSession.sessionId}:${found.id}")
+                                    sessionManager.setActiveHerdrConversation(currentSession.sessionId, found.id)
                                     if (openingPrompt.isNotBlank()) {
                                         delay(1_200)
-                                        sessionManager.sendHerdrPromptReliable(currentSession.sessionId, found.id, openingPrompt, trackOptimistic = true)
+                                        sessionManager.sendHerdrPromptReliable(
+                                            sessionId = currentSession.sessionId,
+                                            hostId = currentSession.hostId,
+                                            targetId = found.id,
+                                            text = openingPrompt,
+                                            trackOptimistic = true,
+                                        )
                                     }
                                 } else {
                                     statusBanner = "已启动 $name"
@@ -685,14 +697,17 @@ private fun HerdrAiChatView(
     val allPendingAttachments by sessionManager.chatPendingAttachments.collectAsStateWithLifecycle()
     val allOutgoing by sessionManager.outgoingMessages.collectAsStateWithLifecycle()
 
-    val composerText = allDrafts[item.id].orEmpty()
-    val pendingAttachments = allPendingAttachments[item.id].orEmpty()
-    val outgoingForItem = allOutgoing[item.id].orEmpty()
+    val draftKey = remember(session.hostId, item.id) { ConversationKeys.draftKey(session.hostId, item.id) }
+    val memKey = remember(session.sessionId, item.id) { ConversationKeys.memoryKey(session.sessionId, item.id) }
+
+    val composerText = allDrafts[draftKey].orEmpty()
+    val pendingAttachments = allPendingAttachments[memKey].orEmpty()
+    val outgoingForItem = allOutgoing[memKey].orEmpty()
     val sending = outgoingForItem.any { it.state == OutgoingMessageState.SENDING }
 
-    var chatSnapshot by remember(item.id) { mutableStateOf<HerdrChatSnapshotDto?>(null) }
-    var capabilities by remember(item.id) { mutableStateOf<AgentCapabilitiesDto?>(null) }
-    var loadingCapabilities by remember(item.id) { mutableStateOf(false) }
+    var chatSnapshot by remember(session.sessionId, item.id) { mutableStateOf<HerdrChatSnapshotDto?>(null) }
+    var capabilities by remember(session.sessionId, item.id) { mutableStateOf<AgentCapabilitiesDto?>(null) }
+    var loadingCapabilities by remember(session.sessionId, item.id) { mutableStateOf(false) }
     var uploadingAttachment by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
 
@@ -724,7 +739,7 @@ private fun HerdrAiChatView(
         sessionManager.fetchHerdrChatSnapshot(session.sessionId, item.id)
             .onSuccess { snap ->
                 chatSnapshot = snap
-                sessionManager.reconcileOutgoingMessages(item.id, snap.messages)
+                sessionManager.reconcileOutgoingMessages(session.sessionId, item.id, snap.messages)
             }
     }
 
@@ -733,6 +748,7 @@ private fun HerdrAiChatView(
         if (clean.isEmpty()) return
         sessionManager.sendHerdrPromptReliable(
             sessionId = session.sessionId,
+            hostId = session.hostId,
             targetId = item.id,
             text = clean,
             trackOptimistic = showOptimistic,
@@ -749,10 +765,10 @@ private fun HerdrAiChatView(
             return
         }
         if (spec.immediate) {
-            sessionManager.updateChatDraft(item.id, "")
+            sessionManager.updateChatDraft(session.hostId, item.id, "")
             dispatchPrompt(spec.command, showOptimistic = true)
         } else {
-            sessionManager.updateChatDraft(item.id, "${spec.command} ")
+            sessionManager.updateChatDraft(session.hostId, item.id, "${spec.command} ")
         }
     }
 
@@ -764,7 +780,7 @@ private fun HerdrAiChatView(
                 uploadingAttachment = true
                 uploadError = null
                 sessionManager.sftpUploadChatAttachment(session.sessionId, uri, isImageHint = true)
-                    .onSuccess { att -> sessionManager.addChatAttachment(item.id, att) }
+                    .onSuccess { att -> sessionManager.addChatAttachment(session.sessionId, item.id, att) }
                     .onFailure { err -> uploadError = "上传失败：${err.message}" }
                 uploadingAttachment = false
             }
@@ -779,17 +795,17 @@ private fun HerdrAiChatView(
                 uploadingAttachment = true
                 uploadError = null
                 sessionManager.sftpUploadChatAttachment(session.sessionId, uri, isImageHint = false)
-                    .onSuccess { att -> sessionManager.addChatAttachment(item.id, att) }
+                    .onSuccess { att -> sessionManager.addChatAttachment(session.sessionId, item.id, att) }
                     .onFailure { err -> uploadError = "上传失败：${err.message}" }
                 uploadingAttachment = false
             }
         }
     }
 
-    LaunchedEffect(item.id) {
+    LaunchedEffect(session.sessionId, item.id) {
         pollChat()
         while (isActive) {
-            delay(1_500)
+            delay(1_800)
             pollChat()
         }
     }
@@ -816,6 +832,7 @@ private fun HerdrAiChatView(
 
     LaunchedEffect(
         session.sessionId,
+        session.hostId,
         item.id,
         agentName,
         item.title,
@@ -825,6 +842,7 @@ private fun HerdrAiChatView(
     ) {
         sessionManager.reportActiveChatLiveState(
             sessionId = session.sessionId,
+            hostId = session.hostId,
             itemId = item.id,
             agentKind = agentName,
             title = item.title.ifBlank { item.name },
@@ -834,9 +852,9 @@ private fun HerdrAiChatView(
         )
     }
 
-    DisposableEffect(item.id) {
+    DisposableEffect(session.sessionId, item.id) {
         onDispose {
-            sessionManager.clearActiveChatLiveState(item.id)
+            sessionManager.clearActiveChatLiveState(session.sessionId, item.id)
         }
     }
 
@@ -1138,8 +1156,9 @@ private fun HerdrAiChatView(
                             sessionId = session.sessionId,
                             sessionManager = sessionManager,
                             onOpenFileLink = { link -> previewFileLink = link },
-                            onRetry = { sessionManager.retryOutgoingMessage(session.sessionId, item.id, pending.id) },
-                            onDismiss = { sessionManager.dismissOutgoingMessage(item.id, pending.id) },
+                            onRetry = { sessionManager.retryOutgoingMessage(session.sessionId, session.hostId, item.id, pending.id) },
+                            onRestoreDraft = { sessionManager.restoreOutgoingToDraft(session.sessionId, session.hostId, item.id, pending.id) },
+                            onDismiss = { sessionManager.dismissOutgoingMessage(session.sessionId, item.id, pending.id) },
                         )
                     }
                 }
@@ -1435,7 +1454,7 @@ private fun HerdrAiChatView(
                                 }
                             }
                             IconButton(
-                                onClick = { sessionManager.removeChatAttachment(item.id, att.id) },
+                                onClick = { sessionManager.removeChatAttachment(session.sessionId, item.id, att.id) },
                                 modifier = Modifier.size(22.dp),
                             ) {
                                 Icon(Icons.Rounded.Close, contentDescription = "移除", modifier = Modifier.size(14.dp), tint = cs.onSurfaceVariant)
@@ -1489,7 +1508,7 @@ private fun HerdrAiChatView(
                     }
                     BasicTextField(
                         value = composerText,
-                        onValueChange = { sessionManager.updateChatDraft(item.id, it) },
+                        onValueChange = { sessionManager.updateChatDraft(session.hostId, item.id, it) },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
                         cursorBrush = SolidColor(cs.primary),
                         maxLines = 5,
@@ -1568,8 +1587,8 @@ private fun HerdrAiChatView(
                             }.trim()
 
                             if (composed.isEmpty()) return@ExpressiveIconButton
-                            sessionManager.updateChatDraft(item.id, "")
-                            sessionManager.clearChatAttachments(item.id)
+                            sessionManager.updateChatDraft(session.hostId, item.id, "")
+                            sessionManager.clearChatAttachments(session.sessionId, item.id)
                             dispatchPrompt(composed, showOptimistic = true)
                         },
                     )
@@ -1667,7 +1686,7 @@ private fun HerdrAiChatView(
                     isRemoteRef = true,
                 )
                 if (pendingAttachments.none { it.remotePath == fullPath }) {
-                    sessionManager.addChatAttachment(item.id, ref)
+                    sessionManager.addChatAttachment(session.sessionId, item.id, ref)
                 }
             },
         )
@@ -1692,7 +1711,7 @@ private fun HerdrAiChatView(
                     isRemoteRef = true,
                 )
                 if (pendingAttachments.none { it.remotePath == fullPath }) {
-                    sessionManager.addChatAttachment(item.id, ref)
+                    sessionManager.addChatAttachment(session.sessionId, item.id, ref)
                 }
             },
         )
@@ -1903,6 +1922,7 @@ private fun PendingUserOutgoingBubble(
     sessionManager: SessionManager,
     onOpenFileLink: (ParsedFileLink) -> Unit,
     onRetry: () -> Unit,
+    onRestoreDraft: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1955,6 +1975,59 @@ private fun PendingUserOutgoingBubble(
                     )
                 }
             }
+            OutgoingMessageState.AMBIGUOUS_NEED_RECONCILE -> {
+                Surface(
+                    shape = CircleShape,
+                    color = cs.secondaryContainer,
+                    modifier = Modifier.padding(end = 2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = SemanticColors.Amber,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "响应超时，请核对是否已执行",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSecondaryContainer,
+                        )
+                        Text(
+                            text = "重发",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.primary,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onRetry)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        )
+                        Text(
+                            text = "改回草稿",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSecondaryContainer,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onRestoreDraft)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "忽略",
+                            tint = cs.onSecondaryContainer,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onDismiss),
+                        )
+                    }
+                }
+            }
             OutgoingMessageState.FAILED -> {
                 Surface(
                     shape = CircleShape,
@@ -1985,6 +2058,15 @@ private fun PendingUserOutgoingBubble(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable(onClick = onRetry)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        )
+                        Text(
+                            text = "恢复草稿",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onErrorContainer,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onRestoreDraft)
                                 .padding(horizontal = 4.dp, vertical = 1.dp),
                         )
                         Icon(

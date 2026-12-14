@@ -17,6 +17,18 @@ data class ConnectRequestDto(
     val rows: Int = 32,
     val cols: Int = 80,
     @SerialName("initial_command") val initialCommand: String? = null,
+    @SerialName("expected_host_key") val expectedHostKey: String? = null,
+    @SerialName("trusted_fingerprint") val trustedFingerprint: String? = null,
+)
+
+@Serializable
+data class HostKeyVerifyPayloadDto(
+    val status: String = "unknown", // "unknown" | "mismatch"
+    val host: String = "",
+    val port: Int = 22,
+    @SerialName("key_type") val keyType: String = "",
+    val fingerprint: String = "",
+    @SerialName("expected_fingerprint") val expectedFingerprint: String? = null,
 )
 
 @Serializable
@@ -184,6 +196,16 @@ data class SftpFileContentDto(
     val size: Long = 0L,
     val truncated: Boolean = false,
     @SerialName("is_binary") val isBinary: Boolean = false,
+    @SerialName("modified_sec") val modifiedSec: Long = 0L,
+    @SerialName("is_symlink") val isSymlink: Boolean = false,
+    @SerialName("is_lossy_utf8") val isLossyUtf8: Boolean = false,
+)
+
+@Serializable
+data class SftpWriteResultDto(
+    val path: String = "",
+    val size: Long = 0L,
+    @SerialName("modified_sec") val modifiedSec: Long = 0L,
 )
 
 @Serializable
@@ -191,6 +213,8 @@ data class ConnectResponseDto(
     @SerialName("session_id") val sessionId: Long,
     @SerialName("latency_ms") val latencyMs: Long,
     val herdr: HerdrProbeDto = HerdrProbeDto(),
+    @SerialName("host_key_fingerprint") val hostKeyFingerprint: String = "",
+    @SerialName("host_key_type") val hostKeyType: String = "",
 )
 
 @Serializable
@@ -309,7 +333,13 @@ object RustBridge {
     private external fun nativeSftpReadText(sessionId: Long, path: String, maxBytes: Int): String
 
     @JvmStatic
-    private external fun nativeSftpWriteText(sessionId: Long, path: String, content: String): String
+    private external fun nativeSftpWriteText(
+        sessionId: Long,
+        path: String,
+        content: String,
+        expectedMtime: Long,
+        expectedSize: Long,
+    ): String
 
     @JvmStatic
     private external fun nativeSftpDownloadFile(sessionId: Long, remotePath: String, localPath: String): String
@@ -415,8 +445,26 @@ object RustBridge {
     fun sftpReadText(sessionId: Long, path: String, maxBytes: Int = 512 * 1024): Result<SftpFileContentDto> =
         decodeResult(nativeSftpReadText(sessionId, path, maxBytes), "Failed to read remote file")
 
-    fun sftpWriteText(sessionId: Long, path: String, content: String): Result<Unit> =
-        decodeResult<Boolean>(nativeSftpWriteText(sessionId, path, content), "Failed to save remote file").map { }
+    const val HOST_KEY_VERIFY_PREFIX = "HOST_KEY_VERIFY:"
+    const val SEND_AMBIGUOUS_PREFIX = "SEND_AMBIGUOUS:"
+
+    fun parseHostKeyVerifyError(message: String?): HostKeyVerifyPayloadDto? {
+        if (message == null || !message.startsWith(HOST_KEY_VERIFY_PREFIX)) return null
+        val payload = message.removePrefix(HOST_KEY_VERIFY_PREFIX)
+        return runCatching { json.decodeFromString<HostKeyVerifyPayloadDto>(payload) }.getOrNull()
+    }
+
+    fun sftpWriteText(
+        sessionId: Long,
+        path: String,
+        content: String,
+        expectedMtime: Long = -1L,
+        expectedSize: Long = -1L,
+    ): Result<SftpWriteResultDto> =
+        decodeResult(
+            nativeSftpWriteText(sessionId, path, content, expectedMtime, expectedSize),
+            "Failed to save remote file",
+        )
 
     fun sftpDownloadFile(sessionId: Long, remotePath: String, localPath: String): Result<Long> =
         decodeResult(nativeSftpDownloadFile(sessionId, remotePath, localPath), "Failed to download file")

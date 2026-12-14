@@ -445,41 +445,39 @@ fun SettingsScreen(
                             onClick = {
                                 previewStep = (previewStep + 1) % 3
                                 when (previewStep) {
-                                    1 -> SshForegroundService.update(
+                                    1 -> SshForegroundService.showPreview(
                                         context = context,
-                                        enabled = true,
                                         state = LiveIslandState(
                                             hostTitle = "dev-box",
                                             subtitle = "root@dev-box",
                                             sessionCount = 1,
-                                            latencyMs = 18,
                                             agentKind = "agy",
                                             agentTitle = "重构灵动岛适配",
                                             agentStatus = "working",
                                             agentStatusMessage = "正在编译并验证 Android Release…",
-                                            contextPercent = 68,
+                                            contextPercent = 42,
+                                            taskProgress = 68,
                                             activeAgentCount = 2,
                                             isPreview = true,
                                         ),
                                     )
-                                    2 -> SshForegroundService.update(
+                                    2 -> SshForegroundService.showPreview(
                                         context = context,
-                                        enabled = true,
                                         state = LiveIslandState(
                                             hostTitle = "dev-box",
                                             subtitle = "root@dev-box",
                                             sessionCount = 1,
-                                            latencyMs = 18,
                                             agentKind = "claude",
-                                            agentTitle = "发布 v3.8.0",
+                                            agentTitle = "发布 v3.10.0",
                                             agentStatus = "waiting",
                                             agentStatusMessage = "等待确认执行 git push origin main",
-                                            contextPercent = 42,
+                                            contextPercent = 36,
+                                            taskProgress = -1,
                                             activeAgentCount = 2,
                                             isPreview = true,
                                         ),
                                     )
-                                    else -> SshForegroundService.stop(context)
+                                    else -> SshForegroundService.dismissPreview(context)
                                 }
                             },
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),

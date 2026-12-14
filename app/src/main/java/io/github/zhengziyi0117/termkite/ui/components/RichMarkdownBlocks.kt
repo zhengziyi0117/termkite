@@ -4,9 +4,13 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewAssetLoader
+import java.io.ByteArrayInputStream
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -616,17 +620,26 @@ private fun MermaidWebView(
               color: $fgHex;
             }
           </style>
-          <script src="file:///android_asset/web/mermaid.min.js"></script>
+          <script src="https://appassets.androidplatform.net/assets/web/mermaid.min.js"></script>
         </head>
         <body>
           <div class="mermaid" id="diagram">$escaped</div>
           <script>
             (function() {
+              function showSafeFallback() {
+                var el = document.getElementById('diagram');
+                if (!el) return;
+                var raw = el.textContent || '';
+                var pre = document.createElement('pre');
+                pre.className = 'fallback';
+                pre.textContent = raw;
+                el.replaceChildren(pre);
+              }
               try {
                 mermaid.initialize({
                   startOnLoad: false,
                   theme: '$themeName',
-                  securityLevel: 'loose',
+                  securityLevel: 'strict',
                   fontFamily: 'sans-serif'
                 });
                 mermaid.run({ nodes: [document.getElementById('diagram')] }).then(function() {
@@ -636,11 +649,11 @@ private fun MermaidWebView(
                       window.TermKiteMermaid.onHeight(h);
                     }
                   }, 60);
-                }).catch(function(err) {
-                  document.getElementById('diagram').innerHTML = '<pre class="fallback">' + document.getElementById('diagram').textContent + '</pre>';
+                }).catch(function() {
+                  showSafeFallback();
                 });
               } catch (e) {
-                document.getElementById('diagram').innerHTML = '<pre class="fallback">' + document.getElementById('diagram').textContent + '</pre>';
+                showSafeFallback();
               }
             })();
           </script>
@@ -654,18 +667,53 @@ private fun MermaidWebView(
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
+            val assetLoader = WebViewAssetLoader.Builder()
+                .setDomain("appassets.androidplatform.net")
+                .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
+                .build()
             WebView(ctx).apply {
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 settings.javaScriptEnabled = true
-                settings.allowFileAccess = true
+                settings.allowFileAccess = false
                 settings.allowContentAccess = false
+                @Suppress("DEPRECATION")
+                settings.allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                settings.allowUniversalAccessFromFileURLs = false
                 settings.domStorageEnabled = false
                 settings.cacheMode = WebSettings.LOAD_NO_CACHE
                 settings.builtInZoomControls = interactiveZoom
                 settings.displayZoomControls = false
                 settings.useWideViewPort = interactiveZoom
                 settings.loadWithOverviewMode = interactiveZoom
-                webViewClient = WebViewClient()
+                webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): WebResourceResponse {
+                        val url = request?.url
+                        if (url != null &&
+                            url.scheme == "https" &&
+                            url.host == "appassets.androidplatform.net" &&
+                            url.path?.startsWith("/assets/web/") == true
+                        ) {
+                            assetLoader.shouldInterceptRequest(url)?.let { return it }
+                        }
+                        return WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            403,
+                            "Forbidden",
+                            emptyMap(),
+                            ByteArrayInputStream(ByteArray(0)),
+                        )
+                    }
+
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): Boolean = true
+                }
                 addJavascriptInterface(
                     object {
                         @JavascriptInterface
@@ -681,7 +729,7 @@ private fun MermaidWebView(
             if (lastLoadedHtml != html) {
                 lastLoadedHtml = html
                 webView.loadDataWithBaseURL(
-                    "file:///android_asset/web/",
+                    "https://appassets.androidplatform.net/assets/web/",
                     html,
                     "text/html",
                     "UTF-8",

@@ -430,14 +430,30 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
     session_id: jlong,
     path: JString,
     content: JString,
+    expected_mtime: jlong,
+    expected_size: jlong,
 ) -> jstring {
+    let exp_mtime = if expected_mtime >= 0 {
+        Some(expected_mtime as u64)
+    } else {
+        None
+    };
+    let exp_size = if expected_size >= 0 {
+        Some(expected_size as u64)
+    } else {
+        None
+    };
     let json = match (get_string(&mut env, &path), get_string(&mut env, &content)) {
-        (Ok(p), Ok(body)) => {
-            match runtime().block_on(registry().sftp_write_text(session_id as u64, &p, &body)) {
-                Ok(()) => ok_json(true),
-                Err(e) => err_json(e),
-            }
-        }
+        (Ok(p), Ok(body)) => match runtime().block_on(registry().sftp_write_text(
+            session_id as u64,
+            &p,
+            &body,
+            exp_mtime,
+            exp_size,
+        )) {
+            Ok(res) => ok_json(res),
+            Err(e) => err_json(e),
+        },
         (Err(e), _) | (_, Err(e)) => err_json(e),
     };
     to_jstring(&mut env, &json)

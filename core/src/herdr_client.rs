@@ -7,7 +7,53 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::herdr::{shell_quote, HerdrProbeResult};
-use crate::ssh::{exec_on_handle, ClientHandler};
+use crate::ssh::{exec_on_handle, exec_on_handle_status, ClientHandler};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RpcFailure {
+    /// Failed before transmitting the request (e.g. streamlocal forwarding blocked / no socket).
+    TransportBeforeSend(String),
+    /// Server explicitly responded that this method/target is not supported by this RPC.
+    UnsupportedMethod(String),
+    /// Server explicitly rejected the request without executing it.
+    ServerRejected(String),
+    /// Request was transmitted (or partially transmitted) and then timed out / EOF'd;
+    /// remote state is unknown and must NOT be blindly re-dispatched.
+    AmbiguousAfterSend(String),
+}
+
+impl RpcFailure {
+    fn into_user_error(self) -> String {
+        match self {
+            RpcFailure::TransportBeforeSend(m)
+            | RpcFailure::UnsupportedMethod(m)
+            | RpcFailure::ServerRejected(m) => m,
+            RpcFailure::AmbiguousAfterSend(m) => format!("SEND_AMBIGUOUS:{m}"),
+        }
+    }
+
+    fn can_fallback_to_cli(&self) -> bool {
+        matches!(self, RpcFailure::TransportBeforeSend(_))
+    }
+
+    fn can_fallback_to_pane_send(&self) -> bool {
+        matches!(self, RpcFailure::UnsupportedMethod(_))
+    }
+}
+
+fn classify_rpc_error_response(code: Option<i64>, message: &str) -> RpcFailure {
+    let lower = message.to_ascii_lowercase();
+    if code == Some(-32601)
+        || lower.contains("method not found")
+        || lower.contains("unknown method")
+        || lower.contains("unsupported method")
+        || lower.contains("not an agent")
+    {
+        RpcFailure::UnsupportedMethod(message.to_owned())
+    } else {
+        RpcFailure::ServerRejected(message.to_owned())
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct HerdrItem {
@@ -480,6 +526,31 @@ pub async fn read_output(
     })
 }
 
+async fn exec_cli_checked(
+    handle: &Handle<ClientHandler>,
+    cmd: &str,
+    label: &str,
+) -> Result<String, String> {
+    match exec_on_handle_status(handle, cmd, RPC_TIMEOUT).await {
+        Ok(out) => match out.exit_code {
+            Some(0) => Ok(out.stdout),
+            Some(code) => {
+                let detail = out.stderr.trim();
+                if detail.is_empty() {
+                    Err(format!("{label} exited with code {code}"))
+                } else {
+                    Err(format!("{label} failed (exit {code}): {detail}"))
+                }
+            }
+            None => Err(format!(
+                "SEND_AMBIGUOUS:{label} closed without exit status"
+            )),
+        },
+        Err(e) if e.contains("timed out") => Err(format!("SEND_AMBIGUOUS:{label} timed out")),
+        Err(e) => Err(e),
+    }
+}
+
 pub async fn send_input(
     handle: &Handle<ClientHandler>,
     probe: &HerdrProbeResult,
@@ -490,68 +561,76 @@ pub async fn send_input(
     if is_herdr_server(probe) {
         if submit && !text.is_empty() {
             // 1. Prefer `agent.prompt` (honors bracketed-paste & ordered Enter for AI CLIs).
-            if herdr_server_rpc(
+            match herdr_server_rpc_typed(
                 handle,
                 probe,
                 "agent.prompt",
                 json!({ "target": target_id, "text": text }),
             )
             .await
-            .is_ok()
             {
-                return Ok(());
-            }
-            // 2. Fallback: send literal text, wait 150ms so TUI bracketed-paste flushes, then Enter.
-            if herdr_server_rpc(
-                handle,
-                probe,
-                "pane.send_text",
-                json!({ "pane_id": target_id, "text": text }),
-            )
-            .await
-            .is_ok()
-            {
-                tokio::time::sleep(Duration::from_millis(150)).await;
-                if herdr_server_rpc(
-                    handle,
-                    probe,
-                    "pane.send_keys",
-                    json!({ "pane_id": target_id, "keys": ["enter"] }),
-                )
-                .await
-                .is_ok()
-                {
+                Ok(_) => return Ok(()),
+                Err(err) if err.can_fallback_to_pane_send() => {
+                    // Explicitly unsupported by this target/method; safe to use pane.send_text + Enter.
+                    herdr_server_rpc_typed(
+                        handle,
+                        probe,
+                        "pane.send_text",
+                        json!({ "pane_id": target_id, "text": text }),
+                    )
+                    .await
+                    .map_err(RpcFailure::into_user_error)?;
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    herdr_server_rpc_typed(
+                        handle,
+                        probe,
+                        "pane.send_keys",
+                        json!({ "pane_id": target_id, "keys": ["enter"] }),
+                    )
+                    .await
+                    .map_err(RpcFailure::into_user_error)?;
                     return Ok(());
                 }
+                Err(err) if err.can_fallback_to_cli() => {
+                    // Socket forwarding unavailable before sending anything; safe to execute CLI once.
+                    let bin = shell_quote(herdr_bin(probe));
+                    let tgt = shell_quote(target_id);
+                    let txt = shell_quote(text);
+                    // Only run pane send-text fallback when `herdr agent prompt` exits non-zero
+                    // due to unsupported target; check final exit code strictly.
+                    let cmd = format!(
+                        "{bin} agent prompt {tgt} {txt} || ({bin} pane send-text {tgt} {txt} && sleep 0.15 && {bin} pane send-keys {tgt} enter)"
+                    );
+                    exec_cli_checked(handle, &cmd, "herdr prompt").await?;
+                    return Ok(());
+                }
+                Err(err) => {
+                    // ServerRejected or AmbiguousAfterSend: NEVER double-submit via another path.
+                    return Err(err.into_user_error());
+                }
             }
-            // 3. CLI fallback with explicit pause between send-text and enter.
-            let bin = shell_quote(herdr_bin(probe));
-            let tgt = shell_quote(target_id);
-            let txt = shell_quote(text);
-            let cmd = format!(
-                "{bin} agent prompt {tgt} {txt} >/dev/null 2>&1 || ({bin} pane send-text {tgt} {txt} && sleep 0.15 && {bin} pane send-keys {tgt} enter)"
-            );
-            exec_on_handle(handle, &cmd, RPC_TIMEOUT).await?;
-            return Ok(());
         }
 
         if !text.is_empty() {
-            if herdr_server_rpc(
+            match herdr_server_rpc_typed(
                 handle,
                 probe,
                 "pane.send_text",
                 json!({ "pane_id": target_id, "text": text }),
             )
             .await
-            .is_err()
             {
-                let cmd = format!(
-                    "{} pane send-text {} {}",
-                    shell_quote(herdr_bin(probe)),
-                    shell_quote(target_id),
-                    shell_quote(text)
-                );
-                exec_on_handle(handle, &cmd, RPC_TIMEOUT).await?;
+                Ok(_) => {}
+                Err(err) if err.can_fallback_to_cli() => {
+                    let cmd = format!(
+                        "{} pane send-text {} {}",
+                        shell_quote(herdr_bin(probe)),
+                        shell_quote(target_id),
+                        shell_quote(text)
+                    );
+                    exec_cli_checked(handle, &cmd, "herdr pane send-text").await?;
+                }
+                Err(err) => return Err(err.into_user_error()),
             }
         }
         if submit {
@@ -567,7 +646,8 @@ pub async fn send_input(
             "terminal.send",
             json!({ "terminal": target_id, "text": text, "force": true }),
         )
-        .await?;
+        .await
+        .map_err(|e| if e.contains("timed out") { format!("SEND_AMBIGUOUS:{e}") } else { e })?;
         if submit {
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
@@ -579,7 +659,8 @@ pub async fn send_input(
             "terminal.keys",
             json!({ "terminal": target_id, "keys": ["Enter"] }),
         )
-        .await?;
+        .await
+        .map_err(|e| if e.contains("timed out") { format!("SEND_AMBIGUOUS:{e}") } else { e })?;
     }
     Ok(())
 }
@@ -595,30 +676,32 @@ pub async fn send_keys(
     }
     if is_herdr_server(probe) {
         let mapped: Vec<String> = keys.iter().map(|k| map_herdr_key(k)).collect();
-        if herdr_server_rpc(
+        match herdr_server_rpc_typed(
             handle,
             probe,
             "pane.send_keys",
             json!({ "pane_id": target_id, "keys": mapped }),
         )
         .await
-        .is_ok()
         {
-            return Ok(());
+            Ok(_) => return Ok(()),
+            Err(err) if err.can_fallback_to_cli() => {
+                let quoted_keys = mapped
+                    .iter()
+                    .map(|k| shell_quote(k))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let cmd = format!(
+                    "{} pane send-keys {} {}",
+                    shell_quote(herdr_bin(probe)),
+                    shell_quote(target_id),
+                    quoted_keys
+                );
+                exec_cli_checked(handle, &cmd, "herdr pane send-keys").await?;
+                return Ok(());
+            }
+            Err(err) => return Err(err.into_user_error()),
         }
-        let quoted_keys = mapped
-            .iter()
-            .map(|k| shell_quote(k))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let cmd = format!(
-            "{} pane send-keys {} {}",
-            shell_quote(herdr_bin(probe)),
-            shell_quote(target_id),
-            quoted_keys
-        );
-        exec_on_handle(handle, &cmd, RPC_TIMEOUT).await?;
-        return Ok(());
     }
 
     if keys.len() == 1 && (keys[0] == "C-c" || keys[0].eq_ignore_ascii_case("ctrl+c")) {
@@ -778,54 +861,77 @@ async fn herdr_server_rpc(
     method: &str,
     params: Value,
 ) -> Result<Value, String> {
-    if probe.socket_path.is_empty() {
-        return Err("Herdr socket path unavailable".to_owned());
-    }
-    tokio::time::timeout(RPC_TIMEOUT, async {
-        let ch = handle
-            .channel_open_direct_streamlocal(&probe.socket_path)
-            .await
-            .map_err(|e| format!("Failed to open herdr.sock: {e}"))?;
-        let mut stream = ch.into_stream();
-        let mut req = serde_json::to_vec(&json!({
-            "id": "tk1",
-            "method": method,
-            "params": params
-        }))
-        .map_err(|e| format!("Encode herdr RPC failed: {e}"))?;
-        req.push(b'\n');
+    herdr_server_rpc_typed(handle, probe, method, params)
+        .await
+        .map_err(RpcFailure::into_user_error)
+}
 
+async fn herdr_server_rpc_typed(
+    handle: &Handle<ClientHandler>,
+    probe: &HerdrProbeResult,
+    method: &str,
+    params: Value,
+) -> Result<Value, RpcFailure> {
+    if probe.socket_path.is_empty() {
+        return Err(RpcFailure::TransportBeforeSend(
+            "Herdr socket path unavailable".to_owned(),
+        ));
+    }
+    let ch = tokio::time::timeout(
+        RPC_TIMEOUT,
+        handle.channel_open_direct_streamlocal(&probe.socket_path),
+    )
+    .await
+    .map_err(|_| {
+        RpcFailure::TransportBeforeSend(format!("Opening herdr.sock for `{method}` timed out"))
+    })?
+    .map_err(|e| RpcFailure::TransportBeforeSend(format!("Failed to open herdr.sock: {e}")))?;
+
+    let mut req = serde_json::to_vec(&json!({
+        "id": "tk1",
+        "method": method,
+        "params": params
+    }))
+    .map_err(|e| RpcFailure::TransportBeforeSend(format!("Encode herdr RPC failed: {e}")))?;
+    req.push(b'\n');
+
+    tokio::time::timeout(RPC_TIMEOUT, async {
+        let mut stream = ch.into_stream();
         stream
             .write_all(&req)
             .await
-            .map_err(|e| format!("herdr.sock write failed: {e}"))?;
+            .map_err(|e| RpcFailure::AmbiguousAfterSend(format!("herdr.sock write failed: {e}")))?;
         stream
             .flush()
             .await
-            .map_err(|e| format!("herdr.sock flush failed: {e}"))?;
+            .map_err(|e| RpcFailure::AmbiguousAfterSend(format!("herdr.sock flush failed: {e}")))?;
 
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         reader
             .read_line(&mut line)
             .await
-            .map_err(|e| format!("herdr.sock read failed: {e}"))?;
+            .map_err(|e| RpcFailure::AmbiguousAfterSend(format!("herdr.sock read failed: {e}")))?;
         if line.trim().is_empty() {
-            return Err("herdr.sock returned empty response".to_owned());
+            return Err(RpcFailure::AmbiguousAfterSend(
+                "herdr.sock returned empty response".to_owned(),
+            ));
         }
-        let resp: Value = serde_json::from_str(line.trim())
-            .map_err(|e| format!("Invalid herdr.sock JSON: {e}"))?;
+        let resp: Value = serde_json::from_str(line.trim()).map_err(|e| {
+            RpcFailure::AmbiguousAfterSend(format!("Invalid herdr.sock JSON: {e}"))
+        })?;
         if let Some(err) = resp.get("error") {
+            let code = err.get("code").and_then(Value::as_i64);
             let msg = err
                 .get("message")
                 .and_then(Value::as_str)
                 .unwrap_or("herdr RPC error");
-            return Err(msg.to_owned());
+            return Err(classify_rpc_error_response(code, msg));
         }
         Ok(resp.get("result").cloned().unwrap_or(Value::Null))
     })
     .await
-    .map_err(|_| format!("Herdr RPC `{method}` timed out"))?
+    .map_err(|_| RpcFailure::AmbiguousAfterSend(format!("Herdr RPC `{method}` timed out")))?
 }
 
 fn parse_terminal_item(t: &Value) -> Option<HerdrItem> {
@@ -1268,5 +1374,28 @@ mod tests {
             item.labels.get("herdr.transcript.value").map(String::as_str),
             Some("337a3772-382f-40fe-b50e-3500b3d230cf")
         );
+    }
+
+    #[test]
+    fn rpc_failure_classification_prevents_double_submit_on_timeout() {
+        let timeout = RpcFailure::AmbiguousAfterSend("Herdr RPC `agent.prompt` timed out".into());
+        assert!(!timeout.can_fallback_to_cli());
+        assert!(!timeout.can_fallback_to_pane_send());
+        assert!(timeout.into_user_error().starts_with("SEND_AMBIGUOUS:"));
+
+        let unsupported = classify_rpc_error_response(Some(-32601), "Method not found");
+        assert!(unsupported.can_fallback_to_pane_send());
+        assert!(!unsupported.can_fallback_to_cli());
+
+        let not_agent = classify_rpc_error_response(None, "pane is not an agent");
+        assert!(not_agent.can_fallback_to_pane_send());
+
+        let rejected = classify_rpc_error_response(Some(-32000), "pane closed");
+        assert!(!rejected.can_fallback_to_pane_send());
+        assert!(!rejected.can_fallback_to_cli());
+
+        let pre_send = RpcFailure::TransportBeforeSend("streamlocal blocked".into());
+        assert!(pre_send.can_fallback_to_cli());
+        assert!(!pre_send.can_fallback_to_pane_send());
     }
 }

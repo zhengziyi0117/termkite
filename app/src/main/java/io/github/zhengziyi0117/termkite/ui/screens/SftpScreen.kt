@@ -101,8 +101,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AppPreferences
+import io.github.zhengziyi0117.termkite.data.RemoteFileEditorController
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
@@ -833,15 +835,22 @@ private fun SftpFileViewerSheet(
         fileExt in setOf("md", "markdown", "mdx")
     }
 
-    var loading by remember { mutableStateOf(true) }
-    var fileContent by remember { mutableStateOf<SftpFileContentDto?>(null) }
-    var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var editMode by remember { mutableStateOf(false) }
+    val fileEditor = remember(sessionId, entry.path) {
+        RemoteFileEditorController(
+            readFile = { sessionManager.sftpReadText(sessionId, entry.path) },
+            writeFile = { content, expectedMtime, expectedSize ->
+                sessionManager.sftpWriteText(sessionId, entry.path, content, expectedMtime, expectedSize)
+            },
+        )
+    }
+    val editorUi by fileEditor.state.collectAsStateWithLifecycle()
+
+    var imageLoading by remember(entry.path) { mutableStateOf(isImageExt) }
+    var previewBitmap by remember(entry.path) { mutableStateOf<Bitmap?>(null) }
+    var imageError by remember(entry.path) { mutableStateOf<String?>(null) }
     var markdownPreview by remember(entry.path) { mutableStateOf(isMarkdownExt) }
     var searchOpen by remember(entry.path) { mutableStateOf(false) }
     var wordWrap by remember(entry.path) { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
 
     val termTheme = remember(preferences.terminalThemeId) { TerminalThemes.byId(preferences.terminalThemeId) }
     val termBg = Color(termTheme.background)
@@ -858,24 +867,26 @@ private fun SftpFileViewerSheet(
         }
     }
 
-    LaunchedEffect(entry.path) {
-        loading = true
-        previewBitmap = null
-        fileContent = null
-        error = null
+    LaunchedEffect(sessionId, entry.path) {
         if (isImageExt) {
+            imageLoading = true
+            previewBitmap = null
+            imageError = null
             sessionManager.sftpLoadImagePreview(sessionId, entry.path)
                 .onSuccess { bmp -> previewBitmap = bmp }
-                .onFailure { err -> error = err.message ?: "无法加载图片" }
+                .onFailure { err -> imageError = err.message ?: "无法加载图片" }
+            imageLoading = false
         } else {
-            sessionManager.sftpReadText(sessionId, entry.path)
-                .onSuccess { res -> fileContent = res }
-                .onFailure { err -> error = err.message ?: "读取失败" }
+            fileEditor.load()
         }
-        loading = false
     }
 
-    val rawText = fileContent?.content.orEmpty()
+    val isLoading = if (isImageExt) imageLoading else editorUi.loading
+    val readError = if (isImageExt) imageError else editorUi.readError
+    val fileContent = editorUi.content
+    val editMode = editorUi.editMode
+    val saving = editorUi.saving
+    val rawText = if (editMode) editorUi.draftText else fileContent?.content.orEmpty()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -902,7 +913,7 @@ private fun SftpFileViewerSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${entry.path} · ${formatFileSize(entry.size)}",
+                        text = "${entry.path} · ${formatFileSize(fileContent?.size ?: entry.size)}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = cs.onSurfaceVariant,
@@ -960,28 +971,22 @@ private fun SftpFileViewerSheet(
                         )
                     }
                 }
-                if (content != null && !content.isBinary && !content.truncated) {
+                if (editorUi.canEdit) {
                     if (editMode) {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Save,
                             contentDescription = "保存",
-                            enabled = !saving,
+                            enabled = !saving && editorController.isAttached,
                             containerColor = cs.primaryContainer,
                             contentColor = cs.onPrimaryContainer,
                             size = 34.dp,
                             iconSize = 18.dp,
                             onClick = {
-                                val updated = editorController.currentText()
+                                val snapshot = editorController.readTextOrNull()
                                 scope.launch {
-                                    saving = true
-                                    sessionManager.sftpWriteText(sessionId, entry.path, updated)
-                                        .onSuccess {
-                                            fileContent = content.copy(content = updated)
-                                            editMode = false
-                                            onSaved()
-                                        }
-                                        .onFailure { err -> error = err.message }
-                                    saving = false
+                                    if (fileEditor.save(snapshot)) {
+                                        onSaved()
+                                    }
                                 }
                             },
                         )
@@ -993,7 +998,7 @@ private fun SftpFileViewerSheet(
                             iconSize = 18.dp,
                             onClick = {
                                 markdownPreview = false
-                                editMode = true
+                                fileEditor.enterEditMode()
                             },
                         )
                     }
@@ -1005,7 +1010,11 @@ private fun SftpFileViewerSheet(
                         size = 34.dp,
                         iconSize = 18.dp,
                         onClick = {
-                            val latest = if (editMode) editorController.currentText() else content.content
+                            val latest = if (editMode) {
+                                editorController.readTextOrNull() ?: editorUi.draftText
+                            } else {
+                                content.content
+                            }
                             clipboard.setText(AnnotatedString(latest))
                         },
                     )
@@ -1021,14 +1030,44 @@ private fun SftpFileViewerSheet(
 
             HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
 
+            if (!editorUi.saveError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = cs.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = editorUi.saveError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = fileEditor::clearSaveError) {
+                            Text("知道了")
+                        }
+                    }
+                }
+            } else if (!editorUi.statusNotice.isNullOrBlank()) {
+                Text(
+                    text = editorUi.statusNotice.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SemanticColors.Emerald,
+                )
+            }
+
             when {
-                loading -> {
+                isLoading -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         ExpressiveLoadingIndicator(size = 42.dp)
                     }
                 }
-                error != null -> {
-                    Text(error.orEmpty(), color = cs.error, style = MaterialTheme.typography.bodyMedium)
+                readError != null -> {
+                    Text(readError.orEmpty(), color = cs.error, style = MaterialTheme.typography.bodyMedium)
                 }
                 previewBitmap != null -> {
                     val bmp = previewBitmap
@@ -1088,9 +1127,9 @@ private fun SftpFileViewerSheet(
                     }
                 }
                 else -> {
-                    if (fileContent?.truncated == true) {
+                    if (editorUi.readOnlyReason != null) {
                         Text(
-                            "仅预览前 512 KB",
+                            text = editorUi.readOnlyReason.orEmpty(),
                             style = MaterialTheme.typography.labelSmall,
                             color = SemanticColors.Amber,
                         )

@@ -35,21 +35,22 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY / vt1
 | 状态 | 当前实现 | 下一次修改时保持的约束 |
 | --- | --- | --- |
 | 菜单展开、搜索、阅读位置 | Compose 页面局部状态 | 切换目标时重置临时 UI，保留同一对话的阅读位置 |
-| 连接与 PTY | SessionManager 持有应用级状态，Rust 持有连接 | 页面离开不应断开连接。显式断开时清理所属任务和缓存，丢弃旧连接的迟到结果 |
-| 文本草稿 | SecureStore 持久化 | 用可跨重连验证的主机和对话身份索引。旧草稿缺少来源时保留待认领，避免自动附到错误会话 |
-| 附件、待发送消息、打开的对话 | SessionManager 内存状态 | 区分切 Tab、重连、进程重启。附件仅保存必要元数据，避免持久化 Bitmap 或把队列自动重放到新连接 |
-| 面板与实况通知 | 页面和后台都可能请求刷新 | 同一来源共享请求，通知只消费必要摘要。按来源路由审批，预览结束恢复正式通知 |
+| 连接与 PTY | SessionManager 持有应用级状态，Rust 持有连接与主机密钥校验 | 页面离开不应断开连接。显式断开时清理所属任务、single-flight 与缓存，丢弃旧连接的迟到结果 |
+| 文本草稿 | `ConversationStateStore` + `SecureStore` 按 `hostId::targetId` 持久化 | 旧版无来源草稿不自动附到错误会话；加密不可用时仅留内存不落盘明文 |
+| 附件、待发送消息、打开的对话 | `ConversationStateStore` 内存状态，按 `sessionId\|targetId` 隔离 | 区分切 Tab、重连、进程重启；单次提交不自动双发，超时先对账再由用户决定 |
+| 远端文件编辑 | 共享 `RemoteFileEditorController`（SFTP 页与聊天文件弹层共用） | 分离读取/保存错误，失败保留编辑器与草稿；编辑器未就绪禁保存，走临时文件与 `posix-rename@openssh.com` 原子替换 |
+| 面板与实况通知 | `SessionManager` single-flight 共享请求 + `LiveIslandSelector` | 列表/聊天/后台不叠加轮询；通知保留真实来源主机/会话/对话路由，预览用独立 ID 不影响保活 |
 
-**多主机示例** A 和 B 都可能有名为 `pane-1` 的窗口。v3.9.0 的草稿、附件与发件队列仍按 `item.id` 或 `targetId` 查找。后续改造应让内存操作携带连接 ID 和目标 ID，持久化则使用稳定主机 ID、后端实例和可核验的对话 ID。重连产生的新连接 ID 不能独自证明会话身份。无法确认来源时，仅展示当前窗口的内容并保留原草稿。
+**多主机示例** A 和 B 都可能有名为 `pane-1` 的窗口。v3.10.0 已通过 `ConversationKeys.memoryKey(sessionId, targetId)` 隔离内存操作（附件、发件队列、活动会话），并通过 `ConversationKeys.draftKey(hostId, targetId)` 隔离持久化草稿；旧版无 `hostId::` 前缀的遗留草稿不会自动附着到错误会话。无法核实日志归属时，Rust 侧直接退回当前 pane 的终端实时视图。
 
-## 逐步拆分的顺序
+## 模块拆分进度
 
-以下为建议，尚未新增这些模块。先在现有包内提取纯函数和小型状态对象，保持对外接口稳定。每次只迁移一个完整操作，验证通过后再移除重复实现。
+v3.10.0 已完成下列 4 个核心可单测模块的提取与迁移（覆盖 `app/src/test` JVM 回归测试与 `core` Rust 单元测试）：
 
-1. **统一文件编辑。** 从文件页与聊天文件弹层提取共用的加载、草稿、保存和重试逻辑。读取失败可显示错误页，写入失败保留编辑器。区分编辑器不可用和用户主动清空。保存前核对原件版本、编码和权限，验证服务端替换能力后再选择写入方式。
-2. **隔离会话状态。** 让一个数据层对象负责会话身份、草稿和附件索引，另一个负责消息发送与确认。UI 只提交一次用户动作。Kotlin 和 Rust 只保留一处重试决策。区分未发出、已确认、明确拒绝和结果未知，超时后优先对账。
-3. **合并面板刷新。** 让页面、聊天和通知共享同一来源的进行中请求。分离查询与有副作用的命令。对已确认归属的 JSONL 记录保存偏移和未完成行，遇到轮转、截断或身份变化就重建。后台只保留有消费者的工作。
-4. **隔离终端帧。** 保留现有 generation 检查。用连接 ID 和行列数共同判断是否更新 PTY。先测快照构造、JNI、解码与绘制各自耗时，再决定是否只传变化行。显示可跳过过期帧，输入字节必须保序。
+1. **统一文件编辑（已完成）。** 提取 `RemoteFileEditorController`，合并 `SftpScreen` 与 `ChatRemoteFileViewerSheet` 的加载、草稿、保存和失败重试逻辑，分离 `readError`/`saveError`，Rust 侧实现临时文件写入 + 完整性校验 + 权限保留 + `posix-rename@openssh.com` 原子替换及符号链接/非 UTF-8 只读保护。
+2. **隔离会话状态（已完成）。** 提取 `ConversationStateStore` 与 `SecureStorageCoordinator`，隔离多主机草稿/附件/发件队列，单次提交并在超时返回 `SEND_AMBIGUOUS` 时先对账不双发；凭据存储禁止明文降级回退并支持 SSH 主机指纹 TOFU/变更拦截。
+3. **合并面板刷新与通知路由（已完成）。** `SessionManager` 实现每主机 single-flight 面板请求去重与单调序号防覆盖，Rust `transcript.rs` 实现按 inode/offset 的增量读取缓存；提取 `LiveIslandSelector` 保留跨主机真实来源、分离真实任务进度与上下文占用，预览改用独立通知 ID 并覆盖 Android 15 `onTimeout`。
+4. **隔离终端帧与收紧富文本沙箱（已完成）。** Rust `terminal.rs` 合并相邻同样式中文/宽字符 span（32×80 满屏中文由 1,280 降至 32 个 span），`NativeTerminalView` 将快照获取与 JSON 解码移出主线程并将 `sessionId` 纳入 PTY 尺寸缓存键；Mermaid 迁移至官方 `WebViewAssetLoader` + `securityLevel: 'strict'` 并禁止外部请求与导航。
 
 ## 对应的回归场景
 

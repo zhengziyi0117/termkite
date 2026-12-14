@@ -86,7 +86,7 @@ impl TerminalEmulator {
 
         for row in 0..rows {
             let mut spans: Vec<TerminalSpan> = Vec::new();
-            let mut current: Option<TerminalSpan> = None;
+            let mut current: Option<(TerminalSpan, u16)> = None;
 
             for col in 0..cols {
                 let Some(cell) = screen.cell(row, col) else {
@@ -113,47 +113,36 @@ impl TerminalEmulator {
 
                 let ch = cell.contents();
                 let glyph = if ch.is_empty() { " " } else { &ch };
-
-                // Break spans on wide characters so Android Canvas draws each CJK glyph at its exact column.
-                let is_wide = cell.is_wide();
-                if is_wide {
-                    if let Some(span) = current.take() {
-                        spans.push(span);
-                    }
-                    spans.push(TerminalSpan {
-                        col,
-                        text: glyph.to_owned(),
-                        fg,
-                        bg,
-                        flags,
-                    });
-                    continue;
-                }
+                let cell_cols: u16 = if cell.is_wide() { 2 } else { 1 };
 
                 match current.as_mut() {
-                    Some(span)
+                    Some((span, next_col))
                         if span.fg == fg
                             && span.bg == bg
                             && span.flags == flags
-                            && span.col as usize + span.text.chars().count() == col as usize =>
+                            && *next_col == col =>
                     {
                         span.text.push_str(glyph);
+                        *next_col = next_col.saturating_add(cell_cols);
                     }
                     _ => {
-                        if let Some(span) = current.take() {
+                        if let Some((span, _)) = current.take() {
                             spans.push(span);
                         }
-                        current = Some(TerminalSpan {
-                            col,
-                            text: glyph.to_owned(),
-                            fg,
-                            bg,
-                            flags,
-                        });
+                        current = Some((
+                            TerminalSpan {
+                                col,
+                                text: glyph.to_owned(),
+                                fg,
+                                bg,
+                                flags,
+                            },
+                            col.saturating_add(cell_cols),
+                        ));
                     }
                 }
             }
-            if let Some(span) = current {
+            if let Some((span, _)) = current {
                 spans.push(span);
             }
             // Trim trailing default-colored spaces for fast rendering.
@@ -208,7 +197,27 @@ mod tests {
         assert_eq!(snap.cols, 80);
         let row0 = &snap.lines[0];
         assert!(row0.iter().any(|s| s.text.contains("hello") && (s.flags & FLAG_BOLD) != 0));
-        assert!(row0.iter().any(|s| s.text == "中"));
-        assert!(row0.iter().any(|s| s.text == "文"));
+        assert!(row0.iter().any(|s| s.col == 5 && s.text == " 中文"));
+    }
+
+    #[test]
+    fn coalesces_full_screen_cjk_spans_compactly() {
+        let mut emu = TerminalEmulator::new(32, 80);
+        let row_cjk = "中".repeat(40);
+        for i in 0..32 {
+            if i > 0 {
+                emu.process(b"\r\n");
+            }
+            emu.process(row_cjk.as_bytes());
+        }
+        let snap = emu.snapshot();
+        let total_spans: usize = snap.lines.iter().map(Vec::len).sum();
+        assert_eq!(total_spans, 32);
+        let json = serde_json::to_string(&snap).unwrap();
+        assert!(
+            json.len() < 10_000,
+            "expected compact CJK snapshot JSON (<10KB), got {} bytes",
+            json.len()
+        );
     }
 }

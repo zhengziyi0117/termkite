@@ -1,6 +1,7 @@
 package io.github.zhengziyi0117.termkite
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zhengziyi0117.termkite.data.AppThemeMode
+import io.github.zhengziyi0117.termkite.service.SshForegroundService
 import io.github.zhengziyi0117.termkite.ui.screens.MainShell
 import io.github.zhengziyi0117.termkite.ui.theme.TermKiteTheme
 
@@ -29,6 +31,7 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermissionIfNeeded()
 
         val sessionManager = (application as TermKiteApp).sessionManager
+        dispatchNotificationIntent(intent)
 
         setContent {
             val prefs by sessionManager.preferences.collectAsStateWithLifecycle()
@@ -66,6 +69,38 @@ class MainActivity : ComponentActivity() {
             ) {
                 MainShell(sessionManager = sessionManager)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchNotificationIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        (application as? TermKiteApp)?.sessionManager?.setAppForeground(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        (application as? TermKiteApp)?.sessionManager?.setAppForeground(false)
+    }
+
+    private fun dispatchNotificationIntent(intent: Intent?) {
+        if (intent == null) return
+        val sessionId = intent.getLongExtra(SshForegroundService.EXTRA_NAV_SESSION_ID, -1L)
+        val hostId = intent.getStringExtra(SshForegroundService.EXTRA_NAV_HOST_ID).orEmpty()
+        val itemId = intent.getStringExtra(SshForegroundService.EXTRA_NAV_ITEM_ID).orEmpty()
+        val openAi = intent.getBooleanExtra(SshForegroundService.EXTRA_NAV_OPEN_AI, false)
+        if (sessionId > 0L || hostId.isNotBlank()) {
+            (application as? TermKiteApp)?.sessionManager?.requestNavigationFromNotification(
+                sessionId = sessionId,
+                hostId = hostId,
+                itemId = itemId,
+                openAi = openAi,
+            )
         }
     }
 

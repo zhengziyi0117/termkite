@@ -14,9 +14,9 @@ use tokio::sync::mpsc;
 use crate::agent_meta::{self, AgentCapabilities};
 use crate::herdr::{parse_probe_output, probe_script, HerdrProbeResult};
 use crate::herdr_client::{self, HerdrDashboard, HerdrOutput};
-use crate::sftp::{self, SftpDirListing, SftpFileContent};
+use crate::sftp::{self, SftpDirListing, SftpFileContent, SftpWriteResult};
 use crate::terminal::{TerminalEmulator, TerminalSnapshot};
-use crate::transcript::{self, HerdrChatSnapshot};
+use crate::transcript::{self, HerdrChatSnapshot, TranscriptCacheEntry};
 
 #[derive(Debug, Deserialize)]
 pub struct ConnectRequest {
@@ -37,6 +37,12 @@ pub struct ConnectRequest {
     pub cols: u16,
     #[serde(default)]
     pub initial_command: Option<String>,
+    /// Previously trusted SHA-256 host key fingerprint (`SHA256:...`) for host:port.
+    #[serde(default)]
+    pub expected_host_key: Option<String>,
+    /// Fingerprint explicitly approved by the user for this connection attempt (TOFU or key rotation).
+    #[serde(default)]
+    pub trusted_fingerprint: Option<String>,
 }
 
 fn default_rows() -> u16 {
@@ -61,6 +67,55 @@ pub struct ConnectResponse {
     pub session_id: u64,
     pub latency_ms: u64,
     pub herdr: HerdrProbeResult,
+    pub host_key_fingerprint: String,
+    pub host_key_type: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HostKeyVerifyPayload {
+    /// "unknown" | "mismatch"
+    pub status: String,
+    pub host: String,
+    pub port: u16,
+    pub key_type: String,
+    pub fingerprint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_fingerprint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HostKeyDecision {
+    Trusted,
+    Unknown,
+    Mismatch,
+}
+
+pub(crate) fn evaluate_host_key(
+    expected_fingerprint: Option<&str>,
+    approved_fingerprint: Option<&str>,
+    actual_fingerprint: &str,
+) -> HostKeyDecision {
+    let expected = expected_fingerprint.map(str::trim).filter(|s| !s.is_empty());
+    let approved = approved_fingerprint.map(str::trim).filter(|s| !s.is_empty());
+    if approved == Some(actual_fingerprint) {
+        return HostKeyDecision::Trusted;
+    }
+    match expected {
+        Some(exp) if exp == actual_fingerprint => HostKeyDecision::Trusted,
+        Some(_) => HostKeyDecision::Mismatch,
+        None => HostKeyDecision::Unknown,
+    }
+}
+
+#[derive(Default)]
+struct HostKeyCheckState {
+    host: String,
+    port: u16,
+    expected_fingerprint: Option<String>,
+    approved_fingerprint: Option<String>,
+    verified_fingerprint: Option<String>,
+    verified_key_type: Option<String>,
+    rejection: Option<HostKeyVerifyPayload>,
 }
 
 enum ShellControl {
@@ -69,16 +124,58 @@ enum ShellControl {
     Close,
 }
 
-pub(crate) struct ClientHandler;
+pub(crate) struct ClientHandler {
+    host_key_state: Arc<Mutex<HostKeyCheckState>>,
+}
 
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &russh::keys::PublicKeyOrCertificate,
+        server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        Ok(true)
+        let pub_key = server_public_key.public_key();
+        let actual_fp = pub_key.fingerprint(HashAlg::Sha256).to_string();
+        let key_type = pub_key.algorithm().as_str().to_owned();
+
+        let mut st = self.host_key_state.lock();
+        let decision = evaluate_host_key(
+            st.expected_fingerprint.as_deref(),
+            st.approved_fingerprint.as_deref(),
+            &actual_fp,
+        );
+        match decision {
+            HostKeyDecision::Trusted => {
+                st.verified_fingerprint = Some(actual_fp);
+                st.verified_key_type = Some(key_type);
+                st.rejection = None;
+                Ok(true)
+            }
+            HostKeyDecision::Unknown => {
+                st.rejection = Some(HostKeyVerifyPayload {
+                    status: "unknown".to_owned(),
+                    host: st.host.clone(),
+                    port: st.port,
+                    key_type,
+                    fingerprint: actual_fp,
+                    expected_fingerprint: None,
+                });
+                Ok(false)
+            }
+            HostKeyDecision::Mismatch => {
+                let expected = st.expected_fingerprint.clone();
+                st.rejection = Some(HostKeyVerifyPayload {
+                    status: "mismatch".to_owned(),
+                    host: st.host.clone(),
+                    port: st.port,
+                    key_type,
+                    fingerprint: actual_fp,
+                    expected_fingerprint: expected,
+                });
+                Ok(false)
+            }
+        }
     }
 }
 
@@ -88,6 +185,8 @@ struct ActiveSession {
     control_tx: mpsc::UnboundedSender<ShellControl>,
     status: Arc<Mutex<SessionStatus>>,
     herdr_probe: Mutex<HerdrProbeResult>,
+    herdr_dashboard_cache: Mutex<Option<(Instant, HerdrDashboard)>>,
+    transcript_cache: Mutex<HashMap<String, TranscriptCacheEntry>>,
     sftp: tokio::sync::Mutex<Option<Arc<SftpSession>>>,
 }
 
@@ -122,14 +221,46 @@ impl SessionRegistry {
             ..Default::default()
         });
 
+        let host_key_state = Arc::new(Mutex::new(HostKeyCheckState {
+            host: host.to_owned(),
+            port,
+            expected_fingerprint: req.expected_host_key.clone(),
+            approved_fingerprint: req.trusted_fingerprint.clone(),
+            verified_fingerprint: None,
+            verified_key_type: None,
+            rejection: None,
+        }));
+        let handler = ClientHandler {
+            host_key_state: host_key_state.clone(),
+        };
+
         let started = Instant::now();
-        let mut handle = tokio::time::timeout(
+        let connect_attempt = tokio::time::timeout(
             Duration::from_secs(15),
-            client::connect(config, (host, port), ClientHandler),
+            client::connect(config, (host, port), handler),
         )
-        .await
-        .map_err(|_| format!("Connection timed out to {host}:{port}"))?
-        .map_err(|e| format!("SSH connect failed: {e}"))?;
+        .await;
+
+        let mut handle = match connect_attempt {
+            Ok(Ok(h)) => h,
+            Ok(Err(e)) => {
+                if let Some(rejection) = host_key_state.lock().rejection.clone() {
+                    if let Ok(payload) = serde_json::to_string(&rejection) {
+                        return Err(format!("HOST_KEY_VERIFY:{payload}"));
+                    }
+                }
+                return Err(format!("SSH connect failed: {e}"));
+            }
+            Err(_) => return Err(format!("Connection timed out to {host}:{port}")),
+        };
+
+        let (verified_fingerprint, verified_key_type) = {
+            let st = host_key_state.lock();
+            (
+                st.verified_fingerprint.clone().unwrap_or_default(),
+                st.verified_key_type.clone().unwrap_or_default(),
+            )
+        };
 
         let authenticated = if req.auth_mode == "key" {
             let passphrase = if req.passphrase.is_empty() {
@@ -264,6 +395,8 @@ impl SessionRegistry {
             control_tx,
             status,
             herdr_probe: Mutex::new(herdr.clone()),
+            herdr_dashboard_cache: Mutex::new(None),
+            transcript_cache: Mutex::new(HashMap::new()),
             sftp: tokio::sync::Mutex::new(None),
         });
         self.sessions.lock().insert(session_id, session);
@@ -272,6 +405,8 @@ impl SessionRegistry {
             session_id,
             latency_ms,
             herdr,
+            host_key_fingerprint: verified_fingerprint,
+            host_key_type: verified_key_type,
         })
     }
 
@@ -339,7 +474,9 @@ impl SessionRegistry {
                 *session.herdr_probe.lock() = probe.clone();
             }
         }
-        herdr_client::fetch_dashboard(&session.handle, &probe).await
+        let dash = herdr_client::fetch_dashboard(&session.handle, &probe).await?;
+        *session.herdr_dashboard_cache.lock() = Some((Instant::now(), dash.clone()));
+        Ok(dash)
     }
 
     pub async fn herdr_read_output(
@@ -401,7 +538,32 @@ impl SessionRegistry {
     ) -> Result<HerdrChatSnapshot, String> {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
-        transcript::fetch_chat_snapshot(&session.handle, &probe, target_id).await
+        // Reuse recent dashboard item (<= 4s) to avoid redundant full session.snapshot RPCs.
+        let cached_item = session.herdr_dashboard_cache.lock().as_ref().and_then(|(ts, dash)| {
+            if ts.elapsed() <= Duration::from_secs(4) {
+                dash.items.iter().find(|i| i.id == target_id).cloned()
+            } else {
+                None
+            }
+        });
+        let cached_transcript = session.transcript_cache.lock().get(target_id).cloned();
+        let (snapshot, updated_cache) = transcript::fetch_chat_snapshot_cached(
+            &session.handle,
+            &probe,
+            target_id,
+            cached_item,
+            cached_transcript,
+        )
+        .await?;
+        if let Some(entry) = updated_cache {
+            session
+                .transcript_cache
+                .lock()
+                .insert(target_id.to_owned(), entry);
+        } else {
+            session.transcript_cache.lock().remove(target_id);
+        }
+        Ok(snapshot)
     }
 
     pub async fn herdr_agent_capabilities(
@@ -457,10 +619,20 @@ impl SessionRegistry {
         session_id: u64,
         path: &str,
         content: &str,
-    ) -> Result<(), String> {
+        expected_mtime: Option<u64>,
+        expected_size: Option<u64>,
+    ) -> Result<SftpWriteResult, String> {
         let session = self.get(session_id)?;
         let client = self.get_sftp(&session).await?;
-        sftp::write_text(&client, path, content).await
+        sftp::write_text_safe(
+            &session.handle,
+            &client,
+            path,
+            content,
+            expected_mtime,
+            expected_size,
+        )
+        .await
     }
 
     pub async fn sftp_download_file(
@@ -543,11 +715,18 @@ impl SessionRegistry {
     }
 }
 
-pub(crate) async fn exec_on_handle(
+#[derive(Debug, Clone)]
+pub(crate) struct ExecOutput {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: Option<u32>,
+}
+
+pub(crate) async fn exec_on_handle_status(
     handle: &Handle<ClientHandler>,
     command: &str,
     timeout: Duration,
-) -> Result<String, String> {
+) -> Result<ExecOutput, String> {
     tokio::time::timeout(timeout, async {
         let mut channel = handle
             .channel_open_session()
@@ -558,15 +737,74 @@ pub(crate) async fn exec_on_handle(
             .await
             .map_err(|e| format!("Failed to exec command: {e}"))?;
         let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut exit_code: Option<u32> = None;
         while let Some(msg) = channel.wait().await {
             match msg {
                 ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
+                ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+                    stderr.extend_from_slice(&data)
+                }
+                ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
                 ChannelMsg::Eof | ChannelMsg::Close => break,
                 _ => {}
             }
         }
-        Ok(String::from_utf8_lossy(&stdout).into_owned())
+        Ok(ExecOutput {
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            exit_code,
+        })
     })
     .await
     .map_err(|_| "Remote command timed out".to_owned())?
+}
+
+pub(crate) async fn exec_on_handle(
+    handle: &Handle<ClientHandler>,
+    command: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    exec_on_handle_status(handle, command, timeout)
+        .await
+        .map(|o| o.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_key_tofu_and_mismatch_decisions() {
+        // First connection without expected or approved fingerprint -> Unknown (TOFU prompt)
+        assert_eq!(
+            evaluate_host_key(None, None, "SHA256:abc"),
+            HostKeyDecision::Unknown
+        );
+        // First connection after user explicitly approves SHA256:abc -> Trusted
+        assert_eq!(
+            evaluate_host_key(None, Some("SHA256:abc"), "SHA256:abc"),
+            HostKeyDecision::Trusted
+        );
+        // Reconnect with matching saved fingerprint -> Trusted
+        assert_eq!(
+            evaluate_host_key(Some("SHA256:abc"), None, "SHA256:abc"),
+            HostKeyDecision::Trusted
+        );
+        // Reconnect when server key changed -> Mismatch (blocks before auth!)
+        assert_eq!(
+            evaluate_host_key(Some("SHA256:abc"), None, "SHA256:evil"),
+            HostKeyDecision::Mismatch
+        );
+        // Reconnect after user explicitly re-verified new rotated key -> Trusted
+        assert_eq!(
+            evaluate_host_key(Some("SHA256:abc"), Some("SHA256:new"), "SHA256:new"),
+            HostKeyDecision::Trusted
+        );
+        // Approving one fingerprint must not accept a different MITM fingerprint
+        assert_eq!(
+            evaluate_host_key(Some("SHA256:abc"), Some("SHA256:new"), "SHA256:evil"),
+            HostKeyDecision::Mismatch
+        );
+    }
 }
