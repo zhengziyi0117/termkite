@@ -38,8 +38,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
@@ -1378,7 +1378,7 @@ private fun HerdrAiChatView(
                     )
                 } else {
                     ExpressiveIconButton(
-                        icon = Icons.AutoMirrored.Rounded.ArrowUpward,
+                        icon = Icons.Rounded.ArrowUpward,
                         contentDescription = "发送",
                         enabled = canSend,
                         containerColor = if (canSend) cs.primary else cs.surfaceContainerHighest,
