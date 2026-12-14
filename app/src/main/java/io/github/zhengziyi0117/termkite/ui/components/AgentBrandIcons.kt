@@ -42,6 +42,7 @@ data class AgentBrandMeta(
     val accentHex: String,
 ) {
     val hasMultiColor: Boolean get() = colorDrawableRes != null
+    val hasDistinctBrandIcon: Boolean get() = monoDrawableRes != null || colorDrawableRes != null
 }
 
 fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {

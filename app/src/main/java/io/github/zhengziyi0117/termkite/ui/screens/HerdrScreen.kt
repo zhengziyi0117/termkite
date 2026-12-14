@@ -62,7 +62,6 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Memory
@@ -128,10 +127,12 @@ import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.ChatAttachment
 import io.github.zhengziyi0117.termkite.data.ConversationKeys
+import io.github.zhengziyi0117.termkite.data.ConversationNavigator
 import io.github.zhengziyi0117.termkite.data.HarnessCommandAction
 import io.github.zhengziyi0117.termkite.data.HarnessCommandAdapter
 import io.github.zhengziyi0117.termkite.data.HarnessInfoKind
 import io.github.zhengziyi0117.termkite.data.HarnessSlashSpec
+import io.github.zhengziyi0117.termkite.data.ModelCatalogGrouper
 import io.github.zhengziyi0117.termkite.data.OutgoingMessageState
 import io.github.zhengziyi0117.termkite.data.PendingOutgoingMessage
 import io.github.zhengziyi0117.termkite.data.SessionManager
@@ -148,6 +149,7 @@ import io.github.zhengziyi0117.termkite.ui.components.AgentBrandAvatar
 import io.github.zhengziyi0117.termkite.ui.components.AttachmentActionSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatContextSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatRemoteFileViewerSheet
+import io.github.zhengziyi0117.termkite.ui.components.ConversationStickyHeader
 import io.github.zhengziyi0117.termkite.ui.components.EffortPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
@@ -173,6 +175,7 @@ import io.github.zhengziyi0117.termkite.ui.components.ShimmerChatSkeleton
 import io.github.zhengziyi0117.termkite.ui.components.ShimmerListSkeleton
 import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSheet
 import io.github.zhengziyi0117.termkite.ui.components.ToolCallDetailSheet
+import io.github.zhengziyi0117.termkite.ui.components.TurnQuickJumpSheet
 import io.github.zhengziyi0117.termkite.ui.components.buildAgentLaunchCommand
 import io.github.zhengziyi0117.termkite.ui.components.formatByteSize
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
@@ -724,11 +727,14 @@ private fun ConversationRowItem(
 
             if (item.agentKind.isNotBlank()) {
                 val brand = resolveAgentBrand(item.agentKind)
-                Text(
-                    text = brand.shortTag,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isDark) brand.brandDark else brand.brandLight,
-                )
+                // Distinctive brand avatar already identifies the harness; only show text tag for unknown agents.
+                if (!item.isAgent || !brand.hasDistinctBrandIcon) {
+                    Text(
+                        text = brand.shortTag,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isDark) brand.brandDark else brand.brandLight,
+                    )
+                }
             }
         }
     }
@@ -772,6 +778,8 @@ private fun HerdrAiChatView(
     var uploadError by remember { mutableStateOf<String?>(null) }
     var commandFeedback by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
     var optimisticModelLabel by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
+    var optimisticEffort by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
+    var optimisticFastMode by remember(session.sessionId, item.id) { mutableStateOf<Boolean?>(null) }
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showRawPeek by remember { mutableStateOf(false) }
@@ -782,6 +790,7 @@ private fun HerdrAiChatView(
     var showSlashSheet by remember { mutableStateOf(false) }
     var showGitDiffSheet by remember { mutableStateOf(false) }
     var showResumeSheet by remember { mutableStateOf(false) }
+    var showTurnJumpSheet by remember { mutableStateOf(false) }
     var activeHarnessInfo by remember { mutableStateOf<HarnessInfoKind?>(null) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showRemoteFileSheet by remember { mutableStateOf(false) }
@@ -809,6 +818,10 @@ private fun HerdrAiChatView(
     val effectivePermissionMode = contextInfo.permissionMode.ifBlank { capabilities?.defaultPermissionMode.orEmpty() }
     val activeModel = optimisticModelLabel?.takeIf { it.isNotBlank() }
         ?: contextInfo.model.ifBlank { capabilities?.defaultModel.orEmpty() }
+    val activeEffort = optimisticEffort?.takeIf { it.isNotBlank() }
+        ?: ModelCatalogGrouper.extractEffortFromModel(activeModel)
+        ?: capabilities?.defaultEffort.orEmpty()
+    val activeFastMode = optimisticFastMode ?: (capabilities?.fastMode == true)
 
     LaunchedEffect(commandFeedback) {
         if (commandFeedback != null) {
@@ -818,10 +831,14 @@ private fun HerdrAiChatView(
     }
 
     suspend fun pollChat() {
+        val prevModel = chatSnapshot?.context?.model.orEmpty()
+        val prevMsgCount = chatSnapshot?.messages?.size ?: 0
         sessionManager.fetchHerdrChatSnapshot(session.sessionId, item.id)
             .onSuccess { snap ->
                 chatSnapshot = snap
-                if (snap.context.model.isNotBlank()) {
+                if (snap.context.model.isNotBlank() &&
+                    (snap.context.model != prevModel || snap.messages.size > prevMsgCount)
+                ) {
                     optimisticModelLabel = null
                 }
                 sessionManager.reconcileOutgoingMessages(session.sessionId, item.id, snap.messages)
@@ -900,6 +917,11 @@ private fun HerdrAiChatView(
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
                 val shown = displayModelOverride?.takeIf { it.isNotBlank() } ?: action.displayModel
                 optimisticModelLabel = shown
+                val extractedEffort = ModelCatalogGrouper.extractEffortFromModel(action.commandToSend.removePrefix("/model ").trim())
+                    ?: ModelCatalogGrouper.extractEffortFromModel(shown)
+                if (!extractedEffort.isNullOrBlank()) {
+                    optimisticEffort = extractedEffort
+                }
                 commandFeedback = "已切换模型 → $shown"
                 dispatchPrompt(action.commandToSend, showOptimistic = false)
                 scope.launch {
@@ -910,8 +932,23 @@ private fun HerdrAiChatView(
             }
             is HarnessCommandAction.SwitchEffortSilent -> {
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
-                commandFeedback = "已设置推理强度 → ${action.effort}"
+                optimisticEffort = action.effort
+                commandFeedback = "已设置推理强度 → ${ModelCatalogGrouper.effortDisplayLabel(action.effort)}"
                 dispatchPrompt(action.commandToSend, showOptimistic = false)
+                scope.launch {
+                    delay(900)
+                    refreshCapabilities(force = true)
+                }
+            }
+            is HarnessCommandAction.ToggleFastModeSilent -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                optimisticFastMode = action.explicitEnabled ?: !activeFastMode
+                commandFeedback = action.feedbackText
+                dispatchPrompt(action.commandToSend, showOptimistic = false)
+                scope.launch {
+                    delay(900)
+                    refreshCapabilities(force = true)
+                }
             }
             is HarnessCommandAction.RunSilentControl -> {
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
@@ -1032,6 +1069,9 @@ private fun HerdrAiChatView(
     val messages = remember(chatSnapshot) {
         chatSnapshot?.messages.orEmpty()
     }
+    val conversationTurns = remember(messages) {
+        ConversationNavigator.buildTurns(messages)
+    }
 
     var initialScrollDone by remember(item.id) { mutableStateOf(false) }
     val isNearBottom by remember(listState) {
@@ -1043,6 +1083,15 @@ private fun HerdrAiChatView(
                 val lastVisible = info.visibleItemsInfo.lastOrNull()
                 lastVisible != null && lastVisible.index >= total - 2
             }
+        }
+    }
+    val stickyBannerState by remember(conversationTurns, listState, isNearBottom) {
+        derivedStateOf {
+            ConversationNavigator.resolveStickyState(
+                turns = conversationTurns,
+                firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                isNearBottom = isNearBottom,
+            )
         }
     }
 
@@ -1125,7 +1174,7 @@ private fun HerdrAiChatView(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = item.title.ifBlank { agentName },
+                            text = item.title.ifBlank { shortPath(effectiveCwd).ifBlank { "对话" } },
                             style = MaterialTheme.typography.titleMedium,
                             color = cs.onSurface,
                             maxLines = 1,
@@ -1152,7 +1201,13 @@ private fun HerdrAiChatView(
                     ) {
                         Text(
                             text = buildString {
-                                append(activeModel.ifBlank { agentName })
+                                append(
+                                    ModelCatalogGrouper.formatCompactHeaderModel(
+                                        activeModel = activeModel,
+                                        activeEffort = activeEffort,
+                                        fastMode = activeFastMode,
+                                    ),
+                                )
                                 if (contextPct >= 0) append(" · $contextPct%")
                                 if (headlineQuota != null && headlineQuota.remainingPercent >= 0) {
                                     append(" · 剩${headlineQuota.remainingPercent}%")
@@ -1249,6 +1304,34 @@ private fun HerdrAiChatView(
             }
         }
 
+        // Sticky Conversation Navigation Header (pinned under TopBar, zero overlap)
+        AnimatedVisibility(visible = stickyBannerState != null) {
+            val banner = stickyBannerState
+            if (banner != null) {
+                ConversationStickyHeader(
+                    state = banner,
+                    onJumpPrev = {
+                        val target = banner.prevJumpIndex ?: return@ConversationStickyHeader
+                        scope.launch {
+                            listState.animateScrollToItem(target.coerceIn(0, (messages.size - 1).coerceAtLeast(0)))
+                        }
+                    },
+                    onJumpNext = {
+                        scope.launch {
+                            val target = banner.nextJumpIndex
+                            if (target != null) {
+                                listState.animateScrollToItem(target.coerceIn(0, (messages.size - 1).coerceAtLeast(0)))
+                            } else {
+                                val anchorIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                listState.animateScrollToItem(anchorIdx)
+                            }
+                        }
+                    },
+                    onOpenJumpSheet = { showTurnJumpSheet = true },
+                )
+            }
+        }
+
         // Borderless native Chat feed with bottom anchor & floating jump-to-bottom FAB
         Box(
             modifier = Modifier
@@ -1268,7 +1351,6 @@ private fun HerdrAiChatView(
                         }
                     } else {
                         item(key = "chat_welcome") {
-                            val brand = resolveAgentBrand(agentName)
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1284,15 +1366,25 @@ private fun HerdrAiChatView(
                                     isDark = isDark,
                                 )
                                 Text(
-                                    text = brand.displayName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = cs.onSurface,
-                                )
-                                Text(
                                     text = when {
                                         liveStatus == "exited" -> "会话已结束"
                                         liveStatus == "working" -> "正在初始化会话…"
-                                        else -> "新会话已就绪，直接发送消息开始对话"
+                                        activeModel.isNotBlank() -> ModelCatalogGrouper.formatCompactHeaderModel(
+                                            activeModel = activeModel,
+                                            activeEffort = activeEffort,
+                                            fastMode = activeFastMode,
+                                        )
+                                        else -> "新会话已就绪"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = cs.onSurface,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Text(
+                                    text = when {
+                                        liveStatus == "exited" -> "可查看原始输出或新开会话"
+                                        liveStatus == "working" -> "请稍候，首轮消息就绪后将自动同步"
+                                        else -> "直接发送消息开始对话，输入 / 调起命令"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
@@ -1728,7 +1820,7 @@ private fun HerdrAiChatView(
                 ) {
                     if (composerText.isEmpty()) {
                         Text(
-                            text = "问 $agentName…",
+                            text = "输入消息或 / 命令…",
                             style = MaterialTheme.typography.bodyLarge,
                             color = cs.onSurfaceVariant.copy(alpha = 0.75f),
                             maxLines = 1,
@@ -1853,6 +1945,8 @@ private fun HerdrAiChatView(
         ModelPickerSheet(
             agentName = agentName,
             activeModel = activeModel,
+            activeEffort = activeEffort,
+            activeFastMode = activeFastMode,
             discoveredLive = capabilities?.models.orEmpty(),
             transcriptModels = contextInfo.availableModels,
             loadingCapabilities = loadingCapabilities,
@@ -1864,15 +1958,39 @@ private fun HerdrAiChatView(
             onSelectEffort = { level ->
                 executeHarnessInput("/effort $level", fromMenuClick = false)
             },
+            onToggleFastMode = { enabled ->
+                executeHarnessInput(if (enabled) "/fast on" else "/fast off", fromMenuClick = false)
+            },
         )
     }
 
     if (showEffortSheet) {
         EffortPickerSheet(
             agentName = agentName,
+            activeEffort = activeEffort,
             onDismiss = { showEffortSheet = false },
             onSelectEffort = { level ->
                 executeHarnessInput("/effort $level", fromMenuClick = false)
+            },
+        )
+    }
+
+    if (showTurnJumpSheet && conversationTurns.isNotEmpty()) {
+        TurnQuickJumpSheet(
+            turns = conversationTurns,
+            activeTurnIndex = stickyBannerState?.activeTurnIndex ?: conversationTurns.lastIndex,
+            latestReplyTurn = stickyBannerState?.latestReplyTurn,
+            onDismiss = { showTurnJumpSheet = false },
+            onJumpToItemIndex = { targetIdx ->
+                scope.launch {
+                    listState.animateScrollToItem(targetIdx.coerceIn(0, (messages.size - 1).coerceAtLeast(0)))
+                }
+            },
+            onJumpToBottom = {
+                scope.launch {
+                    val anchorIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                    listState.animateScrollToItem(anchorIdx)
+                }
             },
         )
     }
@@ -2405,11 +2523,14 @@ private fun AssistantChatTurn(
                 isAgent = true,
                 status = "idle",
             )
-            Text(
-                text = brand.displayName,
-                style = MaterialTheme.typography.labelLarge,
-                color = cs.onSurface,
-            )
+            // When the branded harness icon is shown, omit redundant harness text.
+            if (!brand.hasDistinctBrandIcon) {
+                Text(
+                    text = brand.displayName,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurface,
+                )
+            }
         }
 
         if (message.thinking.isNotBlank()) {

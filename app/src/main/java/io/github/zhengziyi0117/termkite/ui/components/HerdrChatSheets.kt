@@ -68,6 +68,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -101,6 +102,7 @@ import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.CommandExecutionMode
 import io.github.zhengziyi0117.termkite.data.HarnessCommandAdapter
 import io.github.zhengziyi0117.termkite.data.HarnessSlashSpec
+import io.github.zhengziyi0117.termkite.data.ModelCatalogGrouper
 import io.github.zhengziyi0117.termkite.data.RemoteFileEditorController
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
@@ -192,7 +194,8 @@ fun modelOptionsForAgent(
     discoveredLive: List<DiscoveredModelDto>,
     transcriptModels: List<String>,
 ): List<ModelOption> {
-    val seen = LinkedHashSet<String>()
+    val seenIds = LinkedHashSet<String>()
+    val seenLabels = LinkedHashSet<String>()
     val result = mutableListOf<ModelOption>()
 
     fun sourceHint(src: String): String = when (src) {
@@ -204,12 +207,15 @@ fun modelOptionsForAgent(
     }
 
     for (m in discoveredLive) {
-        if (m.id.isBlank() || !seen.add(m.id.lowercase())) continue
+        val normId = m.id.trim().lowercase()
+        if (normId.isBlank() || !seenIds.add(normId)) continue
+        val label = m.label.trim().ifBlank { m.id.trim() }
+        seenLabels.add(label.lowercase())
         result += ModelOption(
-            id = m.id,
-            label = m.label.ifBlank { m.id },
+            id = m.id.trim(),
+            label = label,
             hint = sourceHint(m.source),
-            commandValue = m.id,
+            commandValue = m.id.trim(),
         )
     }
 
@@ -218,7 +224,10 @@ fun modelOptionsForAgent(
         addAll(transcriptModels)
     }) {
         val norm = m.trim()
-        if (norm.isBlank() || !seen.add(norm.lowercase())) continue
+        val lower = norm.lowercase()
+        if (norm.isBlank() || lower in seenIds || lower in seenLabels) continue
+        seenIds.add(lower)
+        seenLabels.add(lower)
         result.add(0, ModelOption(norm, norm, "当前活跃", norm))
     }
 
@@ -735,7 +744,7 @@ fun ChatContextSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("额度与上下文", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = contextInfo.model.ifBlank { agentName },
+                        text = contextInfo.model.ifBlank { "当前会话" },
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
@@ -1078,6 +1087,8 @@ private fun ContextMetaRow(label: String, value: String, monospace: Boolean = fa
 fun ModelPickerSheet(
     agentName: String,
     activeModel: String,
+    activeEffort: String = "",
+    activeFastMode: Boolean = false,
     discoveredLive: List<DiscoveredModelDto>,
     transcriptModels: List<String>,
     loadingCapabilities: Boolean,
@@ -1085,23 +1096,52 @@ fun ModelPickerSheet(
     onDismiss: () -> Unit,
     onSelectModelCommand: (command: String, displayLabel: String) -> Unit,
     onSelectEffort: (String) -> Unit = {},
+    onToggleFastMode: (Boolean) -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val options = remember(agentName, activeModel, discoveredLive, transcriptModels) {
         modelOptionsForAgent(agentName, activeModel, discoveredLive, transcriptModels)
     }
+    val families = remember(options, agentName) {
+        ModelCatalogGrouper.groupModels(options, agentName)
+    }
+    val detectedEffort = remember(activeEffort, activeModel) {
+        activeEffort.ifBlank { ModelCatalogGrouper.extractEffortFromModel(activeModel).orEmpty() }
+    }
+
     var customModel by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
-    var reasoningEffort by remember { mutableStateOf("") }
+    var reasoningEffort by remember(detectedEffort) { mutableStateOf(detectedEffort) }
+    var fastEnabled by remember(activeFastMode) { mutableStateOf(activeFastMode) }
+    var familyFilter by remember { mutableStateOf("all") }
+
     val harness = remember(agentName) { AgentHarness.fromAgentKind(agentName) }
     val isCodex = harness == AgentHarness.CODEX
     val isAgy = harness == AgentHarness.AGY
+    val isClaude = harness == AgentHarness.CLAUDE
+    val supportsFastToggle = isClaude || isCodex
 
-    val filtered = remember(options, search) {
+    val activeFamily = remember(families, activeModel) {
+        families.firstOrNull { ModelCatalogGrouper.isFamilySelected(it, activeModel) }
+    }
+
+    val filteredFamilies = remember(families, search, familyFilter) {
         val q = search.trim().lowercase()
-        if (q.isEmpty()) options else options.filter {
-            it.id.lowercase().contains(q) || it.label.lowercase().contains(q)
+        families.filter { fam ->
+            val filterMatch = when (familyFilter) {
+                "fast" -> fam.isFastModel || fam.variants.any { it.effortKey == "low" }
+                "deep" -> fam.variants.any { it.effortKey == "high" || it.effortKey == "xhigh" || it.effortKey == "max" }
+                "gemini" -> fam.brandKey == "gemini"
+                "claude" -> fam.brandKey == "claude"
+                else -> true
+            }
+            val queryMatch = q.isEmpty() ||
+                fam.displayName.lowercase().contains(q) ||
+                fam.familyKey.lowercase().contains(q) ||
+                fam.variants.any { it.option.id.lowercase().contains(q) || it.option.label.lowercase().contains(q) } ||
+                (fam.standaloneOption?.id?.lowercase()?.contains(q) == true)
+            filterMatch && queryMatch
         }
     }
 
@@ -1112,7 +1152,7 @@ fun ModelPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.82f)
+                .fillMaxHeight(0.84f)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1129,17 +1169,20 @@ fun ModelPickerSheet(
                     status = "idle",
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("选择模型", style = MaterialTheme.typography.titleLarge)
-                    if (activeModel.isNotBlank()) {
-                        Text(
-                            text = activeModel,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.5.sp,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text("模型与推理", style = MaterialTheme.typography.titleLarge)
+                    val summary = ModelCatalogGrouper.formatCompactHeaderModel(
+                        activeModel = activeModel,
+                        activeEffort = reasoningEffort,
+                        fastMode = fastEnabled,
+                    )
+                    Text(
+                        text = summary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Refresh,
@@ -1149,7 +1192,208 @@ fun ModelPickerSheet(
                 )
             }
 
-            if (options.size > 6) {
+            // Unified Reasoning Effort & Fast Mode control card
+            if (isAgy || isClaude || isCodex) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = cs.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "推理强度 (Effort)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.onSurfaceVariant,
+                            )
+                            if (isCodex && reasoningEffort != detectedEffort && activeModel.isNotBlank()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = cs.primaryContainer,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val cmd = if (reasoningEffort.isBlank()) {
+                                                "/model $activeModel"
+                                            } else {
+                                                "/model $activeModel $reasoningEffort"
+                                            }
+                                            onDismiss()
+                                            onSelectModelCommand(cmd, activeModel)
+                                        },
+                                ) {
+                                    Text(
+                                        text = "应用到当前模型",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                    )
+                                }
+                            } else if (reasoningEffort.isNotBlank()) {
+                                Text(
+                                    text = ModelCatalogGrouper.effortDisplayLabel(reasoningEffort),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
+                                    color = cs.primary,
+                                )
+                            }
+                        }
+
+                        val effortOptions = if (isCodex) {
+                            listOf(
+                                SegmentedOption("", "默认"),
+                                SegmentedOption("low", "Low"),
+                                SegmentedOption("medium", "Med"),
+                                SegmentedOption("high", "High"),
+                                SegmentedOption("xhigh", "xHigh"),
+                            )
+                        } else {
+                            listOf(
+                                SegmentedOption("low", "Low"),
+                                SegmentedOption("medium", "Med"),
+                                SegmentedOption("high", "High"),
+                                SegmentedOption("xhigh", "xHigh"),
+                                SegmentedOption("max", "Max"),
+                            )
+                        }
+
+                        ExpressiveSegmentedGroup(
+                            options = effortOptions,
+                            selected = reasoningEffort,
+                            onSelect = { level ->
+                                reasoningEffort = level
+                                when {
+                                    isAgy -> {
+                                        // If active model family has an exact effort variant, switch seamlessly to that variant.
+                                        val matchedVariant = activeFamily?.variants?.firstOrNull { it.effortKey == level }
+                                        onDismiss()
+                                        if (matchedVariant != null) {
+                                            onSelectModelCommand(
+                                                "/model ${matchedVariant.option.commandValue}",
+                                                matchedVariant.option.label,
+                                            )
+                                        } else {
+                                            onSelectEffort(level)
+                                        }
+                                    }
+                                    isClaude -> {
+                                        onDismiss()
+                                        onSelectEffort(level)
+                                    }
+                                    isCodex -> {
+                                        // User can tap "应用到当前模型" or pick any model below with this effort.
+                                    }
+                                }
+                            },
+                            height = 34.dp,
+                        )
+
+                        if (supportsFastToggle) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        val next = !fastEnabled
+                                        fastEnabled = next
+                                        onDismiss()
+                                        onToggleFastMode(next)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(SemanticColors.Amber.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Bolt,
+                                        contentDescription = null,
+                                        tint = SemanticColors.Amber,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Fast 极速模式",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = cs.onSurface,
+                                    )
+                                    Text(
+                                        text = "优先低延迟输出 (/fast)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = fastEnabled,
+                                    onCheckedChange = { next ->
+                                        fastEnabled = next
+                                        onDismiss()
+                                        onToggleFastMode(next)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isAgy && families.size > 3) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val filterItems = listOf(
+                        "all" to "全部",
+                        "fast" to "极速 (Low)",
+                        "deep" to "深度 (High+)",
+                        "gemini" to "Gemini",
+                        "claude" to "Claude",
+                    )
+                    filterItems.forEach { (key, label) ->
+                        val selected = familyFilter == key
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
+                                .clickable {
+                                    familyFilter = key
+                                    if (key == "fast") reasoningEffort = "low"
+                                    else if (key == "deep" && (reasoningEffort.isBlank() || reasoningEffort == "low")) {
+                                        reasoningEffort = "high"
+                                    }
+                                }
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (families.size > 5) {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -1161,113 +1405,144 @@ fun ModelPickerSheet(
                 )
             }
 
-            if (isAgy) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "推理强度 (/effort)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                    ExpressiveSegmentedGroup(
-                        options = listOf(
-                            SegmentedOption("low", "Low"),
-                            SegmentedOption("medium", "Med"),
-                            SegmentedOption("high", "High"),
-                            SegmentedOption("xhigh", "xHigh"),
-                            SegmentedOption("max", "Max"),
-                        ),
-                        selected = reasoningEffort,
-                        onSelect = { level ->
-                            reasoningEffort = level
-                            onDismiss()
-                            onSelectEffort(level)
-                        },
-                        height = 34.dp,
-                    )
-                }
-            } else if (isCodex) {
-                ExpressiveSegmentedGroup(
-                    options = listOf(
-                        SegmentedOption("", "默认"),
-                        SegmentedOption("low", "Low"),
-                        SegmentedOption("medium", "Med"),
-                        SegmentedOption("high", "High"),
-                        SegmentedOption("xhigh", "xHigh"),
-                    ),
-                    selected = reasoningEffort,
-                    onSelect = { reasoningEffort = it },
-                    height = 34.dp,
-                )
-            }
-
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
             ) {
-                itemsIndexed(filtered, key = { _, o -> o.id }) { idx, opt ->
-                    val isSelected = activeModel.equals(opt.id, ignoreCase = true) ||
-                        activeModel.equals(opt.commandValue, ignoreCase = true) ||
-                        activeModel.equals(opt.label, ignoreCase = true)
+                itemsIndexed(filteredFamilies, key = { _, f -> f.familyKey }) { idx, family ->
+                    val isSelected = ModelCatalogGrouper.isFamilySelected(family, activeModel)
+                    val activeVariant = ModelCatalogGrouper.findActiveVariant(family, activeModel)
+                    val defaultOption = ModelCatalogGrouper.pickBestVariant(family, reasoningEffort)
+
                     ExpressiveGroupedRow(
-                        shape = groupedItemShape(idx, filtered.size),
+                        shape = groupedItemShape(idx, filteredFamilies.size),
                         containerColor = if (isSelected) cs.primaryContainer else cs.surfaceContainer,
                         onClick = {
+                            val chosen = defaultOption ?: return@ExpressiveGroupedRow
                             val cmd = if (isCodex && reasoningEffort.isNotBlank()) {
-                                "/model ${opt.commandValue} $reasoningEffort"
+                                "/model ${chosen.commandValue} $reasoningEffort"
                             } else {
-                                "/model ${opt.commandValue}"
+                                "/model ${chosen.commandValue}"
                             }
                             onDismiss()
-                            onSelectModelCommand(cmd, opt.label)
+                            onSelectModelCommand(cmd, chosen.label)
                         },
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            val modelBrandKey = remember(opt.id, opt.label, agentName) {
-                                val probe = "${opt.id} ${opt.label}".lowercase()
-                                when {
-                                    probe.contains("gemini") -> "gemini"
-                                    probe.contains("claude") || probe.contains("sonnet") || probe.contains("opus") || probe.contains("haiku") -> "claude"
-                                    probe.contains("gpt") || probe.contains("codex") || probe.contains("o1") || probe.contains("o3") || probe.contains("o4") -> "codex"
-                                    probe.contains("deepseek") -> "deepseek"
-                                    else -> agentName
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                AgentBrandGlyph(
+                                    agentKind = family.brandKey,
+                                    size = 18.dp,
+                                    preferColor = !isSelected,
+                                    tintOverride = if (isSelected) cs.onPrimaryContainer else null,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = family.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (isSelected) cs.onPrimaryContainer else cs.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (family.isFastModel) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(SemanticColors.Amber.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                                            ) {
+                                                Text(
+                                                    text = "Fast",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = SemanticColors.Amber,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (!family.hasEffortVariants) {
+                                        val singleId = family.standaloneOption?.id.orEmpty()
+                                        if (singleId.isNotBlank() && !singleId.equals(family.displayName, ignoreCase = true)) {
+                                            Text(
+                                                text = singleId,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                color = if (isSelected) cs.onPrimaryContainer.copy(alpha = 0.78f) else cs.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = cs.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
                             }
-                            AgentBrandGlyph(
-                                agentKind = modelBrandKey,
-                                size = 18.dp,
-                                preferColor = !isSelected,
-                                tintOverride = if (isSelected) cs.onPrimaryContainer else null,
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = opt.label,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (isSelected) cs.onPrimaryContainer else cs.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = opt.id,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    color = if (isSelected) cs.onPrimaryContainer.copy(alpha = 0.78f) else cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (isSelected) {
-                                Icon(
-                                    Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = cs.onPrimaryContainer,
-                                    modifier = Modifier.size(18.dp),
-                                )
+
+                            if (family.hasEffortVariants) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 28.dp)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    family.variants.forEach { variant ->
+                                        val variantActive = activeVariant?.effortKey == variant.effortKey
+                                        val pillBg = when {
+                                            variantActive -> cs.primary
+                                            isSelected -> cs.surface.copy(alpha = 0.55f)
+                                            else -> cs.surfaceContainerHighest
+                                        }
+                                        val pillFg = when {
+                                            variantActive -> cs.onPrimary
+                                            isSelected -> cs.onPrimaryContainer
+                                            else -> cs.onSurfaceVariant
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(pillBg)
+                                                .clickable {
+                                                    onDismiss()
+                                                    onSelectModelCommand(
+                                                        "/model ${variant.option.commandValue}",
+                                                        variant.option.label,
+                                                    )
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Text(
+                                                text = variant.effortLabel,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = if (variantActive) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 11.sp,
+                                                color = pillFg,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1291,8 +1566,13 @@ fun ModelPickerSheet(
                     enabled = customModel.isNotBlank(),
                     onClick = {
                         val target = customModel.trim()
+                        val cmd = if (isCodex && reasoningEffort.isNotBlank()) {
+                            "/model $target $reasoningEffort"
+                        } else {
+                            "/model $target"
+                        }
                         onDismiss()
-                        onSelectModelCommand("/model $target", target)
+                        onSelectModelCommand(cmd, target)
                     },
                     shape = CircleShape,
                 ) {
@@ -1340,12 +1620,18 @@ fun SlashCommandSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                AgentBrandAvatar(
+                    agentKind = agentName,
+                    size = 36.dp,
+                    isAgent = true,
+                    status = "idle",
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text("命令与 Skills", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        text = "$agentName · 原生适配面板与 AI 技能",
+                        text = "原生适配面板与 AI 技能",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )

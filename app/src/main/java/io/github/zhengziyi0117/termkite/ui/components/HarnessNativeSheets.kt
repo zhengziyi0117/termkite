@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -395,19 +396,16 @@ fun ResumeHistorySheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(cs.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.History, contentDescription = null, tint = cs.onPrimaryContainer, modifier = Modifier.size(20.dp))
-                }
+                AgentBrandAvatar(
+                    agentKind = agentName,
+                    size = 38.dp,
+                    isAgent = true,
+                    status = "idle",
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text("恢复历史会话", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "$agentName · 点击将在新标签页继续对话",
+                        text = "点击将在新标签页继续对话",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
@@ -628,19 +626,16 @@ fun HarnessInfoSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(cs.secondaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = cs.onSecondaryContainer, modifier = Modifier.size(20.dp))
-                }
+                AgentBrandAvatar(
+                    agentKind = agentName,
+                    size = 38.dp,
+                    isAgent = true,
+                    status = "idle",
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(result?.title?.ifBlank { null } ?: kind.label, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = result?.subtitle?.ifBlank { null } ?: "$agentName · /${kind.queryKey}",
+                        text = result?.subtitle?.ifBlank { null } ?: "/${kind.queryKey}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.5.sp,
                         color = cs.onSurfaceVariant,
@@ -735,6 +730,7 @@ fun HarnessInfoSheet(
 @Composable
 fun EffortPickerSheet(
     agentName: String,
+    activeEffort: String = "",
     onDismiss: () -> Unit,
     onSelectEffort: (String) -> Unit,
 ) {
@@ -766,19 +762,16 @@ fun EffortPickerSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.padding(bottom = 8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(cs.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = cs.onPrimaryContainer, modifier = Modifier.size(20.dp))
-                }
+                AgentBrandAvatar(
+                    agentKind = agentName,
+                    size = 38.dp,
+                    isAgent = true,
+                    status = "idle",
+                )
                 Column {
                     Text("推理强度 (/effort)", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "$agentName · 静默切换，不产生多余对话气泡",
+                        text = "静默切换，不产生多余对话气泡",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )
@@ -786,8 +779,10 @@ fun EffortPickerSheet(
             }
 
             levels.forEachIndexed { idx, (level, title, desc) ->
+                val isSelected = activeEffort.equals(level, ignoreCase = true)
                 ExpressiveGroupedRow(
                     shape = groupedItemShape(idx, levels.size),
+                    containerColor = if (isSelected) cs.primaryContainer else cs.surfaceContainer,
                     onClick = {
                         onDismiss()
                         onSelectEffort(level)
@@ -803,7 +798,9 @@ fun EffortPickerSheet(
                         Icon(
                             Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = when (level) {
+                            tint = if (isSelected) {
+                                cs.onPrimaryContainer
+                            } else when (level) {
                                 "max", "xhigh" -> SemanticColors.Coral
                                 "high" -> SemanticColors.Indigo
                                 "medium" -> SemanticColors.Emerald
@@ -812,8 +809,24 @@ fun EffortPickerSheet(
                             modifier = Modifier.size(19.dp),
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(title, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                            Text(desc, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            Text(
+                                title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isSelected) cs.onPrimaryContainer else cs.onSurface,
+                            )
+                            Text(
+                                desc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isSelected) cs.onPrimaryContainer.copy(alpha = 0.78f) else cs.onSurfaceVariant,
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = cs.onPrimaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }

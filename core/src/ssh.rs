@@ -507,6 +507,8 @@ impl SessionRegistry {
             && (trimmed.eq_ignore_ascii_case("/clear")
                 || trimmed.eq_ignore_ascii_case("/new")
                 || trimmed.eq_ignore_ascii_case("/compact")
+                || trimmed.eq_ignore_ascii_case("/fast")
+                || trimmed.to_ascii_lowercase().starts_with("/fast ")
                 || trimmed.to_ascii_lowercase().starts_with("/model ")
                 || trimmed.to_ascii_lowercase().starts_with("/effort "))
         {

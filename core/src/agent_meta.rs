@@ -43,6 +43,10 @@ pub struct AgentCapabilities {
     pub default_model: String,
     pub default_permission_mode: String,
     #[serde(default)]
+    pub default_effort: String,
+    #[serde(default)]
+    pub fast_mode: bool,
+    #[serde(default)]
     pub credits_summary: String,
     pub models: Vec<DiscoveredModel>,
     pub commands: Vec<DiscoveredCommand>,
@@ -115,7 +119,7 @@ pub async fn discover_agent_capabilities(
 }
 
 async fn discover_agy_models(handle: &Handle<ClientHandler>, caps: &mut AgentCapabilities) {
-    // Read default model from ~/.gemini/antigravity-cli/settings.json
+    // Read default model / effort from ~/.gemini/antigravity-cli/settings.json
     if let Ok(settings_raw) = exec_on_handle(
         handle,
         "cat \"$HOME/.gemini/antigravity-cli/settings.json\" 2>/dev/null",
@@ -127,17 +131,26 @@ async fn discover_agy_models(handle: &Handle<ClientHandler>, caps: &mut AgentCap
             if let Some(m) = val.get("model").and_then(Value::as_str) {
                 caps.default_model = m.trim().to_owned();
             }
+            if let Some(e) = val
+                .get("effort")
+                .or_else(|| val.get("reasoningEffort"))
+                .and_then(Value::as_str)
+            {
+                caps.default_effort = normalize_effort_token(e);
+            }
         }
     }
 
-    // Run native `agy models`, `agy -p /usage`, and `agy -p /credits` in parallel
+    // Run native `agy models`, `agy -p /usage`, `agy -p /credits`, and `agy -p /effort` in parallel
     let models_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy models 2>/dev/null'"#;
     let usage_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy -p "/usage" 2>/dev/null'"#;
     let credits_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy -p "/credits" 2>/dev/null'"#;
-    let (models_res, usage_res, credits_res) = tokio::join!(
+    let effort_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy -p "/effort" 2>/dev/null'"#;
+    let (models_res, usage_res, credits_res, effort_res) = tokio::join!(
         exec_on_handle(handle, models_cmd, Duration::from_secs(12)),
         exec_on_handle(handle, usage_cmd, Duration::from_secs(12)),
         exec_on_handle(handle, credits_cmd, Duration::from_secs(10)),
+        exec_on_handle(handle, effort_cmd, Duration::from_secs(10)),
     );
     if let Ok(raw) = models_res {
         caps.models = parse_agy_models_output(&raw);
@@ -148,6 +161,44 @@ async fn discover_agy_models(handle: &Handle<ClientHandler>, caps: &mut AgentCap
     if let Ok(raw) = credits_res {
         caps.credits_summary = parse_agy_credits_output(&raw);
     }
+    if let Ok(raw) = effort_res {
+        let parsed = parse_agy_effort_output(&raw);
+        if !parsed.is_empty() {
+            caps.default_effort = parsed;
+        }
+    }
+}
+
+pub fn normalize_effort_token(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "low" | "minimal" => "low".to_owned(),
+        "medium" | "med" => "medium".to_owned(),
+        "high" => "high".to_owned(),
+        "xhigh" | "extra_high" | "extra-high" => "xhigh".to_owned(),
+        "max" => "max".to_owned(),
+        _ => String::new(),
+    }
+}
+
+pub fn parse_agy_effort_output(raw: &str) -> String {
+    let cleaned = crate::herdr_client::strip_ansi(raw);
+    for line in cleaned.lines().rev() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let direct = normalize_effort_token(trimmed);
+        if !direct.is_empty() {
+            return direct;
+        }
+        if let Some((_, rhs)) = trimmed.split_once('\t').or_else(|| trimmed.split_once(':')) {
+            let token = normalize_effort_token(rhs);
+            if !token.is_empty() {
+                return token;
+            }
+        }
+    }
+    String::new()
 }
 
 pub fn parse_agy_credits_output(raw: &str) -> String {
@@ -328,6 +379,17 @@ async fn discover_claude_models(handle: &Handle<ClientHandler>, caps: &mut Agent
     if let Some(m) = val.get("model").and_then(Value::as_str) {
         caps.default_model = m.trim().to_owned();
     }
+    if let Some(e) = val
+        .get("effortLevel")
+        .or_else(|| val.get("reasoningEffort"))
+        .or_else(|| val.get("effort"))
+        .and_then(Value::as_str)
+    {
+        caps.default_effort = normalize_effort_token(e);
+    }
+    if val.get("fastMode").and_then(Value::as_bool) == Some(true) {
+        caps.fast_mode = true;
+    }
     if val
         .get("skipDangerousModePermissionPrompt")
         .and_then(Value::as_bool)
@@ -416,6 +478,8 @@ def find_str(key):
 model = find_str(\"model\")
 approval = find_str(\"approval_policy\")
 sandbox = find_str(\"sandbox_mode\")
+effort = find_str(\"model_reasoning_effort\")
+service_tier = find_str(\"service_tier\")
 catalog = find_str(\"model_catalog_url\")
 base = find_str(\"base_url\")
 tok = find_str(\"experimental_bearer_token\")
@@ -432,7 +496,7 @@ if url:
                 if mid: models.append(mid)
     except Exception:
         pass
-print(json.dumps({\"model\": model, \"approval\": approval, \"sandbox\": sandbox, \"models\": models}))
+print(json.dumps({\"model\": model, \"approval\": approval, \"sandbox\": sandbox, \"effort\": effort, \"service_tier\": service_tier, \"models\": models}))
 " 2>/dev/null
 fi
 '"#;
@@ -462,6 +526,13 @@ fi
                 caps.default_permission_mode = "yolo".to_owned();
             } else if approval == "on-request" || approval == "auto" {
                 caps.default_permission_mode = "auto".to_owned();
+            }
+            if let Some(e) = val.get("effort").and_then(Value::as_str) {
+                caps.default_effort = normalize_effort_token(e);
+            }
+            if let Some(tier) = val.get("service_tier").and_then(Value::as_str) {
+                let lt = tier.trim().to_ascii_lowercase();
+                caps.fast_mode = lt == "fast" || lt == "priority" || lt == "ultrafast";
             }
             if let Some(arr) = val.get("models").and_then(Value::as_array) {
                 for m in arr.iter().filter_map(Value::as_str) {
@@ -1171,6 +1242,14 @@ mod tests {
         assert_eq!(
             parse_agy_credits_output("Remaining credits\t42\nUpgrade\thttps://example.com\n"),
             "42"
+        );
+        assert_eq!(
+            parse_agy_effort_output("Reasoning effort\nhigh\n"),
+            "high"
+        );
+        assert_eq!(
+            parse_agy_effort_output("Reasoning effort\txhigh\n"),
+            "xhigh"
         );
     }
 
