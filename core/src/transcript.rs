@@ -1,3 +1,4 @@
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use russh::client::Handle;
@@ -8,10 +9,16 @@ use crate::herdr::{shell_quote, HerdrProbeResult};
 use crate::herdr_client::{self, HerdrItem};
 use crate::ssh::{exec_on_handle, ClientHandler};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct ChatToolCall {
     pub name: String,
     pub summary: String,
+    #[serde(default)]
+    pub input_detail: String,
+    #[serde(default)]
+    pub output_detail: String,
+    #[serde(default)]
+    pub status: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -332,6 +339,7 @@ fn encode_claude_project_dir(cwd: &str) -> String {
 fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
     let mut out: Vec<ChatMessage> = Vec::new();
     let mut seq = 0usize;
+    let mut tool_index: HashMap<String, (usize, usize)> = HashMap::new();
     let mut ctx = ChatContextInfo {
         context_percent: -1,
         ..Default::default()
@@ -404,7 +412,7 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
 
         let mut text_parts = Vec::new();
         let mut thinking_parts = Vec::new();
-        let mut tools = Vec::new();
+        let mut tools: Vec<(Option<String>, ChatToolCall)> = Vec::new();
 
         match content {
             Value::String(s) => {
@@ -433,13 +441,36 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
                             }
                         }
                         "tool_use" => {
+                            let id = block.get("id").and_then(Value::as_str).map(str::to_owned);
                             let name = block
                                 .get("name")
                                 .and_then(Value::as_str)
                                 .unwrap_or("Tool")
                                 .to_owned();
-                            let summary = summarize_tool_input(block.get("input"));
-                            tools.push(ChatToolCall { name, summary });
+                            let input = block.get("input");
+                            let summary = summarize_tool_input(input);
+                            let input_detail = format_tool_input_detail(input);
+                            tools.push((
+                                id,
+                                ChatToolCall {
+                                    name,
+                                    summary,
+                                    input_detail,
+                                    output_detail: String::new(),
+                                    status: String::new(),
+                                },
+                            ));
+                        }
+                        "tool_result" => {
+                            if let Some(tid) = block.get("tool_use_id").and_then(Value::as_str) {
+                                if let Some(&(m_idx, t_idx)) = tool_index.get(tid) {
+                                    if let Some(tc) = out.get_mut(m_idx).and_then(|m| m.tools.get_mut(t_idx)) {
+                                        let is_err = block.get("is_error").and_then(Value::as_bool) == Some(true);
+                                        tc.output_detail = extract_tool_result_text(block.get("content"));
+                                        tc.status = if is_err { "error".to_owned() } else { "done".to_owned() };
+                                    }
+                                }
+                            }
                         }
                         _ => {}
                     }
@@ -455,14 +486,21 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
         }
 
         if role == "assistant" {
-            if let Some(last) = out.last_mut().filter(|m| m.role == "assistant") {
+            if let Some(last_idx) = out.len().checked_sub(1).filter(|&i| out[i].role == "assistant") {
+                let last = &mut out[last_idx];
                 if !thinking.is_empty() {
                     if !last.thinking.is_empty() {
                         last.thinking.push('\n');
                     }
                     last.thinking.push_str(&thinking);
                 }
-                last.tools.extend(tools);
+                for (tid, tc) in tools {
+                    let t_idx = last.tools.len();
+                    last.tools.push(tc);
+                    if let Some(id) = tid {
+                        tool_index.insert(id, (last_idx, t_idx));
+                    }
+                }
                 if !text.is_empty() {
                     if !last.text.is_empty() {
                         last.text.push_str("\n\n");
@@ -474,6 +512,15 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
         }
 
         seq += 1;
+        let m_idx = out.len();
+        let mut msg_tools = Vec::with_capacity(tools.len());
+        for (tid, tc) in tools {
+            let t_idx = msg_tools.len();
+            msg_tools.push(tc);
+            if let Some(id) = tid {
+                tool_index.insert(id, (m_idx, t_idx));
+            }
+        }
         out.push(ChatMessage {
             id: format!("c-{seq}"),
             role: if role == "user" {
@@ -483,7 +530,7 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
             },
             text,
             thinking,
-            tools,
+            tools: msg_tools,
         });
     }
 
@@ -508,6 +555,7 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
 fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
     let mut out: Vec<ChatMessage> = Vec::new();
     let mut seq = 0usize;
+    let mut call_index: HashMap<String, (usize, usize)> = HashMap::new();
     let mut ctx = ChatContextInfo {
         context_percent: -1,
         ..Default::default()
@@ -634,29 +682,64 @@ fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
                     }
                 }
                 "function_call" | "custom_tool_call" => {
+                    let call_id = payload
+                        .get("call_id")
+                        .or_else(|| payload.get("id"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
                     let name = payload
                         .get("name")
                         .and_then(Value::as_str)
                         .unwrap_or("Tool")
                         .to_owned();
-                    let summary = payload
-                        .get("arguments")
-                        .or_else(|| payload.get("input"))
+                    let raw_arg_val = payload.get("arguments").or_else(|| payload.get("input"));
+                    let parsed_arg = raw_arg_val
                         .and_then(Value::as_str)
-                        .map(|s| {
-                            serde_json::from_str::<Value>(s)
-                                .ok()
-                                .map(|v| summarize_tool_input(Some(&v)))
-                                .unwrap_or_else(|| truncate_chars(s, 80))
-                        })
-                        .unwrap_or_default();
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok());
+                    let summary = if let Some(ref v) = parsed_arg {
+                        summarize_tool_input(Some(v))
+                    } else {
+                        raw_arg_val
+                            .and_then(Value::as_str)
+                            .map(|s| truncate_chars(s, 80))
+                            .unwrap_or_else(|| summarize_tool_input(raw_arg_val))
+                    };
+                    let input_detail = if let Some(ref v) = parsed_arg {
+                        format_tool_input_detail(Some(v))
+                    } else if let Some(s) = raw_arg_val.and_then(Value::as_str) {
+                        truncate_detail(s, 6000)
+                    } else {
+                        format_tool_input_detail(raw_arg_val)
+                    };
                     append_assistant_part(
                         &mut out,
                         &mut seq,
                         "",
                         "",
-                        vec![ChatToolCall { name, summary }],
+                        vec![ChatToolCall {
+                            name,
+                            summary,
+                            input_detail,
+                            output_detail: String::new(),
+                            status: String::new(),
+                        }],
                     );
+                    if let (Some(cid), Some(m_idx)) = (call_id, out.len().checked_sub(1)) {
+                        if let Some(t_idx) = out[m_idx].tools.len().checked_sub(1) {
+                            call_index.insert(cid, (m_idx, t_idx));
+                        }
+                    }
+                }
+                "function_call_output" | "custom_tool_call_output" => {
+                    if let Some(cid) = payload.get("call_id").and_then(Value::as_str) {
+                        if let Some(&(m_idx, t_idx)) = call_index.get(cid) {
+                            if let Some(tc) = out.get_mut(m_idx).and_then(|m| m.tools.get_mut(t_idx)) {
+                                let out_text = extract_tool_result_text(payload.get("output"));
+                                tc.status = infer_tool_output_status(&out_text, false);
+                                tc.output_detail = out_text;
+                            }
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -686,6 +769,7 @@ fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
 fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
     let mut out: Vec<ChatMessage> = Vec::new();
     let mut seq = 0usize;
+    let mut pending_tools: VecDeque<(usize, usize)> = VecDeque::new();
     let mut ctx = ChatContextInfo {
         context_percent: -1,
         ..Default::default()
@@ -702,6 +786,7 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
         let rec_type = val.get("type").and_then(Value::as_str).unwrap_or_default();
         match rec_type {
             "USER_INPUT" => {
+                pending_tools.clear();
                 if let Some(content) = val.get("content").and_then(Value::as_str) {
                     let cleaned = extract_agy_user_request(content);
                     if !cleaned.is_empty() {
@@ -754,17 +839,54 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                             .unwrap_or("Tool")
                             .to_owned();
                         let args = tc.get("arguments").or_else(|| tc.get("args"));
-                        let summary = match args {
-                            Some(Value::String(s)) => serde_json::from_str::<Value>(s)
-                                .ok()
-                                .map(|v| summarize_tool_input(Some(&v)))
-                                .unwrap_or_else(|| truncate_chars(s, 72)),
-                            other => summarize_tool_input(other),
+                        let (summary, input_detail) = match args {
+                            Some(Value::String(s)) => {
+                                if let Ok(v) = serde_json::from_str::<Value>(s) {
+                                    (summarize_tool_input(Some(&v)), format_tool_input_detail(Some(&v)))
+                                } else {
+                                    (truncate_chars(s, 72), truncate_detail(s, 6000))
+                                }
+                            }
+                            other => (summarize_tool_input(other), format_tool_input_detail(other)),
                         };
-                        tools.push(ChatToolCall { name, summary });
+                        tools.push(ChatToolCall {
+                            name,
+                            summary,
+                            input_detail,
+                            output_detail: String::new(),
+                            status: String::new(),
+                        });
                     }
                 }
+                let added_count = tools.len();
                 append_assistant_part(&mut out, &mut seq, text, thinking, tools);
+                if added_count > 0 {
+                    if let Some(m_idx) = out.len().checked_sub(1) {
+                        let total_tools = out[m_idx].tools.len();
+                        let start_idx = total_tools.saturating_sub(added_count);
+                        for t_idx in start_idx..total_tools {
+                            pending_tools.push_back((m_idx, t_idx));
+                        }
+                    }
+                }
+            }
+            "GENERIC" | "TOOL_RESULT" | "TOOL_RESPONSE" => {
+                if let Some((m_idx, t_idx)) = pending_tools.pop_front() {
+                    if let Some(tc) = out.get_mut(m_idx).and_then(|m| m.tools.get_mut(t_idx)) {
+                        let step_is_err = val
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .map(|s| s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed"))
+                            .unwrap_or(false);
+                        let raw_out = val
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or_default();
+                        tc.output_detail = truncate_detail(raw_out, 8000);
+                        tc.status = infer_tool_output_status(&tc.output_detail, step_is_err);
+                    }
+                }
             }
             _ => {}
         }
@@ -1273,6 +1395,16 @@ fn extract_agy_user_request(content: &str) -> String {
     trimmed.to_owned()
 }
 
+fn unquote_possible_json_string(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+        if let Ok(unquoted) = serde_json::from_str::<String>(trimmed) {
+            return unquoted;
+        }
+    }
+    trimmed.to_owned()
+}
+
 fn summarize_tool_input(input: Option<&Value>) -> String {
     let Some(obj) = input.and_then(Value::as_object) else {
         return String::new();
@@ -1291,12 +1423,133 @@ fn summarize_tool_input(input: Option<&Value>) -> String {
         "description",
     ] {
         if let Some(v) = obj.get(key).and_then(Value::as_str) {
-            if !v.trim().is_empty() {
-                return truncate_chars(v.trim(), 72);
+            let cleaned = unquote_possible_json_string(v);
+            if !cleaned.trim().is_empty() {
+                return truncate_chars(cleaned.trim(), 72);
             }
         }
     }
     String::new()
+}
+
+fn format_tool_input_detail(input: Option<&Value>) -> String {
+    let Some(val) = input else {
+        return String::new();
+    };
+    if let Some(obj) = val.as_object() {
+        if obj.is_empty() {
+            return String::new();
+        }
+        let mut lines = Vec::new();
+        // Priority keys first for clean readability
+        let priority = [
+            "CommandLine",
+            "command",
+            "cmd",
+            "Path",
+            "file_path",
+            "path",
+            "query",
+            "pattern",
+            "url",
+            "Target",
+            "old_string",
+            "Replacement",
+            "new_string",
+            "Content",
+            "content",
+        ];
+        for key in priority {
+            if let Some(v) = obj.get(key) {
+                append_formatted_arg(&mut lines, key, v);
+            }
+        }
+        for (k, v) in obj {
+            if priority.contains(&k.as_str()) || k == "WaitMsBeforeAsync" || k == "NotificationTimeoutSeconds" {
+                continue;
+            }
+            append_formatted_arg(&mut lines, k, v);
+        }
+        if !lines.is_empty() {
+            return truncate_detail(&lines.join("\n"), 6000);
+        }
+    }
+    match serde_json::to_string_pretty(val) {
+        Ok(pretty) => truncate_detail(&pretty, 6000),
+        Err(_) => String::new(),
+    }
+}
+
+fn append_formatted_arg(lines: &mut Vec<String>, key: &str, v: &Value) {
+    let text = match v {
+        Value::String(s) => unquote_possible_json_string(s),
+        Value::Null => return,
+        other => other.to_string(),
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if trimmed.contains('\n') {
+        lines.push(format!("{key}:\n{trimmed}"));
+    } else {
+        lines.push(format!("{key}: {trimmed}"));
+    }
+}
+
+fn extract_tool_result_text(content: Option<&Value>) -> String {
+    let Some(val) = content else {
+        return String::new();
+    };
+    match val {
+        Value::String(s) => truncate_detail(s.trim(), 8000),
+        Value::Array(arr) => {
+            let mut parts = Vec::new();
+            for item in arr {
+                if let Some(t) = item.get("text").and_then(Value::as_str) {
+                    if !t.trim().is_empty() {
+                        parts.push(t.trim().to_owned());
+                    }
+                } else if let Some(s) = item.as_str() {
+                    if !s.trim().is_empty() {
+                        parts.push(s.trim().to_owned());
+                    }
+                }
+            }
+            truncate_detail(&parts.join("\n"), 8000)
+        }
+        other => truncate_detail(&other.to_string(), 8000),
+    }
+}
+
+fn infer_tool_output_status(output: &str, explicit_err: bool) -> String {
+    if explicit_err {
+        return "error".to_owned();
+    }
+    if let Some(pos) = output.find("Command exited with code ") {
+        let rest = &output[pos + "Command exited with code ".len()..];
+        let code: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+        if !code.is_empty() && code != "0" {
+            return "error".to_owned();
+        }
+    }
+    if output.is_empty() {
+        String::new()
+    } else {
+        "done".to_owned()
+    }
+}
+
+fn truncate_detail(s: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for (idx, ch) in s.chars().enumerate() {
+        if idx >= max_chars {
+            out.push_str("\n… (内容过长已截断)");
+            break;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
@@ -1354,7 +1607,8 @@ mod tests {
     fn parses_agy_jsonl_and_status_bar() {
         let sample = r#"
 {"step_index":734,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\n我现在这个机器没有herdr core吗？\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>"}
-{"step_index":735,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":2488,"cache_read_tokens":122643,"output_tokens":935,"thinking":"Inspecting host","tool_calls":[{"name":"run_command","arguments":{"toolSummary":"Check local herdr"}}]}
+{"step_index":735,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":2488,"cache_read_tokens":122643,"output_tokens":935,"thinking":"Inspecting host","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"which herdr\"","toolSummary":"\"Check local herdr\""}}]}
+{"step_index":736,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Command exited with code 0.\n/usr/bin/herdr"}
 {"step_index":737,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":2500,"cache_read_tokens":123000,"output_tokens":400,"thinking":"Ready to answer","content":"查了一下，本机装的是 **herdr 0.9.5**。"}
 "#;
         let mut parsed = parse_agy_jsonl_full(sample);
@@ -1363,6 +1617,10 @@ mod tests {
             "Gemini 4 Neon high · ~/RustProject · Context 12% used · (129k)",
         );
         assert_eq!(parsed.messages.len(), 2);
+        assert_eq!(parsed.messages[1].tools[0].summary, "Check local herdr");
+        assert!(parsed.messages[1].tools[0].input_detail.contains("which herdr"));
+        assert!(parsed.messages[1].tools[0].output_detail.contains("/usr/bin/herdr"));
+        assert_eq!(parsed.messages[1].tools[0].status, "done");
         assert_eq!(parsed.context.model, "gemini-4-neon-high");
         assert_eq!(parsed.context.context_tokens, 125_500);
         assert_eq!(parsed.context.context_percent, 12);

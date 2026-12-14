@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
@@ -43,6 +45,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
@@ -91,6 +95,7 @@ import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
+import io.github.zhengziyi0117.termkite.nativecore.ChatToolCallDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredCommandDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredModelDto
 import io.github.zhengziyi0117.termkite.nativecore.InteractivePromptDto
@@ -2071,6 +2076,282 @@ fun ChatRemoteFileViewerSheet(
                             .fillMaxWidth()
                             .weight(1f),
                     )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ToolCallDetailSheet(
+    tool: ChatToolCallDto,
+    baseCwd: String,
+    codeFont: FontFamily,
+    onDismiss: () -> Unit,
+    onOpenFileLink: (ParsedFileLink) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var copiedInput by remember(tool) { mutableStateOf(false) }
+    var copiedOutput by remember(tool) { mutableStateOf(false) }
+
+    val fileLink = remember(tool, baseCwd) {
+        val candidate = when {
+            looksLikeFilePath(tool.summary) -> tool.summary
+            else -> tool.inputDetail.lines().firstNotNullOfOrNull { line ->
+                val trimmed = line.trim()
+                val value = when {
+                    trimmed.startsWith("Path:") -> trimmed.removePrefix("Path:").trim()
+                    trimmed.startsWith("file_path:") -> trimmed.removePrefix("file_path:").trim()
+                    trimmed.startsWith("path:") -> trimmed.removePrefix("path:").trim()
+                    else -> null
+                }
+                value?.takeIf { looksLikeFilePath(it) }
+            }
+        }
+        candidate?.let { parseFileLinkTarget(it, baseCwd) }
+    }
+
+    val isError = tool.status.equals("error", ignoreCase = true)
+    val inputText = tool.inputDetail.ifBlank { tool.summary }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.82f)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (isError) cs.errorContainer else cs.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Build,
+                        contentDescription = null,
+                        tint = if (isError) cs.onErrorContainer else cs.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = tool.name.ifBlank { "Tool" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (tool.status.isNotBlank()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isError) cs.errorContainer else cs.primaryContainer,
+                            ) {
+                                Text(
+                                    text = if (isError) "异常" else "已完成",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isError) cs.onErrorContainer else cs.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (tool.summary.isNotBlank()) {
+                        Text(
+                            text = tool.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (fileLink != null) {
+                    FilledTonalButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenFileLink(fileLink)
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.OpenInNew,
+                            contentDescription = "打开文件",
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("打开文件", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (inputText.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = cs.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "调用参数 / 指令",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cs.primary,
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = cs.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(inputText))
+                                            copiedInput = true
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (copiedInput) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                            contentDescription = "复制参数",
+                                            tint = if (copiedInput) SemanticColors.Emerald else cs.onSurfaceVariant,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            text = if (copiedInput) "已复制" else "复制",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (copiedInput) SemanticColors.Emerald else cs.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                            SelectionContainer {
+                                Text(
+                                    text = inputText,
+                                    fontFamily = codeFont,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.5.sp,
+                                    color = cs.onSurface,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (tool.outputDetail.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isError) cs.errorContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = if (isError) "执行输出（异常）" else "执行输出",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isError) cs.error else cs.onSurfaceVariant,
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = cs.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(tool.outputDetail))
+                                            copiedOutput = true
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (copiedOutput) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                            contentDescription = "复制输出",
+                                            tint = if (copiedOutput) SemanticColors.Emerald else cs.onSurfaceVariant,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            text = if (copiedOutput) "已复制" else "复制",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (copiedOutput) SemanticColors.Emerald else cs.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                            SelectionContainer {
+                                Text(
+                                    text = tool.outputDetail,
+                                    fontFamily = codeFont,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.5.sp,
+                                    color = cs.onSurface,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "该步骤暂无捕获到输出内容（部分历史或精简日志不含返回体）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
                 }
             }
         }

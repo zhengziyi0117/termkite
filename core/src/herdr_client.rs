@@ -489,7 +489,7 @@ pub async fn send_input(
 ) -> Result<(), String> {
     if is_herdr_server(probe) {
         if submit && !text.is_empty() {
-            // Prefer `agent.prompt` (honors bracketed-paste & ordered Enter for AI CLIs).
+            // 1. Prefer `agent.prompt` (honors bracketed-paste & ordered Enter for AI CLIs).
             if herdr_server_rpc(
                 handle,
                 probe,
@@ -501,24 +501,35 @@ pub async fn send_input(
             {
                 return Ok(());
             }
-            // Fallback to `pane.send_input` (works for blocked agents and plain shells).
+            // 2. Fallback: send literal text, wait 150ms so TUI bracketed-paste flushes, then Enter.
             if herdr_server_rpc(
                 handle,
                 probe,
-                "pane.send_input",
-                json!({ "pane_id": target_id, "text": text, "keys": ["enter"] }),
+                "pane.send_text",
+                json!({ "pane_id": target_id, "text": text }),
             )
             .await
             .is_ok()
             {
-                return Ok(());
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                if herdr_server_rpc(
+                    handle,
+                    probe,
+                    "pane.send_keys",
+                    json!({ "pane_id": target_id, "keys": ["enter"] }),
+                )
+                .await
+                .is_ok()
+                {
+                    return Ok(());
+                }
             }
-            // CLI fallback
+            // 3. CLI fallback with explicit pause between send-text and enter.
             let bin = shell_quote(herdr_bin(probe));
             let tgt = shell_quote(target_id);
             let txt = shell_quote(text);
             let cmd = format!(
-                "{bin} agent prompt {tgt} {txt} >/dev/null 2>&1 || ({bin} pane send-text {tgt} {txt} && {bin} pane send-keys {tgt} enter)"
+                "{bin} agent prompt {tgt} {txt} >/dev/null 2>&1 || ({bin} pane send-text {tgt} {txt} && sleep 0.15 && {bin} pane send-keys {tgt} enter)"
             );
             exec_on_handle(handle, &cmd, RPC_TIMEOUT).await?;
             return Ok(());
@@ -557,6 +568,9 @@ pub async fn send_input(
             json!({ "terminal": target_id, "text": text, "force": true }),
         )
         .await?;
+        if submit {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
     }
     if submit {
         core_rpc(

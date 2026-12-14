@@ -69,6 +69,9 @@ data class HerdrOutputDto(
 data class ChatToolCallDto(
     val name: String = "",
     val summary: String = "",
+    @SerialName("input_detail") val inputDetail: String = "",
+    @SerialName("output_detail") val outputDetail: String = "",
+    val status: String = "",
 )
 
 @Serializable

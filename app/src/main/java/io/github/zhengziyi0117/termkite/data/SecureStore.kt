@@ -60,6 +60,17 @@ class SecureStore(private val context: Context) {
         prefs.edit().putString(KEY_PREFS, json.encodeToString(preferences)).apply()
     }
 
+    fun loadChatDrafts(): Map<String, String> {
+        val raw = prefs.getString(KEY_CHAT_DRAFTS, null) ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+    }
+
+    fun saveChatDrafts(drafts: Map<String, String>) {
+        // Keep at most 40 recent non-blank drafts so storage stays lean.
+        val trimmed = drafts.filterValues { it.isNotBlank() }.entries.toList().takeLast(40).associate { it.toPair() }
+        prefs.edit().putString(KEY_CHAT_DRAFTS, json.encodeToString(trimmed)).apply()
+    }
+
     fun importCustomFont(uri: Uri): Result<Pair<String, String>> = runCatching {
         val displayName = resolveFileName(uri) ?: "custom-terminal-font.ttf"
         val dir = File(context.filesDir, "fonts").apply { mkdirs() }
@@ -87,5 +98,6 @@ class SecureStore(private val context: Context) {
         private const val KEY_HOSTS = "hosts_v3"
         private const val KEY_SSH_KEYS = "ssh_keys_v3"
         private const val KEY_PREFS = "prefs_v3"
+        private const val KEY_CHAT_DRAFTS = "chat_drafts_v1"
     }
 }

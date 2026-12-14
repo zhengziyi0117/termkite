@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
+import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import io.github.zhengziyi0117.termkite.nativecore.ConnectRequestDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
@@ -39,6 +40,20 @@ data class ChatAttachment(
     val thumbnail: Bitmap? = null,
 )
 
+enum class OutgoingMessageState {
+    SENDING,
+    SENT_PENDING_SYNC,
+    FAILED,
+}
+
+data class PendingOutgoingMessage(
+    val id: String,
+    val text: String,
+    val state: OutgoingMessageState = OutgoingMessageState.SENDING,
+    val error: String? = null,
+    val createdAtMs: Long = System.currentTimeMillis(),
+)
+
 class SessionManager(private val context: Context) {
     private val store = SecureStore(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -66,6 +81,19 @@ class SessionManager(private val context: Context) {
 
     private val _herdrDashboards = MutableStateFlow<Map<Long, HerdrDashboardDto>>(emptyMap())
     val herdrDashboards: StateFlow<Map<Long, HerdrDashboardDto>> = _herdrDashboards.asStateFlow()
+
+    // Persisted UI state so switching tabs / leaving chat never loses active conversation, typing drafts, or outgoing prompts
+    private val _activeHerdrConversationKey = MutableStateFlow<String?>(null)
+    val activeHerdrConversationKey: StateFlow<String?> = _activeHerdrConversationKey.asStateFlow()
+
+    private val _chatDrafts = MutableStateFlow(store.loadChatDrafts())
+    val chatDrafts: StateFlow<Map<String, String>> = _chatDrafts.asStateFlow()
+
+    private val _chatPendingAttachments = MutableStateFlow<Map<String, List<ChatAttachment>>>(emptyMap())
+    val chatPendingAttachments: StateFlow<Map<String, List<ChatAttachment>>> = _chatPendingAttachments.asStateFlow()
+
+    private val _outgoingMessages = MutableStateFlow<Map<String, List<PendingOutgoingMessage>>>(emptyMap())
+    val outgoingMessages: StateFlow<Map<String, List<PendingOutgoingMessage>>> = _outgoingMessages.asStateFlow()
 
     private val capabilitiesCache = java.util.concurrent.ConcurrentHashMap<String, AgentCapabilitiesDto>()
 
@@ -344,6 +372,132 @@ class SessionManager(private val context: Context) {
         withContext(Dispatchers.IO) {
             RustBridge.herdrSendInput(sessionId, targetId, text, submit)
         }
+
+    fun setActiveHerdrConversation(conversationKey: String?) {
+        _activeHerdrConversationKey.value = conversationKey
+    }
+
+    fun updateChatDraft(itemId: String, text: String) {
+        _chatDrafts.update { current ->
+            val next = if (text.isEmpty()) current - itemId else current + (itemId to text)
+            if (next != current) {
+                store.saveChatDrafts(next)
+            }
+            next
+        }
+    }
+
+    fun addChatAttachment(itemId: String, attachment: ChatAttachment) {
+        _chatPendingAttachments.update { current ->
+            val list = current[itemId].orEmpty() + attachment
+            current + (itemId to list)
+        }
+    }
+
+    fun removeChatAttachment(itemId: String, attachmentId: String) {
+        _chatPendingAttachments.update { current ->
+            val list = current[itemId].orEmpty().filterNot { it.id == attachmentId }
+            if (list.isEmpty()) current - itemId else current + (itemId to list)
+        }
+    }
+
+    fun clearChatAttachments(itemId: String) {
+        _chatPendingAttachments.update { it - itemId }
+    }
+
+    /**
+     * Dispatches a prompt inside SessionManager's long-lived IO scope so switching tabs,
+     * navigating back, or backgrounding the app NEVER cancels an in-flight SSH RPC.
+     */
+    fun sendHerdrPromptReliable(
+        sessionId: Long,
+        targetId: String,
+        text: String,
+        trackOptimistic: Boolean = true,
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val msgId = "out-${System.currentTimeMillis()}-${java.util.UUID.randomUUID().toString().take(6)}"
+        if (trackOptimistic) {
+            _outgoingMessages.update { current ->
+                val list = current[targetId].orEmpty() + PendingOutgoingMessage(
+                    id = msgId,
+                    text = clean,
+                    state = OutgoingMessageState.SENDING,
+                )
+                current + (targetId to list)
+            }
+        }
+        scope.launch {
+            var res = RustBridge.herdrSendInput(sessionId, targetId, clean, true)
+            if (res.isFailure) {
+                // Single automatic retry for transient SSH/Herdr hiccups
+                delay(700)
+                res = RustBridge.herdrSendInput(sessionId, targetId, clean, true)
+            }
+            if (res.isSuccess) {
+                if (trackOptimistic) {
+                    _outgoingMessages.update { current ->
+                        val updated = current[targetId].orEmpty().map { m ->
+                            if (m.id == msgId) m.copy(state = OutgoingMessageState.SENT_PENDING_SYNC, error = null) else m
+                        }
+                        if (updated.isEmpty()) current - targetId else current + (targetId to updated)
+                    }
+                }
+                delay(550)
+                runCatching { refreshHerdrDashboard(sessionId) }
+            } else {
+                val errMsg = res.exceptionOrNull()?.message ?: "网络或连接异常"
+                if (trackOptimistic) {
+                    _outgoingMessages.update { current ->
+                        val updated = current[targetId].orEmpty().map { m ->
+                            if (m.id == msgId) m.copy(state = OutgoingMessageState.FAILED, error = errMsg) else m
+                        }
+                        if (updated.isEmpty()) current - targetId else current + (targetId to updated)
+                    }
+                } else {
+                    _bannerError.value = "发送失败：$errMsg"
+                }
+            }
+        }
+    }
+
+    fun retryOutgoingMessage(sessionId: Long, targetId: String, msgId: String) {
+        val targetMsg = _outgoingMessages.value[targetId].orEmpty().find { it.id == msgId } ?: return
+        dismissOutgoingMessage(targetId, msgId)
+        sendHerdrPromptReliable(sessionId, targetId, targetMsg.text, trackOptimistic = true)
+    }
+
+    fun dismissOutgoingMessage(targetId: String, msgId: String) {
+        _outgoingMessages.update { current ->
+            val next = current[targetId].orEmpty().filterNot { it.id == msgId }
+            if (next.isEmpty()) current - targetId else current + (targetId to next)
+        }
+    }
+
+    fun reconcileOutgoingMessages(targetId: String, remoteMessages: List<ChatMessageDto>) {
+        val existing = _outgoingMessages.value[targetId].orEmpty()
+        if (existing.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val recentUserTexts = remoteMessages.takeLast(12).filter { it.role == "user" }.map { it.text }
+        val filtered = existing.filter { pending ->
+            when (pending.state) {
+                OutgoingMessageState.SENDING, OutgoingMessageState.FAILED -> true
+                OutgoingMessageState.SENT_PENDING_SYNC -> {
+                    val needle = pending.text.lines().firstOrNull { it.isNotBlank() }?.take(28)?.trim().orEmpty()
+                    val matched = needle.isNotEmpty() && recentUserTexts.any { it.contains(needle) }
+                    val expiredSlash = pending.text.startsWith("/") && (now - pending.createdAtMs) > 6_000L
+                    val expiredNormal = (now - pending.createdAtMs) > 45_000L
+                    !(matched || expiredSlash || expiredNormal)
+                }
+            }
+        }
+        if (filtered.size != existing.size) {
+            _outgoingMessages.update { current ->
+                if (filtered.isEmpty()) current - targetId else current + (targetId to filtered)
+            }
+        }
+    }
 
     suspend fun sendHerdrKeys(sessionId: Long, targetId: String, keys: List<String>): Result<Unit> =
         withContext(Dispatchers.IO) {
