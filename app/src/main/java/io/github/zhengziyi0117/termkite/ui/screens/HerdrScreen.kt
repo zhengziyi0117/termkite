@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -141,6 +142,7 @@ import io.github.zhengziyi0117.termkite.data.OutgoingMessageState
 import io.github.zhengziyi0117.termkite.data.PendingOutgoingMessage
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
+import io.github.zhengziyi0117.termkite.data.resolveChatProgressUiState
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
@@ -931,6 +933,14 @@ private fun HerdrAiChatView(
         ?: ModelCatalogGrouper.extractEffortFromModel(activeModel)
         ?: capabilities?.defaultEffort.orEmpty()
     val activeFastMode = optimisticFastMode ?: (capabilities?.fastMode == true)
+    val progressUiState = resolveChatProgressUiState(
+        liveStatus = liveStatus,
+        statusMessage = chatSnapshot?.statusMessage,
+        compactingActive = compactingActive,
+        compactingBaselinePct = compactingBaselinePct,
+        currentContextPct = contextInfo.contextPercent,
+        commandFeedback = commandFeedback,
+    )
 
     LaunchedEffect(commandFeedback) {
         if (commandFeedback != null) {
@@ -1600,7 +1610,7 @@ private fun HerdrAiChatView(
                     }
                 }
 
-                if (liveStatus == "working") {
+                if (progressUiState.showThinkingIndicator) {
                     item(key = "thinking_indicator") {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1751,8 +1761,8 @@ private fun HerdrAiChatView(
             }
         }
 
-        // Live Compaction Progress Banner (visible while /compact is running)
-        AnimatedVisibility(visible = compactingActive || chatSnapshot?.statusMessage?.contains("压缩") == true) {
+        // Live Compaction Progress Banner (single source of truth while /compact is running)
+        AnimatedVisibility(visible = progressUiState.showCompactingBanner) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = cs.primaryContainer,
@@ -1761,26 +1771,30 @@ private fun HerdrAiChatView(
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        ExpressiveLoadingIndicator(
-                            size = 18.dp,
-                            color = cs.onPrimaryContainer,
+                        Icon(
+                            imageVector = Icons.Rounded.Compress,
+                            contentDescription = null,
+                            tint = cs.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = if (compactingBaselinePct >= 0) {
-                                "正在压缩上下文（当前 ${compactingBaselinePct}%）…"
+                            text = if (progressUiState.compactingDisplayPercent >= 0) {
+                                "正在压缩上下文（当前 ${progressUiState.compactingDisplayPercent}%）…"
                             } else {
                                 "正在压缩上下文…"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium,
                             color = cs.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -1793,7 +1807,7 @@ private fun HerdrAiChatView(
         }
 
         // Inline Native Command Feedback Pill (auto-dismissing, zero ghost bubbles)
-        AnimatedVisibility(visible = commandFeedback != null) {
+        AnimatedVisibility(visible = progressUiState.showCommandFeedback) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = cs.secondaryContainer,
