@@ -1,6 +1,5 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,17 +21,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,9 +51,12 @@ import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.nativecore.RustBridge
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
 import io.github.zhengziyi0117.termkite.ui.components.ExtraKeysBar
 import io.github.zhengziyi0117.termkite.ui.components.NativeTerminalSurface
 import io.github.zhengziyi0117.termkite.ui.components.TerminalCanvasView
+import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -83,54 +82,16 @@ fun TerminalScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(cs.background)
-                .padding(24.dp),
+                .background(cs.background),
             contentAlignment = Alignment.Center,
         ) {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = cs.surfaceContainerLow,
-                border = BorderStroke(1.dp, cs.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(cs.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Terminal,
-                            contentDescription = null,
-                            tint = cs.onPrimaryContainer,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-                    Text(
-                        text = "暂无活跃终端会话",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = cs.onSurface,
-                    )
-                    Text(
-                        text = "前往主机列表选择或新建一台 SSH 服务器，享受 60fps 原生 Canvas 终端渲染。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Button(
-                        onClick = onOpenHosts,
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("前往主机列表")
-                    }
-                }
-            }
+            ExpressiveEmptyState(
+                icon = Icons.Rounded.Terminal,
+                title = "无活跃终端",
+                actionLabel = "选择主机",
+                actionIcon = Icons.Rounded.Dns,
+                onAction = onOpenHosts,
+            )
         }
         return
     }
@@ -149,29 +110,29 @@ fun TerminalScreen(
             .background(Color(terminalTheme.background))
             .imePadding(),
     ) {
-        // Compact Session Tab Strip
+        // Compact Pill Tab Bar (strictly aligned 48dp height)
         Surface(
             color = cs.surfaceContainerLowest,
-            tonalElevation = 1.dp,
+            tonalElevation = 0.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .height(48.dp)
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 LazyRow(
                     modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     items(sessions, key = { it.sessionId }) { session ->
-                        val selected = session.sessionId == activeSession.sessionId
                         SessionTabPill(
                             session = session,
-                            selected = selected,
+                            selected = session.sessionId == activeSession.sessionId,
                             onSelect = { onSelectSession(session.sessionId) },
                             onClose = { onCloseSession(session.sessionId) },
                         )
@@ -179,29 +140,26 @@ fun TerminalScreen(
                 }
 
                 if (activeSession.herdr.installed) {
-                    FilledTonalIconButton(
+                    ExpressiveIconButton(
+                        icon = Icons.Rounded.AutoAwesome,
+                        contentDescription = "Herdr AI",
+                        containerColor = cs.tertiaryContainer,
+                        contentColor = cs.onTertiaryContainer,
+                        size = 34.dp,
+                        iconSize = 17.dp,
                         onClick = onOpenHerdr,
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Layers,
-                            contentDescription = "Herdr",
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onOpenHosts,
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "New session",
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
                     )
                 }
+
+                ExpressiveIconButton(
+                    icon = Icons.Rounded.Add,
+                    contentDescription = "新建连接",
+                    containerColor = cs.surfaceContainerHigh,
+                    contentColor = cs.onSurfaceVariant,
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                    onClick = onOpenHosts,
+                )
             }
         }
 
@@ -214,7 +172,7 @@ fun TerminalScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -228,7 +186,7 @@ fun TerminalScreen(
                     )
                     TextButton(
                         onClick = { onReconnectSession(activeSession) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                     ) {
                         Icon(
                             Icons.Rounded.Refresh,
@@ -260,7 +218,6 @@ fun TerminalScreen(
                 .fillMaxWidth(),
         )
 
-        // Extra Terminal Keys Bar (ESC, TAB, CTRL, ALT, Arrows, Ctrl+C, Paste, KB)
         ExtraKeysBar(
             ctrlActive = ctrlActive,
             altActive = altActive,
@@ -302,30 +259,27 @@ private fun SessionTabPill(
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = CircleShape,
         color = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) cs.primary.copy(alpha = 0.5f) else Color.Transparent,
-        ),
         modifier = Modifier
             .height(34.dp)
+            .clip(CircleShape)
             .clickable(onClick = onSelect),
     ) {
         Row(
-            modifier = Modifier.padding(start = 10.dp, end = 4.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(6.dp)
                     .clip(CircleShape)
-                    .background(if (session.connected) cs.secondary else cs.error),
+                    .background(if (session.connected) SemanticColors.Emerald else cs.error),
             )
             Text(
                 text = session.label,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (selected) cs.onPrimaryContainer else cs.onSurface,
                 maxLines = 1,
@@ -337,7 +291,7 @@ private fun SessionTabPill(
                         text = "${rtt}ms",
                         fontSize = 10.5.sp,
                         fontFamily = FontFamily.Monospace,
-                        color = if (selected) cs.onPrimaryContainer.copy(alpha = 0.78f) else cs.onSurfaceVariant,
+                        color = if (selected) cs.onPrimaryContainer.copy(alpha = 0.72f) else cs.onSurfaceVariant,
                     )
                 }
             }
@@ -350,7 +304,7 @@ private fun SessionTabPill(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Close tab",
+                    contentDescription = "关闭",
                     tint = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
                     modifier = Modifier.size(14.dp),
                 )

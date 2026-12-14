@@ -4,7 +4,6 @@ import android.graphics.Typeface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -23,15 +22,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
@@ -40,17 +41,22 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SubdirectoryArrowLeft
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,13 +64,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -81,6 +85,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -97,6 +102,12 @@ import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpFileContentDto
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
+import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.launch
@@ -106,9 +117,9 @@ import java.util.Date
 import java.util.Locale
 
 private enum class SftpSort(val label: String) {
-    NAME("名称"),
-    MODIFIED("时间"),
-    SIZE("大小"),
+    NAME("按名称"),
+    MODIFIED("按时间"),
+    SIZE("按大小"),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -141,6 +152,8 @@ fun SftpScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var sortBy by remember { mutableStateOf(SftpSort.NAME) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    var hostMenuOpen by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
 
     var previewEntry by remember { mutableStateOf<SftpEntryDto?>(null) }
@@ -179,7 +192,7 @@ fun SftpScreen(
         if (uri != null) {
             scope.launch {
                 loading = true
-                toastMsg = "正在上传文件…"
+                toastMsg = "正在上传…"
                 sessionManager.sftpUploadFromUri(sid, uri, currentPath)
                     .onSuccess { (name, bytes) ->
                         toastMsg = "已上传 $name (${formatFileSize(bytes)})"
@@ -235,153 +248,147 @@ fun SftpScreen(
             .fillMaxSize()
             .background(cs.background),
     ) {
-        // Top Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(cs.primaryContainer),
-                contentAlignment = Alignment.Center,
+        // Unified single-line 56dp M3E Top Bar (host switcher in title, all tools as icons)
+        Box {
+            ExpressiveTopBar(
+                title = currentSession?.label?.removeSuffix(" · Herdr") ?: "文件",
+                titleExtra = {
+                    if (liveByHost.size > 1) {
+                        Icon(
+                            Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "切换主机",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                },
+                onTitleClick = if (liveByHost.size > 1) ({ hostMenuOpen = true }) else null,
+                actions = {
+                    if (currentSession != null) {
+                        ExpressiveIconButton(
+                            icon = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = "搜索",
+                            onClick = {
+                                searchOpen = !searchOpen
+                                if (!searchOpen) searchQuery = ""
+                            },
+                        )
+                        ExpressiveIconButton(
+                            icon = if (showHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            contentDescription = "隐藏文件",
+                            containerColor = if (showHidden) cs.secondaryContainer else Color.Transparent,
+                            contentColor = if (showHidden) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                            onClick = { showHidden = !showHidden },
+                        )
+                        Box {
+                            ExpressiveIconButton(
+                                icon = Icons.AutoMirrored.Rounded.Sort,
+                                contentDescription = "排序",
+                                onClick = { sortMenuOpen = true },
+                            )
+                            DropdownMenu(
+                                expanded = sortMenuOpen,
+                                onDismissRequest = { sortMenuOpen = false },
+                            ) {
+                                SftpSort.entries.forEach { mode ->
+                                    DropdownMenuItem(
+                                        text = { Text(mode.label) },
+                                        trailingIcon = {
+                                            if (sortBy == mode) {
+                                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            }
+                                        },
+                                        onClick = {
+                                            sortBy = mode
+                                            sortMenuOpen = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.CreateNewFolder,
+                            contentDescription = "新建目录",
+                            onClick = { showMkdirDialog = true },
+                        )
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.UploadFile,
+                            contentDescription = "上传",
+                            containerColor = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer,
+                            onClick = { uploadPicker.launch(arrayOf("*/*")) },
+                        )
+                    }
+                },
+            )
+
+            DropdownMenu(
+                expanded = hostMenuOpen,
+                onDismissRequest = { hostMenuOpen = false },
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.FolderOpen,
-                    contentDescription = null,
-                    tint = cs.onPrimaryContainer,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text("SFTP 文件", style = MaterialTheme.typography.titleLarge, color = cs.onBackground)
-                Text(
-                    text = currentSession?.label?.removeSuffix(" · Herdr") ?: "安全文件浏览、编辑与传输",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (currentSession != null) {
-                IconButton(onClick = {
-                    searchOpen = !searchOpen
-                    if (!searchOpen) searchQuery = ""
-                }) {
-                    Icon(
-                        if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                        contentDescription = "Search",
-                        tint = cs.onSurfaceVariant,
+                liveByHost.forEach { s ->
+                    DropdownMenuItem(
+                        text = { Text(s.label.removeSuffix(" · Herdr")) },
+                        trailingIcon = {
+                            if (s.sessionId == currentSession?.sessionId) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        },
+                        onClick = {
+                            hostMenuOpen = false
+                            onSelectHostSession(s.sessionId)
+                        },
                     )
-                }
-                IconButton(onClick = { showMkdirDialog = true }) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = "New Folder", tint = cs.onSurfaceVariant)
-                }
-                FilledTonalIconButton(onClick = { uploadPicker.launch(arrayOf("*/*")) }) {
-                    Icon(Icons.Rounded.UploadFile, contentDescription = "Upload")
                 }
             }
         }
 
         if (liveByHost.isEmpty() || currentSession == null) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = cs.surfaceContainerLow,
-                    border = BorderStroke(1.dp, cs.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(cs.primaryContainer),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                Icons.Rounded.FolderOpen,
-                                contentDescription = null,
-                                tint = cs.onPrimaryContainer,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-                        Text("尚未连接任何主机", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
-                        Text(
-                            "连接 SSH 后直接复用加密通道启用原生 SFTP，支持目录浏览、代码/日志查看编辑、以及手机与服务器间双向传输。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Button(onClick = onOpenHosts, shape = RoundedCornerShape(12.dp)) {
-                            Text("前往主机列表")
-                        }
-                    }
-                }
+                ExpressiveEmptyState(
+                    icon = Icons.Rounded.FolderOpen,
+                    title = "未连接主机",
+                    actionLabel = "选择主机",
+                    actionIcon = Icons.Rounded.Dns,
+                    onAction = onOpenHosts,
+                )
             }
             return
-        }
-
-        // Host switcher pills
-        if (liveByHost.size > 1) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(bottom = 6.dp),
-            ) {
-                items(liveByHost, key = { it.sessionId }) { s ->
-                    FilterChip(
-                        selected = s.sessionId == currentSession.sessionId,
-                        onClick = { onSelectHostSession(s.sessionId) },
-                        label = { Text(s.label.removeSuffix(" · Herdr")) },
-                    )
-                }
-            }
         }
 
         AnimatedVisibility(visible = searchOpen) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("过滤当前目录文件…") },
+                placeholder = { Text("过滤当前目录…") },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = ExpressiveTokens.ScreenPadding, vertical = 4.dp),
             )
         }
 
-        // Interactive Breadcrumb Bar
+        // Borderless slim pill breadcrumb bar (40dp)
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
             color = cs.surfaceContainer,
-            border = BorderStroke(1.dp, cs.outlineVariant),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = ExpressiveTokens.ScreenPadding, vertical = 4.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .height(40.dp)
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { loadDirectory("~") }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Home, contentDescription = "Home", tint = cs.primary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Home, contentDescription = "主目录", tint = cs.primary, modifier = Modifier.size(17.dp))
                 }
                 Row(
                     modifier = Modifier
@@ -399,55 +406,32 @@ fun SftpScreen(
                             Icons.Rounded.ChevronRight,
                             contentDescription = null,
                             tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(14.dp),
                         )
                         BreadcrumbChip(text = seg) { loadDirectory(targetPath) }
                     }
                 }
                 IconButton(onClick = { loadDirectory(currentPath) }, modifier = Modifier.size(32.dp)) {
                     if (loading) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = cs.onSurfaceVariant, modifier = Modifier.size(17.dp))
                     }
                 }
             }
         }
 
-        // Filter & Sort Strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SftpSort.entries.forEach { mode ->
-                FilterChip(
-                    selected = sortBy == mode,
-                    onClick = { sortBy = mode },
-                    label = { Text(mode.label, fontSize = 12.sp) },
-                )
-            }
-            FilterChip(
-                selected = showHidden,
-                onClick = { showHidden = !showHidden },
-                label = { Text(if (showHidden) "隐藏文件：开" else "隐藏文件：关", fontSize = 12.sp) },
-            )
-        }
-
         AnimatedVisibility(visible = toastMsg != null || errorMsg != null) {
             val isError = errorMsg != null
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = if (isError) cs.errorContainer else cs.secondaryContainer,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = ExpressiveTokens.ScreenPadding, vertical = 4.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -455,17 +439,19 @@ fun SftpScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isError) cs.onErrorContainer else cs.onSecondaryContainer,
                         modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     IconButton(
                         onClick = {
                             errorMsg = null
                             toastMsg = null
                         },
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
                             Icons.Rounded.Close,
-                            contentDescription = "Dismiss",
+                            contentDescription = "关闭",
                             tint = if (isError) cs.onErrorContainer else cs.onSecondaryContainer,
                             modifier = Modifier.size(15.dp),
                         )
@@ -474,33 +460,53 @@ fun SftpScreen(
             }
         }
 
-        // File List
+        val hasParent = currentPath != "/" && currentPath != "~"
+        val totalRows = visibleEntries.size + if (hasParent) 1 else 0
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(
+                horizontal = ExpressiveTokens.ScreenPadding,
+                vertical = 6.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
         ) {
-            if (currentPath != "/" && currentPath != "~") {
+            if (hasParent) {
                 item(key = "parent_dir") {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainerLow,
-                        border = BorderStroke(1.dp, cs.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val parent = currentPath.substringBeforeLast('/').ifEmpty { "/" }
-                                loadDirectory(parent)
-                            },
+                    ExpressiveGroupedRow(
+                        shape = groupedItemShape(0, totalRows.coerceAtLeast(1)),
+                        onClick = {
+                            val parent = currentPath.substringBeforeLast('/').ifEmpty { "/" }
+                            loadDirectory(parent)
+                        },
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Icon(Icons.Rounded.Folder, contentDescription = null, tint = SemanticColors.Amber, modifier = Modifier.size(20.dp))
-                            Text("..", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-                            Text("返回上一级目录", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(cs.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.SubdirectoryArrowLeft,
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                            Text(
+                                "..",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onSurface,
+                            )
                         }
                     }
                 }
@@ -508,25 +514,18 @@ fun SftpScreen(
 
             if (visibleEntries.isEmpty() && !loading) {
                 item(key = "empty_dir") {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = cs.surfaceContainerLow,
-                        border = BorderStroke(1.dp, cs.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = if (searchQuery.isNotBlank()) "当前目录没有匹配的文件" else "此目录为空",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(24.dp),
-                        )
-                    }
+                    ExpressiveEmptyState(
+                        icon = Icons.Rounded.FolderOpen,
+                        title = if (searchQuery.isNotBlank()) "无匹配文件" else "空目录",
+                    )
                 }
             } else {
-                items(visibleEntries, key = { it.path }) { entry ->
+                itemsIndexed(visibleEntries, key = { _, e -> e.path }) { idx, entry ->
+                    val groupIdx = idx + if (hasParent) 1 else 0
                     SftpEntryRow(
                         entry = entry,
                         isDark = isDark,
+                        shape = groupedItemShape(groupIdx, totalRows),
                         onOpen = {
                             if (entry.isDir) loadDirectory(entry.path)
                             else previewEntry = entry
@@ -544,7 +543,6 @@ fun SftpScreen(
             item { Spacer(Modifier.height(16.dp)) }
         }
 
-        // File Viewer & Inline Editor Sheet
         previewEntry?.let { entry ->
             SftpFileViewerSheet(
                 sessionId = currentSession.sessionId,
@@ -572,9 +570,9 @@ fun SftpScreen(
                     OutlinedTextField(
                         value = folderName,
                         onValueChange = { folderName = it },
-                        label = { Text("文件夹名称") },
+                        placeholder = { Text("目录名") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 },
@@ -609,9 +607,8 @@ fun SftpScreen(
                     OutlinedTextField(
                         value = nextName,
                         onValueChange = { nextName = it },
-                        label = { Text("新名称") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 },
@@ -625,7 +622,7 @@ fun SftpScreen(
                             scope.launch {
                                 sessionManager.sftpRename(currentSession.sessionId, target.path, newPath)
                                     .onSuccess {
-                                        toastMsg = "已重命名为 ${nextName.trim()}"
+                                        toastMsg = "已重命名"
                                         loadDirectory(currentPath)
                                     }
                                     .onFailure { errorMsg = it.message }
@@ -640,13 +637,7 @@ fun SftpScreen(
         deleteTarget?.let { target ->
             AlertDialog(
                 onDismissRequest = { deleteTarget = null },
-                title = { Text("确认删除") },
-                text = {
-                    Text(
-                        if (target.isDir) "将删除空目录 ${target.name}（若目录非空会拒绝删除）。"
-                        else "确定要永久删除远端文件 ${target.name} 吗？",
-                    )
-                },
+                title = { Text("删除 ${target.name}？") },
                 confirmButton = {
                     Button(
                         onClick = {
@@ -672,7 +663,7 @@ fun SftpScreen(
 private fun BreadcrumbChip(text: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(CircleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 4.dp),
     ) {
@@ -690,6 +681,7 @@ private fun BreadcrumbChip(text: String, onClick: () -> Unit) {
 private fun SftpEntryRow(
     entry: SftpEntryDto,
     isDark: Boolean,
+    shape: Shape,
     onOpen: () -> Unit,
     onDownload: () -> Unit,
     onRename: () -> Unit,
@@ -699,30 +691,28 @@ private fun SftpEntryRow(
     var menuOpen by remember { mutableStateOf(false) }
     val (icon, tint, bg) = fileIconStyle(entry, isDark)
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = cs.surfaceContainer,
-        border = BorderStroke(1.dp, cs.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen),
+    ExpressiveGroupedRow(
+        shape = shape,
+        onClick = onOpen,
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(34.dp)
+                    .clip(CircleShape)
                     .background(bg),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
             }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     text = entry.name + if (entry.isSymlink) " →" else "",
                     style = MaterialTheme.typography.titleSmall,
@@ -730,44 +720,37 @@ private fun SftpEntryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (!entry.isDir) {
-                        Text(
-                            text = formatFileSize(entry.size),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                    if (entry.permissions.isNotBlank()) {
-                        Text(
-                            text = entry.permissions,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.5.sp,
-                            color = cs.onSurfaceVariant.copy(alpha = 0.85f),
-                        )
-                    }
-                    if (entry.modifiedSec > 0L) {
-                        Text(
-                            text = formatEpoch(entry.modifiedSec),
-                            fontSize = 11.sp,
-                            color = cs.onSurfaceVariant.copy(alpha = 0.85f),
-                        )
-                    }
+                val meta = buildList {
+                    if (!entry.isDir) add(formatFileSize(entry.size))
+                    if (entry.modifiedSec > 0L) add(formatEpoch(entry.modifiedSec))
+                }.joinToString(" · ")
+                if (meta.isNotEmpty()) {
+                    Text(
+                        text = meta,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                    )
                 }
             }
 
             Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "More", tint = cs.onSurfaceVariant)
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.MoreVert,
+                        contentDescription = "更多",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     if (!entry.isDir) {
                         DropdownMenuItem(
-                            text = { Text("下载到手机") },
+                            text = { Text("下载") },
                             leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                             onClick = {
                                 menuOpen = false
@@ -843,7 +826,7 @@ private fun SftpFileViewerSheet(
                 draftText = res.content
             }
             .onFailure { err ->
-                error = err.message ?: "读取文件失败"
+                error = err.message ?: "读取失败"
             }
         loading = false
     }
@@ -900,25 +883,25 @@ private fun SftpFileViewerSheet(
                                 }
                             },
                         ) {
-                            Icon(Icons.Rounded.Save, contentDescription = "Save")
+                            Icon(Icons.Rounded.Save, contentDescription = "保存")
                         }
                     } else {
                         IconButton(onClick = { editMode = true }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit")
+                            Icon(Icons.Rounded.Edit, contentDescription = "编辑")
                         }
                     }
                 }
                 if (content != null && !content.isBinary) {
                     IconButton(onClick = { clipboard.setText(AnnotatedString(content.content)) }) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy")
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "复制")
                     }
                 }
                 IconButton(onClick = onDownload) {
-                    Icon(Icons.Rounded.Download, contentDescription = "Download")
+                    Icon(Icons.Rounded.Download, contentDescription = "下载")
                 }
             }
 
-            HorizontalDivider(color = cs.outlineVariant)
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
 
             when {
                 loading -> {
@@ -930,25 +913,13 @@ private fun SftpFileViewerSheet(
                     Text(error.orEmpty(), color = cs.error, style = MaterialTheme.typography.bodyMedium)
                 }
                 fileContent?.isBinary == true -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text("二进制文件不支持文本预览", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "大小：${formatFileSize(entry.size)} · 权限：${entry.permissions}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                        )
-                        Button(onClick = onDownload, shape = RoundedCornerShape(12.dp)) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("下载到手机本地")
-                        }
-                    }
+                    ExpressiveEmptyState(
+                        icon = Icons.AutoMirrored.Rounded.InsertDriveFile,
+                        title = "二进制文件 (${formatFileSize(entry.size)})",
+                        actionLabel = "下载到本地",
+                        actionIcon = Icons.Rounded.Download,
+                        onAction = onDownload,
+                    )
                 }
                 editMode -> {
                     OutlinedTextField(
@@ -959,7 +930,7 @@ private fun SftpFileViewerSheet(
                             fontSize = 12.5.sp,
                             lineHeight = 18.sp,
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
@@ -969,15 +940,14 @@ private fun SftpFileViewerSheet(
                 else -> {
                     if (fileContent?.truncated == true) {
                         Text(
-                            "文件较大，已预览前 512 KB（如需完整内容请点击右上角下载）",
-                            style = MaterialTheme.typography.bodySmall,
+                            "仅预览前 512 KB",
+                            style = MaterialTheme.typography.labelSmall,
                             color = SemanticColors.Amber,
                         )
                     }
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = Color(termTheme.background),
-                        border = BorderStroke(1.dp, cs.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)

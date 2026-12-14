@@ -1,7 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,9 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -25,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
@@ -33,21 +32,17 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,8 +55,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -72,6 +67,14 @@ import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AuthMode
 import io.github.zhengziyi0117.termkite.data.HostProfile
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveMiniStat
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSectionHeader
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
+import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
 @Composable
@@ -117,324 +120,261 @@ fun HostsScreen(
         )
     }
 
+    val onlineHosts = remember(filteredHosts, liveSessionsByHost) {
+        filteredHosts.filter { liveSessionsByHost.containsKey(it.id) }
+    }
+    val offlineHosts = remember(filteredHosts, liveSessionsByHost) {
+        filteredHosts.filterNot { liveSessionsByHost.containsKey(it.id) }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(cs.background),
     ) {
-        // Sleek Top App Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(cs.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Terminal,
-                    contentDescription = null,
-                    tint = cs.onPrimaryContainer,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "TermKite",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = cs.onBackground,
+        // Unified 56dp M3E Top Bar — zero duplicate buttons, icon-first actions
+        ExpressiveTopBar(
+            title = "TermKite",
+            titleExtra = {
+                if (onlineCount > 0) {
+                    ExpressiveMiniStat(
+                        dotColor = SemanticColors.Emerald,
+                        text = "$onlineCount",
                     )
-                    if (onlineCount > 0) {
-                        BadgePill(
-                            text = "$onlineCount 台在线",
-                            containerColor = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
-                            contentColor = SemanticColors.Emerald,
-                        )
-                    }
                 }
-            }
-            IconButton(onClick = {
-                searchOpen = !searchOpen
-                if (!searchOpen) searchQuery = ""
-            }) {
-                Icon(
-                    imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                    contentDescription = "Search",
-                    tint = cs.onSurfaceVariant,
+            },
+            actions = {
+                ExpressiveIconButton(
+                    icon = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                    contentDescription = "搜索",
+                    onClick = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) searchQuery = ""
+                    },
                 )
-            }
-            IconButton(onClick = onOpenKeychain) {
-                Icon(
-                    imageVector = Icons.Rounded.Key,
-                    contentDescription = "SSH Keys",
-                    tint = cs.onSurfaceVariant,
+                ExpressiveIconButton(
+                    icon = Icons.Rounded.Hub,
+                    contentDescription = "Tailscale 直连",
+                    containerColor = if (tailscaleQuickOpen) cs.secondaryContainer else Color.Transparent,
+                    contentColor = if (tailscaleQuickOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                    onClick = { tailscaleQuickOpen = !tailscaleQuickOpen },
                 )
-            }
-            FilledTonalIconButton(onClick = { onAddHost(null, false) }) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Add Host",
+                ExpressiveIconButton(
+                    icon = Icons.Rounded.Key,
+                    contentDescription = "SSH 密钥",
+                    onClick = onOpenKeychain,
                 )
-            }
-        }
+                ExpressiveIconButton(
+                    icon = Icons.Rounded.Add,
+                    contentDescription = "添加主机",
+                    containerColor = cs.primaryContainer,
+                    contentColor = cs.onPrimaryContainer,
+                    onClick = { onAddHost(null, false) },
+                )
+            },
+        )
 
         AnimatedVisibility(visible = searchOpen) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("搜索主机名、IP 或用户名…") },
+                placeholder = { Text("搜索主机 / IP / 用户") },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = ExpressiveTokens.ScreenPadding, vertical = 4.dp),
             )
+        }
+
+        AnimatedVisibility(visible = tailscaleQuickOpen) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = cs.surfaceContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ExpressiveTokens.ScreenPadding, vertical = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Hub,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    OutlinedTextField(
+                        value = tailscaleInput,
+                        onValueChange = { tailscaleInput = it },
+                        placeholder = { Text("MagicDNS 或 100.x IP") },
+                        singleLine = true,
+                        shape = CircleShape,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            val target = tailscaleInput.trim()
+                            tailscaleInput = ""
+                            tailscaleQuickOpen = false
+                            onAddHost(target, true)
+                        }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    ExpressiveIconButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "连接",
+                        containerColor = cs.primaryContainer,
+                        contentColor = cs.onPrimaryContainer,
+                        onClick = {
+                            val target = tailscaleInput.trim()
+                            tailscaleInput = ""
+                            tailscaleQuickOpen = false
+                            onAddHost(target, true)
+                        },
+                    )
+                }
+            }
         }
 
         AnimatedVisibility(visible = bannerError != null) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(14.dp),
+                    .padding(horizontal = ExpressiveTokens.ScreenPadding, vertical = 4.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = cs.errorContainer,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = cs.onErrorContainer, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = cs.onErrorContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Text(
                         text = bannerError.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onErrorContainer,
                         modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    IconButton(onClick = onClearError, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = cs.onErrorContainer, modifier = Modifier.size(16.dp))
+                    IconButton(onClick = onClearError, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "关闭",
+                            tint = cs.onErrorContainer,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // Quick Actions Row
-            item(key = "quick_actions") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = { onAddHost(null, false) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp),
-                            shape = RoundedCornerShape(12.dp),
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("添加主机", fontSize = 13.sp)
-                        }
-                        OutlinedButton(
-                            onClick = { tailscaleQuickOpen = !tailscaleQuickOpen },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp),
-                            shape = RoundedCornerShape(12.dp),
-                        ) {
-                            Icon(Icons.Rounded.Hub, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Tailscale 直连", fontSize = 13.sp)
-                        }
+        if (filteredHosts.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                ExpressiveEmptyState(
+                    icon = Icons.Rounded.Dns,
+                    title = if (searchQuery.isNotBlank()) "无匹配主机" else "添加第一台主机",
+                    actionLabel = if (searchQuery.isBlank()) "新建主机" else null,
+                    actionIcon = Icons.Rounded.Add,
+                    onAction = if (searchQuery.isBlank()) ({ onAddHost(null, false) }) else null,
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    horizontal = ExpressiveTokens.ScreenPadding,
+                    vertical = 6.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
+            ) {
+                if (onlineHosts.isNotEmpty()) {
+                    item(key = "sec_online") {
+                        ExpressiveSectionHeader(title = "在线", count = onlineHosts.size)
                     }
-
-                    AnimatedVisibility(visible = tailscaleQuickOpen) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = cs.surfaceContainer,
-                            border = BorderStroke(1.dp, cs.outlineVariant),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "复用本机已连接的 Tailscale 网络，输入 MagicDNS 主机名或 100.x IP：",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    OutlinedTextField(
-                                        value = tailscaleInput,
-                                        onValueChange = { tailscaleInput = it },
-                                        placeholder = { Text("devbox.tailnet.ts.net") },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(12.dp),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                        keyboardActions = KeyboardActions(onDone = {
-                                            val target = tailscaleInput.trim()
-                                            tailscaleInput = ""
-                                            tailscaleQuickOpen = false
-                                            onAddHost(target, true)
-                                        }),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    FilledTonalIconButton(
-                                        onClick = {
-                                            val target = tailscaleInput.trim()
-                                            tailscaleInput = ""
-                                            tailscaleQuickOpen = false
-                                            onAddHost(target, true)
-                                        },
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Continue")
-                                    }
+                    itemsIndexed(onlineHosts, key = { _, h -> h.id }) { idx, host ->
+                        val firstLive = liveSessionsByHost[host.id]?.firstOrNull()
+                        val herdrCount = firstLive?.let { herdrDashboards[it.sessionId]?.items?.size } ?: 0
+                        HostRowItem(
+                            host = host,
+                            liveSession = firstLive,
+                            herdrItemCount = herdrCount,
+                            connecting = connectingHostIds.contains(host.id),
+                            isDark = isDark,
+                            shape = groupedItemShape(idx, onlineHosts.size),
+                            onPrimaryTap = {
+                                if (firstLive != null) {
+                                    if (firstLive.herdr.installed) onOpenHerdr(firstLive.sessionId)
+                                    else onOpenTerminal(firstLive.sessionId)
+                                } else {
+                                    onConnectHost(host)
                                 }
-                            }
-                        }
+                            },
+                            onOpenHerdr = { firstLive?.let { onOpenHerdr(it.sessionId) } },
+                            onOpenSftp = { firstLive?.let { onOpenSftp(it.sessionId) } },
+                            onOpenTerminal = { firstLive?.let { onOpenTerminal(it.sessionId) } },
+                            onNewShell = { onConnectHost(host) },
+                            onEdit = { onEditHost(host) },
+                            onDisconnect = { onDisconnectHost(host.id) },
+                            onDelete = { onDeleteHost(host) },
+                        )
                     }
                 }
-            }
 
-            // Section Header
-            item(key = "section_title") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "主机列表",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = cs.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    BadgePill(
-                        text = "${hosts.size}",
-                        containerColor = cs.surfaceContainerHigh,
-                        contentColor = cs.onSurfaceVariant,
-                    )
-                }
-            }
-
-            if (filteredHosts.isEmpty()) {
-                item(key = "empty") {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = cs.surfaceContainerLow,
-                        border = BorderStroke(1.dp, cs.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 34.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(50.dp)
-                                    .clip(RoundedCornerShape(15.dp))
-                                    .background(cs.primaryContainer),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Dns,
-                                    contentDescription = null,
-                                    tint = cs.onPrimaryContainer,
-                                    modifier = Modifier.size(26.dp),
-                                )
-                            }
-                            Text(
-                                text = if (searchQuery.isNotBlank()) "未找到匹配的主机" else "还没有保存任何主机",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = cs.onSurface,
-                            )
-                            Text(
-                                text = "支持密码、Ed25519 密钥与 Tailscale MagicDNS；连接后自动捕捉 Herdr 实时数据，并可直接浏览 SFTP 文件。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                            )
-                            if (searchQuery.isBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Button(
-                                    onClick = { onAddHost(null, false) },
-                                    shape = RoundedCornerShape(12.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("添加第一台主机")
-                                }
-                            }
+                if (offlineHosts.isNotEmpty()) {
+                    item(key = "sec_offline") {
+                        if (onlineHosts.isNotEmpty()) {
+                            Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
                         }
+                        ExpressiveSectionHeader(
+                            title = if (onlineHosts.isNotEmpty()) "已保存" else "主机",
+                            count = offlineHosts.size,
+                        )
+                    }
+                    itemsIndexed(offlineHosts, key = { _, h -> h.id }) { idx, host ->
+                        HostRowItem(
+                            host = host,
+                            liveSession = null,
+                            herdrItemCount = 0,
+                            connecting = connectingHostIds.contains(host.id),
+                            isDark = isDark,
+                            shape = groupedItemShape(idx, offlineHosts.size),
+                            onPrimaryTap = { onConnectHost(host) },
+                            onOpenHerdr = {},
+                            onOpenSftp = {},
+                            onOpenTerminal = {},
+                            onNewShell = { onConnectHost(host) },
+                            onEdit = { onEditHost(host) },
+                            onDisconnect = {},
+                            onDelete = { onDeleteHost(host) },
+                        )
                     }
                 }
-            } else {
-                items(filteredHosts, key = { it.id }) { host ->
-                    val hostSessions = liveSessionsByHost[host.id].orEmpty()
-                    val firstLive = hostSessions.firstOrNull()
-                    val connecting = connectingHostIds.contains(host.id)
-                    val herdrCount = firstLive?.let { herdrDashboards[it.sessionId]?.items?.size } ?: 0
-                    HostCardItem(
-                        host = host,
-                        liveSession = firstLive,
-                        herdrItemCount = herdrCount,
-                        connecting = connecting,
-                        isDark = isDark,
-                        onPrimaryTap = {
-                            if (firstLive != null) {
-                                if (firstLive.herdr.installed) onOpenHerdr(firstLive.sessionId)
-                                else onOpenTerminal(firstLive.sessionId)
-                            } else {
-                                onConnectHost(host)
-                            }
-                        },
-                        onOpenHerdr = { firstLive?.let { onOpenHerdr(it.sessionId) } },
-                        onOpenSftp = { firstLive?.let { onOpenSftp(it.sessionId) } },
-                        onOpenTerminal = { firstLive?.let { onOpenTerminal(it.sessionId) } },
-                        onNewShell = { onConnectHost(host) },
-                        onEdit = { onEditHost(host) },
-                        onDisconnect = { onDisconnectHost(host.id) },
-                        onDelete = { onDeleteHost(host) },
-                    )
-                }
-            }
 
-            item { Spacer(Modifier.height(16.dp)) }
+                item { Spacer(Modifier.height(16.dp)) }
+            }
         }
     }
 }
 
 @Composable
-private fun HostCardItem(
+private fun HostRowItem(
     host: HostProfile,
     liveSession: ActiveSession?,
     herdrItemCount: Int,
     connecting: Boolean,
     isDark: Boolean,
+    shape: Shape,
     onPrimaryTap: () -> Unit,
     onOpenHerdr: () -> Unit,
     onOpenSftp: () -> Unit,
@@ -448,96 +388,119 @@ private fun HostCardItem(
     val connected = liveSession != null
     var menuOpen by remember { mutableStateOf(false) }
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = cs.surfaceContainer,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (connected) SemanticColors.Emerald.copy(alpha = 0.45f) else cs.outlineVariant,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = !connecting, onClick = onPrimaryTap),
+    ExpressiveGroupedRow(
+        shape = shape,
+        containerColor = if (connected) cs.surfaceContainerHigh else cs.surfaceContainer,
+        onClick = if (!connecting) onPrimaryTap else null,
     ) {
-        Column {
-            Row(
-                modifier = Modifier.padding(start = 14.dp, top = 13.dp, bottom = 12.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Leading circular avatar with live status dot
+            Box(modifier = Modifier.size(40.dp)) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(13.dp))
+                        .size(40.dp)
+                        .clip(CircleShape)
                         .background(
-                            if (connected) {
-                                if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg
-                            } else {
-                                cs.surfaceContainerHigh
+                            when {
+                                connected -> if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg
+                                else -> cs.surfaceContainerHighest
                             },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (connecting) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
                             color = cs.primary,
                         )
                     } else {
                         Icon(
                             imageVector = when {
-                                liveSession?.herdr?.installed == true -> Icons.Rounded.Layers
+                                liveSession?.herdr?.installed == true -> Icons.Rounded.AutoAwesome
                                 host.isTailscale -> Icons.Rounded.Hub
                                 else -> Icons.Rounded.Dns
                             },
                             contentDescription = null,
                             tint = if (connected) SemanticColors.Emerald else cs.onSurfaceVariant,
-                            modifier = Modifier.size(21.dp),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                if (connected) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .align(Alignment.BottomEnd)
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainerHigh)
+                            .padding(1.5.dp)
+                            .clip(CircleShape)
+                            .background(SemanticColors.Emerald),
+                    )
+                }
+            }
+
+            // Center two clean lines — iconized metadata, zero badge soup
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = host.displayTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (connected) {
+                        liveSession?.latencyMs?.let { ms ->
+                            Text(
+                                text = "${ms}ms",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = SemanticColors.Emerald,
+                            )
+                        }
+                    } else if (connecting) {
+                        Text(
+                            text = "连接中",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.primary,
                         )
                     }
                 }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (connected) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(SemanticColors.Emerald),
-                            )
-                        }
-                        Text(
-                            text = host.displayTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                    Icon(
+                        imageVector = if (host.authMode == AuthMode.KEY) Icons.Rounded.Key else Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = cs.onSurfaceVariant.copy(alpha = 0.75f),
+                        modifier = Modifier.size(12.dp),
+                    )
+                    if (host.isTailscale) {
+                        Icon(
+                            imageVector = Icons.Rounded.Hub,
+                            contentDescription = "Tailscale",
+                            tint = cs.primary.copy(alpha = 0.85f),
+                            modifier = Modifier.size(12.dp),
                         )
-                        if (connected) {
-                            val rttText = liveSession?.latencyMs?.let { "${it}ms" } ?: "在线"
-                            BadgePill(
-                                text = rttText,
-                                containerColor = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
-                                contentColor = SemanticColors.Emerald,
-                            )
-                        } else if (connecting) {
-                            BadgePill(
-                                text = "连接中…",
-                                containerColor = cs.primaryContainer,
-                                contentColor = cs.onPrimaryContainer,
-                            )
-                        }
                     }
-
                     Text(
                         text = host.addressLine,
                         fontFamily = FontFamily.Monospace,
@@ -546,155 +509,116 @@ private fun HostCardItem(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BadgePill(
-                            text = if (host.authMode == AuthMode.KEY) "密钥" else "密码",
-                            containerColor = cs.surfaceContainerHigh,
-                            contentColor = cs.onSurfaceVariant,
-                        )
-                        if (host.isTailscale) {
-                            BadgePill(
-                                text = "Tailscale",
-                                containerColor = cs.primaryContainer.copy(alpha = 0.75f),
-                                contentColor = cs.onPrimaryContainer,
-                            )
-                        }
-                        if (liveSession?.herdr?.installed == true) {
-                            BadgePill(
-                                text = if (herdrItemCount > 0) "Herdr · $herdrItemCount" else "Herdr",
-                                containerColor = cs.tertiaryContainer,
-                                contentColor = cs.onTertiaryContainer,
-                            )
-                        }
-                    }
-                }
-
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Host actions",
-                            tint = cs.onSurfaceVariant,
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                    ) {
-                        if (connected) {
-                            DropdownMenuItem(
-                                text = { Text("新建终端标签") },
-                                leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
-                                onClick = {
-                                    menuOpen = false
-                                    onNewShell()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("断开连接") },
-                                leadingIcon = { Icon(Icons.Rounded.LinkOff, contentDescription = null) },
-                                onClick = {
-                                    menuOpen = false
-                                    onDisconnect()
-                                },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("编辑主机") },
-                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                            onClick = {
-                                menuOpen = false
-                                onEdit()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("删除", color = cs.error) },
-                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = cs.error) },
-                            onClick = {
-                                menuOpen = false
-                                onDelete()
-                            },
-                        )
-                    }
                 }
             }
 
-            // Direct Native Workspace Action Strip on Connected Hosts (Jump straight to Herdr / Files / Terminal!)
+            // Compact inline icon quick-actions for live hosts (saves 50dp vertical height per card!)
             if (connected) {
-                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.7f))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    HostQuickPill(
-                        icon = Icons.Rounded.Layers,
-                        label = if (herdrItemCount > 0) "Herdr ($herdrItemCount)" else "Herdr",
-                        highlight = liveSession?.herdr?.installed == true,
-                        onClick = onOpenHerdr,
-                        modifier = Modifier.weight(1f),
-                    )
-                    HostQuickPill(
+                    Box {
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.AutoAwesome,
+                            contentDescription = "Herdr AI",
+                            containerColor = if (liveSession?.herdr?.installed == true) cs.tertiaryContainer else cs.surfaceContainerHighest,
+                            contentColor = if (liveSession?.herdr?.installed == true) cs.onTertiaryContainer else cs.onSurfaceVariant,
+                            size = 34.dp,
+                            iconSize = 17.dp,
+                            onClick = onOpenHerdr,
+                        )
+                        if (herdrItemCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .clip(CircleShape)
+                                    .background(cs.primary)
+                                    .padding(horizontal = 4.dp),
+                            ) {
+                                Text(
+                                    text = "$herdrItemCount",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cs.onPrimary,
+                                    lineHeight = 12.sp,
+                                )
+                            }
+                        }
+                    }
+                    ExpressiveIconButton(
                         icon = Icons.Rounded.FolderOpen,
-                        label = "文件",
-                        highlight = false,
+                        contentDescription = "文件",
+                        containerColor = cs.surfaceContainerHighest,
+                        contentColor = cs.onSurfaceVariant,
+                        size = 34.dp,
+                        iconSize = 17.dp,
                         onClick = onOpenSftp,
-                        modifier = Modifier.weight(1f),
                     )
-                    HostQuickPill(
+                    ExpressiveIconButton(
                         icon = Icons.Rounded.Terminal,
-                        label = "终端",
-                        highlight = false,
+                        contentDescription = "终端",
+                        containerColor = cs.surfaceContainerHighest,
+                        contentColor = cs.onSurfaceVariant,
+                        size = 34.dp,
+                        iconSize = 17.dp,
                         onClick = onOpenTerminal,
-                        modifier = Modifier.weight(1f),
                     )
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun HostQuickPill(
-    icon: ImageVector,
-    label: String,
-    highlight: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val cs = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (highlight) cs.tertiaryContainer else cs.surfaceContainerHigh,
-        modifier = modifier
-            .height(34.dp)
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (highlight) cs.onTertiaryContainer else cs.onSurfaceVariant,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (highlight) cs.onTertiaryContainer else cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "更多",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                ) {
+                    if (connected) {
+                        DropdownMenuItem(
+                            text = { Text("新建终端") },
+                            leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onNewShell()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("断开连接") },
+                            leadingIcon = { Icon(Icons.Rounded.LinkOff, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onDisconnect()
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("编辑") },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onEdit()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("删除", color = cs.error) },
+                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = cs.error) },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -707,9 +631,9 @@ fun BadgePill(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(CircleShape)
             .background(containerColor)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = 7.dp, vertical = 2.dp),
     ) {
         Text(
             text = text,
