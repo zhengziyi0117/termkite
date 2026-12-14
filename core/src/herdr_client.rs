@@ -41,13 +41,25 @@ impl RpcFailure {
     }
 }
 
-fn classify_rpc_error_response(code: Option<i64>, message: &str) -> RpcFailure {
-    let lower = message.to_ascii_lowercase();
-    if code == Some(-32601)
-        || lower.contains("method not found")
-        || lower.contains("unknown method")
-        || lower.contains("unsupported method")
-        || lower.contains("not an agent")
+fn classify_rpc_error_response(
+    code_num: Option<i64>,
+    code_str: Option<&str>,
+    message: &str,
+) -> RpcFailure {
+    let lower_msg = message.to_ascii_lowercase();
+    let lower_code = code_str.unwrap_or_default().to_ascii_lowercase();
+    if code_num == Some(-32601)
+        || matches!(
+            lower_code.as_str(),
+            "agent_not_found" | "method_not_found" | "unsupported" | "unsupported_method"
+        )
+        || (lower_code == "invalid_request" && lower_msg.contains("unknown variant"))
+        || lower_msg.contains("method not found")
+        || lower_msg.contains("unknown method")
+        || lower_msg.contains("unknown variant")
+        || lower_msg.contains("unsupported method")
+        || lower_msg.contains("not an agent")
+        || (lower_msg.contains("agent target") && lower_msg.contains("not found"))
     {
         RpcFailure::UnsupportedMethod(message.to_owned())
     } else {
@@ -724,6 +736,66 @@ pub async fn send_keys(
     Ok(())
 }
 
+async fn send_pane_command(
+    handle: &Handle<ClientHandler>,
+    probe: &HerdrProbeResult,
+    pane_id: &str,
+    command: &str,
+) -> Result<(), String> {
+    match herdr_server_rpc_typed(
+        handle,
+        probe,
+        "pane.send_text",
+        json!({ "pane_id": pane_id, "text": command }),
+    )
+    .await
+    {
+        Ok(_) => {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            herdr_server_rpc_typed(
+                handle,
+                probe,
+                "pane.send_keys",
+                json!({ "pane_id": pane_id, "keys": ["enter"] }),
+            )
+            .await
+            .map_err(RpcFailure::into_user_error)?;
+            Ok(())
+        }
+        Err(err) if err.can_fallback_to_cli() => {
+            let bin = shell_quote(herdr_bin(probe));
+            let tgt = shell_quote(pane_id);
+            let txt = shell_quote(command);
+            let cmd = format!(
+                "{bin} pane send-text {tgt} {txt} && sleep 0.15 && {bin} pane send-keys {tgt} enter"
+            );
+            exec_cli_checked(handle, &cmd, "herdr launch command").await?;
+            Ok(())
+        }
+        Err(err) => Err(err.into_user_error()),
+    }
+}
+
+async fn resolve_remote_cwd(handle: &Handle<ClientHandler>, raw_cwd: &str) -> String {
+    let trimmed = raw_cwd.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed == "~" || trimmed.starts_with("~/") {
+        if let Ok(home) = exec_on_handle(handle, "printf '%s' \"$HOME\"", Duration::from_secs(3)).await {
+            let h = home.trim();
+            if !h.is_empty() {
+                return if trimmed == "~" {
+                    h.to_owned()
+                } else {
+                    format!("{}/{}", h.trim_end_matches('/'), &trimmed[2..])
+                };
+            }
+        }
+    }
+    trimmed.to_owned()
+}
+
 pub async fn run_item(
     handle: &Handle<ClientHandler>,
     probe: &HerdrProbeResult,
@@ -732,29 +804,41 @@ pub async fn run_item(
     cwd: &str,
 ) -> Result<String, String> {
     if is_herdr_server(probe) {
+        let resolved_cwd = resolve_remote_cwd(handle, cwd).await;
         let mut params = serde_json::Map::new();
-        if !cwd.trim().is_empty() {
-            params.insert("cwd".to_owned(), json!(cwd.trim()));
+        if !resolved_cwd.is_empty() {
+            params.insert("cwd".to_owned(), json!(resolved_cwd));
         }
         if !name.trim().is_empty() {
             params.insert("label".to_owned(), json!(name.trim()));
         }
         params.insert("focus".to_owned(), json!(true));
 
-        let created = match herdr_server_rpc(handle, probe, "tab.create", Value::Object(params)).await {
+        let created = match herdr_server_rpc_typed(
+            handle,
+            probe,
+            "tab.create",
+            Value::Object(params.clone()),
+        )
+        .await
+        {
             Ok(v) => v,
-            Err(_) => {
+            Err(tab_err) if tab_err.can_fallback_to_cli() => {
                 let mut cmd = format!("{} tab create --focus", shell_quote(herdr_bin(probe)));
-                if !cwd.trim().is_empty() {
-                    cmd.push_str(&format!(" --cwd {}", shell_quote(cwd.trim())));
+                if !resolved_cwd.is_empty() {
+                    cmd.push_str(&format!(" --cwd {}", shell_quote(&resolved_cwd)));
                 }
                 if !name.trim().is_empty() {
                     cmd.push_str(&format!(" --label {}", shell_quote(name.trim())));
                 }
-                let raw = exec_on_handle(handle, &cmd, RPC_TIMEOUT).await?;
+                let raw = exec_cli_checked(handle, &cmd, "herdr tab create").await?;
                 let parsed: Value = serde_json::from_str(raw.trim())
                     .map_err(|e| format!("Failed to parse tab create response: {e}"))?;
                 parsed.get("result").cloned().unwrap_or(parsed)
+            }
+            Err(_) => {
+                // If no workspace exists yet, fall back to creating a workspace with its root pane.
+                herdr_server_rpc(handle, probe, "workspace.create", Value::Object(params)).await?
             }
         };
 
@@ -771,10 +855,16 @@ pub async fn run_item(
             .unwrap_or_default()
             .to_owned();
 
-        if !pane_id.is_empty() && !command.trim().is_empty() {
-            // Brief yield so the fresh shell prompt initializes cleanly.
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let _ = send_input(handle, probe, &pane_id, command.trim(), true).await;
+        if pane_id.is_empty() {
+            return Err("Herdr 创建会话成功但未返回有效的 pane_id".to_owned());
+        }
+
+        if !command.trim().is_empty() {
+            // Yield so the fresh interactive shell prompt initializes cleanly before sending launch command.
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            // Send directly to the shell pane (NEVER route initial shell launch via agent.prompt).
+            send_pane_command(handle, probe, &pane_id, command.trim()).await?;
+            tokio::time::sleep(Duration::from_millis(350)).await;
         }
         return Ok(pane_id);
     }
@@ -921,12 +1011,13 @@ async fn herdr_server_rpc_typed(
             RpcFailure::AmbiguousAfterSend(format!("Invalid herdr.sock JSON: {e}"))
         })?;
         if let Some(err) = resp.get("error") {
-            let code = err.get("code").and_then(Value::as_i64);
+            let code_num = err.get("code").and_then(Value::as_i64);
+            let code_str = err.get("code").and_then(Value::as_str);
             let msg = err
                 .get("message")
                 .and_then(Value::as_str)
                 .unwrap_or("herdr RPC error");
-            return Err(classify_rpc_error_response(code, msg));
+            return Err(classify_rpc_error_response(code_num, code_str, msg));
         }
         Ok(resp.get("result").cloned().unwrap_or(Value::Null))
     })
@@ -1383,14 +1474,30 @@ mod tests {
         assert!(!timeout.can_fallback_to_pane_send());
         assert!(timeout.into_user_error().starts_with("SEND_AMBIGUOUS:"));
 
-        let unsupported = classify_rpc_error_response(Some(-32601), "Method not found");
+        let unsupported = classify_rpc_error_response(Some(-32601), None, "Method not found");
         assert!(unsupported.can_fallback_to_pane_send());
         assert!(!unsupported.can_fallback_to_cli());
 
-        let not_agent = classify_rpc_error_response(None, "pane is not an agent");
+        // Real herdr 0.9.5 error when calling agent.prompt on a plain shell or freshly started pane
+        let agent_not_found = classify_rpc_error_response(
+            None,
+            Some("agent_not_found"),
+            "agent target w1:p6 not found",
+        );
+        assert!(agent_not_found.can_fallback_to_pane_send());
+        assert!(!agent_not_found.can_fallback_to_cli());
+
+        let unknown_variant = classify_rpc_error_response(
+            None,
+            Some("invalid_request"),
+            "invalid request: unknown variant `foo.bar`",
+        );
+        assert!(unknown_variant.can_fallback_to_pane_send());
+
+        let not_agent = classify_rpc_error_response(None, None, "pane is not an agent");
         assert!(not_agent.can_fallback_to_pane_send());
 
-        let rejected = classify_rpc_error_response(Some(-32000), "pane closed");
+        let rejected = classify_rpc_error_response(Some(-32000), Some("pane_closed"), "pane closed");
         assert!(!rejected.can_fallback_to_pane_send());
         assert!(!rejected.can_fallback_to_cli());
 

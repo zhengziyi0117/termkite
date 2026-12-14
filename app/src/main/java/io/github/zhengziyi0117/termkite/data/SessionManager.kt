@@ -621,6 +621,27 @@ class SessionManager(private val context: Context) {
         )
     }
 
+    fun sendHerdrPromptAfterDelay(
+        sessionId: Long,
+        hostId: String,
+        targetId: String,
+        text: String,
+        delayMs: Long,
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        scope.launch {
+            delay(delayMs.coerceAtLeast(0L))
+            sendHerdrPromptReliable(
+                sessionId = sessionId,
+                hostId = hostId,
+                targetId = targetId,
+                text = clean,
+                trackOptimistic = true,
+            )
+        }
+    }
+
     fun retryOutgoingMessage(sessionId: Long, hostId: String, targetId: String, msgId: String) {
         val memKey = ConversationKeys.memoryKey(sessionId, targetId)
         val targetMsg = outgoingMessages.value[memKey].orEmpty().find { it.id == msgId } ?: return
