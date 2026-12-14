@@ -538,10 +538,20 @@ impl SessionRegistry {
     ) -> Result<HerdrChatSnapshot, String> {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
-        // Reuse recent dashboard item (<= 4s) to avoid redundant full session.snapshot RPCs.
+        // Reuse recent dashboard item (<= 4s) to avoid redundant full session.snapshot RPCs,
+        // EXCEPT when a structured agent (agy/claude/codex) hasn't bound its `agent_session` yet —
+        // always query fresh metadata so the first turn picks up its JSONL transcript immediately.
         let cached_item = session.herdr_dashboard_cache.lock().as_ref().and_then(|(ts, dash)| {
             if ts.elapsed() <= Duration::from_secs(4) {
-                dash.items.iter().find(|i| i.id == target_id).cloned()
+                dash.items
+                    .iter()
+                    .find(|i| i.id == target_id)
+                    .filter(|i| {
+                        !transcript::is_structured_transcript_agent(&i.agent_kind)
+                            || i.labels.contains_key("herdr.transcript.value")
+                            || i.labels.contains_key("whip.transcript.value")
+                    })
+                    .cloned()
             } else {
                 None
             }

@@ -74,7 +74,7 @@ pub struct InteractivePrompt {
 #[derive(Debug, Clone, Serialize)]
 pub struct HerdrChatSnapshot {
     pub target_id: String,
-    /// "agy_jsonl" | "claude_jsonl" | "codex_jsonl" | "terminal_parsed"
+    /// "agy_jsonl" | "claude_jsonl" | "codex_jsonl" | "awaiting_transcript" | "terminal_parsed"
     pub source: String,
     pub agent_kind: String,
     pub status: String,
@@ -130,6 +130,17 @@ impl TranscriptLocator {
             TranscriptLocatorKind::CodexSessionId(id) => format!("{}|id|{id}", self.source),
         }
     }
+}
+
+/// Returns true for agents that natively write structured JSONL transcripts
+/// (`agy`/`antigravity`, `claude`, `codex`). For these agents we never scrape raw
+/// terminal banners/shell prompts into fake chat bubbles before a real transcript exists.
+pub fn is_structured_transcript_agent(agent_kind: &str) -> bool {
+    let lower = agent_kind.trim().to_ascii_lowercase();
+    lower == "agy"
+        || lower.contains("antigravity")
+        || lower.contains("claude")
+        || lower.contains("codex")
 }
 
 /// Strictly resolves a transcript source bound to this pane/session.
@@ -245,7 +256,7 @@ pub async fn fetch_chat_snapshot_cached(
         })
         .cloned()
         .unwrap_or_default();
-    let interactive_prompt = parse_interactive_prompt(&raw_tail);
+    let interactive_prompt = parse_interactive_prompt_for_status(&raw_tail, &status);
 
     // 1. Try reading strictly bound structured JSONL transcript (incrementally cached by path+offset).
     if let Some(ref info) = item {
@@ -285,8 +296,16 @@ pub async fn fetch_chat_snapshot_cached(
         }
     }
 
-    // 2. Reliable fallback: parse the current pane's live terminal output when no unique transcript is bound.
-    let messages = parse_terminal_into_chat(&raw_tail);
+    // 2. For structured JSONL agents (Agy / Claude / Codex), NEVER scrape the raw terminal
+    // splash banner / shell prompt into fake chat bubbles before a real conversation turn exists.
+    let (source, messages) = if is_structured_transcript_agent(&agent_kind) {
+        ("awaiting_transcript".to_owned(), Vec::new())
+    } else {
+        (
+            "terminal_parsed".to_owned(),
+            parse_terminal_into_chat(&raw_tail),
+        )
+    };
     let mut context = ChatContextInfo {
         cwd: base_cwd,
         session_id: base_session_id,
@@ -300,7 +319,7 @@ pub async fn fetch_chat_snapshot_cached(
     Ok((
         HerdrChatSnapshot {
             target_id: target_id.to_owned(),
-            source: "terminal_parsed".to_owned(),
+            source,
             agent_kind,
             status,
             status_message,
@@ -1195,7 +1214,9 @@ pub fn enrich_context_from_status_bar(ctx: &mut ChatContextInfo, raw_tail: &str)
         } else if lower.contains("accept edits") {
             ctx.permission_mode = "accept_edits".to_owned();
         } else if lower.contains("auto-approve") || lower.contains("full-auto") {
-            ctx.permission_mode = "auto".to_owned();
+            if ctx.permission_mode != "yolo" {
+                ctx.permission_mode = "auto".to_owned();
+            }
         }
 
         // Extract model segment from `ModelName · ~/dir · Context ...` if model is still empty.
@@ -1255,7 +1276,12 @@ pub fn normalize_permission_mode(raw: &str) -> String {
 
 /// Detect active interactive TUI selector menus (e.g. `/model` picker, `/resume`,
 /// `ask_question`, or tool approval dialogs) in the bottom viewport of `raw_tail`.
+#[cfg(test)]
 pub fn parse_interactive_prompt(raw_tail: &str) -> Option<InteractivePrompt> {
+    parse_interactive_prompt_for_status(raw_tail, "idle")
+}
+
+pub fn parse_interactive_prompt_for_status(raw_tail: &str, status: &str) -> Option<InteractivePrompt> {
     let non_empty: Vec<&str> = raw_tail
         .lines()
         .map(str::trim_end)
@@ -1268,18 +1294,28 @@ pub fn parse_interactive_prompt(raw_tail: &str) -> Option<InteractivePrompt> {
     let start = non_empty.len().saturating_sub(28);
     let window = &non_empty[start..];
 
-    // Find the last line with a selector cursor marker (`❯`, `›`, `▸`, `●`, or `> ` with text)
+    // Find the last line with a selector cursor marker (`❯`, `›`, `▸`, or `> ` with text)
     let mut cursor_pos: Option<usize> = None;
     for (idx, line) in window.iter().enumerate().rev() {
         if is_box_border(line) {
             continue;
         }
-        if parse_cursor_option(line).is_some() {
+        if let Some((body, num_key)) = parse_cursor_option(line) {
             // Skip plain prompt box line like `> ` with nothing after it, or normal chat input lines between two `───` borders.
             let prev_border = idx > 0 && is_box_border(window[idx - 1]);
             let next_border = idx + 1 < window.len() && is_box_border(window[idx + 1]);
             if prev_border && next_border {
                 continue;
+            }
+            // Skip unindented shell prompts (e.g. Starship `user in 🌐 host in ~/dir` followed by `❯ agy ...`)
+            let leading_spaces = line.len() - line.trim_start().len();
+            if num_key.is_empty() && leading_spaces == 0 {
+                if looks_like_shell_launch_command(&body) {
+                    continue;
+                }
+                if idx > 0 && looks_like_shell_prompt_header(window[idx - 1]) {
+                    continue;
+                }
             }
             cursor_pos = Some(idx);
             break;
@@ -1316,6 +1352,12 @@ pub fn parse_interactive_prompt(raw_tail: &str) -> Option<InteractivePrompt> {
 
     let count = bottom - top + 1;
     if count < 2 || count > 18 {
+        return None;
+    }
+
+    // If an active idle prompt box or idle agent footer sits BELOW the candidate menu,
+    // this candidate is stale scrollback above the prompt, NOT an active interactive menu.
+    if has_active_idle_prompt_below(&window[(bottom + 1)..]) {
         return None;
     }
 
@@ -1364,13 +1406,25 @@ pub fn parse_interactive_prompt(raw_tail: &str) -> Option<InteractivePrompt> {
         }
     }
 
-    // Guard against false positives in regular Markdown bullet lists:
-    // require either numbered options, a navigation hint, or explicit selector symbol (`❯`/`›`/`▸`).
+    // Strict guard against false positives (shell prompts, ASCII banners, Markdown lists):
+    // Require genuine interactive menu evidence — never trigger on `❯` + indented lines alone.
     let has_strong_cursor = window[cursor_idx]
         .trim_start()
         .starts_with(|c| matches!(c, '❯' | '›' | '▸'));
     let has_numbers = options.iter().filter(|o| !o.number_key.is_empty()).count() >= 2;
-    if !has_strong_cursor && !has_numbers && hint.is_empty() {
+    let has_hint = !hint.is_empty();
+    let is_waiting = matches!(status, "waiting" | "blocked");
+    let lower_title = title.to_ascii_lowercase();
+    let title_is_prompt = title.ends_with('?')
+        || title.ends_with('？')
+        || lower_title.contains("select ")
+        || lower_title.contains("choose ")
+        || lower_title.contains("trust");
+
+    let valid_menu = has_hint
+        || (has_numbers && (is_waiting || has_strong_cursor || title_is_prompt))
+        || (is_waiting && has_strong_cursor);
+    if !valid_menu {
         return None;
     }
 
@@ -1386,6 +1440,82 @@ pub fn parse_interactive_prompt(raw_tail: &str) -> Option<InteractivePrompt> {
     })
 }
 
+fn contains_banner_or_block_art(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c,
+            '\u{2580}'..='\u{259F}' // Unicode Block Elements (▀ ▄ █ ▌ ▐ ░ ▒ ▓ etc.)
+                | '■'
+                | '□'
+                | '▪'
+                | '▫'
+        )
+    })
+}
+
+fn looks_like_shell_prompt_header(line: &str) -> bool {
+    let t = line.trim();
+    if t.is_empty() {
+        return false;
+    }
+    // Starship / Powerlevel10k / standard shell headers: `user in 🌐 host in ~/dir`, `user@host:~/dir`
+    (t.contains(" in ") && (t.contains("~/") || t.contains(" /") || t.contains('🌐')))
+        || (t.contains('@') && (t.contains(":~") || t.contains(":/")))
+}
+
+fn looks_like_shell_launch_command(body: &str) -> bool {
+    let lower = body.trim().to_ascii_lowercase();
+    for prefix in [
+        "agy ",
+        "claude ",
+        "codex ",
+        "herdr ",
+        "cd ",
+        "export ",
+        "sudo ",
+        "ssh ",
+        "git ",
+        "cargo ",
+        "npm ",
+        "pnpm ",
+        "python ",
+        "python3 ",
+    ] {
+        if lower.starts_with(prefix) {
+            return true;
+        }
+    }
+    matches!(lower.as_str(), "agy" | "claude" | "codex")
+}
+
+fn has_active_idle_prompt_below(trailing: &[&str]) -> bool {
+    for (idx, line) in trailing.iter().enumerate() {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("? for shortcuts")
+            || lower.contains("shift+tab to cycle")
+            || lower.contains("auto mode:")
+        {
+            return true;
+        }
+        // Check for standard bottom input bar: `───` + `> ...` / `❯` / `›` + `───`
+        let trimmed = line.trim_start();
+        let is_prompt_bar = trimmed == ">"
+            || trimmed == "❯"
+            || trimmed == "›"
+            || trimmed.starts_with("> ")
+            || trimmed.starts_with("❯ ")
+            || trimmed.starts_with("› ");
+        if is_prompt_bar {
+            let prev_border = idx > 0 && is_box_border(trailing[idx - 1]);
+            let next_border = idx + 1 < trailing.len() && is_box_border(trailing[idx + 1]);
+            if prev_border && next_border {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn is_box_border(line: &str) -> bool {
     let t = line.trim();
     !t.is_empty() && t.chars().all(|c| "─━═╭╮╰╯│┃┌┐└┘├┤┬┴┼ ".contains(c))
@@ -1394,9 +1524,17 @@ fn is_box_border(line: &str) -> bool {
 fn is_nav_hint(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     lower.contains("to navigate")
+        || lower.contains("↑/↓ navigate")
         || lower.contains("enter to select")
         || lower.contains("enter to confirm")
+        || lower.contains("enter confirm")
+        || lower.contains("enter select")
+        || lower.contains("enter continue")
+        || lower.contains("enter to submit")
         || lower.contains("esc to cancel")
+        || lower.contains("esc skip")
+        || lower.contains("tab amend")
+        || lower.contains("tab complete")
         || lower.contains("↑/↓")
         || lower.contains("↑↓")
         || lower.contains("use arrow")
@@ -1411,7 +1549,7 @@ fn parse_cursor_option(line: &str) -> Option<(String, String)> {
         .or_else(|| trimmed.strip_prefix("▸ "))
         .or_else(|| trimmed.strip_prefix("> "))?;
     let body = rest.trim();
-    if body.is_empty() || body.len() > 140 {
+    if body.is_empty() || body.len() > 140 || contains_banner_or_block_art(body) {
         return None;
     }
     Some(split_option_number(body))
@@ -1420,7 +1558,7 @@ fn parse_cursor_option(line: &str) -> Option<(String, String)> {
 fn parse_unselected_option(line: &str) -> Option<(String, String)> {
     // Must not start with cursor marker; usually indented OR numbered (`1. `, `2. `, `[ ] `)
     let trimmed = line.trim_start();
-    if trimmed.is_empty() || trimmed.len() > 140 {
+    if trimmed.is_empty() || trimmed.len() > 140 || contains_banner_or_block_art(trimmed) {
         return None;
     }
     if trimmed.starts_with("❯ ")
@@ -1429,6 +1567,8 @@ fn parse_unselected_option(line: &str) -> Option<(String, String)> {
         || trimmed.starts_with("● ")
         || trimmed.starts_with("○ ")
         || trimmed.starts_with("└ ")
+        || trimmed.starts_with("⎿ ")
+        || trimmed.starts_with("⚠ ")
         || trimmed.starts_with("Tip:")
         || trimmed.contains("Context ")
     {
@@ -1914,6 +2054,73 @@ Enter to confirm · Esc to cancel";
 ────────────────────────────────────────────────────────────
 Gemini 4 Neon high · ~/RustProject · Context 12% used";
         assert!(parse_interactive_prompt(normal_idle).is_none());
+
+        // Regression: fresh Agy startup screen with Starship zsh prompt + ASCII banner
+        // MUST NEVER trigger an interactive selector menu (both with and without bottom prompt bar).
+        let agy_startup_banner = "\
+zhengziyi in 🌐 zhengziyi-mini in ~/RustProject
+❯ agy --dangerously-skip-permissions
+
+      ▄▀▀▄        Antigravity CLI 1.5.13
+     ▀▀▀▀▀▀       yizizheng0117@gmail.com (Google AI Ultra)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     ~/RustProject
+  ▄▀▀      ▀▀▄
+
+⚠ Statusline Error
+  ⎿  ⚠ Statusline error:
+     command failed: exit status 127
+────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────";
+        assert!(parse_interactive_prompt_for_status(agy_startup_banner, "idle").is_none());
+
+        let agy_mid_startup = "\
+zhengziyi in 🌐 zhengziyi-mini in ~/RustProject
+❯ agy --dangerously-skip-permissions
+
+      ▄▀▀▄        Antigravity CLI 1.5.13
+     ▀▀▀▀▀▀       yizizheng0117@gmail.com (Google AI Ultra)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     ~/RustProject
+  ▄▀▀      ▀▀▄";
+        assert!(parse_interactive_prompt_for_status(agy_mid_startup, "idle").is_none());
+
+        // Real Agy trust prompt MUST still be detected.
+        let agy_trust = "\
+Do you trust the contents of this project?
+❯ Yes, I trust this folder
+  No, exit
+↑/↓ Navigate · enter Confirm";
+        let trust = parse_interactive_prompt_for_status(agy_trust, "waiting")
+            .expect("should detect real trust prompt");
+        assert_eq!(trust.options.len(), 2);
+        assert_eq!(trust.selected_index, 0);
+        assert_eq!(trust.options[0].label, "Yes, I trust this folder");
+    }
+
+    #[test]
+    fn structured_transcript_agent_classification_and_yolo_preservation() {
+        assert!(is_structured_transcript_agent("agy"));
+        assert!(is_structured_transcript_agent("Agy"));
+        assert!(is_structured_transcript_agent("Antigravity"));
+        assert!(is_structured_transcript_agent("Claude"));
+        assert!(is_structured_transcript_agent("Codex"));
+        assert!(!is_structured_transcript_agent(""));
+        assert!(!is_structured_transcript_agent("shell"));
+
+        let mut ctx = ChatContextInfo {
+            permission_mode: detect_permission_mode_from_command(
+                "agy --dangerously-skip-permissions",
+            ),
+            ..Default::default()
+        };
+        assert_eq!(ctx.permission_mode, "yolo");
+        enrich_context_from_status_bar(
+            &mut ctx,
+            "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+        );
+        assert_eq!(ctx.permission_mode, "yolo");
     }
 
     #[test]
