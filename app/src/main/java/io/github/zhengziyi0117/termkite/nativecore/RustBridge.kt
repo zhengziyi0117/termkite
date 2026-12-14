@@ -154,9 +154,48 @@ data class AgentCapabilitiesDto(
     @SerialName("agent_kind") val agentKind: String = "",
     @SerialName("default_model") val defaultModel: String = "",
     @SerialName("default_permission_mode") val defaultPermissionMode: String = "",
+    @SerialName("credits_summary") val creditsSummary: String = "",
     val models: List<DiscoveredModelDto> = emptyList(),
     val commands: List<DiscoveredCommandDto> = emptyList(),
     val quotas: List<QuotaBucketDto> = emptyList(),
+)
+
+@Serializable
+data class GitDiffFileDto(
+    val path: String = "",
+    val status: String = "M",
+    val additions: Int = 0,
+    val deletions: Int = 0,
+    val diff: String = "",
+)
+
+@Serializable
+data class GitDiffSnapshotDto(
+    val branch: String = "",
+    @SerialName("is_repo") val isRepo: Boolean = false,
+    val clean: Boolean = true,
+    val summary: String = "",
+    val files: List<GitDiffFileDto> = emptyList(),
+)
+
+@Serializable
+data class HistorySessionDto(
+    val id: String = "",
+    val title: String = "",
+    val cwd: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+    @SerialName("step_count") val stepCount: Int = 0,
+    val status: String = "",
+)
+
+@Serializable
+data class HarnessQueryResultDto(
+    val kind: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val content: String = "",
+    @SerialName("is_code") val isCode: Boolean = false,
+    val language: String = "",
 )
 
 @Serializable
@@ -327,6 +366,20 @@ object RustBridge {
     private external fun nativeHerdrAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): String
 
     @JvmStatic
+    private external fun nativeHerdrGitDiff(sessionId: Long, cwd: String): String
+
+    @JvmStatic
+    private external fun nativeHerdrListHistory(sessionId: Long, agentKind: String, cwd: String): String
+
+    @JvmStatic
+    private external fun nativeHerdrHarnessQuery(
+        sessionId: Long,
+        agentKind: String,
+        queryKind: String,
+        cwd: String,
+    ): String
+
+    @JvmStatic
     private external fun nativeSftpListDir(sessionId: Long, path: String): String
 
     @JvmStatic
@@ -436,6 +489,20 @@ object RustBridge {
 
     fun herdrAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): Result<AgentCapabilitiesDto> =
         decodeResult(nativeHerdrAgentCapabilities(sessionId, agentKind, cwd), "Failed to discover remote agent capabilities")
+
+    fun herdrGitDiff(sessionId: Long, cwd: String): Result<GitDiffSnapshotDto> =
+        decodeResult(nativeHerdrGitDiff(sessionId, cwd), "Failed to read remote Git diff")
+
+    fun herdrListHistory(sessionId: Long, agentKind: String, cwd: String): Result<List<HistorySessionDto>> =
+        decodeResult(nativeHerdrListHistory(sessionId, agentKind, cwd), "Failed to list history sessions")
+
+    fun herdrHarnessQuery(
+        sessionId: Long,
+        agentKind: String,
+        queryKind: String,
+        cwd: String,
+    ): Result<HarnessQueryResultDto> =
+        decodeResult(nativeHerdrHarnessQuery(sessionId, agentKind, queryKind, cwd), "Failed to run harness query")
 
     // --- Native SFTP Operations ---
 

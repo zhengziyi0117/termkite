@@ -1,0 +1,101 @@
+package io.github.zhengziyi0117.termkite.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HarnessCommandAdapterTest {
+
+    @Test
+    fun agyQueryCommandsRouteToNativePanelsNeverRawTerminal() {
+        assertEquals(
+            HarnessCommandAction.OpenContextAndUsage(refreshLive = true),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/usage"),
+        )
+        assertEquals(
+            HarnessCommandAction.OpenContextAndUsage(refreshLive = true),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/quota"),
+        )
+        assertEquals(
+            HarnessCommandAction.OpenContextAndUsage(refreshLive = true),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/context"),
+        )
+        assertEquals(
+            HarnessCommandAction.OpenGitDiff,
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/diff"),
+        )
+        assertEquals(
+            HarnessCommandAction.OpenResumeHistory,
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/resume"),
+        )
+        assertEquals(
+            HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.MCP),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/mcp"),
+        )
+        assertEquals(
+            HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.CONFIG),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/settings"),
+        )
+        assertEquals(
+            HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.PLUGINS),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/plugins"),
+        )
+        assertEquals(
+            HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.AGENTS),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/agents"),
+        )
+    }
+
+    @Test
+    fun agyModelAndEffortSwitchSilentlyWithoutGhostBubbles() {
+        assertEquals(
+            HarnessCommandAction.OpenModelPicker,
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/model"),
+        )
+        assertEquals(
+            HarnessCommandAction.SwitchModelSilent("/model claude-opus-5-5-high", "claude-opus-5-5-high"),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/model claude-opus-5-5-high"),
+        )
+        assertEquals(
+            HarnessCommandAction.OpenEffortPicker,
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/effort"),
+        )
+        assertEquals(
+            HarnessCommandAction.SwitchEffortSilent("/effort xhigh", "xhigh"),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/effort XHIGH"),
+        )
+    }
+
+    @Test
+    fun agyLifecycleAndWorkflowCommandsRouteProperly() {
+        val compact = HarnessCommandAdapter.resolve(AgentHarness.AGY, "/compact")
+        assertTrue(compact is HarnessCommandAction.RunSilentControl)
+        assertEquals("/compact", (compact as HarnessCommandAction.RunSilentControl).commandToSend)
+
+        // Clicking `/plan` from menu prefills composer; sending `/plan fix bug` sends an AI turn.
+        assertEquals(
+            HarnessCommandAction.PrefillComposer("/plan "),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/plan", fromMenuClick = true),
+        )
+        assertEquals(
+            HarnessCommandAction.SendAsAiTurn("/plan fix bug"),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/plan fix bug", fromMenuClick = false),
+        )
+    }
+
+    @Test
+    fun buildsHarnessSpecificResumeCommands() {
+        assertEquals(
+            "agy --dangerously-skip-permissions --conversation abc-123",
+            HarnessCommandAdapter.buildResumeCommand(AgentHarness.AGY, "abc-123", AiPermissionMode.YOLO),
+        )
+        assertEquals(
+            "claude --permission-mode auto --resume sess-9",
+            HarnessCommandAdapter.buildResumeCommand(AgentHarness.CLAUDE, "sess-9", AiPermissionMode.AUTO),
+        )
+        assertEquals(
+            "codex resume codex-42 --full-auto",
+            HarnessCommandAdapter.buildResumeCommand(AgentHarness.CODEX, "codex-42", AiPermissionMode.AUTO),
+        )
+    }
+}

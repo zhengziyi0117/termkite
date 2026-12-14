@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Memory
@@ -122,10 +123,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.ActiveSession
+import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.ChatAttachment
 import io.github.zhengziyi0117.termkite.data.ConversationKeys
+import io.github.zhengziyi0117.termkite.data.HarnessCommandAction
+import io.github.zhengziyi0117.termkite.data.HarnessCommandAdapter
+import io.github.zhengziyi0117.termkite.data.HarnessInfoKind
+import io.github.zhengziyi0117.termkite.data.HarnessSlashSpec
 import io.github.zhengziyi0117.termkite.data.OutgoingMessageState
 import io.github.zhengziyi0117.termkite.data.PendingOutgoingMessage
 import io.github.zhengziyi0117.termkite.data.SessionManager
@@ -137,10 +143,12 @@ import io.github.zhengziyi0117.termkite.nativecore.ChatToolCallDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
+import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
 import io.github.zhengziyi0117.termkite.ui.components.AgentBrandAvatar
 import io.github.zhengziyi0117.termkite.ui.components.AttachmentActionSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatContextSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatRemoteFileViewerSheet
+import io.github.zhengziyi0117.termkite.ui.components.EffortPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
@@ -151,17 +159,19 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSegmentedGroup
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveWavyProgress
+import io.github.zhengziyi0117.termkite.ui.components.GitDiffSheet
+import io.github.zhengziyi0117.termkite.ui.components.HarnessInfoSheet
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
 import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.NativeInteractiveMenuCard
 import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
 import io.github.zhengziyi0117.termkite.ui.components.RemoteFilePickerSheet
+import io.github.zhengziyi0117.termkite.ui.components.ResumeHistorySheet
 import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
 import io.github.zhengziyi0117.termkite.ui.components.ShimmerChatSkeleton
 import io.github.zhengziyi0117.termkite.ui.components.ShimmerListSkeleton
 import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSheet
-import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSpec
 import io.github.zhengziyi0117.termkite.ui.components.ToolCallDetailSheet
 import io.github.zhengziyi0117.termkite.ui.components.buildAgentLaunchCommand
 import io.github.zhengziyi0117.termkite.ui.components.formatByteSize
@@ -285,6 +295,40 @@ fun HerdrScreen(
                 prefillNewChatCwd = cwd
                 prefillNewChatPerm = AiPermissionMode.YOLO
                 showNewChatSheet = true
+            },
+            onResumeHistorySession = { harness, historyItem ->
+                val resumeCmd = HarnessCommandAdapter.buildResumeCommand(
+                    harness = harness,
+                    sessionId = historyItem.id,
+                    permissionMode = preferences.defaultAiPermissionMode,
+                )
+                if (resumeCmd.isNotBlank()) {
+                    val targetCwd = historyItem.cwd.ifBlank { latestItem.cwd }.ifBlank { "~" }
+                    val tabName = harness.id
+                    scope.launch {
+                        sessionManager.runHerdrItem(currentSession.sessionId, tabName, resumeCmd, targetCwd)
+                            .onSuccess { createdId ->
+                                val fresh = sessionManager.refreshHerdrDashboard(currentSession.sessionId, force = true).getOrNull()
+                                val found = fresh?.items?.find { it.id == createdId }
+                                    ?: createdId.takeIf { it.isNotBlank() }?.let { id ->
+                                        HerdrItemDto(
+                                            id = id,
+                                            name = tabName,
+                                            title = historyItem.title.ifBlank { harness.displayName },
+                                            command = resumeCmd,
+                                            cwd = targetCwd,
+                                            isAgent = true,
+                                            agentKind = harness.displayName,
+                                            status = "idle",
+                                        )
+                                    }
+                                if (found != null) {
+                                    cachedOpenedItem = found
+                                    sessionManager.setActiveHerdrConversation(currentSession.sessionId, found.id)
+                                }
+                            }
+                    }
+                }
             },
         )
         return
@@ -701,6 +745,7 @@ private fun HerdrAiChatView(
     onOpenRawTerminal: () -> Unit,
     onKillConversation: () -> Unit,
     onStartNewYoloSession: (agentId: String, cwd: String) -> Unit,
+    onResumeHistorySession: (AgentHarness, HistorySessionDto) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
@@ -725,13 +770,19 @@ private fun HerdrAiChatView(
     var loadingCapabilities by remember(session.sessionId, item.id) { mutableStateOf(false) }
     var uploadingAttachment by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
+    var commandFeedback by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
+    var optimisticModelLabel by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showRawPeek by remember { mutableStateOf(false) }
     var showContextSheet by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
+    var showEffortSheet by remember { mutableStateOf(false) }
     var showModeSheet by remember { mutableStateOf(false) }
     var showSlashSheet by remember { mutableStateOf(false) }
+    var showGitDiffSheet by remember { mutableStateOf(false) }
+    var showResumeSheet by remember { mutableStateOf(false) }
+    var activeHarnessInfo by remember { mutableStateOf<HarnessInfoKind?>(null) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showRemoteFileSheet by remember { mutableStateOf(false) }
     var previewFileLink by remember { mutableStateOf<ParsedFileLink?>(null) }
@@ -750,12 +801,44 @@ private fun HerdrAiChatView(
         }
     }
 
+    val liveStatus = chatSnapshot?.status ?: item.status
+    val agentName = (chatSnapshot?.agentKind?.ifBlank { null } ?: item.agentKind.ifBlank { null } ?: "AI")
+    val harness = remember(agentName) { AgentHarness.fromAgentKind(agentName) }
+    val contextInfo = chatSnapshot?.context ?: ChatContextInfoDto(cwd = item.cwd)
+    val effectiveCwd = contextInfo.cwd.ifBlank { item.cwd }
+    val effectivePermissionMode = contextInfo.permissionMode.ifBlank { capabilities?.defaultPermissionMode.orEmpty() }
+    val activeModel = optimisticModelLabel?.takeIf { it.isNotBlank() }
+        ?: contextInfo.model.ifBlank { capabilities?.defaultModel.orEmpty() }
+
+    LaunchedEffect(commandFeedback) {
+        if (commandFeedback != null) {
+            delay(2_800)
+            commandFeedback = null
+        }
+    }
+
     suspend fun pollChat() {
         sessionManager.fetchHerdrChatSnapshot(session.sessionId, item.id)
             .onSuccess { snap ->
                 chatSnapshot = snap
+                if (snap.context.model.isNotBlank()) {
+                    optimisticModelLabel = null
+                }
                 sessionManager.reconcileOutgoingMessages(session.sessionId, item.id, snap.messages)
             }
+    }
+
+    fun refreshCapabilities(force: Boolean) {
+        scope.launch {
+            loadingCapabilities = true
+            sessionManager.discoverHerdrAgentCapabilities(
+                sessionId = session.sessionId,
+                agentKind = agentName,
+                cwd = effectiveCwd,
+                forceRefresh = force,
+            ).onSuccess { capabilities = it }
+            loadingCapabilities = false
+        }
     }
 
     fun dispatchPrompt(promptText: String, showOptimistic: Boolean = true) {
@@ -774,17 +857,84 @@ private fun HerdrAiChatView(
         }
     }
 
-    fun applySlashSpec(spec: SlashCommandSpec) {
-        if (spec.command == "/model") {
-            showModelSheet = true
-            return
+    fun executeHarnessInput(
+        rawText: String,
+        fromMenuClick: Boolean = false,
+        displayModelOverride: String? = null,
+    ) {
+        when (val action = HarnessCommandAdapter.resolve(harness, rawText, fromMenuClick = fromMenuClick)) {
+            is HarnessCommandAction.OpenContextAndUsage -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                showContextSheet = true
+                if (action.refreshLive) refreshCapabilities(force = true)
+            }
+            HarnessCommandAction.OpenModelPicker -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                showModelSheet = true
+            }
+            HarnessCommandAction.OpenEffortPicker -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                showEffortSheet = true
+            }
+            HarnessCommandAction.OpenModeAndPermissions -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                showModeSheet = true
+            }
+            HarnessCommandAction.OpenGitDiff -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                showGitDiffSheet = true
+            }
+            HarnessCommandAction.OpenResumeHistory -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                showResumeSheet = true
+            }
+            is HarnessCommandAction.OpenSkillsAndCommands -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                showSlashSheet = true
+            }
+            is HarnessCommandAction.OpenHarnessInfo -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                activeHarnessInfo = action.kind
+            }
+            is HarnessCommandAction.SwitchModelSilent -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                val shown = displayModelOverride?.takeIf { it.isNotBlank() } ?: action.displayModel
+                optimisticModelLabel = shown
+                commandFeedback = "已切换模型 → $shown"
+                dispatchPrompt(action.commandToSend, showOptimistic = false)
+                scope.launch {
+                    delay(1_100)
+                    pollChat()
+                    refreshCapabilities(force = true)
+                }
+            }
+            is HarnessCommandAction.SwitchEffortSilent -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                commandFeedback = "已设置推理强度 → ${action.effort}"
+                dispatchPrompt(action.commandToSend, showOptimistic = false)
+            }
+            is HarnessCommandAction.RunSilentControl -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                commandFeedback = action.feedbackText
+                dispatchPrompt(action.commandToSend, showOptimistic = false)
+                scope.launch {
+                    delay(900)
+                    pollChat()
+                    if (action.refreshCapabilities) refreshCapabilities(force = true)
+                }
+            }
+            is HarnessCommandAction.PrefillComposer -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, action.prefill)
+            }
+            is HarnessCommandAction.SendAsAiTurn -> {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                dispatchPrompt(action.promptText, showOptimistic = true)
+            }
         }
-        if (spec.immediate) {
-            sessionManager.updateChatDraft(session.hostId, item.id, "")
-            dispatchPrompt(spec.command, showOptimistic = true)
-        } else {
-            sessionManager.updateChatDraft(session.hostId, item.id, "${spec.command} ")
-        }
+    }
+
+    fun applySlashSpec(spec: HarnessSlashSpec) {
+        executeHarnessInput(spec.command, fromMenuClick = true)
     }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -822,26 +972,6 @@ private fun HerdrAiChatView(
         while (isActive) {
             delay(1_800)
             pollChat()
-        }
-    }
-
-    val liveStatus = chatSnapshot?.status ?: item.status
-    val agentName = (chatSnapshot?.agentKind?.ifBlank { null } ?: item.agentKind.ifBlank { null } ?: "AI")
-    val contextInfo = chatSnapshot?.context ?: ChatContextInfoDto(cwd = item.cwd)
-    val effectiveCwd = contextInfo.cwd.ifBlank { item.cwd }
-    val effectivePermissionMode = contextInfo.permissionMode.ifBlank { capabilities?.defaultPermissionMode.orEmpty() }
-    val activeModel = contextInfo.model.ifBlank { capabilities?.defaultModel.orEmpty() }
-
-    fun refreshCapabilities(force: Boolean) {
-        scope.launch {
-            loadingCapabilities = true
-            sessionManager.discoverHerdrAgentCapabilities(
-                sessionId = session.sessionId,
-                agentKind = agentName,
-                cwd = effectiveCwd,
-                forceRefresh = force,
-            ).onSuccess { capabilities = it }
-            loadingCapabilities = false
         }
     }
 
@@ -1075,8 +1205,24 @@ private fun HerdrAiChatView(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("原始输出") },
+                            text = { Text("工作区改动 (Diff)") },
                             leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                showGitDiffSheet = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("恢复历史会话") },
+                            leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                showResumeSheet = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("原始输出") },
+                            leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
                             onClick = {
                                 showMoreMenu = false
                                 showRawPeek = true
@@ -1364,6 +1510,39 @@ private fun HerdrAiChatView(
             }
         }
 
+        // Inline Native Command Feedback Pill (auto-dismissing, zero ghost bubbles)
+        AnimatedVisibility(visible = commandFeedback != null) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = cs.secondaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .clickable { commandFeedback = null },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = cs.onSecondaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = commandFeedback.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
         // Inline Upload/Send Error Banner
         AnimatedVisibility(visible = uploadError != null) {
             Surface(
@@ -1613,6 +1792,12 @@ private fun HerdrAiChatView(
                         onClick = {
                             val rawText = composerText.trim()
                             val atts = pendingAttachments
+                            // Route pure slash commands through the by-harness native adapter
+                            // so query/config/lifecycle commands never leak as dead terminal turns.
+                            if (atts.isEmpty() && rawText.startsWith("/")) {
+                                executeHarnessInput(rawText, fromMenuClick = false)
+                                return@ExpressiveIconButton
+                            }
                             val composed = buildString {
                                 val remoteRefs = atts.filter { it.isRemoteRef }
                                 val uploaded = atts.filterNot { it.isRemoteRef }
@@ -1653,11 +1838,13 @@ private fun HerdrAiChatView(
             source = chatSnapshot?.source ?: "herdr",
             contextInfo = contextInfo,
             quotas = capabilities?.quotas.orEmpty(),
+            creditsSummary = capabilities?.creditsSummary.orEmpty(),
             loadingQuotas = loadingCapabilities,
             onRefreshQuotas = { refreshCapabilities(force = true) },
             onDismiss = { showContextSheet = false },
-            onRunSlashCommand = { cmd -> dispatchPrompt(cmd, showOptimistic = true) },
-            onOpenRemoteFilePicker = { showRemoteFileSheet = true },
+            onRunSlashCommand = { cmd -> executeHarnessInput(cmd, fromMenuClick = false) },
+            onOpenGitDiff = { showGitDiffSheet = true },
+            onOpenResumeHistory = { showResumeSheet = true },
             onOpenModelPicker = { showModelSheet = true },
         )
     }
@@ -1671,7 +1858,22 @@ private fun HerdrAiChatView(
             loadingCapabilities = loadingCapabilities,
             onRefreshCapabilities = { refreshCapabilities(force = true) },
             onDismiss = { showModelSheet = false },
-            onSelectModelCommand = { cmd -> dispatchPrompt(cmd, showOptimistic = true) },
+            onSelectModelCommand = { cmd, label ->
+                executeHarnessInput(cmd, fromMenuClick = false, displayModelOverride = label)
+            },
+            onSelectEffort = { level ->
+                executeHarnessInput("/effort $level", fromMenuClick = false)
+            },
+        )
+    }
+
+    if (showEffortSheet) {
+        EffortPickerSheet(
+            agentName = agentName,
+            onDismiss = { showEffortSheet = false },
+            onSelectEffort = { level ->
+                executeHarnessInput("/effort $level", fromMenuClick = false)
+            },
         )
     }
 
@@ -1681,13 +1883,17 @@ private fun HerdrAiChatView(
             currentPermissionMode = effectivePermissionMode,
             onDismiss = { showModeSheet = false },
             onSendKeys = { keys ->
+                commandFeedback = "已切换审批模式 (Shift+Tab)"
                 scope.launch {
                     sessionManager.sendHerdrKeys(session.sessionId, item.id, keys)
-                    delay(350)
+                    delay(400)
                     pollChat()
                 }
             },
-            onSendCommand = { cmd -> dispatchPrompt(cmd, showOptimistic = true) },
+            onSendCommand = { cmd -> executeHarnessInput(cmd, fromMenuClick = false) },
+            onPrefillCommand = { prefill ->
+                sessionManager.updateChatDraft(session.hostId, item.id, prefill)
+            },
             onStartNewYoloSession = {
                 val normalized = when {
                     agentName.contains("claude", ignoreCase = true) -> "claude"
@@ -1697,6 +1903,41 @@ private fun HerdrAiChatView(
                 }
                 onStartNewYoloSession(normalized, effectiveCwd)
             },
+        )
+    }
+
+    if (showGitDiffSheet) {
+        GitDiffSheet(
+            sessionId = session.sessionId,
+            cwd = effectiveCwd,
+            codeFont = codeFont,
+            sessionManager = sessionManager,
+            onDismiss = { showGitDiffSheet = false },
+        )
+    }
+
+    if (showResumeSheet) {
+        ResumeHistorySheet(
+            sessionId = session.sessionId,
+            agentName = agentName,
+            currentCwd = effectiveCwd,
+            sessionManager = sessionManager,
+            onDismiss = { showResumeSheet = false },
+            onResumeSession = { historyItem ->
+                onResumeHistorySession(harness, historyItem)
+            },
+        )
+    }
+
+    activeHarnessInfo?.let { infoKind ->
+        HarnessInfoSheet(
+            sessionId = session.sessionId,
+            agentName = agentName,
+            kind = infoKind,
+            cwd = effectiveCwd,
+            codeFont = codeFont,
+            sessionManager = sessionManager,
+            onDismiss = { activeHarnessInfo = null },
         )
     }
 

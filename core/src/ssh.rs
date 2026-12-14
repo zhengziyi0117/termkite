@@ -11,7 +11,9 @@ use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::agent_meta::{self, AgentCapabilities};
+use crate::agent_meta::{
+    self, AgentCapabilities, GitDiffSnapshot, HarnessQueryResult, HistorySessionItem,
+};
 use crate::herdr::{parse_probe_output, probe_script, HerdrProbeResult};
 use crate::herdr_client::{self, HerdrDashboard, HerdrOutput};
 use crate::sftp::{self, SftpDirListing, SftpFileContent, SftpWriteResult};
@@ -499,7 +501,18 @@ impl SessionRegistry {
     ) -> Result<(), String> {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
-        herdr_client::send_input(&session.handle, &probe, target_id, text, submit).await
+        let trimmed = text.trim();
+        let res = herdr_client::send_input(&session.handle, &probe, target_id, text, submit).await;
+        if res.is_ok()
+            && (trimmed.eq_ignore_ascii_case("/clear")
+                || trimmed.eq_ignore_ascii_case("/new")
+                || trimmed.eq_ignore_ascii_case("/compact")
+                || trimmed.to_ascii_lowercase().starts_with("/model ")
+                || trimmed.to_ascii_lowercase().starts_with("/effort "))
+        {
+            session.transcript_cache.lock().remove(target_id);
+        }
+        res
     }
 
     pub async fn herdr_send_keys(
@@ -584,6 +597,36 @@ impl SessionRegistry {
     ) -> Result<AgentCapabilities, String> {
         let session = self.get(session_id)?;
         agent_meta::discover_agent_capabilities(&session.handle, agent_kind, cwd).await
+    }
+
+    pub async fn herdr_git_diff(
+        &self,
+        session_id: u64,
+        cwd: &str,
+    ) -> Result<GitDiffSnapshot, String> {
+        let session = self.get(session_id)?;
+        agent_meta::fetch_git_diff(&session.handle, cwd).await
+    }
+
+    pub async fn herdr_list_history(
+        &self,
+        session_id: u64,
+        agent_kind: &str,
+        cwd: &str,
+    ) -> Result<Vec<HistorySessionItem>, String> {
+        let session = self.get(session_id)?;
+        agent_meta::list_history_sessions(&session.handle, agent_kind, cwd).await
+    }
+
+    pub async fn herdr_harness_query(
+        &self,
+        session_id: u64,
+        agent_kind: &str,
+        query_kind: &str,
+        cwd: &str,
+    ) -> Result<HarnessQueryResult, String> {
+        let session = self.get(session_id)?;
+        agent_meta::run_harness_query(&session.handle, agent_kind, query_kind, cwd).await
     }
 
     async fn get_sftp(&self, session: &ActiveSession) -> Result<Arc<SftpSession>, String> {

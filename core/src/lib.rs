@@ -385,6 +385,76 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrGitDiff(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    cwd: JString,
+) -> jstring {
+    let json = match get_string(&mut env, &cwd) {
+        Ok(c) => match runtime().block_on(registry().herdr_git_diff(session_id as u64, &c)) {
+            Ok(diff) => ok_json(diff),
+            Err(e) => err_json(e),
+        },
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrListHistory(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    agent_kind: JString,
+    cwd: JString,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &agent_kind),
+        get_string(&mut env, &cwd),
+    ) {
+        (Ok(agent), Ok(c)) => {
+            match runtime().block_on(registry().herdr_list_history(session_id as u64, &agent, &c)) {
+                Ok(list) => ok_json(list),
+                Err(e) => err_json(e),
+            }
+        }
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrHarnessQuery(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    agent_kind: JString,
+    query_kind: JString,
+    cwd: JString,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &agent_kind),
+        get_string(&mut env, &query_kind),
+        get_string(&mut env, &cwd),
+    ) {
+        (Ok(agent), Ok(q), Ok(c)) => {
+            match runtime().block_on(registry().herdr_harness_query(
+                session_id as u64,
+                &agent,
+                &q,
+                &c,
+            )) {
+                Ok(res) => ok_json(res),
+                Err(e) => err_json(e),
+            }
+        }
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSftpListDir(
     mut env: JNIEnv,
     _class: JClass,
