@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.zhengziyi0117.termkite"
         minSdk = 26
         targetSdk = 35
-        versionCode = 308
-        versionName = "3.5.1"
+        versionCode = 309
+        versionName = "3.6.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -58,7 +58,7 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2025.01.00")
+    val composeBom = platform("androidx.compose:compose-bom:2025.12.00")
     implementation(composeBom)
 
     implementation("androidx.core:core-ktx:1.15.0")
@@ -72,4 +72,11 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+
+    // Mature GFM Markdown renderer (JetBrains markdown AST), syntax highlighting, Coil 3, and Zoomable
+    implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.35.0")
+    implementation("com.mikepenz:multiplatform-markdown-renderer-code:0.35.0")
+    implementation("com.mikepenz:multiplatform-markdown-renderer-coil3:0.35.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.1.0")
+    implementation("net.engawapg.lib:zoomable:2.8.0")
 }

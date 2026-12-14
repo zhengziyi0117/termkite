@@ -1,14 +1,17 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.Typeface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -73,6 +76,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -86,8 +90,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -108,9 +114,12 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
+import io.github.zhengziyi0117.termkite.ui.components.highlightCodeLines
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.launch
+import net.engawapg.lib.zoomable.rememberZoomState
+import net.engawapg.lib.zoomable.zoomable
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -463,14 +472,21 @@ fun SftpScreen(
         val hasParent = currentPath != "/" && currentPath != "~"
         val totalRows = visibleEntries.size + if (hasParent) 1 else 0
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                horizontal = ExpressiveTokens.ScreenPadding,
-                vertical = 6.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
+        PullToRefreshBox(
+            isRefreshing = loading,
+            onRefresh = { loadDirectory(currentPath) },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
         ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    horizontal = ExpressiveTokens.ScreenPadding,
+                    vertical = 6.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
+            ) {
             if (hasParent) {
                 item(key = "parent_dir") {
                     ExpressiveGroupedRow(
@@ -541,6 +557,7 @@ fun SftpScreen(
             }
 
             item { Spacer(Modifier.height(16.dp)) }
+            }
         }
 
         previewEntry?.let { entry ->
@@ -797,14 +814,22 @@ private fun SftpFileViewerSheet(
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val isImageExt = remember(entry.name) {
+        val ext = entry.name.substringAfterLast('.', "").lowercase()
+        ext in setOf("png", "jpg", "jpeg", "webp", "gif")
+    }
+
     var loading by remember { mutableStateOf(true) }
     var fileContent by remember { mutableStateOf<SftpFileContentDto?>(null) }
+    var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var editMode by remember { mutableStateOf(false) }
     var draftText by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
 
     val termTheme = remember(preferences.terminalThemeId) { TerminalThemes.byId(preferences.terminalThemeId) }
+    val termBg = Color(termTheme.background)
+    val isTermDark = termBg.luminance() < 0.5f
     val monoFont = remember(preferences.terminalFontFamily, preferences.customFontPath) {
         when (preferences.terminalFontFamily) {
             TerminalFontFamily.JETBRAINS_MONO -> runCatching {
@@ -820,15 +845,34 @@ private fun SftpFileViewerSheet(
 
     LaunchedEffect(entry.path) {
         loading = true
-        sessionManager.sftpReadText(sessionId, entry.path)
-            .onSuccess { res ->
-                fileContent = res
-                draftText = res.content
-            }
-            .onFailure { err ->
-                error = err.message ?: "读取失败"
-            }
+        previewBitmap = null
+        fileContent = null
+        error = null
+        if (isImageExt) {
+            sessionManager.sftpLoadImagePreview(sessionId, entry.path)
+                .onSuccess { bmp -> previewBitmap = bmp }
+                .onFailure { err -> error = err.message ?: "无法加载图片" }
+        } else {
+            sessionManager.sftpReadText(sessionId, entry.path)
+                .onSuccess { res ->
+                    fileContent = res
+                    draftText = res.content
+                }
+                .onFailure { err ->
+                    error = err.message ?: "读取失败"
+                }
+        }
         loading = false
+    }
+
+    val rawText = fileContent?.content.orEmpty()
+    val highlightedLines = remember(rawText, entry.name, isTermDark) {
+        highlightCodeLines(rawText, entry.name, isTermDark)
+    }
+    val maxWeightedCols = remember(rawText) {
+        rawText.lineSequence().maxOfOrNull { line ->
+            line.sumOf { ch -> if (ch.code > 0x7F) 2 else 1 }
+        } ?: 0
     }
 
     ModalBottomSheet(
@@ -912,6 +956,30 @@ private fun SftpFileViewerSheet(
                 error != null -> {
                     Text(error.orEmpty(), color = cs.error, style = MaterialTheme.typography.bodyMedium)
                 }
+                previewBitmap != null -> {
+                    val bmp = previewBitmap
+                    if (bmp != null) {
+                        val zoomState = rememberZoomState()
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = termBg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(bottom = 14.dp),
+                        ) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = entry.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zoomable(zoomState)
+                                    .padding(8.dp),
+                            )
+                        }
+                    }
+                }
                 fileContent?.isBinary == true -> {
                     ExpressiveEmptyState(
                         icon = Icons.AutoMirrored.Rounded.InsertDriveFile,
@@ -947,27 +1015,55 @@ private fun SftpFileViewerSheet(
                     }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(termTheme.background),
+                        color = termBg,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .padding(bottom = 14.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .horizontalScroll(rememberScrollState())
-                                .padding(12.dp),
-                        ) {
-                            SelectionContainer {
-                                Text(
-                                    text = fileContent?.content.orEmpty(),
-                                    fontFamily = monoFont,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.5.sp,
-                                    color = Color(termTheme.foreground),
-                                )
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val estimatedWidth = (maxWeightedCols * 7.6f + 78f).dp
+                            val contentWidth = if (estimatedWidth > maxWidth) estimatedWidth else maxWidth
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .horizontalScroll(rememberScrollState()),
+                            ) {
+                                SelectionContainer {
+                                    LazyColumn(
+                                        contentPadding = PaddingValues(vertical = 8.dp),
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .width(contentWidth),
+                                    ) {
+                                        itemsIndexed(highlightedLines) { idx, annotatedLine ->
+                                            val lineNo = idx + 1
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 1.5.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Text(
+                                                    text = lineNo.toString().padStart(4, ' '),
+                                                    fontFamily = monoFont,
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 17.5.sp,
+                                                    color = Color(termTheme.foreground).copy(alpha = 0.45f),
+                                                )
+                                                Text(
+                                                    text = annotatedLine,
+                                                    fontFamily = monoFont,
+                                                    fontSize = 12.sp,
+                                                    lineHeight = 17.5.sp,
+                                                    color = Color(termTheme.foreground),
+                                                    softWrap = false,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

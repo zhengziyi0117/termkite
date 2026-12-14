@@ -24,3 +24,11 @@
 -keepclasseswithmembers class io.github.zhengziyi0117.termkite.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# OkHttp / Coil 3 / IntelliJ Markdown optional JVM dependencies
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn java.lang.invoke.**
