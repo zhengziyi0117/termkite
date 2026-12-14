@@ -127,12 +127,21 @@ data class DiscoveredCommandDto(
 )
 
 @Serializable
+data class QuotaBucketDto(
+    val group: String = "",
+    val window: String = "",
+    @SerialName("remaining_percent") val remainingPercent: Int = -1,
+    @SerialName("reset_at") val resetAt: String = "",
+)
+
+@Serializable
 data class AgentCapabilitiesDto(
     @SerialName("agent_kind") val agentKind: String = "",
     @SerialName("default_model") val defaultModel: String = "",
     @SerialName("default_permission_mode") val defaultPermissionMode: String = "",
     val models: List<DiscoveredModelDto> = emptyList(),
     val commands: List<DiscoveredCommandDto> = emptyList(),
+    val quotas: List<QuotaBucketDto> = emptyList(),
 )
 
 @Serializable

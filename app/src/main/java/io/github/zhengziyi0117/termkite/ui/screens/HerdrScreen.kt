@@ -39,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Dns
@@ -83,6 +85,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -140,6 +143,7 @@ import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.looksLikeFilePath
 import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
 import io.github.zhengziyi0117.termkite.ui.components.parseFileLinkTarget
+import io.github.zhengziyi0117.termkite.ui.components.pickHeadlineQuota
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.delay
@@ -813,16 +817,40 @@ private fun HerdrAiChatView(
         }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    var initialScrollDone by remember(item.id) { mutableStateOf(false) }
+    val isNearBottom by remember(listState) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = info.visibleItemsInfo.lastOrNull()
+                lastVisible != null && lastVisible.index >= total - 2
+            }
         }
+    }
+
+    val lastMsgTailLen = messages.lastOrNull()?.let { it.text.length + it.tools.size * 32 + it.thinking.length } ?: 0
+    LaunchedEffect(messages.size, lastMsgTailLen, liveStatus, optimisticUserMsg) {
+        if (messages.isEmpty()) return@LaunchedEffect
+        val totalItems = listState.layoutInfo.totalItemsCount
+        val anchorIdx = (totalItems - 1).coerceAtLeast(messages.size)
+        if (!initialScrollDone) {
+            listState.scrollToItem(anchorIdx)
+            initialScrollDone = true
+        } else if (isNearBottom || optimisticUserMsg != null) {
+            listState.animateScrollToItem(anchorIdx)
+        }
+    }
+
+    val headlineQuota = remember(capabilities, activeModel) {
+        pickHeadlineQuota(capabilities?.quotas.orEmpty(), activeModel)
     }
 
     val contextPct = contextInfo.contextPercent.coerceIn(-1, 100)
     val contextIconTint = when {
-        contextPct >= 85 -> cs.error
-        contextPct >= 60 -> SemanticColors.Amber
+        contextPct >= 85 || (headlineQuota != null && headlineQuota.remainingPercent <= 15) -> cs.error
+        contextPct >= 60 || (headlineQuota != null && headlineQuota.remainingPercent <= 35) -> SemanticColors.Amber
         else -> cs.onSurfaceVariant
     }
     val (permIcon, permTint) = when (effectivePermissionMode.lowercase()) {
@@ -901,6 +929,9 @@ private fun HerdrAiChatView(
                             text = buildString {
                                 append(activeModel.ifBlank { agentName })
                                 if (contextPct >= 0) append(" · $contextPct%")
+                                if (headlineQuota != null && headlineQuota.remainingPercent >= 0) {
+                                    append(" · 剩${headlineQuota.remainingPercent}%")
+                                }
                             },
                             fontSize = 11.5.sp,
                             color = cs.onSurfaceVariant,
@@ -917,7 +948,7 @@ private fun HerdrAiChatView(
                     }
                 }
 
-                // Pure Icon Controls (Permission, Context, More)
+                // Pure Icon Controls (Permission, Quota & Context, More)
                 ExpressiveIconButton(
                     icon = permIcon,
                     contentDescription = "权限与模式",
@@ -925,8 +956,8 @@ private fun HerdrAiChatView(
                     onClick = { showModeSheet = true },
                 )
                 ExpressiveIconButton(
-                    icon = Icons.Rounded.Memory,
-                    contentDescription = "上下文",
+                    icon = Icons.Rounded.DataUsage,
+                    contentDescription = "额度与上下文",
                     contentColor = contextIconTint,
                     onClick = { showContextSheet = true },
                 )
@@ -977,80 +1008,117 @@ private fun HerdrAiChatView(
             }
         }
 
-        // Borderless native Chat feed
-        LazyColumn(
-            state = listState,
+        // Borderless native Chat feed with bottom anchor & floating jump-to-bottom FAB
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (messages.isEmpty()) {
-                item(key = "chat_welcome") {
-                    ExpressiveEmptyState(
-                        icon = Icons.Rounded.AutoAwesome,
-                        title = agentName,
-                    )
-                }
-            } else {
-                items(messages, key = { it.id }) { msg ->
-                    if (msg.role == "user") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(
-                                    topStart = 22.dp,
-                                    topEnd = 22.dp,
-                                    bottomStart = 22.dp,
-                                    bottomEnd = 6.dp,
-                                ),
-                                color = cs.primaryContainer,
-                                modifier = Modifier.widthIn(max = 310.dp),
-                            ) {
-                                SelectionContainer {
-                                    Text(
-                                        text = msg.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = cs.onPrimaryContainer,
-                                        lineHeight = 21.sp,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        AssistantChatTurn(
-                            agentName = agentName,
-                            message = msg,
-                            codeFont = codeFont,
-                            baseCwd = effectiveCwd,
-                            onOpenFileLink = { link -> previewFileLink = link },
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (messages.isEmpty()) {
+                    item(key = "chat_welcome") {
+                        ExpressiveEmptyState(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = agentName,
                         )
                     }
+                } else {
+                    items(messages, key = { it.id }) { msg ->
+                        if (msg.role == "user") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(
+                                        topStart = 22.dp,
+                                        topEnd = 22.dp,
+                                        bottomStart = 22.dp,
+                                        bottomEnd = 6.dp,
+                                    ),
+                                    color = cs.primaryContainer,
+                                    modifier = Modifier.widthIn(max = 310.dp),
+                                ) {
+                                    SelectionContainer {
+                                        Text(
+                                            text = msg.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = cs.onPrimaryContainer,
+                                            lineHeight = 21.sp,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            AssistantChatTurn(
+                                agentName = agentName,
+                                message = msg,
+                                codeFont = codeFont,
+                                baseCwd = effectiveCwd,
+                                onOpenFileLink = { link -> previewFileLink = link },
+                            )
+                        }
+                    }
+                }
+
+                if (liveStatus == "working") {
+                    item(key = "thinking_indicator") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = cs.primary,
+                            )
+                            Text(
+                                text = chatSnapshot?.statusMessage?.ifBlank { null } ?: "思考中…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                item(key = "bottom_anchor") {
+                    Spacer(Modifier.height(4.dp))
                 }
             }
 
-            if (liveStatus == "working") {
-                item(key = "thinking_indicator") {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(15.dp),
-                            strokeWidth = 2.dp,
-                            color = cs.primary,
-                        )
-                        Text(
-                            text = chatSnapshot?.statusMessage?.ifBlank { null } ?: "思考中…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
+            // Floating jump-to-bottom button when user scrolled up
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !isNearBottom && messages.isNotEmpty(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = 10.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = cs.secondaryContainer,
+                    shadowElevation = 3.dp,
+                ) {
+                    ExpressiveIconButton(
+                        icon = Icons.Rounded.ArrowDownward,
+                        contentDescription = "回到底部",
+                        containerColor = cs.secondaryContainer,
+                        contentColor = cs.onSecondaryContainer,
+                        size = 38.dp,
+                        iconSize = 19.dp,
+                        onClick = {
+                            scope.launch {
+                                val anchorIdx = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                listState.animateScrollToItem(anchorIdx)
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -1427,6 +1495,9 @@ private fun HerdrAiChatView(
             agentName = agentName,
             source = chatSnapshot?.source ?: "herdr",
             contextInfo = contextInfo,
+            quotas = capabilities?.quotas.orEmpty(),
+            loadingQuotas = loadingCapabilities,
+            onRefreshQuotas = { refreshCapabilities(force = true) },
             onDismiss = { showContextSheet = false },
             onRunSlashCommand = { cmd -> dispatchPrompt(cmd, showOptimistic = true) },
             onOpenRemoteFilePicker = { showRemoteFileSheet = true },

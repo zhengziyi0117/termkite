@@ -26,12 +26,25 @@ pub struct DiscoveredCommand {
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
+pub struct QuotaBucket {
+    /// Model family / pool name, e.g. "Gemini", "Claude & GPT"
+    pub group: String,
+    /// Window label, e.g. "5h" | "weekly"
+    pub window: String,
+    /// Remaining percentage 0..=100 (-1 if unknown)
+    pub remaining_percent: i32,
+    /// Human-readable reset timestamp (empty if full / 1970 epoch)
+    pub reset_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct AgentCapabilities {
     pub agent_kind: String,
     pub default_model: String,
     pub default_permission_mode: String,
     pub models: Vec<DiscoveredModel>,
     pub commands: Vec<DiscoveredCommand>,
+    pub quotas: Vec<QuotaBucket>,
 }
 
 pub async fn discover_agent_capabilities(
@@ -76,10 +89,99 @@ async fn discover_agy_models(handle: &Handle<ClientHandler>, caps: &mut AgentCap
         }
     }
 
-    // Run native `agy models` (with PATH augmentation for non-interactive shells)
-    let cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy models 2>/dev/null'"#;
-    if let Ok(raw) = exec_on_handle(handle, cmd, Duration::from_secs(12)).await {
+    // Run native `agy models` and `agy -p /usage` (with PATH augmentation for non-interactive shells)
+    let models_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy models 2>/dev/null'"#;
+    let usage_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy -p "/usage" 2>/dev/null'"#;
+    let (models_res, usage_res) = tokio::join!(
+        exec_on_handle(handle, models_cmd, Duration::from_secs(12)),
+        exec_on_handle(handle, usage_cmd, Duration::from_secs(12)),
+    );
+    if let Ok(raw) = models_res {
         caps.models = parse_agy_models_output(&raw);
+    }
+    if let Ok(raw) = usage_res {
+        caps.quotas = parse_agy_usage_output(&raw);
+    }
+}
+
+pub fn parse_agy_usage_output(raw: &str) -> Vec<QuotaBucket> {
+    let mut quotas = Vec::new();
+    let cleaned = crate::herdr_client::strip_ansi(raw);
+    for line in cleaned.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("quota:") {
+            continue;
+        }
+        // Expected format from `agy -p "/usage"`:
+        // Gemini Models          Weekly Limit Remaining     90%   2026-12-20 13:14 CST
+        // Gemini Models          Five Hour Limit Remaining  92%   2026-12-14 14:35 CST
+        let Some(pct_idx) = trimmed.find('%') else {
+            continue;
+        };
+        let before_pct = trimmed[..pct_idx].trim_end();
+        let after_pct = trimmed[pct_idx + 1..].trim();
+        let num_start = before_pct
+            .rfind(|c: char| !c.is_ascii_digit())
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let Ok(pct) = before_pct[num_start..].parse::<i32>() else {
+            continue;
+        };
+        let head = before_pct[..num_start].trim();
+        let lower_head = head.to_ascii_lowercase();
+
+        let (group_raw, window) = if let Some(idx) = lower_head.find("five hour") {
+            (&head[..idx], "5h")
+        } else if let Some(idx) = lower_head.find("5 hour") {
+            (&head[..idx], "5h")
+        } else if let Some(idx) = lower_head.find("weekly") {
+            (&head[..idx], "weekly")
+        } else if let Some(idx) = lower_head.find("daily") {
+            (&head[..idx], "daily")
+        } else {
+            (head, "limit")
+        };
+
+        let group = normalize_quota_group(group_raw.trim());
+        let reset_at = if after_pct.starts_with("1970-01-01") || after_pct.is_empty() {
+            String::new()
+        } else {
+            // Trim leading year `2026-` and trailing timezone if present for compact display
+            let compact = after_pct
+                .strip_prefix("20")
+                .and_then(|s| s.get(3..))
+                .unwrap_or(after_pct);
+            compact
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+
+        quotas.push(QuotaBucket {
+            group,
+            window: window.to_owned(),
+            remaining_percent: pct.clamp(0, 100),
+            reset_at,
+        });
+    }
+    quotas
+}
+
+fn normalize_quota_group(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("gemini") {
+        "Gemini".to_owned()
+    } else if lower.contains("claude") && lower.contains("gpt") {
+        "Claude & GPT".to_owned()
+    } else if lower.contains("claude") {
+        "Claude".to_owned()
+    } else if lower.contains("gpt") || lower.contains("codex") {
+        "GPT / Codex".to_owned()
+    } else if raw.is_empty() {
+        "额度".to_owned()
+    } else {
+        raw.to_owned()
     }
 }
 
@@ -468,5 +570,22 @@ mod tests {
         let for_agy = parse_discovered_commands(raw, "agy");
         assert_eq!(for_agy.len(), 2);
         assert_eq!(for_agy[1].command, "/run-workflow");
+    }
+
+    #[test]
+    fn parses_real_agy_usage_output() {
+        let sample = "Quota:\nGemini Models          Weekly Limit Remaining     90%   2026-12-20 13:14 CST\nGemini Models          Five Hour Limit Remaining  92%   2026-12-14 14:35 CST\nClaude and GPT models  Weekly Limit Remaining     100%  1970-01-01 08:00 CST\nClaude and GPT models  Five Hour Limit Remaining  100%  1970-01-01 08:00 CST\n";
+        let quotas = parse_agy_usage_output(sample);
+        assert_eq!(quotas.len(), 4);
+        assert_eq!(quotas[0].group, "Gemini");
+        assert_eq!(quotas[0].window, "weekly");
+        assert_eq!(quotas[0].remaining_percent, 90);
+        assert_eq!(quotas[0].reset_at, "12-20 13:14");
+        assert_eq!(quotas[1].window, "5h");
+        assert_eq!(quotas[1].remaining_percent, 92);
+        assert_eq!(quotas[1].reset_at, "12-14 14:35");
+        assert_eq!(quotas[2].group, "Claude & GPT");
+        assert_eq!(quotas[2].remaining_percent, 100);
+        assert!(quotas[2].reset_at.is_empty());
     }
 }

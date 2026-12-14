@@ -1,7 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,12 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -36,13 +36,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
@@ -54,17 +54,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -94,6 +91,7 @@ import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredCommandDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredModelDto
 import io.github.zhengziyi0117.termkite.nativecore.InteractivePromptDto
+import io.github.zhengziyi0117.termkite.nativecore.QuotaBucketDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import kotlinx.coroutines.launch
@@ -160,69 +158,65 @@ fun buildAgentLaunchCommand(
 
 fun permissionModeDisplay(rawMode: String): Triple<String, String, Color> = when (rawMode.lowercase()) {
     "yolo", "bypass", "bypasspermissions", "never" ->
-        Triple("⚡ 全放开", "权限全放开 (YOLO) · 自动放行工具与命令执行", SemanticColors.Amber)
+        Triple("YOLO 全放开", "自动放行所有工具与命令", SemanticColors.Coral)
     "auto", "full-auto" ->
-        Triple("🤖 自动审批", "自动批准常规编辑与安全命令", SemanticColors.Emerald)
+        Triple("自动审批", "自动批准常规编辑与安全命令", SemanticColors.Emerald)
     "plan" ->
-        Triple("📋 规划模式", "仅规划不改代码，确认后再执行", SemanticColors.Indigo)
+        Triple("规划模式", "仅规划不改代码", SemanticColors.Indigo)
     "accept_edits", "acceptedits" ->
-        Triple("✎ 自动改文件", "自动批准文件修改，终端命令仍需确认", SemanticColors.Violet)
+        Triple("自动改文件", "自动批准文件修改", SemanticColors.Violet)
     else ->
-        Triple("🔒 标准审批", "按 CLI 默认权限规则逐步确认", Color(0xFF94A3B8))
+        Triple("标准审批", "执行前逐步确认", Color(0xFF94A3B8))
 }
 
 fun slashCommandsForAgent(agentKind: String): List<SlashCommandSpec> {
     val kind = agentKind.lowercase()
     return when {
         kind.contains("agy") || kind.contains("antigravity") -> listOf(
-            SlashCommandSpec("/compact", "压缩上下文", "总结当前会话以释放上下文窗口", "内置", immediate = true),
-            SlashCommandSpec("/plan", "规划模式", "复杂任务先制定分步计划再执行", "内置", immediate = false),
-            SlashCommandSpec("/boost", "深度思考", "开启多视角深度分析与严格验证", "内置", immediate = false),
-            SlashCommandSpec("/goal", "目标模式", "持续推进直到目标完全达成", "内置", immediate = false),
-            SlashCommandSpec("/grill-me", "方案对齐", "通过问答澄清关键设计决策", "内置", immediate = false),
-            SlashCommandSpec("/teamwork", "多 Agent 团队", "启用多智能体协同处理大型任务", "内置", immediate = false),
-            SlashCommandSpec("/learn", "持久化经验", "记住当前纠正或复杂配置偏好", "内置", immediate = false),
-            SlashCommandSpec("/schedule", "定时任务", "设置周期任务或一次性提醒", "内置", immediate = false),
-            SlashCommandSpec("/browser", "浏览器模式", "网页检索与页面交互", "内置", immediate = false),
-            SlashCommandSpec("/model", "切换模型", "打开模型选择或指定模型名", "内置", immediate = true),
-            SlashCommandSpec("/clear", "清空对话", "清空当前会话上下文重新开始", "内置", immediate = true),
+            SlashCommandSpec("/usage", "额度用量", "查看 5 小时与周剩余额度", "内置", immediate = true),
+            SlashCommandSpec("/compact", "压缩上下文", "总结历史释放上下文窗口", "内置", immediate = true),
+            SlashCommandSpec("/plan", "规划模式", "分步规划后再执行", "内置", immediate = false),
+            SlashCommandSpec("/boost", "深度思考", "多视角分析与严格验证", "内置", immediate = false),
+            SlashCommandSpec("/goal", "目标模式", "持续推进直到完成", "内置", immediate = false),
+            SlashCommandSpec("/grill-me", "方案对齐", "交互澄清关键设计决策", "内置", immediate = false),
+            SlashCommandSpec("/teamwork", "多 Agent 团队", "多智能体协同处理任务", "内置", immediate = false),
+            SlashCommandSpec("/learn", "持久化经验", "记住当前配置或偏好", "内置", immediate = false),
+            SlashCommandSpec("/schedule", "定时任务", "设置周期或一次性任务", "内置", immediate = false),
+            SlashCommandSpec("/browser", "浏览器", "网页检索与页面交互", "内置", immediate = false),
+            SlashCommandSpec("/model", "切换模型", "打开模型选择列表", "内置", immediate = true),
+            SlashCommandSpec("/clear", "清空对话", "重置当前会话上下文", "内置", immediate = true),
         )
 
         kind.contains("claude") -> listOf(
-            SlashCommandSpec("/compact", "压缩上下文", "自动摘要历史消息，节省 Token", "内置", immediate = true),
-            SlashCommandSpec("/clear", "清空上下文", "清除当前会话历史并重置窗口", "内置", immediate = true),
-            SlashCommandSpec("/context", "上下文占比", "查看当前上下文各部分占用详情", "内置", immediate = true),
+            SlashCommandSpec("/usage", "额度用量", "查看套餐剩余额度与重置时间", "内置", immediate = true),
+            SlashCommandSpec("/compact", "压缩上下文", "摘要历史节省 Token", "内置", immediate = true),
+            SlashCommandSpec("/clear", "清空上下文", "清除历史重置窗口", "内置", immediate = true),
+            SlashCommandSpec("/context", "上下文占比", "查看上下文占用详情", "内置", immediate = true),
             SlashCommandSpec("/model", "切换模型", "切换 Opus / Sonnet / Haiku", "内置", immediate = true),
-            SlashCommandSpec("/permissions", "权限策略", "查看和调整工具审批规则", "内置", immediate = true),
+            SlashCommandSpec("/permissions", "权限策略", "查看调整工具审批规则", "内置", immediate = true),
             SlashCommandSpec("/cost", "费用统计", "查看本次会话 Token 与费用", "内置", immediate = true),
-            SlashCommandSpec("/review", "代码审查", "审查当前改动或 Pull Request", "内置", immediate = false),
-            SlashCommandSpec("/diff", "查看改动", "查看当前工作区代码变更", "内置", immediate = true),
-            SlashCommandSpec("/init", "初始化 CLAUDE.md", "扫描仓库并生成项目说明", "内置", immediate = true),
-            SlashCommandSpec("/memory", "记忆管理", "查看或编辑项目记忆文件", "内置", immediate = true),
-            SlashCommandSpec("/resume", "恢复会话", "切换到历史对话记录", "内置", immediate = true),
-            SlashCommandSpec("/status", "会话状态", "查看版本、模型和连接状态", "内置", immediate = true),
+            SlashCommandSpec("/review", "代码审查", "审查当前改动", "内置", immediate = false),
+            SlashCommandSpec("/diff", "查看改动", "查看工作区代码变更", "内置", immediate = true),
+            SlashCommandSpec("/resume", "恢复会话", "切换历史对话记录", "内置", immediate = true),
+            SlashCommandSpec("/status", "会话状态", "查看模型与连接状态", "内置", immediate = true),
         )
 
         kind.contains("codex") -> listOf(
-            SlashCommandSpec("/model", "切换模型", "切换当前 Codex 模型与推理强度", "内置", immediate = true),
-            SlashCommandSpec("/approvals", "审批模式", "切换命令执行审批策略", "内置", immediate = true),
-            SlashCommandSpec("/compact", "压缩上下文", "压缩对话历史释放窗口", "内置", immediate = true),
-            SlashCommandSpec("/new", "新建会话", "开启全新对话上下文", "内置", immediate = true),
-            SlashCommandSpec("/status", "会话状态", "显示模型、目录和 Token 使用", "内置", immediate = true),
-            SlashCommandSpec("/diff", "Git Diff", "查看当前工作区所有改动", "内置", immediate = true),
-            SlashCommandSpec("/review", "代码审查", "对改动执行自动化 Review", "内置", immediate = false),
-            SlashCommandSpec("/init", "初始化 AGENTS.md", "生成项目级 Agent 指南", "内置", immediate = true),
-            SlashCommandSpec("/mention", "引用文件", "附加文件到当前对话上下文", "内置", immediate = false),
+            SlashCommandSpec("/status", "状态与额度", "查看模型、目录与额度使用", "内置", immediate = true),
+            SlashCommandSpec("/model", "切换模型", "切换 Codex 模型与推理强度", "内置", immediate = true),
+            SlashCommandSpec("/approvals", "审批模式", "切换命令审批策略", "内置", immediate = true),
+            SlashCommandSpec("/compact", "压缩上下文", "压缩对话释放窗口", "内置", immediate = true),
+            SlashCommandSpec("/new", "新建会话", "开启全新对话", "内置", immediate = true),
+            SlashCommandSpec("/diff", "Git Diff", "查看工作区改动", "内置", immediate = true),
+            SlashCommandSpec("/review", "代码审查", "执行自动化 Review", "内置", immediate = false),
         )
 
         else -> listOf(
-            SlashCommandSpec("/model", "切换模型", "选择或切换当前对话模型", "内置", immediate = true),
+            SlashCommandSpec("/usage", "额度用量", "查看剩余额度", "内置", immediate = true),
+            SlashCommandSpec("/model", "切换模型", "切换当前模型", "内置", immediate = true),
             SlashCommandSpec("/compact", "压缩上下文", "压缩历史上下文", "内置", immediate = true),
-            SlashCommandSpec("/clear", "清空上下文", "清空当前对话重新开始", "内置", immediate = true),
-            SlashCommandSpec("/new", "新建对话", "开启新的会话上下文", "内置", immediate = true),
-            SlashCommandSpec("/status", "状态信息", "查看当前助手状态", "内置", immediate = true),
-            SlashCommandSpec("/diff", "查看改动", "查看工作区 Diff", "内置", immediate = true),
-            SlashCommandSpec("/help", "命令帮助", "查看当前助手支持的所有命令", "内置", immediate = true),
+            SlashCommandSpec("/clear", "清空上下文", "清空对话重来", "内置", immediate = true),
+            SlashCommandSpec("/status", "状态", "查看助手状态", "内置", immediate = true),
         )
     }
 }
@@ -234,7 +228,6 @@ fun mergeSlashCommands(
     val seen = LinkedHashSet<String>()
     val result = mutableListOf<SlashCommandSpec>()
 
-    // 1. Project & user custom commands/skills first (true remote-native discovery!)
     for (d in discovered) {
         if (d.command.isBlank() || !seen.add(d.command.lowercase())) continue
         val cat = when (d.source) {
@@ -243,7 +236,7 @@ fun mergeSlashCommands(
             "user_command" -> "用户命令"
             "user_skill" -> "用户 Skill"
             "builtin_skill" -> "远端 Skill"
-            else -> "远端发现"
+            else -> "远端"
         }
         result += SlashCommandSpec(
             command = d.command,
@@ -254,7 +247,6 @@ fun mergeSlashCommands(
         )
     }
 
-    // 2. Built-in CLI slash commands
     for (b in slashCommandsForAgent(agentKind)) {
         if (seen.add(b.command.lowercase())) {
             result += b
@@ -273,14 +265,13 @@ fun modelOptionsForAgent(
     val result = mutableListOf<ModelOption>()
 
     fun sourceHint(src: String): String = when (src) {
-        "agy_cli" -> "本机 agy models 实时拉取"
-        "codex_catalog" -> "本机 Codex 模型目录"
-        "claude_settings" -> "本机 ~/.claude/settings.json"
-        "proxy_api" -> "远端 API /v1/models 实时拉取"
-        else -> "远端已发现模型"
+        "agy_cli" -> "agy models"
+        "codex_catalog" -> "Codex 目录"
+        "claude_settings" -> "Claude 配置"
+        "proxy_api" -> "远端 API"
+        else -> "远端"
     }
 
-    // 1. Real live remote models FIRST (zero hardcoding when remote responds!)
     for (m in discoveredLive) {
         if (m.id.isBlank() || !seen.add(m.id.lowercase())) continue
         result += ModelOption(
@@ -291,37 +282,35 @@ fun modelOptionsForAgent(
         )
     }
 
-    // 2. Active model & models seen in transcript
     for (m in buildList {
         if (activeModel.isNotBlank()) add(activeModel)
         addAll(transcriptModels)
     }) {
         val norm = m.trim()
         if (norm.isBlank() || !seen.add(norm.lowercase())) continue
-        result.add(0, ModelOption(norm, norm, "当前会话活跃模型", norm))
+        result.add(0, ModelOption(norm, norm, "当前活跃", norm))
     }
 
-    // 3. Fallback presets ONLY if remote discovery returned nothing
     if (result.isEmpty()) {
         val kind = agentKind.lowercase()
         val fallbacks = when {
             kind.contains("agy") -> listOf(
-                ModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)", "默认预设"),
-                ModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)", "默认预设"),
-                ModelOption("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)", "默认预设"),
+                ModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)", "预设"),
+                ModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)", "预设"),
+                ModelOption("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)", "预设"),
             )
             kind.contains("claude") -> listOf(
-                ModelOption("opus", "Claude Opus", "默认预设", "opus"),
-                ModelOption("sonnet", "Claude Sonnet", "默认预设", "sonnet"),
-                ModelOption("haiku", "Claude Haiku", "默认预设", "haiku"),
+                ModelOption("opus", "Claude Opus", "预设", "opus"),
+                ModelOption("sonnet", "Claude Sonnet", "预设", "sonnet"),
+                ModelOption("haiku", "Claude Haiku", "预设", "haiku"),
             )
             kind.contains("codex") -> listOf(
-                ModelOption("gpt-6.2-sol", "GPT-6.2 Sol", "默认预设"),
-                ModelOption("gpt-5.4", "GPT-5.4", "默认预设"),
+                ModelOption("gpt-6.2-sol", "GPT-6.2 Sol", "预设"),
+                ModelOption("gpt-5.4", "GPT-5.4", "预设"),
             )
             else -> listOf(
-                ModelOption("sonnet", "Sonnet", "默认预设"),
-                ModelOption("opus", "Opus", "默认预设"),
+                ModelOption("sonnet", "Sonnet", "预设"),
+                ModelOption("opus", "Opus", "预设"),
             )
         }
         result.addAll(fallbacks)
@@ -342,6 +331,24 @@ fun formatByteSize(bytes: Long): String = when {
     else -> String.format("%.1fMB", bytes / (1024.0 * 1024.0))
 }
 
+/**
+ * Picks the primary quota bucket relevant to the current active model (e.g. Gemini 5h or Claude 5h)
+ * for compact top-bar display.
+ */
+fun pickHeadlineQuota(quotas: List<QuotaBucketDto>, activeModel: String): QuotaBucketDto? {
+    if (quotas.isEmpty()) return null
+    val lowerModel = activeModel.lowercase()
+    val preferredGroup = when {
+        lowerModel.contains("claude") || lowerModel.contains("gpt") -> "claude"
+        else -> "gemini"
+    }
+    return quotas.firstOrNull {
+        it.group.lowercase().contains(preferredGroup) && it.window == "5h"
+    } ?: quotas.firstOrNull {
+        it.group.lowercase().contains(preferredGroup)
+    } ?: quotas.firstOrNull()
+}
+
 @Composable
 fun NativeInteractiveMenuCard(
     prompt: InteractivePromptDto,
@@ -351,10 +358,8 @@ fun NativeInteractiveMenuCard(
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = cs.surfaceContainer,
-        border = BorderStroke(1.2.dp, cs.primary.copy(alpha = 0.65f)),
-        tonalElevation = 4.dp,
+        shape = RoundedCornerShape(22.dp),
+        color = cs.surfaceContainerHigh,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -375,42 +380,43 @@ fun NativeInteractiveMenuCard(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = prompt.title.ifBlank { "远端交互式选择" },
+                    text = prompt.title.ifBlank { "选择一项" },
                     style = MaterialTheme.typography.titleSmall,
                     color = cs.onSurface,
                     modifier = Modifier.weight(1f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                TextButton(
+                ExpressiveIconButton(
+                    icon = Icons.Rounded.Close,
+                    contentDescription = "Esc",
+                    size = 32.dp,
+                    iconSize = 16.dp,
                     onClick = onCancelEsc,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Text("Esc", fontSize = 12.sp)
-                }
+                )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                prompt.options.take(10).forEach { opt ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (opt.selected) cs.primaryContainer else cs.surfaceContainerHigh,
-                        border = if (opt.selected) BorderStroke(1.dp, cs.primary) else null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectOption(opt.index) },
+            val items = prompt.options.take(10)
+            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+                items.forEachIndexed { idx, opt ->
+                    ExpressiveGroupedRow(
+                        shape = groupedItemShape(idx, items.size),
+                        containerColor = if (opt.selected) cs.primaryContainer else cs.surfaceContainer,
+                        onClick = { onSelectOption(opt.index) },
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (opt.numberKey.isNotBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (opt.selected) cs.primary else cs.surfaceContainerHighest,
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (opt.selected) cs.primary else cs.surfaceContainerHighest)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
                                 ) {
                                     Text(
                                         text = opt.numberKey,
@@ -418,7 +424,6 @@ fun NativeInteractiveMenuCard(
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (opt.selected) cs.onPrimary else cs.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                     )
                                 }
                             }
@@ -441,14 +446,6 @@ fun NativeInteractiveMenuCard(
                         }
                     }
                 }
-            }
-
-            if (prompt.hint.isNotBlank()) {
-                Text(
-                    text = prompt.hint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant,
-                )
             }
         }
     }
@@ -476,125 +473,192 @@ fun ModeControlSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp)
+                .padding(horizontal = 16.dp)
                 .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // Clean single-aligned header (no raw emoji)
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(40.dp)
+                        .clip(CircleShape)
                         .background(accent.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Rounded.Security,
+                        imageVector = if (currentPermissionMode.equals("yolo", ignoreCase = true)) {
+                            Icons.Rounded.Bolt
+                        } else {
+                            Icons.Rounded.Security
+                        },
                         contentDescription = null,
                         tint = accent,
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("权限与运行模式 · $agentName", style = MaterialTheme.typography.titleMedium)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "$badge · $desc",
+                        text = badge,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = desc,
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
 
+            // Agent-specific mode actions (strictly single-line aligned, uniform 40dp height)
             when {
                 lower.contains("claude") -> {
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            onSendKeys(listOf("shift+tab"))
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("切换模式 (Shift+Tab：常规 / 自动编辑 / Plan / 全放开)")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            onDismiss()
-                            onSendCommand("/permissions")
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("打开 /permissions 权限菜单")
+                    Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+                        ExpressiveGroupedRow(
+                            shape = groupedItemShape(0, 2),
+                            onClick = {
+                                onDismiss()
+                                onSendKeys(listOf("shift+tab"))
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                                Text("切换审批模式 (Shift+Tab)", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            }
+                        }
+                        ExpressiveGroupedRow(
+                            shape = groupedItemShape(1, 2),
+                            onClick = {
+                                onDismiss()
+                                onSendCommand("/permissions")
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.Security, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                                Text("/permissions 权限菜单", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            }
+                        }
                     }
                 }
 
                 lower.contains("codex") -> {
-                    Button(
+                    ExpressiveGroupedRow(
+                        shape = groupedItemShape(0, 1),
                         onClick = {
                             onDismiss()
                             onSendCommand("/approvals")
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("打开 /approvals 切换审批与沙箱模式")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(Icons.Rounded.Security, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                            Text("/approvals 审批与沙箱模式", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                        }
                     }
                 }
 
                 lower.contains("agy") -> {
+                    // Single-line 40dp connected M3E buttons — never wraps onto 2 lines!
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        FilledTonalButton(
+                        ModeActionPill(
+                            icon = Icons.Rounded.Map,
+                            label = "/plan",
                             onClick = {
                                 onDismiss()
                                 onSendCommand("/plan")
                             },
-                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f),
-                        ) { Text("📋 /plan") }
-                        FilledTonalButton(
+                        )
+                        ModeActionPill(
+                            icon = Icons.Rounded.Bolt,
+                            label = "/boost",
                             onClick = {
                                 onDismiss()
                                 onSendCommand("/boost")
                             },
-                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f),
-                        ) { Text("⚡ /boost") }
-                        FilledTonalButton(
+                        )
+                        ModeActionPill(
+                            icon = Icons.Rounded.Flag,
+                            label = "/goal",
                             onClick = {
                                 onDismiss()
                                 onSendCommand("/goal")
                             },
-                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f),
-                        ) { Text("🎯 /goal") }
+                        )
                     }
                 }
             }
 
+            // Borderless compact YOLO launch row (zero ugly CLI flag wrapping!)
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = cs.surfaceContainer,
-                border = BorderStroke(1.dp, SemanticColors.Amber.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("想直接以「权限全放开」启动新会话？", style = MaterialTheme.typography.labelLarge)
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(SemanticColors.Coral.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = SemanticColors.Coral,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            "自动附带 --dangerously-skip-permissions / --dangerously-bypass-approvals-and-sandbox",
+                            text = "YOLO 全放开新会话",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "自动跳过所有审批确认",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
+                            maxLines = 1,
                         )
                     }
                     FilledTonalButton(
@@ -602,14 +666,55 @@ fun ModeControlSheet(
                             onDismiss()
                             onStartNewYoloSession()
                         },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(36.dp),
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text("YOLO 新开", fontSize = 12.sp)
+                        Spacer(Modifier.width(4.dp))
+                        Text("新开", maxLines = 1, softWrap = false, fontSize = 12.5.sp)
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ModeActionPill(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = cs.secondaryContainer,
+        modifier = modifier
+            .height(40.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 10.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = cs.onSecondaryContainer,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = cs.onSecondaryContainer,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }
@@ -620,6 +725,9 @@ fun ChatContextSheet(
     agentName: String,
     source: String,
     contextInfo: ChatContextInfoDto,
+    quotas: List<QuotaBucketDto>,
+    loadingQuotas: Boolean,
+    onRefreshQuotas: () -> Unit,
     onDismiss: () -> Unit,
     onRunSlashCommand: (String) -> Unit,
     onOpenRemoteFilePicker: () -> Unit,
@@ -644,71 +752,131 @@ fun ChatContextSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Header
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(40.dp)
+                        .clip(CircleShape)
                         .background(cs.primaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Rounded.Memory,
+                        Icons.Rounded.DataUsage,
                         contentDescription = null,
                         tint = cs.onPrimaryContainer,
                         modifier = Modifier.size(20.dp),
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("会话上下文", style = MaterialTheme.typography.titleMedium)
+                    Text("额度与上下文", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "$agentName · 数据源 $source",
+                        text = contextInfo.model.ifBlank { agentName },
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                ExpressiveIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "刷新额度",
+                    enabled = !loadingQuotas,
+                    onClick = onRefreshQuotas,
+                )
                 FilledTonalButton(
                     onClick = {
                         onDismiss()
                         onOpenModelPicker()
                     },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(36.dp),
                 ) {
                     Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("切换模型", fontSize = 12.sp)
+                    Text("模型", fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
 
+            // 1. Live Remaining Quota / Usage Section
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = cs.surfaceContainer,
-                border = BorderStroke(1.dp, cs.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("上下文窗口占用", style = MaterialTheme.typography.labelLarge)
+                        Text("剩余额度 (Usage)", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                        if (loadingQuotas) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else if (quotas.isEmpty()) {
+                            Text(
+                                text = "点击 /usage 查询",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.primary,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        onDismiss()
+                                        onRunSlashCommand("/usage")
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+
+                    if (quotas.isEmpty() && !loadingQuotas) {
                         Text(
-                            text = if (pct >= 0) "$pct%" else "待采集",
+                            text = "暂无缓存额度，可点右上角刷新或运行 /usage",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    } else {
+                        quotas.forEach { q ->
+                            QuotaProgressRow(q)
+                        }
+                    }
+                }
+            }
+
+            // 2. Context Window Section
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = cs.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("上下文占用", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                        Text(
+                            text = if (pct >= 0) "$pct%" else "—",
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             color = if (pct >= 0) meterColor else cs.onSurfaceVariant,
                         )
                     }
@@ -716,28 +884,28 @@ fun ChatContextSheet(
                         progress = { if (pct >= 0) pct / 100f else 0f },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp)),
+                            .height(7.dp)
+                            .clip(CircleShape),
                         color = meterColor,
                         trackColor = cs.surfaceContainerHighest,
                         strokeCap = StrokeCap.Round,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         ContextStatChip(
-                            label = "上下文 Token",
+                            label = "已用",
                             value = if (contextInfo.contextTokens > 0) formatTokenCount(contextInfo.contextTokens) else "—",
                             modifier = Modifier.weight(1f),
                         )
                         ContextStatChip(
-                            label = "窗口上限",
+                            label = "上限",
                             value = if (contextInfo.contextWindow > 0) formatTokenCount(contextInfo.contextWindow) else "—",
                             modifier = Modifier.weight(1f),
                         )
                         ContextStatChip(
-                            label = "累计输出",
+                            label = "输出",
                             value = if (contextInfo.outputTokens > 0) formatTokenCount(contextInfo.outputTokens) else "—",
                             modifier = Modifier.weight(1f),
                         )
@@ -745,18 +913,17 @@ fun ChatContextSheet(
                 }
             }
 
+            // 3. Compact Meta Info
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = cs.surfaceContainerLow,
-                border = BorderStroke(1.dp, cs.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ContextMetaRow("当前模型", contextInfo.model.ifBlank { "默认模型" })
-                    ContextMetaRow("权限模式", permBadge)
-                    ContextMetaRow("对话消息数", "${contextInfo.turnCount} 条")
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    ContextMetaRow("权限", permBadge)
+                    ContextMetaRow("消息", "${contextInfo.turnCount} 条 · $source")
                     if (contextInfo.cwd.isNotBlank()) {
-                        ContextMetaRow("工作目录", contextInfo.cwd, monospace = true)
+                        ContextMetaRow("目录", contextInfo.cwd, monospace = true)
                     }
                     if (contextInfo.sessionId.isNotBlank()) {
                         Row(
@@ -764,10 +931,10 @@ fun ChatContextSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "会话 ID",
+                                text = "会话",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = cs.onSurfaceVariant,
-                                modifier = Modifier.width(84.dp),
+                                modifier = Modifier.width(52.dp),
                             )
                             Text(
                                 text = contextInfo.sessionId,
@@ -782,73 +949,116 @@ fun ChatContextSheet(
                                 onClick = { clipboard.setText(AnnotatedString(contextInfo.sessionId)) },
                                 modifier = Modifier.size(28.dp),
                             ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "复制", modifier = Modifier.size(15.dp))
                             }
                         }
                     }
                 }
             }
 
-            Text("上下文管理操作", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+            // 4. Clean single-line action row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Button(
+                ModeActionPill(
+                    icon = Icons.Rounded.Compress,
+                    label = "压缩",
                     onClick = {
                         onDismiss()
                         onRunSlashCommand("/compact")
                     },
-                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.Compress, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("压缩 /compact", fontSize = 12.5.sp)
-                }
-                OutlinedButton(
+                )
+                ModeActionPill(
+                    icon = Icons.Rounded.DeleteSweep,
+                    label = "清空",
                     onClick = {
                         onDismiss()
                         onRunSlashCommand(resetCommand)
                     },
-                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("重置 $resetCommand", fontSize = 12.5.sp)
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilledTonalButton(
+                )
+                ModeActionPill(
+                    icon = Icons.Rounded.DataUsage,
+                    label = "/usage",
+                    onClick = {
+                        onDismiss()
+                        onRunSlashCommand("/usage")
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                ModeActionPill(
+                    icon = Icons.Rounded.Code,
+                    label = "@文件",
                     onClick = {
                         onDismiss()
                         onOpenRemoteFilePicker()
                     },
-                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("引用项目文件 @", fontSize = 12.5.sp)
-                }
-                OutlinedButton(
-                    onClick = {
-                        onDismiss()
-                        onRunSlashCommand("/status")
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("状态 /status", fontSize = 12.5.sp)
-                }
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun QuotaProgressRow(quota: QuotaBucketDto) {
+    val cs = MaterialTheme.colorScheme
+    val rem = quota.remainingPercent.coerceIn(0, 100)
+    val barColor = when {
+        rem <= 15 -> cs.error
+        rem <= 35 -> SemanticColors.Amber
+        else -> SemanticColors.Emerald
+    }
+    val winLabel = when (quota.window.lowercase()) {
+        "5h" -> "5小时"
+        "weekly" -> "周额度"
+        "daily" -> "日额度"
+        else -> quota.window
+    }
+    val resetText = if (quota.resetAt.isBlank()) "满额" else "${quota.resetAt} 重置"
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "${quota.group} · $winLabel",
+                style = MaterialTheme.typography.labelMedium,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = resetText,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                color = cs.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Text(
+                text = "$rem%",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.5.sp,
+                color = barColor,
+                maxLines = 1,
+            )
+        }
+        LinearProgressIndicator(
+            progress = { rem / 100f },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(CircleShape),
+            color = barColor,
+            trackColor = cs.surfaceContainerHighest,
+            strokeCap = StrokeCap.Round,
+        )
     }
 }
 
@@ -856,22 +1066,27 @@ fun ChatContextSheet(
 private fun ContextStatChip(label: String, value: String, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = cs.surfaceContainerHigh,
         modifier = modifier,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 text = value,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
                 color = cs.onSurface,
+                maxLines = 1,
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = cs.onSurfaceVariant,
+                maxLines = 1,
             )
         }
     }
@@ -888,7 +1103,7 @@ private fun ContextMetaRow(label: String, value: String, monospace: Boolean = fa
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = cs.onSurfaceVariant,
-            modifier = Modifier.width(84.dp),
+            modifier = Modifier.width(52.dp),
         )
         Text(
             text = value,
@@ -939,58 +1154,44 @@ fun ModelPickerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.8f)
-                .padding(horizontal = 18.dp)
+                .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(cs.tertiaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = cs.onTertiaryContainer,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("选择模型 · $agentName", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = if (discoveredLive.isNotEmpty()) {
-                            "已从远端实时发现 ${discoveredLive.size} 个可用模型"
-                        } else if (activeModel.isNotBlank()) {
-                            "当前：$activeModel"
-                        } else {
-                            "点击直接切换模型"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onRefreshCapabilities, enabled = !loadingCapabilities) {
-                    if (loadingCapabilities) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh models")
+                    Text("选择模型", style = MaterialTheme.typography.titleLarge)
+                    if (activeModel.isNotBlank()) {
+                        Text(
+                            text = activeModel,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                OutlinedButton(
+                ExpressiveIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "刷新",
+                    enabled = !loadingCapabilities,
+                    onClick = onRefreshCapabilities,
+                )
+                FilledTonalButton(
                     onClick = {
                         onDismiss()
                         onSelectModelCommand("/model")
                     },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(36.dp),
                 ) {
-                    Text("原生 /model", fontSize = 11.5.sp)
+                    Text("/model", fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
 
@@ -998,63 +1199,54 @@ fun ModelPickerSheet(
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    placeholder = { Text("搜索远端模型…") },
+                    placeholder = { Text("搜索模型…") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
 
             if (isCodex) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("推理强度:", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                    listOf("" to "默认", "low" to "Low", "medium" to "Medium", "high" to "High", "xhigh" to "xHigh")
-                        .forEach { (valKey, label) ->
-                            FilterChip(
-                                selected = reasoningEffort == valKey,
-                                onClick = { reasoningEffort = valKey },
-                                label = { Text(label, fontSize = 12.sp) },
-                            )
-                        }
-                }
+                ExpressiveSegmentedGroup(
+                    options = listOf(
+                        SegmentedOption("", "默认"),
+                        SegmentedOption("low", "Low"),
+                        SegmentedOption("medium", "Med"),
+                        SegmentedOption("high", "High"),
+                        SegmentedOption("xhigh", "xHigh"),
+                    ),
+                    selected = reasoningEffort,
+                    onSelect = { reasoningEffort = it },
+                    height = 34.dp,
+                )
             }
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
             ) {
-                items(filtered, key = { it.id }) { opt ->
+                itemsIndexed(filtered, key = { _, o -> o.id }) { idx, opt ->
                     val isSelected = activeModel.equals(opt.id, ignoreCase = true) ||
                         activeModel.equals(opt.commandValue, ignoreCase = true) ||
                         activeModel.equals(opt.label, ignoreCase = true)
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) cs.primaryContainer.copy(alpha = 0.55f) else cs.surfaceContainer,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isSelected) cs.primary else cs.outlineVariant,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val cmd = if (isCodex && reasoningEffort.isNotBlank()) {
-                                    "/model ${opt.commandValue} $reasoningEffort"
-                                } else {
-                                    "/model ${opt.commandValue}"
-                                }
-                                onDismiss()
-                                onSelectModelCommand(cmd)
-                            },
+                    ExpressiveGroupedRow(
+                        shape = groupedItemShape(idx, filtered.size),
+                        containerColor = if (isSelected) cs.primaryContainer else cs.surfaceContainer,
+                        onClick = {
+                            val cmd = if (isCodex && reasoningEffort.isNotBlank()) {
+                                "/model ${opt.commandValue} $reasoningEffort"
+                            } else {
+                                "/model ${opt.commandValue}"
+                            }
+                            onDismiss()
+                            onSelectModelCommand(cmd)
+                        },
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -1062,14 +1254,15 @@ fun ModelPickerSheet(
                                 Text(
                                     text = opt.label,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = cs.onSurface,
+                                    color = if (isSelected) cs.onPrimaryContainer else cs.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${opt.id} · ${opt.hint}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
+                                    text = opt.id,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = if (isSelected) cs.onPrimaryContainer.copy(alpha = 0.78f) else cs.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -1077,8 +1270,8 @@ fun ModelPickerSheet(
                             if (isSelected) {
                                 Icon(
                                     Icons.Rounded.Check,
-                                    contentDescription = "Active",
-                                    tint = cs.primary,
+                                    contentDescription = null,
+                                    tint = cs.onPrimaryContainer,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
@@ -1097,7 +1290,7 @@ fun ModelPickerSheet(
                     onValueChange = { customModel = it },
                     placeholder = { Text("自定义模型 ID…") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 )
                 Button(
@@ -1107,9 +1300,9 @@ fun ModelPickerSheet(
                         onDismiss()
                         onSelectModelCommand("/model $target")
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                 ) {
-                    Text("应用")
+                    Text("应用", maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -1151,62 +1344,54 @@ fun SlashCommandSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = cs.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("斜杠命令 & Skills · $agentName", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "已合并远端项目自定义命令、Skills 与 CLI 原生命令（共 ${commands.size} 项）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onRefreshCapabilities, enabled = !loadingCapabilities) {
-                    if (loadingCapabilities) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh commands")
-                    }
-                }
+                Text("命令与 Skills", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                ExpressiveIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "刷新",
+                    enabled = !loadingCapabilities,
+                    onClick = onRefreshCapabilities,
+                )
             }
 
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜索命令或远端 Skill…") },
+                placeholder = { Text("搜索命令或 Skill…") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 modifier = Modifier.fillMaxWidth(),
             )
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
             ) {
-                items(filtered, key = { it.command }) { spec ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainer,
-                        border = BorderStroke(1.dp, cs.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onDismiss()
-                                onSelectCommand(spec)
-                            },
+                itemsIndexed(filtered, key = { _, s -> s.command }) { idx, spec ->
+                    ExpressiveGroupedRow(
+                        shape = groupedItemShape(idx, filtered.size),
+                        onClick = {
+                            onDismiss()
+                            onSelectCommand(spec)
+                        },
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (spec.category == "内置") cs.primaryContainer else cs.tertiaryContainer,
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (spec.category == "内置") cs.primaryContainer else cs.tertiaryContainer)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                             ) {
                                 Text(
                                     text = spec.command,
@@ -1214,33 +1399,32 @@ fun SlashCommandSheet(
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp,
                                     color = if (spec.category == "内置") cs.onPrimaryContainer else cs.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    maxLines = 1,
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(spec.title, style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
-                                    Text(
-                                        text = spec.category,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = cs.onSurfaceVariant,
-                                    )
-                                }
                                 Text(
-                                    spec.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
+                                    text = spec.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = cs.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (spec.description.isNotBlank()) {
+                                    Text(
+                                        text = spec.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                            Text(
-                                text = if (spec.immediate) "⚡发送" else "✎填入",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (spec.immediate) SemanticColors.Emerald else cs.primary,
+                            Icon(
+                                imageVector = if (spec.immediate) Icons.Rounded.Bolt else Icons.Rounded.Edit,
+                                contentDescription = null,
+                                tint = if (spec.immediate) SemanticColors.Emerald else cs.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
@@ -1268,23 +1452,22 @@ fun AttachmentActionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp)
+                .padding(horizontal = 16.dp)
                 .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
         ) {
-            Text("添加附件到对话", style = MaterialTheme.typography.titleMedium)
             Text(
-                "图片和本地文件会自动通过 SFTP 上传到远端 /tmp/termkite-uploads 并附加路径供 AI 直接读取。",
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
+                text = "添加附件",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(bottom = 10.dp),
             )
-
             AttachmentOptionRow(
                 icon = Icons.Rounded.PhotoLibrary,
                 iconBg = cs.primaryContainer,
                 iconTint = cs.onPrimaryContainer,
-                title = "上传图片 / 截图",
-                subtitle = "从手机相册选择报错截图或设计稿发给 AI 分析",
+                title = "图片 / 截图",
+                subtitle = "上传到远端供 AI 分析",
+                shape = groupedItemShape(0, 3),
                 onClick = {
                     onDismiss()
                     onPickImage()
@@ -1294,8 +1477,9 @@ fun AttachmentActionSheet(
                 icon = Icons.Rounded.UploadFile,
                 iconBg = cs.secondaryContainer,
                 iconTint = cs.onSecondaryContainer,
-                title = "上传本地文件",
-                subtitle = "上传手机中的日志、文档、PDF 或代码文件",
+                title = "本地文件",
+                subtitle = "上传日志、文档或代码",
+                shape = groupedItemShape(1, 3),
                 onClick = {
                     onDismiss()
                     onPickLocalFile()
@@ -1305,8 +1489,9 @@ fun AttachmentActionSheet(
                 icon = Icons.Rounded.Code,
                 iconBg = cs.tertiaryContainer,
                 iconTint = cs.onTertiaryContainer,
-                title = "引用远端项目文件 (@path)",
-                subtitle = "直接浏览远端项目目录，精确把文件加入上下文",
+                title = "项目文件 (@path)",
+                subtitle = "浏览远端目录并引用",
+                shape = groupedItemShape(2, 3),
                 onClick = {
                     onDismiss()
                     onPickRemoteFile()
@@ -1323,30 +1508,26 @@ private fun AttachmentOptionRow(
     iconTint: Color,
     title: String,
     subtitle: String,
+    shape: RoundedCornerShape,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = cs.surfaceContainer,
-        border = BorderStroke(1.dp, cs.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-    ) {
+    ExpressiveGroupedRow(shape = shape, onClick = onClick) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(40.dp)
+                    .clip(CircleShape)
                     .background(iconBg),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
@@ -1382,7 +1563,7 @@ fun RemoteFilePickerSheet(
                 entries = listing.entries
             }
             .onFailure { err ->
-                errorMsg = err.message ?: "无法读取远端目录"
+                errorMsg = err.message ?: "读取失败"
             }
         loading = false
     }
@@ -1409,9 +1590,8 @@ fun RemoteFilePickerSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = cs.primary)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("引用远端项目文件", style = MaterialTheme.typography.titleMedium)
+                    Text("引用项目文件", style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = currentPath,
                         fontFamily = FontFamily.Monospace,
@@ -1422,14 +1602,14 @@ fun RemoteFilePickerSheet(
                     )
                 }
                 if (currentPath != "/" && currentPath.contains('/')) {
-                    IconButton(
+                    ExpressiveIconButton(
+                        icon = Icons.Rounded.ArrowUpward,
+                        contentDescription = "上级目录",
                         onClick = {
                             val parent = currentPath.trimEnd('/').substringBeforeLast('/', "/")
                             currentPath = parent.ifEmpty { "/" }
                         },
-                    ) {
-                        Icon(Icons.Rounded.ArrowUpward, contentDescription = "Parent folder")
-                    }
+                    )
                 }
             }
 
@@ -1439,7 +1619,7 @@ fun RemoteFilePickerSheet(
                 placeholder = { Text("过滤文件名…") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = CircleShape,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -1463,32 +1643,31 @@ fun RemoteFilePickerSheet(
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(bottom = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
                     ) {
-                        items(visibleEntries, key = { it.path }) { entry ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = cs.surfaceContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (entry.isDir) {
-                                            filter = ""
-                                            currentPath = entry.path
+                        itemsIndexed(visibleEntries, key = { _, e -> e.path }) { idx, entry ->
+                            ExpressiveGroupedRow(
+                                shape = groupedItemShape(idx, visibleEntries.size),
+                                onClick = {
+                                    if (entry.isDir) {
+                                        filter = ""
+                                        currentPath = entry.path
+                                    } else {
+                                        val cleanBase = baseCwd.trimEnd('/')
+                                        val rel = if (cleanBase.isNotEmpty() && entry.path.startsWith("$cleanBase/")) {
+                                            entry.path.removePrefix("$cleanBase/")
                                         } else {
-                                            val cleanBase = baseCwd.trimEnd('/')
-                                            val rel = if (cleanBase.isNotEmpty() && entry.path.startsWith("$cleanBase/")) {
-                                                entry.path.removePrefix("$cleanBase/")
-                                            } else {
-                                                entry.path
-                                            }
-                                            onDismiss()
-                                            onSelectRemoteFile(rel, entry.path, entry.size)
+                                            entry.path
                                         }
-                                    },
+                                        onDismiss()
+                                        onSelectRemoteFile(rel, entry.path, entry.size)
+                                    }
+                                },
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
@@ -1496,7 +1675,7 @@ fun RemoteFilePickerSheet(
                                         imageVector = if (entry.isDir) Icons.Rounded.Folder else Icons.Rounded.Description,
                                         contentDescription = null,
                                         tint = if (entry.isDir) SemanticColors.Amber else cs.primary,
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.size(19.dp),
                                     )
                                     Text(
                                         text = entry.name,
@@ -1569,7 +1748,7 @@ fun ChatRemoteFileViewerSheet(
                     previewBitmap = bmp
                     isBinary = true
                 }
-                .onFailure { err -> errorMsg = err.message ?: "无法加载远端图片" }
+                .onFailure { err -> errorMsg = err.message ?: "无法加载图片" }
         } else {
             sessionManager.sftpReadText(sessionId, fileLink.path)
                 .onSuccess { res ->
@@ -1579,7 +1758,7 @@ fun ChatRemoteFileViewerSheet(
                     truncated = res.truncated
                     isBinary = res.isBinary
                 }
-                .onFailure { err -> errorMsg = err.message ?: "无法通过 SFTP 读取文件" }
+                .onFailure { err -> errorMsg = err.message ?: "无法读取文件" }
         }
         loading = false
     }
@@ -1607,18 +1786,12 @@ fun ChatRemoteFileViewerSheet(
                 .padding(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Header
+            // Single-row Header + Icon Actions (zero overflow / wrap)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    imageVector = if (isImageExt) Icons.Rounded.PhotoLibrary else Icons.Rounded.Description,
-                    contentDescription = null,
-                    tint = cs.primary,
-                    modifier = Modifier.size(20.dp),
-                )
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1633,16 +1806,17 @@ fun ChatRemoteFileViewerSheet(
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         if (fileLink.lineBadge.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = cs.primaryContainer,
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(cs.primaryContainer)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
                             ) {
                                 Text(
                                     text = fileLink.lineBadge,
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     color = cs.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
                             }
                         }
@@ -1656,16 +1830,11 @@ fun ChatRemoteFileViewerSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
 
-            // Action bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilledTonalButton(
+                ExpressiveIconButton(
+                    icon = Icons.Rounded.Code,
+                    contentDescription = "引用 @",
+                    size = 36.dp,
                     onClick = {
                         val cleanBase = baseCwd.trimEnd('/')
                         val rel = if (cleanBase.isNotEmpty() && fileLink.path.startsWith("$cleanBase/")) {
@@ -1676,30 +1845,26 @@ fun ChatRemoteFileViewerSheet(
                         onAttachToChat(rel, fileLink.path, fileSize)
                         onDismiss()
                     },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("引用到对话 @", fontSize = 12.sp)
-                }
+                )
                 if (!isImageExt && !isBinary && textContent.isNotEmpty()) {
-                    OutlinedButton(
+                    ExpressiveIconButton(
+                        icon = Icons.Rounded.ContentCopy,
+                        contentDescription = "复制",
+                        size = 36.dp,
                         onClick = {
                             clipboard.setText(AnnotatedString(textContent))
-                            statusToast = "已复制文件内容"
+                            statusToast = "已复制"
                         },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("复制", fontSize = 12.sp)
-                    }
+                    )
                     if (!truncated) {
                         if (editMode) {
-                            Button(
+                            ExpressiveIconButton(
+                                icon = Icons.Rounded.Save,
+                                contentDescription = "保存",
                                 enabled = !saving,
+                                containerColor = cs.primaryContainer,
+                                contentColor = cs.onPrimaryContainer,
+                                size = 36.dp,
                                 onClick = {
                                     scope.launch {
                                         saving = true
@@ -1707,34 +1872,23 @@ fun ChatRemoteFileViewerSheet(
                                             .onSuccess {
                                                 textContent = editDraft
                                                 editMode = false
-                                                statusToast = "已保存回远端主机"
+                                                statusToast = "已保存"
                                             }
-                                            .onFailure { err ->
-                                                statusToast = "保存失败：${err.message}"
-                                            }
+                                            .onFailure { err -> statusToast = "保存失败：${err.message}" }
                                         saving = false
                                     }
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            ) {
-                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (saving) "保存中…" else "保存", fontSize = 12.sp)
-                            }
+                            )
                         } else {
-                            OutlinedButton(
+                            ExpressiveIconButton(
+                                icon = Icons.Rounded.Edit,
+                                contentDescription = "编辑",
+                                size = 36.dp,
                                 onClick = {
                                     editDraft = textContent
                                     editMode = true
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            ) {
-                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("编辑", fontSize = 12.sp)
-                            }
+                            )
                         }
                     }
                 }
@@ -1748,7 +1902,6 @@ fun ChatRemoteFileViewerSheet(
                 )
             }
 
-            // Content body
             when {
                 loading -> {
                     Box(
@@ -1763,7 +1916,7 @@ fun ChatRemoteFileViewerSheet(
 
                 errorMsg != null -> {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = cs.errorContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -1780,9 +1933,8 @@ fun ChatRemoteFileViewerSheet(
                     val bmp = previewBitmap
                     if (bmp != null) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = cs.surfaceContainerLowest,
-                            border = BorderStroke(1.dp, cs.outlineVariant),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
@@ -1801,12 +1953,12 @@ fun ChatRemoteFileViewerSheet(
 
                 isBinary -> {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = cs.surfaceContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "这是一个二进制文件（${formatByteSize(fileSize)}），请前往「文件」页下载查看。",
+                            text = "二进制文件 (${formatByteSize(fileSize)})",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.padding(14.dp),
@@ -1823,7 +1975,7 @@ fun ChatRemoteFileViewerSheet(
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
@@ -1832,9 +1984,8 @@ fun ChatRemoteFileViewerSheet(
 
                 else -> {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = cs.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, cs.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),

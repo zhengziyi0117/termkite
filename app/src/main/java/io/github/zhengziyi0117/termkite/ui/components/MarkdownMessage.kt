@@ -1,7 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
 import android.net.Uri
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -37,6 +37,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
@@ -178,9 +179,8 @@ fun MarkdownMessage(
                     is MdBlock.CodeBlock -> {
                         var copied by remember(block.code) { mutableStateOf(false) }
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = cs.surfaceContainerLowest,
-                            border = BorderStroke(1.dp, cs.outlineVariant),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column {
@@ -206,7 +206,7 @@ fun MarkdownMessage(
                                     ) {
                                         Icon(
                                             imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                            contentDescription = "Copy code",
+                                            contentDescription = "复制代码",
                                             tint = if (copied) cs.secondary else cs.onSurfaceVariant,
                                             modifier = Modifier.size(14.dp),
                                         )
@@ -231,7 +231,7 @@ fun MarkdownMessage(
                     }
 
                     is MdBlock.TextBlock -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             block.lines.forEach { rawLine ->
                                 val line = rawLine.trimEnd()
                                 val trimmedStart = line.trimStart()
@@ -276,8 +276,17 @@ fun MarkdownMessage(
                                         color = cs.onSurface,
                                     )
                                     trimmedStart.startsWith("- ") || trimmedStart.startsWith("* ") -> {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text("•", color = cs.primary, fontWeight = FontWeight.Bold)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = "•",
+                                                color = cs.primary,
+                                                fontWeight = FontWeight.Bold,
+                                                lineHeight = 21.sp,
+                                                modifier = Modifier.width(10.dp),
+                                            )
                                             Text(
                                                 text = renderInlineMarkdown(
                                                     text = trimmedStart.drop(2),
@@ -291,14 +300,14 @@ fun MarkdownMessage(
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = cs.onSurface,
                                                 lineHeight = 21.sp,
+                                                modifier = Modifier.weight(1f),
                                             )
                                         }
                                     }
                                     trimmedStart.startsWith("> ") -> {
                                         Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = cs.surfaceContainer,
-                                            border = BorderStroke(1.dp, cs.outlineVariant),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = cs.surfaceContainerLow,
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
                                             Text(
@@ -410,6 +419,32 @@ private fun renderInlineMarkdown(
     enableFileLinks: Boolean,
     onOpenTarget: (String) -> Unit,
 ): AnnotatedString = buildAnnotatedString {
+    appendInlineMarkdown(
+        text = text,
+        codeBg = codeBg,
+        codeFg = codeFg,
+        linkColor = linkColor,
+        fileLinkColor = fileLinkColor,
+        enableFileLinks = enableFileLinks,
+        onOpenTarget = onOpenTarget,
+        depth = 0,
+    )
+}
+
+/**
+ * Recursive inline Markdown renderer so nested links inside **bold** or *italic*
+ * (e.g. `**设置（[SettingsScreen.kt](file:///...)）**`) render cleanly as clickable links.
+ */
+private fun AnnotatedString.Builder.appendInlineMarkdown(
+    text: String,
+    codeBg: Color,
+    codeFg: Color,
+    linkColor: Color,
+    fileLinkColor: Color,
+    enableFileLinks: Boolean,
+    onOpenTarget: (String) -> Unit,
+    depth: Int,
+) {
     var i = 0
     while (i < text.length) {
         // 1. Markdown Link: [label](target)
@@ -418,7 +453,7 @@ private fun renderInlineMarkdown(
             if (closeBracket > i + 1 && closeBracket + 1 < text.length && text[closeBracket + 1] == '(') {
                 val closeParen = text.indexOf(')', closeBracket + 2)
                 if (closeParen > closeBracket + 2) {
-                    val label = text.substring(i + 1, closeBracket)
+                    val rawLabel = text.substring(i + 1, closeBracket).trim('`')
                     val target = text.substring(closeBracket + 2, closeParen).trim()
                     val isWeb = target.startsWith("http://", ignoreCase = true) ||
                         target.startsWith("https://", ignoreCase = true)
@@ -441,7 +476,7 @@ private fun renderInlineMarkdown(
                                 linkInteractionListener = { onOpenTarget(target) },
                             ),
                         ) {
-                            append(label)
+                            append(rawLabel)
                         }
                         i = closeParen + 1
                         continue
@@ -532,14 +567,44 @@ private fun renderInlineMarkdown(
             }
         }
 
-        // 4. Bold: **...**
-        if (i + 1 < text.length && text[i] == '*' && text[i + 1] == '*') {
+        // 4. Bold: **...** (recursively parses links and code inside bold spans!)
+        if (depth < 4 && i + 1 < text.length && text[i] == '*' && text[i + 1] == '*') {
             val end = text.indexOf("**", i + 2)
             if (end > i + 2) {
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                    append(text.substring(i + 2, end))
+                    appendInlineMarkdown(
+                        text = text.substring(i + 2, end),
+                        codeBg = codeBg,
+                        codeFg = codeFg,
+                        linkColor = linkColor,
+                        fileLinkColor = fileLinkColor,
+                        enableFileLinks = enableFileLinks,
+                        onOpenTarget = onOpenTarget,
+                        depth = depth + 1,
+                    )
                 }
                 i = end + 2
+                continue
+            }
+        }
+
+        // 5. Italic: *...* (single asterisk, avoids breaking math/wildcards)
+        if (depth < 4 && text[i] == '*' && (i + 1 < text.length && text[i + 1] != ' ' && text[i + 1] != '*')) {
+            val end = text.indexOf('*', i + 1)
+            if (end > i + 1 && text[end - 1] != ' ') {
+                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                    appendInlineMarkdown(
+                        text = text.substring(i + 1, end),
+                        codeBg = codeBg,
+                        codeFg = codeFg,
+                        linkColor = linkColor,
+                        fileLinkColor = fileLinkColor,
+                        enableFileLinks = enableFileLinks,
+                        onOpenTarget = onOpenTarget,
+                        depth = depth + 1,
+                    )
+                }
+                i = end + 1
                 continue
             }
         }
