@@ -71,6 +71,24 @@ pub struct InteractivePrompt {
     pub options: Vec<InteractiveOption>,
 }
 
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct BackgroundActivity {
+    pub id: String,
+    /// "subagent" | "task" | "swarm" | "schedule" | "workflow"
+    pub kind: String,
+    pub title: String,
+    /// "running" | "done" | "error" | "killed"
+    pub status: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub log_path: String,
+    #[serde(default)]
+    pub output_preview: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct HerdrChatSnapshot {
     pub target_id: String,
@@ -84,12 +102,15 @@ pub struct HerdrChatSnapshot {
     pub context: ChatContextInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interactive_prompt: Option<InteractivePrompt>,
+    #[serde(default)]
+    pub activities: Vec<BackgroundActivity>,
 }
 
 #[derive(Clone)]
 struct ParsedTranscript {
     messages: Vec<ChatMessage>,
     context: ChatContextInfo,
+    activities: Vec<BackgroundActivity>,
 }
 
 #[derive(Clone)]
@@ -289,6 +310,7 @@ pub async fn fetch_chat_snapshot_cached(
                         raw_tail,
                         context: parsed.context,
                         interactive_prompt,
+                        activities: parsed.activities,
                     },
                     Some(next_cache),
                 ));
@@ -327,6 +349,7 @@ pub async fn fetch_chat_snapshot_cached(
             raw_tail,
             context,
             interactive_prompt,
+            activities: Vec::new(),
         },
         None,
     ))
@@ -554,10 +577,217 @@ fn encode_claude_project_dir(cwd: &str) -> String {
         .collect()
 }
 
+#[derive(Default)]
+struct ActivityTracker {
+    items: Vec<BackgroundActivity>,
+    index_by_id: HashMap<String, usize>,
+}
+
+impl ActivityTracker {
+    fn upsert(&mut self, mut item: BackgroundActivity) {
+        if item.id.trim().is_empty() {
+            item.id = format!("act-{}", self.items.len() + 1);
+        }
+        if let Some(&idx) = self.index_by_id.get(&item.id) {
+            let slot = &mut self.items[idx];
+            if !item.kind.is_empty() {
+                slot.kind = item.kind;
+            }
+            if !item.title.is_empty() {
+                slot.title = item.title;
+            }
+            if !item.status.is_empty() {
+                slot.status = item.status;
+            }
+            if !item.subtitle.is_empty() {
+                slot.subtitle = item.subtitle;
+            }
+            if !item.log_path.is_empty() {
+                slot.log_path = item.log_path;
+            }
+            if !item.output_preview.is_empty() {
+                slot.output_preview = item.output_preview;
+            }
+            if !item.updated_at.is_empty() {
+                slot.updated_at = item.updated_at;
+            }
+        } else {
+            let idx = self.items.len();
+            self.index_by_id.insert(item.id.clone(), idx);
+            self.items.push(item);
+        }
+    }
+
+    fn rebind_id(&mut self, old_id: &str, new_id: String) {
+        if new_id.trim().is_empty() || old_id == new_id {
+            return;
+        }
+        if let Some(idx) = self.index_by_id.remove(old_id) {
+            self.items[idx].id = new_id.clone();
+            self.index_by_id.insert(new_id, idx);
+        }
+    }
+
+    fn update_status(&mut self, id: &str, status: &str, output_preview: Option<String>, updated_at: &str) -> bool {
+        let target_idx = self.index_by_id.get(id).copied().or_else(|| {
+            // Also allow matching short suffix like `task-204` against `<conv>/task-204`
+            self.items.iter().rposition(|a| {
+                a.id == id || a.id.ends_with(&format!("/{id}")) || id.ends_with(&format!("/{}", a.id))
+            })
+        });
+        let Some(idx) = target_idx else {
+            return false;
+        };
+        let slot = &mut self.items[idx];
+        slot.status = status.to_owned();
+        if let Some(preview) = output_preview {
+            if !preview.is_empty() {
+                slot.output_preview = preview;
+            }
+        }
+        if !updated_at.is_empty() {
+            slot.updated_at = updated_at.to_owned();
+        }
+        true
+    }
+
+    fn mark_all_running_by_kind(&mut self, kind: &str, new_status: &str, updated_at: &str) {
+        for item in &mut self.items {
+            if item.kind == kind && item.status == "running" {
+                item.status = new_status.to_owned();
+                if !updated_at.is_empty() {
+                    item.updated_at = updated_at.to_owned();
+                }
+            }
+        }
+    }
+
+    fn finish(self) -> Vec<BackgroundActivity> {
+        let mut running = Vec::new();
+        let mut completed = Vec::new();
+        for item in self.items.into_iter().rev() {
+            if item.status == "running" {
+                running.push(item);
+            } else {
+                completed.push(item);
+            }
+        }
+        let mut out = Vec::with_capacity(running.len() + completed.len().min(20));
+        out.extend(running);
+        out.extend(completed);
+        out.truncate(24);
+        out
+    }
+}
+
+fn compact_timestamp(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some((_, time_part)) = trimmed.split_once('T') {
+        if time_part.len() >= 8 {
+            return time_part[..8].to_owned();
+        }
+    }
+    String::new()
+}
+
+fn extract_agy_bg_task_info(raw: &str) -> Option<(String, String, String)> {
+    // Matches:
+    // Tool is running as a background task with task id: <id>
+    // Task Description: <desc> (optional)
+    // Task logs are available at: file://<path> (optional)
+    let marker = "background task with task id:";
+    let lower = raw.to_ascii_lowercase();
+    let idx = lower.find(marker)?;
+    let after = raw[idx + marker.len()..].trim_start();
+    let task_id = after
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_matches('"')
+        .to_owned();
+    if task_id.is_empty() {
+        return None;
+    }
+
+    let mut desc = String::new();
+    let mut log_path = String::new();
+    for line in raw.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("Task Description:") {
+            desc = truncate_chars(rest.trim(), 96);
+        } else if let Some(rest) = t.strip_prefix("Task logs are available at:") {
+            let p = rest.trim().strip_prefix("file://").unwrap_or(rest.trim());
+            log_path = p.to_owned();
+        }
+    }
+    Some((task_id, desc, log_path))
+}
+
+fn extract_conversation_id_from_output(raw: &str) -> Option<String> {
+    // Look for UUID or explicit conversationId field in subagent launch output
+    for token in raw.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '{' | '}' | '(' | ')' | ':' | '=')) {
+        let t = token.trim();
+        if t.len() == 36
+            && t.as_bytes().get(8) == Some(&b'-')
+            && t.as_bytes().get(13) == Some(&b'-')
+            && t.as_bytes().get(18) == Some(&b'-')
+            && t.as_bytes().get(23) == Some(&b'-')
+            && t.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+        {
+            return Some(t.to_owned());
+        }
+    }
+    None
+}
+
+fn parse_agy_system_message(raw: &str) -> Option<(String, String)> {
+    // Matches `[Message] timestamp=... sender=<id> priority=... content=<rest>`
+    let sender_idx = raw.find("sender=")?;
+    let after_sender = &raw[sender_idx + "sender=".len()..];
+    let sender = after_sender
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    if sender.is_empty() {
+        return None;
+    }
+    let body = raw
+        .find("content=")
+        .map(|i| raw[i + "content=".len()..].trim())
+        .unwrap_or_default()
+        .trim_end_matches("</SYSTEM_MESSAGE>")
+        .trim()
+        .to_owned();
+    Some((sender, body))
+}
+
+fn summarize_bg_result(body: &str) -> (String, String) {
+    let lower = body.to_ascii_lowercase();
+    if lower.contains("still running") {
+        return ("running".to_owned(), truncate_chars(body, 220));
+    }
+    let is_err = lower.contains("exited with code ")
+        && !lower.contains("exited with code 0")
+        || lower.contains("timed out")
+        || lower.contains("failed with");
+    let status = if is_err { "error" } else { "done" };
+    // Strip verbose wrapper prefix `Task id "..." finished with result:`
+    let cleaned = if let Some(idx) = body.find("finished with result:") {
+        body[idx + "finished with result:".len()..].trim()
+    } else {
+        body.trim()
+    };
+    (status.to_owned(), truncate_detail(cleaned, 600))
+}
+
 fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
     let mut out: Vec<ChatMessage> = Vec::new();
     let mut seq = 0usize;
     let mut tool_index: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut activities = ActivityTracker::default();
     let mut ctx = ChatContextInfo {
         context_percent: -1,
         ..Default::default()
@@ -668,6 +898,71 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
                             let input = block.get("input");
                             let summary = summarize_tool_input(input);
                             let input_detail = format_tool_input_detail(input);
+                            let ts = val
+                                .get("timestamp")
+                                .and_then(Value::as_str)
+                                .map(compact_timestamp)
+                                .unwrap_or_default();
+                            let lower_name = name.to_ascii_lowercase();
+                            if lower_name == "agent" || lower_name == "task" {
+                                let title = input
+                                    .and_then(|v| v.get("description").or_else(|| v.get("subagent_type")))
+                                    .and_then(Value::as_str)
+                                    .map(|s| truncate_chars(s, 72))
+                                    .unwrap_or_else(|| summary.clone());
+                                let sub_type = input
+                                    .and_then(|v| v.get("subagent_type"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("subagent");
+                                let model = input
+                                    .and_then(|v| v.get("model"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default();
+                                let subtitle = if model.is_empty() {
+                                    sub_type.to_owned()
+                                } else {
+                                    format!("{sub_type} · {model}")
+                                };
+                                activities.upsert(BackgroundActivity {
+                                    id: id.clone().unwrap_or_default(),
+                                    kind: "subagent".to_owned(),
+                                    title: if title.is_empty() { "Subagent".to_owned() } else { title },
+                                    status: "running".to_owned(),
+                                    subtitle,
+                                    log_path: String::new(),
+                                    output_preview: input
+                                        .and_then(|v| v.get("prompt"))
+                                        .and_then(Value::as_str)
+                                        .map(|s| truncate_chars(s, 180))
+                                        .unwrap_or_default(),
+                                    updated_at: ts,
+                                });
+                            } else if lower_name == "bash"
+                                && input.and_then(|v| v.get("run_in_background")).and_then(Value::as_bool) == Some(true)
+                            {
+                                let title = input
+                                    .and_then(|v| v.get("description").or_else(|| v.get("command")))
+                                    .and_then(Value::as_str)
+                                    .map(|s| truncate_chars(s, 72))
+                                    .unwrap_or_else(|| summary.clone());
+                                activities.upsert(BackgroundActivity {
+                                    id: id.clone().unwrap_or_default(),
+                                    kind: "task".to_owned(),
+                                    title: if title.is_empty() { "后台命令".to_owned() } else { title },
+                                    status: "running".to_owned(),
+                                    subtitle: "Bash 后台任务".to_owned(),
+                                    log_path: String::new(),
+                                    output_preview: String::new(),
+                                    updated_at: ts,
+                                });
+                            } else if lower_name == "taskstop" {
+                                if let Some(tid) = input
+                                    .and_then(|v| v.get("task_id").or_else(|| v.get("shell_id")))
+                                    .and_then(Value::as_str)
+                                {
+                                    activities.update_status(tid, "killed", None, &ts);
+                                }
+                            }
                             tools.push((
                                 id,
                                 ChatToolCall {
@@ -681,11 +976,31 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
                         }
                         "tool_result" => {
                             if let Some(tid) = block.get("tool_use_id").and_then(Value::as_str) {
+                                let is_err = block.get("is_error").and_then(Value::as_bool) == Some(true);
+                                let out_text = extract_tool_result_text(block.get("content"));
+                                let ts = val
+                                    .get("timestamp")
+                                    .and_then(Value::as_str)
+                                    .map(compact_timestamp)
+                                    .unwrap_or_default();
+                                let still_bg = out_text.to_ascii_lowercase().contains("running in background");
+                                let act_status = if still_bg {
+                                    "running"
+                                } else if is_err {
+                                    "error"
+                                } else {
+                                    "done"
+                                };
+                                activities.update_status(
+                                    tid,
+                                    act_status,
+                                    Some(truncate_detail(&out_text, 400)),
+                                    &ts,
+                                );
                                 if let Some(&(m_idx, t_idx)) = tool_index.get(tid) {
                                     if let Some(tc) = out.get_mut(m_idx).and_then(|m| m.tools.get_mut(t_idx)) {
-                                        let is_err = block.get("is_error").and_then(Value::as_bool) == Some(true);
-                                        tc.output_detail = extract_tool_result_text(block.get("content"));
-                                        tc.status = if is_err { "error".to_owned() } else { "done".to_owned() };
+                                        tc.output_detail = out_text;
+                                        tc.status = act_status.to_owned();
                                     }
                                 }
                             }
@@ -767,6 +1082,7 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
     ParsedTranscript {
         messages,
         context: ctx,
+        activities: activities.finish(),
     }
 }
 
@@ -780,6 +1096,7 @@ fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
     let mut out: Vec<ChatMessage> = Vec::new();
     let mut seq = 0usize;
     let mut call_index: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut activities = ActivityTracker::default();
     // Track per-turn mirror dedup state so (event_msg <-> response_item) in EITHER order
     // collapses to a single message, while two genuine repeated user prompts are both preserved.
     let mut last_user_unpaired: Option<(CodexEventSource, String)> = None;
@@ -982,6 +1299,37 @@ fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
                     } else {
                         format_tool_input_detail(raw_arg_val)
                     };
+                    let lower_name = name.to_ascii_lowercase();
+                    let ts = val
+                        .get("timestamp")
+                        .and_then(Value::as_str)
+                        .map(compact_timestamp)
+                        .unwrap_or_default();
+                    if lower_name == "spawn_agent" {
+                        let role = parsed_arg
+                            .as_ref()
+                            .and_then(|v| v.get("agent_type").or_else(|| v.get("role")))
+                            .and_then(Value::as_str)
+                            .unwrap_or("Subagent");
+                        activities.upsert(BackgroundActivity {
+                            id: call_id.clone().unwrap_or_default(),
+                            kind: "subagent".to_owned(),
+                            title: truncate_chars(role, 72),
+                            status: "running".to_owned(),
+                            subtitle: "Codex Subagent".to_owned(),
+                            log_path: String::new(),
+                            output_preview: summary.clone(),
+                            updated_at: ts,
+                        });
+                    } else if lower_name == "close_agent" {
+                        if let Some(aid) = parsed_arg
+                            .as_ref()
+                            .and_then(|v| v.get("id").or_else(|| v.get("agent_id")))
+                            .and_then(Value::as_str)
+                        {
+                            activities.update_status(aid, "killed", None, &ts);
+                        }
+                    }
                     append_assistant_part(
                         &mut out,
                         &mut seq,
@@ -1003,10 +1351,40 @@ fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
                 }
                 "function_call_output" | "custom_tool_call_output" => {
                     if let Some(cid) = payload.get("call_id").and_then(Value::as_str) {
+                        let out_text = extract_tool_result_text(payload.get("output"));
+                        let ts = val
+                            .get("timestamp")
+                            .and_then(Value::as_str)
+                            .map(compact_timestamp)
+                            .unwrap_or_default();
+                        if out_text.contains("Process running with session ID") {
+                            let sid = out_text
+                                .split("session ID")
+                                .nth(1)
+                                .and_then(|s| s.split_whitespace().next())
+                                .unwrap_or(cid)
+                                .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
+                            activities.upsert(BackgroundActivity {
+                                id: sid.to_owned(),
+                                kind: "task".to_owned(),
+                                title: format!("后台会话 #{sid}"),
+                                status: "running".to_owned(),
+                                subtitle: "Codex 后台进程".to_owned(),
+                                log_path: String::new(),
+                                output_preview: truncate_detail(&out_text, 400),
+                                updated_at: ts.clone(),
+                            });
+                        } else {
+                            let status = infer_tool_output_status(&out_text, false);
+                            activities.update_status(cid, &status, Some(truncate_detail(&out_text, 400)), &ts);
+                        }
                         if let Some(&(m_idx, t_idx)) = call_index.get(cid) {
                             if let Some(tc) = out.get_mut(m_idx).and_then(|m| m.tools.get_mut(t_idx)) {
-                                let out_text = extract_tool_result_text(payload.get("output"));
-                                tc.status = infer_tool_output_status(&out_text, false);
+                                tc.status = if out_text.contains("Process running with session ID") {
+                                    "running".to_owned()
+                                } else {
+                                    infer_tool_output_status(&out_text, false)
+                                };
                                 tc.output_detail = out_text;
                             }
                         }
@@ -1034,13 +1412,16 @@ fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
     ParsedTranscript {
         messages,
         context: ctx,
+        activities: activities.finish(),
     }
 }
 
 fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
     let mut out: Vec<ChatMessage> = Vec::new();
     let mut seq = 0usize;
-    let mut pending_tools: VecDeque<(usize, usize)> = VecDeque::new();
+    let mut pending_tools: VecDeque<(usize, usize, Option<String>)> = VecDeque::new();
+    let mut activities = ActivityTracker::default();
+    let mut act_seq = 0usize;
     let mut ctx = ChatContextInfo {
         context_percent: -1,
         ..Default::default()
@@ -1055,6 +1436,11 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
             continue;
         };
         let rec_type = val.get("type").and_then(Value::as_str).unwrap_or_default();
+        let ts = val
+            .get("created_at")
+            .and_then(Value::as_str)
+            .map(compact_timestamp)
+            .unwrap_or_default();
         match rec_type {
             "USER_INPUT" => {
                 pending_tools.clear();
@@ -1102,6 +1488,7 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                     .map(str::trim)
                     .unwrap_or_default();
                 let mut tools = Vec::new();
+                let mut tool_activity_ids: Vec<Option<String>> = Vec::new();
                 if let Some(arr) = val.get("tool_calls").and_then(Value::as_array) {
                     for tc in arr {
                         let name = tc
@@ -1110,16 +1497,135 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                             .unwrap_or("Tool")
                             .to_owned();
                         let args = tc.get("arguments").or_else(|| tc.get("args"));
-                        let (summary, input_detail) = match args {
-                            Some(Value::String(s)) => {
-                                if let Ok(v) = serde_json::from_str::<Value>(s) {
-                                    (summarize_tool_input(Some(&v)), format_tool_input_detail(Some(&v)))
-                                } else {
-                                    (truncate_chars(s, 72), truncate_detail(s, 6000))
-                                }
-                            }
-                            other => (summarize_tool_input(other), format_tool_input_detail(other)),
+                        let parsed_args: Option<Value> = match args {
+                            Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok(),
+                            Some(v) => Some(v.clone()),
+                            None => None,
                         };
+                        let (summary, input_detail) = match (&parsed_args, args) {
+                            (Some(v), _) => (summarize_tool_input(Some(v)), format_tool_input_detail(Some(v))),
+                            (None, Some(Value::String(s))) => (truncate_chars(s, 72), truncate_detail(s, 6000)),
+                            (None, other) => (summarize_tool_input(other), format_tool_input_detail(other)),
+                        };
+
+                        let mut linked_act_id: Option<String> = None;
+                        let lower_name = name.to_ascii_lowercase();
+                        if let Some(ref v) = parsed_args {
+                            match lower_name.as_str() {
+                                "invoke_subagent" => {
+                                    act_seq += 1;
+                                    let aid = format!("subagent-{act_seq}");
+                                    let role = v.get("Role").and_then(Value::as_str).unwrap_or_default();
+                                    let tname = v.get("TypeName").and_then(Value::as_str).unwrap_or("subagent");
+                                    let model = v.get("Model").and_then(Value::as_str).unwrap_or_default();
+                                    let ws = v.get("Workspace").and_then(Value::as_str).unwrap_or_default();
+                                    let prompt = v.get("Prompt").and_then(Value::as_str).unwrap_or_default();
+                                    let mut sub_parts = vec![tname];
+                                    if !model.is_empty() && model != "inherit" {
+                                        sub_parts.push(model);
+                                    }
+                                    if !ws.is_empty() && ws != "inherit" {
+                                        sub_parts.push(ws);
+                                    }
+                                    activities.upsert(BackgroundActivity {
+                                        id: aid.clone(),
+                                        kind: "subagent".to_owned(),
+                                        title: if role.is_empty() { tname.to_owned() } else { truncate_chars(role, 72) },
+                                        status: "running".to_owned(),
+                                        subtitle: sub_parts.join(" · "),
+                                        log_path: String::new(),
+                                        output_preview: truncate_chars(prompt, 180),
+                                        updated_at: ts.clone(),
+                                    });
+                                    linked_act_id = Some(aid);
+                                }
+                                "swarm" => {
+                                    let action = v.get("action").and_then(Value::as_str).unwrap_or_default();
+                                    let wname = v.get("name").and_then(Value::as_str).unwrap_or("worker");
+                                    let aid = format!("swarm:{wname}");
+                                    if action == "add" {
+                                        let brief = v.get("brief").and_then(Value::as_str).unwrap_or_default();
+                                        let model = v.get("model").and_then(Value::as_str).unwrap_or_default();
+                                        activities.upsert(BackgroundActivity {
+                                            id: aid.clone(),
+                                            kind: "swarm".to_owned(),
+                                            title: format!("@{wname}"),
+                                            status: "running".to_owned(),
+                                            subtitle: if model.is_empty() { "Swarm Worker".to_owned() } else { model.to_owned() },
+                                            log_path: String::new(),
+                                            output_preview: truncate_chars(brief, 180),
+                                            updated_at: ts.clone(),
+                                        });
+                                        linked_act_id = Some(aid);
+                                    } else if action == "kill" {
+                                        activities.update_status(&aid, "killed", None, &ts);
+                                    }
+                                }
+                                "schedule" => {
+                                    act_seq += 1;
+                                    let aid = format!("schedule-{act_seq}");
+                                    let cron = v.get("CronExpression").and_then(Value::as_str).unwrap_or_default();
+                                    let dur = v.get("DurationSeconds").and_then(Value::as_u64);
+                                    let prompt = v.get("Prompt").and_then(Value::as_str).unwrap_or_default();
+                                    let title = if !cron.is_empty() {
+                                        format!("Cron {cron}")
+                                    } else if let Some(d) = dur {
+                                        format!("定时 {d}s")
+                                    } else {
+                                        "定时任务".to_owned()
+                                    };
+                                    activities.upsert(BackgroundActivity {
+                                        id: aid.clone(),
+                                        kind: "schedule".to_owned(),
+                                        title,
+                                        status: "running".to_owned(),
+                                        subtitle: truncate_chars(prompt, 72),
+                                        log_path: String::new(),
+                                        output_preview: String::new(),
+                                        updated_at: ts.clone(),
+                                    });
+                                    linked_act_id = Some(aid);
+                                }
+                                "run_workflow" => {
+                                    act_seq += 1;
+                                    let aid = format!("workflow-{act_seq}");
+                                    let desc = v.get("Description").and_then(Value::as_str).unwrap_or("Workflow");
+                                    activities.upsert(BackgroundActivity {
+                                        id: aid.clone(),
+                                        kind: "workflow".to_owned(),
+                                        title: truncate_chars(desc, 72),
+                                        status: "running".to_owned(),
+                                        subtitle: "Python Workflow".to_owned(),
+                                        log_path: String::new(),
+                                        output_preview: String::new(),
+                                        updated_at: ts.clone(),
+                                    });
+                                    linked_act_id = Some(aid);
+                                }
+                                "manage_task" => {
+                                    if v.get("Action").and_then(Value::as_str) == Some("kill") {
+                                        if let Some(tid) = v.get("TaskId").and_then(Value::as_str) {
+                                            activities.update_status(tid, "killed", None, &ts);
+                                        }
+                                    }
+                                }
+                                "manage_subagents" => {
+                                    match v.get("Action").and_then(Value::as_str).unwrap_or_default() {
+                                        "kill_all" => activities.mark_all_running_by_kind("subagent", "killed", &ts),
+                                        "kill" => {
+                                            if let Some(arr) = v.get("ConversationIds").and_then(Value::as_array) {
+                                                for cid in arr.iter().filter_map(Value::as_str) {
+                                                    activities.update_status(cid, "killed", None, &ts);
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+
                         tools.push(ChatToolCall {
                             name,
                             summary,
@@ -1127,6 +1633,7 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                             output_detail: String::new(),
                             status: String::new(),
                         });
+                        tool_activity_ids.push(linked_act_id);
                     }
                 }
                 let added_count = tools.len();
@@ -1135,27 +1642,99 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                     if let Some(m_idx) = out.len().checked_sub(1) {
                         let total_tools = out[m_idx].tools.len();
                         let start_idx = total_tools.saturating_sub(added_count);
-                        for t_idx in start_idx..total_tools {
-                            pending_tools.push_back((m_idx, t_idx));
+                        for (offset, t_idx) in (start_idx..total_tools).enumerate() {
+                            let aid = tool_activity_ids.get(offset).cloned().flatten();
+                            pending_tools.push_back((m_idx, t_idx, aid));
                         }
                     }
                 }
             }
             "GENERIC" | "TOOL_RESULT" | "TOOL_RESPONSE" => {
-                if let Some((m_idx, t_idx)) = pending_tools.pop_front() {
+                if let Some((m_idx, t_idx, linked_act_id)) = pending_tools.pop_front() {
                     if let Some(tc) = out.get_mut(m_idx).and_then(|m| m.tools.get_mut(t_idx)) {
-                        let step_is_err = val
-                            .get("status")
-                            .and_then(Value::as_str)
-                            .map(|s| s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed"))
-                            .unwrap_or(false);
+                        let step_status = val.get("status").and_then(Value::as_str).unwrap_or_default();
+                        let step_is_err = step_status.eq_ignore_ascii_case("error")
+                            || step_status.eq_ignore_ascii_case("failed");
+                        let step_is_running = step_status.eq_ignore_ascii_case("running");
                         let raw_out = val
                             .get("content")
                             .and_then(Value::as_str)
                             .map(str::trim)
                             .unwrap_or_default();
                         tc.output_detail = truncate_detail(raw_out, 8000);
-                        tc.status = infer_tool_output_status(&tc.output_detail, step_is_err);
+
+                        if let Some((task_id, desc, log_path)) = extract_agy_bg_task_info(raw_out) {
+                            tc.status = "running".to_owned();
+                            let title = if !tc.summary.is_empty() {
+                                tc.summary.clone()
+                            } else if !desc.is_empty() {
+                                desc.clone()
+                            } else {
+                                task_id.rsplit('/').next().unwrap_or(&task_id).to_owned()
+                            };
+                            activities.upsert(BackgroundActivity {
+                                id: task_id,
+                                kind: if linked_act_id.as_deref().map(|s| s.starts_with("schedule-")).unwrap_or(false) {
+                                    "schedule".to_owned()
+                                } else if linked_act_id.as_deref().map(|s| s.starts_with("workflow-")).unwrap_or(false) {
+                                    "workflow".to_owned()
+                                } else {
+                                    "task".to_owned()
+                                },
+                                title,
+                                status: "running".to_owned(),
+                                subtitle: desc,
+                                log_path,
+                                output_preview: String::new(),
+                                updated_at: ts.clone(),
+                            });
+                        } else {
+                            tc.status = if step_is_running {
+                                "running".to_owned()
+                            } else {
+                                infer_tool_output_status(&tc.output_detail, step_is_err)
+                            };
+                            if let Some(aid) = linked_act_id {
+                                if tc.name.eq_ignore_ascii_case("invoke_subagent") {
+                                    if let Some(conv_id) = extract_conversation_id_from_output(raw_out) {
+                                        activities.rebind_id(&aid, conv_id);
+                                    }
+                                    if step_is_err {
+                                        activities.update_status(&aid, "error", Some(truncate_detail(raw_out, 400)), &ts);
+                                    }
+                                } else if tc.name.eq_ignore_ascii_case("run_workflow") && !step_is_running {
+                                    let st = if step_is_err { "error" } else { "done" };
+                                    activities.update_status(&aid, st, Some(truncate_detail(raw_out, 400)), &ts);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            "SYSTEM_MESSAGE" => {
+                if let Some(content) = val.get("content").and_then(Value::as_str) {
+                    if let Some((sender, body)) = parse_agy_system_message(content) {
+                        let (status, preview) = summarize_bg_result(&body);
+                        if !activities.update_status(&sender, &status, Some(preview.clone()), &ts) {
+                            let is_task = sender.contains("/task-") || sender.starts_with("task-");
+                            let kind = if is_task { "task" } else { "subagent" };
+                            let short_id = sender.rsplit('/').next().unwrap_or(&sender);
+                            let fallback_title = if is_task {
+                                format!("后台任务 {short_id}")
+                            } else {
+                                format!("Subagent {}", &short_id[..short_id.len().min(8)])
+                            };
+                            activities.upsert(BackgroundActivity {
+                                id: sender,
+                                kind: kind.to_owned(),
+                                title: fallback_title,
+                                status,
+                                subtitle: String::new(),
+                                log_path: String::new(),
+                                output_preview: preview,
+                                updated_at: ts,
+                            });
+                        }
                     }
                 }
             }
@@ -1178,6 +1757,7 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
     ParsedTranscript {
         messages,
         context: ctx,
+        activities: activities.finish(),
     }
 }
 
@@ -2243,5 +2823,41 @@ Do you trust the contents of this project?
         let parsed = parse_codex_jsonl_full(&win2);
         assert_eq!(parsed.messages.len(), 2);
         assert_eq!(parsed.messages[1].text, "hello!");
+    }
+
+    #[test]
+    fn tracks_subagents_and_background_tasks_across_harnesses() {
+        // 1. Agy background task + subagent + SYSTEM_MESSAGE completion
+        let agy_raw = r#"
+{"type":"USER_INPUT","content":"Build and inspect"}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-14T09:50:00Z","content":"Launching...","tool_calls":[{"name":"run_command","arguments":{"CommandLine":"gh run watch","toolSummary":"Watch CI build"}},{"name":"invoke_subagent","arguments":{"TypeName":"research","Role":"Codebase Researcher","Prompt":"Survey UI components"}}]}
+{"type":"GENERIC","status":"RUNNING","created_at":"2026-12-14T09:50:05Z","content":"Tool is running as a background task with task id: conv-1/task-204\nTask Description: gh run watch\nTask logs are available at: file:///tmp/task-204.log"}
+{"type":"GENERIC","status":"DONE","created_at":"2026-12-14T09:50:06Z","content":"Launched subagent conversationId=12345678-1234-1234-1234-1234567890ab"}
+{"type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-14T09:53:00Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-14T09:53:00Z sender=conv-1/task-204 priority=MESSAGE_PRIORITY_HIGH content=Task id \"conv-1/task-204\" finished with result:\nCommand exited with code 0.\nAll green!\n</SYSTEM_MESSAGE>"}
+"#;
+        let parsed = parse_agy_jsonl_full(agy_raw);
+        assert_eq!(parsed.activities.len(), 2);
+        // Running subagent sorts first ahead of completed background task!
+        assert_eq!(parsed.activities[0].kind, "subagent");
+        assert_eq!(parsed.activities[0].status, "running");
+        assert_eq!(parsed.activities[0].id, "12345678-1234-1234-1234-1234567890ab");
+        assert_eq!(parsed.activities[0].title, "Codebase Researcher");
+        assert_eq!(parsed.activities[1].kind, "task");
+        assert_eq!(parsed.activities[1].status, "done");
+        assert_eq!(parsed.activities[1].log_path, "/tmp/task-204.log");
+        assert!(parsed.activities[1].output_preview.contains("All green!"));
+
+        // 2. Claude Code Agent + background Bash
+        let claude_raw = r#"
+{"type":"assistant","timestamp":"2026-12-14T09:55:00Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu_1","name":"Agent","input":{"description":"Explore API","subagent_type":"Explore","prompt":"Find routes"}},{"type":"tool_use","id":"tu_2","name":"Bash","input":{"description":"Run dev server","command":"npm run dev","run_in_background":true}}]}}
+{"type":"user","timestamp":"2026-12-14T09:55:20Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_1","content":"Found 12 routes"}]}}
+"#;
+        let claude_parsed = parse_claude_jsonl_full(claude_raw);
+        assert_eq!(claude_parsed.activities.len(), 2);
+        assert_eq!(claude_parsed.activities[0].kind, "task");
+        assert_eq!(claude_parsed.activities[0].status, "running");
+        assert_eq!(claude_parsed.activities[1].kind, "subagent");
+        assert_eq!(claude_parsed.activities[1].status, "done");
+        assert_eq!(claude_parsed.activities[1].title, "Explore API");
     }
 }

@@ -201,6 +201,18 @@ data class HarnessQueryResultDto(
 )
 
 @Serializable
+data class BackgroundActivityDto(
+    val id: String = "",
+    val kind: String = "task", // "subagent" | "task" | "swarm" | "schedule" | "workflow"
+    val title: String = "",
+    val status: String = "running", // "running" | "done" | "error" | "killed"
+    val subtitle: String = "",
+    @SerialName("log_path") val logPath: String = "",
+    @SerialName("output_preview") val outputPreview: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
+@Serializable
 data class HerdrChatSnapshotDto(
     @SerialName("target_id") val targetId: String = "",
     val source: String = "terminal_parsed",
@@ -211,6 +223,7 @@ data class HerdrChatSnapshotDto(
     @SerialName("raw_tail") val rawTail: String = "",
     val context: ChatContextInfoDto = ChatContextInfoDto(),
     @SerialName("interactive_prompt") val interactivePrompt: InteractivePromptDto? = null,
+    val activities: List<BackgroundActivityDto> = emptyList(),
 )
 
 @Serializable
