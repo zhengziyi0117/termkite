@@ -14,6 +14,7 @@ import io.github.zhengziyi0117.termkite.nativecore.HerdrOutputDto
 import io.github.zhengziyi0117.termkite.nativecore.RustBridge
 import io.github.zhengziyi0117.termkite.nativecore.SftpDirListingDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpFileContentDto
+import io.github.zhengziyi0117.termkite.service.LiveIslandState
 import io.github.zhengziyi0117.termkite.service.SshForegroundService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,14 +69,29 @@ class SessionManager(private val context: Context) {
 
     private val capabilitiesCache = java.util.concurrent.ConcurrentHashMap<String, AgentCapabilitiesDto>()
 
+    private data class ActiveChatLiveTelemetry(
+        val sessionId: Long,
+        val itemId: String,
+        val agentKind: String,
+        val title: String,
+        val status: String,
+        val statusMessage: String,
+        val contextPercent: Int,
+    )
+
+    @Volatile
+    private var activeChatTelemetry: ActiveChatLiveTelemetry? = null
+
     init {
         startHealthLoop()
     }
 
     private fun startHealthLoop() {
         scope.launch {
+            var tick = 0
             while (isActive) {
                 delay(4_000)
+                tick += 1
                 val current = _sessions.value
                 if (current.isEmpty()) continue
                 var changed = false
@@ -94,6 +110,12 @@ class SessionManager(private val context: Context) {
                 if (changed) {
                     _sessions.value = updated
                     syncLiveService()
+                }
+                // Keep Dynamic Island / Live Updates synced with background Herdr AI tasks every ~8s
+                if (tick % 2 == 0 && _preferences.value.liveNotificationEnabled) {
+                    updated.filter { it.connected && it.herdr.installed }.distinctBy { it.hostId }.forEach { s ->
+                        runCatching { refreshHerdrDashboard(s.sessionId) }
+                    }
                 }
             }
         }
@@ -288,6 +310,7 @@ class SessionManager(private val context: Context) {
                     } else s
                 }
             }
+            syncLiveService()
         }
         result
     }
@@ -534,16 +557,147 @@ class SessionManager(private val context: Context) {
         }
     }
 
+    fun reportActiveChatLiveState(
+        sessionId: Long,
+        itemId: String,
+        agentKind: String,
+        title: String,
+        status: String,
+        statusMessage: String,
+        contextPercent: Int,
+    ) {
+        val next = ActiveChatLiveTelemetry(
+            sessionId = sessionId,
+            itemId = itemId,
+            agentKind = agentKind,
+            title = title,
+            status = status,
+            statusMessage = statusMessage,
+            contextPercent = contextPercent,
+        )
+        if (activeChatTelemetry != next) {
+            activeChatTelemetry = next
+            syncLiveService()
+        }
+    }
+
+    fun clearActiveChatLiveState(itemId: String) {
+        if (activeChatTelemetry?.itemId == itemId) {
+            activeChatTelemetry = null
+            syncLiveService()
+        }
+    }
+
+    fun previewLiveIsland(state: LiveIslandState?) {
+        if (state == null) {
+            syncLiveService()
+        } else {
+            SshForegroundService.update(
+                context = context,
+                enabled = true,
+                state = state.copy(isPreview = true),
+            )
+        }
+    }
+
     private fun syncLiveService() {
         val liveSessions = _sessions.value.filter { it.connected }
         val active = liveSessions.find { it.sessionId == _activeSessionId.value } ?: liveSessions.firstOrNull()
+        if (active == null) {
+            activeChatTelemetry = null
+            SshForegroundService.update(
+                context = context,
+                enabled = false,
+                state = null,
+            )
+            return
+        }
+
+        val liveIds = liveSessions.map { it.sessionId }.toSet()
+        val allAgents = _herdrDashboards.value
+            .filterKeys { it in liveIds }
+            .values
+            .flatMap { it.items }
+            .filter { it.isAgent }
+
+        val chat = activeChatTelemetry?.takeIf { it.sessionId in liveIds }
+        val waitingItem = allAgents.firstOrNull { it.status == "waiting" }
+        val workingItem = allAgents.firstOrNull { it.status == "working" }
+        val fallbackAgent = allAgents.firstOrNull()
+
+        val state = when {
+            chat != null && chat.status == "waiting" -> LiveIslandState(
+                hostTitle = active.label,
+                subtitle = active.address,
+                sessionCount = liveSessions.size,
+                latencyMs = active.latencyMs ?: -1L,
+                agentKind = chat.agentKind,
+                agentTitle = chat.title,
+                agentStatus = "waiting",
+                agentStatusMessage = chat.statusMessage,
+                contextPercent = chat.contextPercent,
+                activeAgentCount = allAgents.size,
+            )
+            waitingItem != null -> LiveIslandState(
+                hostTitle = active.label,
+                subtitle = active.address,
+                sessionCount = liveSessions.size,
+                latencyMs = active.latencyMs ?: -1L,
+                agentKind = waitingItem.agentKind,
+                agentTitle = waitingItem.title.ifBlank { waitingItem.name },
+                agentStatus = "waiting",
+                agentStatusMessage = waitingItem.statusMessage,
+                contextPercent = waitingItem.progress ?: -1,
+                activeAgentCount = allAgents.size,
+            )
+            chat != null -> LiveIslandState(
+                hostTitle = active.label,
+                subtitle = active.address,
+                sessionCount = liveSessions.size,
+                latencyMs = active.latencyMs ?: -1L,
+                agentKind = chat.agentKind,
+                agentTitle = chat.title,
+                agentStatus = chat.status,
+                agentStatusMessage = chat.statusMessage,
+                contextPercent = chat.contextPercent,
+                activeAgentCount = allAgents.size,
+            )
+            workingItem != null -> LiveIslandState(
+                hostTitle = active.label,
+                subtitle = active.address,
+                sessionCount = liveSessions.size,
+                latencyMs = active.latencyMs ?: -1L,
+                agentKind = workingItem.agentKind,
+                agentTitle = workingItem.title.ifBlank { workingItem.name },
+                agentStatus = "working",
+                agentStatusMessage = workingItem.statusMessage,
+                contextPercent = workingItem.progress ?: -1,
+                activeAgentCount = allAgents.size,
+            )
+            fallbackAgent != null -> LiveIslandState(
+                hostTitle = active.label,
+                subtitle = active.address,
+                sessionCount = liveSessions.size,
+                latencyMs = active.latencyMs ?: -1L,
+                agentKind = fallbackAgent.agentKind,
+                agentTitle = fallbackAgent.title.ifBlank { fallbackAgent.name },
+                agentStatus = fallbackAgent.status,
+                agentStatusMessage = fallbackAgent.statusMessage,
+                contextPercent = fallbackAgent.progress ?: -1,
+                activeAgentCount = allAgents.size,
+            )
+            else -> LiveIslandState(
+                hostTitle = active.label,
+                subtitle = active.address,
+                sessionCount = liveSessions.size,
+                latencyMs = active.latencyMs ?: -1L,
+            )
+        }
+
         SshForegroundService.update(
             context = context,
             enabled = _preferences.value.liveNotificationEnabled,
-            hostTitle = active?.label,
-            subtitle = active?.address,
-            sessionCount = liveSessions.size,
-            latencyMs = active?.latencyMs,
+            state = state,
         )
     }
 

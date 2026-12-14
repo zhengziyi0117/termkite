@@ -768,20 +768,12 @@ fun ChatContextSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(cs.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.DataUsage,
-                        contentDescription = null,
-                        tint = cs.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                AgentBrandAvatar(
+                    agentKind = agentName,
+                    size = 40.dp,
+                    isAgent = true,
+                    status = "idle",
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text("额度与上下文", style = MaterialTheme.typography.titleMedium)
                     Text(
@@ -1156,8 +1148,14 @@ fun ModelPickerSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                AgentBrandAvatar(
+                    agentKind = agentName,
+                    size = 36.dp,
+                    isAgent = true,
+                    status = "idle",
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text("选择模型", style = MaterialTheme.typography.titleLarge)
                     if (activeModel.isNotBlank()) {
@@ -1245,6 +1243,22 @@ fun ModelPickerSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            val modelBrandKey = remember(opt.id, opt.label, agentName) {
+                                val probe = "${opt.id} ${opt.label}".lowercase()
+                                when {
+                                    probe.contains("gemini") -> "gemini"
+                                    probe.contains("claude") || probe.contains("sonnet") || probe.contains("opus") || probe.contains("haiku") -> "claude"
+                                    probe.contains("gpt") || probe.contains("codex") || probe.contains("o1") || probe.contains("o3") || probe.contains("o4") -> "codex"
+                                    probe.contains("deepseek") -> "deepseek"
+                                    else -> agentName
+                                }
+                            }
+                            AgentBrandGlyph(
+                                agentKind = modelBrandKey,
+                                size = 18.dp,
+                                preferColor = !isSelected,
+                                tintOverride = if (isSelected) cs.onPrimaryContainer else null,
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = opt.label,

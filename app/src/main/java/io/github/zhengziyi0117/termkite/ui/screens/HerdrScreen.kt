@@ -89,6 +89,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -114,6 +115,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
@@ -127,6 +129,7 @@ import io.github.zhengziyi0117.termkite.nativecore.ChatToolCallDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
+import io.github.zhengziyi0117.termkite.ui.components.AgentBrandAvatar
 import io.github.zhengziyi0117.termkite.ui.components.AttachmentActionSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatContextSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatRemoteFileViewerSheet
@@ -158,6 +161,7 @@ import io.github.zhengziyi0117.termkite.ui.components.looksLikeFilePath
 import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
 import io.github.zhengziyi0117.termkite.ui.components.parseFileLinkTarget
 import io.github.zhengziyi0117.termkite.ui.components.pickHeadlineQuota
+import io.github.zhengziyi0117.termkite.ui.components.resolveAgentBrand
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.delay
@@ -574,43 +578,14 @@ private fun ConversationRowItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Circular Agent avatar with live working ring or waiting accent
-            Box(
-                modifier = Modifier.size(40.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                item.status == "waiting" -> if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg
-                                item.isAgent -> cs.tertiaryContainer
-                                else -> cs.surfaceContainerHigh
-                            },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (item.isAgent) Icons.Rounded.AutoAwesome else Icons.Rounded.Layers,
-                        contentDescription = null,
-                        tint = when {
-                            item.status == "waiting" -> SemanticColors.Amber
-                            item.isAgent -> cs.onTertiaryContainer
-                            else -> cs.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-                if (item.status == "working") {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(40.dp),
-                        strokeWidth = 2.dp,
-                        color = SemanticColors.Emerald,
-                    )
-                }
-            }
+            // Circular branded Agent avatar with live working ring or waiting accent
+            AgentBrandAvatar(
+                agentKind = item.agentKind,
+                size = 40.dp,
+                isAgent = item.isAgent,
+                status = item.status,
+                isDark = isDark,
+            )
 
             Column(
                 modifier = Modifier.weight(1f),
@@ -652,10 +627,11 @@ private fun ConversationRowItem(
             }
 
             if (item.agentKind.isNotBlank()) {
+                val brand = resolveAgentBrand(item.agentKind)
                 Text(
-                    text = shortAgentTag(item.agentKind),
+                    text = brand.shortTag,
                     style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant,
+                    color = if (isDark) brand.brandDark else brand.brandLight,
                 )
             }
         }
@@ -813,6 +789,32 @@ private fun HerdrAiChatView(
         }
     }
 
+    LaunchedEffect(
+        session.sessionId,
+        item.id,
+        agentName,
+        item.title,
+        liveStatus,
+        chatSnapshot?.statusMessage,
+        contextInfo.contextPercent,
+    ) {
+        sessionManager.reportActiveChatLiveState(
+            sessionId = session.sessionId,
+            itemId = item.id,
+            agentKind = agentName,
+            title = item.title.ifBlank { item.name },
+            status = liveStatus,
+            statusMessage = chatSnapshot?.statusMessage.orEmpty().ifBlank { item.statusMessage },
+            contextPercent = contextInfo.contextPercent,
+        )
+    }
+
+    DisposableEffect(item.id) {
+        onDispose {
+            sessionManager.clearActiveChatLiveState(item.id)
+        }
+    }
+
     LaunchedEffect(item.id, agentName, effectiveCwd) {
         if (capabilities == null) {
             loadingCapabilities = true
@@ -916,6 +918,15 @@ private fun HerdrAiChatView(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "返回",
                     onClick = onBack,
+                )
+
+                AgentBrandAvatar(
+                    agentKind = agentName,
+                    size = 30.dp,
+                    isAgent = true,
+                    status = liveStatus,
+                    isDark = isDark,
+                    modifier = Modifier.padding(start = 2.dp),
                 )
 
                 // Tappable Title + Model/Context subtitle
@@ -1059,10 +1070,27 @@ private fun HerdrAiChatView(
                         }
                     } else {
                         item(key = "chat_welcome") {
-                            ExpressiveEmptyState(
-                                icon = Icons.Rounded.AutoAwesome,
-                                title = agentName,
-                            )
+                            val brand = resolveAgentBrand(agentName)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 48.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                AgentBrandAvatar(
+                                    agentKind = agentName,
+                                    size = 56.dp,
+                                    isAgent = true,
+                                    status = liveStatus,
+                                    isDark = isDark,
+                                )
+                                Text(
+                                    text = brand.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = cs.onSurface,
+                                )
+                            }
                         }
                     }
                 } else {
@@ -1849,22 +1877,15 @@ private fun AssistantChatTurn(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(cs.tertiaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = cs.onTertiaryContainer,
-                    modifier = Modifier.size(13.dp),
-                )
-            }
+            val brand = resolveAgentBrand(agentName)
+            AgentBrandAvatar(
+                agentKind = agentName,
+                size = 24.dp,
+                isAgent = true,
+                status = "idle",
+            )
             Text(
-                text = agentName,
+                text = brand.displayName,
                 style = MaterialTheme.typography.labelLarge,
                 color = cs.onSurface,
             )
@@ -2228,11 +2249,11 @@ private fun NewAiChatSheet(
 
             ExpressiveSegmentedGroup(
                 options = listOf(
-                    SegmentedOption("agy", "Agy"),
-                    SegmentedOption("claude", "Claude"),
-                    SegmentedOption("codex", "Codex"),
-                    SegmentedOption("opencode", "Open"),
-                    SegmentedOption("custom", "自定义"),
+                    SegmentedOption("agy", "Agy", drawableRes = R.drawable.ic_agent_agy_color, preserveDrawableColor = true),
+                    SegmentedOption("claude", "Claude", drawableRes = R.drawable.ic_agent_claude),
+                    SegmentedOption("codex", "Codex", drawableRes = R.drawable.ic_agent_codex),
+                    SegmentedOption("opencode", "Open", drawableRes = R.drawable.ic_agent_opencode),
+                    SegmentedOption("custom", "自定义", icon = Icons.Rounded.Terminal),
                 ),
                 selected = selectedAgent,
                 onSelect = {
@@ -2403,12 +2424,4 @@ private fun shortPath(path: String): String {
     if (path.isBlank()) return ""
     val homeNorm = path.replace(Regex("^/home/[^/]+"), "~")
     return if (homeNorm.length <= 36) homeNorm else "…/" + homeNorm.trimEnd('/').substringAfterLast('/')
-}
-
-private fun shortAgentTag(kind: String): String = when {
-    kind.contains("antigravity", ignoreCase = true) || kind.equals("agy", ignoreCase = true) -> "Agy"
-    kind.contains("claude", ignoreCase = true) -> "Claude"
-    kind.contains("codex", ignoreCase = true) -> "Codex"
-    kind.contains("opencode", ignoreCase = true) -> "OpenCode"
-    else -> kind
 }

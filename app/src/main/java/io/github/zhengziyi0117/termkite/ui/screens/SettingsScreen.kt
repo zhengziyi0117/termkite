@@ -1,8 +1,10 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
+import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -37,10 +39,14 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ScreenLockPortrait
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -48,6 +54,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,11 +73,14 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.BuildConfig
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.AppThemeMode
 import io.github.zhengziyi0117.termkite.data.CursorStyle
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
+import io.github.zhengziyi0117.termkite.service.LiveIslandState
+import io.github.zhengziyi0117.termkite.service.SshForegroundService
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSectionHeader
@@ -189,10 +199,10 @@ fun SettingsScreen(
                     ) {
                         ExpressiveSegmentedGroup(
                             options = listOf(
-                                SegmentedOption("agy", "Agy"),
-                                SegmentedOption("claude", "Claude"),
-                                SegmentedOption("codex", "Codex"),
-                                SegmentedOption("opencode", "OpenCode"),
+                                SegmentedOption("agy", "Agy", drawableRes = R.drawable.ic_agent_agy_color, preserveDrawableColor = true),
+                                SegmentedOption("claude", "Claude", drawableRes = R.drawable.ic_agent_claude),
+                                SegmentedOption("codex", "Codex", drawableRes = R.drawable.ic_agent_codex),
+                                SegmentedOption("opencode", "Open", drawableRes = R.drawable.ic_agent_opencode),
                             ),
                             selected = preferences.defaultAiAgent,
                             onSelect = { id -> onUpdatePreferences { it.copy(defaultAiAgent = id) } },
@@ -392,32 +402,128 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. System & Background Keep-Alive
+            // 4. System, Background Keep-Alive & Dynamic Island
             item(key = "sec_system") {
                 Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-                ExpressiveSectionHeader("系统")
+                ExpressiveSectionHeader("系统与灵动岛")
             }
             item(key = "keep_screen_on") {
                 CompactSwitchRow(
                     icon = Icons.Rounded.ScreenLockPortrait,
                     title = "终端常亮",
                     checked = preferences.keepScreenOn,
-                    shape = groupedItemShape(0, 2),
+                    shape = groupedItemShape(0, 3),
                     onCheckedChange = { enabled ->
                         onUpdatePreferences { it.copy(keepScreenOn = enabled) }
                     },
                 )
             }
             item(key = "live_notify") {
+                val diag = remember(context) { SshForegroundService.inspectCapabilities(context) }
                 CompactSwitchRow(
                     icon = Icons.Rounded.NotificationsActive,
-                    title = "后台保活与实况通知",
+                    title = "后台保活与灵动岛",
+                    subtitle = diag.summaryLabel,
                     checked = preferences.liveNotificationEnabled,
-                    shape = groupedItemShape(1, 2),
+                    shape = groupedItemShape(1, 3),
                     onCheckedChange = { enabled ->
                         onUpdatePreferences { it.copy(liveNotificationEnabled = enabled) }
                     },
                 )
+            }
+            item(key = "island_tools") {
+                var previewStep by remember { mutableIntStateOf(0) }
+                ExpressiveGroupedRow(shape = groupedItemShape(2, 3)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                previewStep = (previewStep + 1) % 3
+                                when (previewStep) {
+                                    1 -> SshForegroundService.update(
+                                        context = context,
+                                        enabled = true,
+                                        state = LiveIslandState(
+                                            hostTitle = "dev-box",
+                                            subtitle = "root@dev-box",
+                                            sessionCount = 1,
+                                            latencyMs = 18,
+                                            agentKind = "agy",
+                                            agentTitle = "重构灵动岛适配",
+                                            agentStatus = "working",
+                                            agentStatusMessage = "正在编译并验证 Android Release…",
+                                            contextPercent = 68,
+                                            activeAgentCount = 2,
+                                            isPreview = true,
+                                        ),
+                                    )
+                                    2 -> SshForegroundService.update(
+                                        context = context,
+                                        enabled = true,
+                                        state = LiveIslandState(
+                                            hostTitle = "dev-box",
+                                            subtitle = "root@dev-box",
+                                            sessionCount = 1,
+                                            latencyMs = 18,
+                                            agentKind = "claude",
+                                            agentTitle = "发布 v3.8.0",
+                                            agentStatus = "waiting",
+                                            agentStatusMessage = "等待确认执行 git push origin main",
+                                            contextPercent = 42,
+                                            activeAgentCount = 2,
+                                            isPreview = true,
+                                        ),
+                                    )
+                                    else -> SshForegroundService.stop(context)
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = if (previewStep == 0) Icons.Rounded.PlayArrow else Icons.Rounded.Stop,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = when (previewStep) {
+                                    1 -> "预览: Agy 运行中"
+                                    2 -> "预览: Claude 待审批"
+                                    else -> "测试灵动岛效果"
+                                },
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                                runCatching { context.startActivity(intent) }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "权限",
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
             }
 
             // 5. Minimal About footer
@@ -457,6 +563,7 @@ private fun CompactSwitchRow(
     title: String,
     checked: Boolean,
     shape: Shape,
+    subtitle: String? = null,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -477,12 +584,20 @@ private fun CompactSwitchRow(
                 tint = cs.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = cs.onSurface,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurface,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            }
             Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
     }

@@ -41,6 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -281,6 +283,8 @@ data class SegmentedOption<T>(
     val value: T,
     val label: String,
     val icon: ImageVector? = null,
+    @DrawableRes val drawableRes: Int? = null,
+    val preserveDrawableColor: Boolean = false,
 )
 
 @Composable
@@ -356,7 +360,14 @@ fun <T> ExpressiveSegmentedGroup(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.padding(horizontal = 6.dp),
                 ) {
-                    if (opt.icon != null) {
+                    if (opt.drawableRes != null) {
+                        Icon(
+                            painter = painterResource(opt.drawableRes),
+                            contentDescription = opt.label,
+                            tint = if (opt.preserveDrawableColor) Color.Unspecified else fg,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    } else if (opt.icon != null) {
                         Icon(
                             imageVector = opt.icon,
                             contentDescription = opt.label,
