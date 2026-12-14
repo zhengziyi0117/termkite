@@ -154,6 +154,8 @@ data class AgentCapabilitiesDto(
     @SerialName("agent_kind") val agentKind: String = "",
     @SerialName("default_model") val defaultModel: String = "",
     @SerialName("default_permission_mode") val defaultPermissionMode: String = "",
+    @SerialName("default_effort") val defaultEffort: String = "",
+    @SerialName("fast_mode") val fastMode: Boolean = false,
     @SerialName("credits_summary") val creditsSummary: String = "",
     val models: List<DiscoveredModelDto> = emptyList(),
     val commands: List<DiscoveredCommandDto> = emptyList(),

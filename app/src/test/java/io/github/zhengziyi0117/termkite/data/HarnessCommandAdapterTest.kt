@@ -98,4 +98,25 @@ class HarnessCommandAdapterTest {
             HarnessCommandAdapter.buildResumeCommand(AgentHarness.CODEX, "codex-42", AiPermissionMode.AUTO),
         )
     }
+
+    @Test
+    fun claudeAndCodexSupportFastAndEffortSilently() {
+        val claudeFast = HarnessCommandAdapter.resolve(AgentHarness.CLAUDE, "/fast on")
+        assertTrue(claudeFast is HarnessCommandAction.ToggleFastModeSilent)
+        assertEquals("/fast on", (claudeFast as HarnessCommandAction.ToggleFastModeSilent).commandToSend)
+        assertEquals(true, claudeFast.explicitEnabled)
+
+        val codexFast = HarnessCommandAdapter.resolve(AgentHarness.CODEX, "/fast")
+        assertTrue(codexFast is HarnessCommandAction.ToggleFastModeSilent)
+        assertEquals("/fast", (codexFast as HarnessCommandAction.ToggleFastModeSilent).commandToSend)
+
+        assertEquals(
+            HarnessCommandAction.SwitchEffortSilent("/effort high", "high"),
+            HarnessCommandAdapter.resolve(AgentHarness.CLAUDE, "/effort high"),
+        )
+        assertEquals(
+            HarnessCommandAction.SwitchEffortSilent("/effort xhigh", "xhigh"),
+            HarnessCommandAdapter.resolve(AgentHarness.CODEX, "/effort xhigh"),
+        )
+    }
 }

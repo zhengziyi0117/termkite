@@ -63,6 +63,11 @@ sealed interface HarnessCommandAction {
     data class OpenHarnessInfo(val kind: HarnessInfoKind) : HarnessCommandAction
     data class SwitchModelSilent(val commandToSend: String, val displayModel: String) : HarnessCommandAction
     data class SwitchEffortSilent(val commandToSend: String, val effort: String) : HarnessCommandAction
+    data class ToggleFastModeSilent(
+        val commandToSend: String,
+        val explicitEnabled: Boolean?,
+        val feedbackText: String,
+    ) : HarnessCommandAction
     data class RunSilentControl(
         val commandToSend: String,
         val feedbackText: String,
@@ -179,6 +184,20 @@ object HarnessCommandAdapter {
 
             AgentHarness.CLAUDE -> {
                 when (cmd) {
+                    "/effort" -> {
+                        val normEffort = args.lowercase()
+                        return if (normEffort.isEmpty()) {
+                            HarnessCommandAction.OpenEffortPicker
+                        } else if (normEffort in validAgyEfforts) {
+                            HarnessCommandAction.SwitchEffortSilent(
+                                commandToSend = "/effort $normEffort",
+                                effort = normEffort,
+                            )
+                        } else {
+                            HarnessCommandAction.OpenEffortPicker
+                        }
+                    }
+                    "/fast" -> return resolveFastCommand(args)
                     "/config", "/settings" ->
                         return HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.CONFIG)
                     "/review" -> {
@@ -192,6 +211,20 @@ object HarnessCommandAdapter {
 
             AgentHarness.CODEX -> {
                 when (cmd) {
+                    "/effort" -> {
+                        val normEffort = args.lowercase()
+                        return if (normEffort.isEmpty()) {
+                            HarnessCommandAction.OpenEffortPicker
+                        } else if (normEffort in validAgyEfforts) {
+                            HarnessCommandAction.SwitchEffortSilent(
+                                commandToSend = "/effort $normEffort",
+                                effort = normEffort,
+                            )
+                        } else {
+                            HarnessCommandAction.OpenEffortPicker
+                        }
+                    }
+                    "/fast" -> return resolveFastCommand(args)
                     "/config", "/settings" ->
                         return HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.CONFIG)
                     "/review" -> {
@@ -211,6 +244,26 @@ object HarnessCommandAdapter {
             return HarnessCommandAction.PrefillComposer("$cmd ")
         }
         return HarnessCommandAction.SendAsAiTurn(trimmed)
+    }
+
+    private fun resolveFastCommand(args: String): HarnessCommandAction.ToggleFastModeSilent {
+        return when (args.lowercase()) {
+            "on", "true", "enable", "1" -> HarnessCommandAction.ToggleFastModeSilent(
+                commandToSend = "/fast on",
+                explicitEnabled = true,
+                feedbackText = "已开启 Fast 快速模式",
+            )
+            "off", "false", "disable", "0" -> HarnessCommandAction.ToggleFastModeSilent(
+                commandToSend = "/fast off",
+                explicitEnabled = false,
+                feedbackText = "已关闭 Fast 快速模式",
+            )
+            else -> HarnessCommandAction.ToggleFastModeSilent(
+                commandToSend = "/fast",
+                explicitEnabled = null,
+                feedbackText = "已切换 Fast 快速模式",
+            )
+        }
     }
 
     fun buildResumeCommand(
@@ -278,7 +331,9 @@ object HarnessCommandAdapter {
         AgentHarness.CLAUDE -> listOf(
             HarnessSlashSpec("/usage", "额度与状态", "打开原生上下文与额度面板", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/context", "上下文占比", "查看 Token 占用与模型信息", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/model", "切换模型", "打开原生模型选择器", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/model", "切换模型", "打开原生模型选择器与速度设置", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/effort", "推理强度", "切换 Low / Med / High / xHigh / Max", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/fast", "Fast 模式", "静默开关 Claude Fast 极速输出", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看工作区改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/resume", "恢复会话", "从 Claude 历史记录一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/permissions", "权限策略", "Shift+Tab 切换审批模式", "原生面板", CommandExecutionMode.NATIVE_PANEL),
@@ -290,7 +345,9 @@ object HarnessCommandAdapter {
 
         AgentHarness.CODEX -> listOf(
             HarnessSlashSpec("/status", "状态与上下文", "打开原生上下文与模型状态面板", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/model", "切换模型", "选择 Codex 模型与推理强度", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/model", "切换模型", "选择 Codex 模型、推理强度与 Fast 模式", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/effort", "推理强度", "切换 Low / Med / High / xHigh 深度", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/fast", "Fast 模式", "静默开关 Codex Fast 极速模式", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/resume", "历史会话", "从 Codex 历史记录一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/approvals", "审批模式", "切换命令审批与沙箱策略", "原生面板", CommandExecutionMode.NATIVE_PANEL),

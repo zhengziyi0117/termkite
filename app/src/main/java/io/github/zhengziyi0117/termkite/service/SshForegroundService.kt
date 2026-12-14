@@ -317,15 +317,19 @@ class SshForegroundService : Service() {
             }
 
             val pillText = when {
+                isWaiting && hasAgent && brand.hasDistinctBrandIcon -> "待确认"
                 isWaiting && hasAgent -> "${brand.shortTag} 待确认"
                 isWaiting -> "AI 待确认"
+                hasAgent && brand.hasDistinctBrandIcon -> statusBadge
                 isWorking && hasAgent -> "${brand.shortTag} $statusBadge"
                 hasAgent -> "${brand.shortTag} · $statusBadge"
                 else -> state.hostTitle.take(10)
             }
 
             val contentTitle = when {
+                hasAgent && state.agentTitle.isNotBlank() && brand.hasDistinctBrandIcon -> state.agentTitle
                 hasAgent && state.agentTitle.isNotBlank() -> "${brand.displayName} · ${state.agentTitle}"
+                hasAgent && brand.hasDistinctBrandIcon -> state.hostTitle
                 hasAgent -> "${brand.displayName} · ${state.hostTitle}"
                 else -> state.hostTitle
             }
