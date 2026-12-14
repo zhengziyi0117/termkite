@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct HerdrProbeResult {
     pub installed: bool,
+    /// "herdr" (herdr 0.9+ server) | "core" (hc / Herdr Core) | ""
+    #[serde(default)]
+    pub backend: String,
     pub binary_path: String,
     pub version: String,
     pub running: bool,
@@ -12,37 +15,71 @@ pub struct HerdrProbeResult {
     pub socket_path: String,
 }
 
-const PROBE_MARKER: &str = "TERMKITE_HC_PROBE_V3";
-pub const HC_INSTALL_COMMAND: &str = "curl -fsSL https://releases.herdr.dev/core/install.sh | sh";
+const PROBE_MARKER: &str = "TERMKITE_HERDR_PROBE_V4";
+pub const HERDR_INSTALL_COMMAND: &str = "curl -fsSL https://herdr.dev/install.sh | sh";
 
 pub fn probe_script() -> &'static str {
     r#"/bin/sh -c '
-PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.herdr/bin:$HOME/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/snap/bin"
-find_hc() {
-  if found=$(command -v hc 2>/dev/null); then
+PATH="$PATH:/usr/bin:/usr/local/bin:/opt/homebrew/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.herdr/bin:$HOME/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/snap/bin"
+
+find_bin() {
+  name="$1"
+  if found=$(command -v "$name" 2>/dev/null); then
     printf "%s" "$found"
     return 0
   fi
-  for d in "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/.herdr/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin "$HOME/.nix-profile/bin" /run/current-system/sw/bin /snap/bin; do
-    if [ -x "$d/hc" ]; then
-      printf "%s" "$d/hc"
+  for d in /usr/bin /usr/local/bin /opt/homebrew/bin "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/.herdr/bin" "$HOME/bin" "$HOME/.nix-profile/bin" /run/current-system/sw/bin /snap/bin; do
+    if [ -x "$d/$name" ]; then
+      printf "%s" "$d/$name"
       return 0
     fi
   done
   return 1
 }
 
-hc_bin=$(find_hc || true)
-ver=""
-running="0"
-sessions=""
-socket_path=""
+# --- 1. Probe Herdr (herdr 0.9+ server) ---
+herdr_bin=$(find_bin herdr || true)
+herdr_ver=""
+herdr_running="0"
+herdr_sock=""
+herdr_sessions=""
+if [ -n "$herdr_bin" ]; then
+  herdr_ver=$("$herdr_bin" --version 2>/dev/null | head -n 1 || true)
+  for cand in \
+    "${HERDR_SOCKET_PATH:-}" \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/herdr/herdr.sock" \
+    "$HOME/.config/herdr/herdr.sock" \
+    "$HOME/Library/Application Support/herdr/herdr.sock" \
+    "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/herdr/herdr.sock"
+  do
+    if [ -n "$cand" ] && [ -S "$cand" ]; then
+      herdr_sock="$cand"
+      herdr_running="1"
+      break
+    fi
+  done
+  if [ "$herdr_running" = "0" ] && pgrep -f "herdr server" >/dev/null 2>&1; then
+    herdr_running="1"
+  fi
+  if [ -z "$herdr_sock" ]; then
+    herdr_sock="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/herdr.sock"
+  fi
+  if [ "$herdr_running" = "1" ]; then
+    herdr_sessions="default"
+  fi
+fi
 
+# --- 2. Probe Herdr Core (hc) ---
+hc_bin=$(find_bin hc || true)
+hc_ver=""
+hc_running="0"
+hc_sock=""
+hc_sessions=""
 if [ -n "$hc_bin" ]; then
-  ver=$("$hc_bin" --version 2>/dev/null | head -n 1 || true)
+  hc_ver=$("$hc_bin" --version 2>/dev/null | head -n 1 || true)
   if [ -n "${HC_SOCKET:-}" ]; then
-    socket_path="$HC_SOCKET"
-    [ -S "$socket_path" ] && running="1"
+    hc_sock="$HC_SOCKET"
+    [ -S "$hc_sock" ] && hc_running="1"
   fi
   state_root="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core"
   if [ -d "$state_root" ]; then
@@ -52,47 +89,86 @@ if [ -n "$hc_bin" ]; then
       if [ -r "$d/core.lock" ]; then
         sock=$(cat "$d/core.lock" 2>/dev/null || true)
         if [ -S "$sock" ]; then
-          running="1"
-          [ -z "$socket_path" ] && socket_path="$sock"
+          hc_running="1"
+          [ -z "$hc_sock" ] && hc_sock="$sock"
         fi
       fi
       if [ -S "$d/$sname.sock" ]; then
-        running="1"
-        [ -z "$socket_path" ] && socket_path="$d/$sname.sock"
+        hc_running="1"
+        [ -z "$hc_sock" ] && hc_sock="$d/$sname.sock"
       fi
-      sessions="${sessions}${sessions:+,}${sname}"
+      hc_sessions="${hc_sessions}${hc_sessions:+,}${sname}"
     done
   fi
   rt_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/herdr-core"
   if [ -d "$rt_dir" ]; then
     for s in "$rt_dir"/*.sock; do
       [ -S "$s" ] || continue
-      running="1"
-      [ -z "$socket_path" ] && socket_path="$s"
+      hc_running="1"
+      [ -z "$hc_sock" ] && hc_sock="$s"
       sname=$(basename "$s" .sock)
-      case ",$sessions," in
+      case ",$hc_sessions," in
         *",$sname,"*) ;;
-        *) sessions="${sessions}${sessions:+,}${sname}" ;;
+        *) hc_sessions="${hc_sessions}${hc_sessions:+,}${sname}" ;;
       esac
     done
   fi
-  if [ -z "$socket_path" ]; then
+  if [ -z "$hc_sock" ]; then
     if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
-      socket_path="$XDG_RUNTIME_DIR/herdr-core/default.sock"
+      hc_sock="$XDG_RUNTIME_DIR/herdr-core/default.sock"
     elif [ -d "/run/user/$(id -u)" ]; then
-      socket_path="/run/user/$(id -u)/herdr-core/default.sock"
+      hc_sock="/run/user/$(id -u)/herdr-core/default.sock"
     else
-      socket_path="$state_root/default/default.sock"
+      hc_sock="$state_root/default/default.sock"
     fi
   fi
 fi
 
-printf "%s\nBIN=%s\nVER=%s\nRUNNING=%s\nSESSIONS=%s\nSOCKET=%s\n" "TERMKITE_HC_PROBE_V3" "$hc_bin" "$ver" "$running" "$sessions" "$socket_path"
+# --- 3. Pick active backend (running backend always wins) ---
+backend=""
+bin=""
+ver=""
+running="0"
+sessions=""
+socket_path=""
+
+if [ "$herdr_running" = "1" ]; then
+  backend="herdr"
+  bin="$herdr_bin"
+  ver="$herdr_ver"
+  running="1"
+  sessions="$herdr_sessions"
+  socket_path="$herdr_sock"
+elif [ "$hc_running" = "1" ]; then
+  backend="core"
+  bin="$hc_bin"
+  ver="$hc_ver"
+  running="1"
+  sessions="$hc_sessions"
+  socket_path="$hc_sock"
+elif [ -n "$herdr_bin" ]; then
+  backend="herdr"
+  bin="$herdr_bin"
+  ver="$herdr_ver"
+  running="0"
+  sessions="$herdr_sessions"
+  socket_path="$herdr_sock"
+elif [ -n "$hc_bin" ]; then
+  backend="core"
+  bin="$hc_bin"
+  ver="$hc_ver"
+  running="0"
+  sessions="$hc_sessions"
+  socket_path="$hc_sock"
+fi
+
+printf "%s\nBACKEND=%s\nBIN=%s\nVER=%s\nRUNNING=%s\nSESSIONS=%s\nSOCKET=%s\n" "TERMKITE_HERDR_PROBE_V4" "$backend" "$bin" "$ver" "$running" "$sessions" "$socket_path"
 '"#
 }
 
 pub fn parse_probe_output(stdout: &str) -> HerdrProbeResult {
     let mut in_block = false;
+    let mut backend = String::new();
     let mut binary_path = String::new();
     let mut version = String::new();
     let mut running = false;
@@ -108,7 +184,9 @@ pub fn parse_probe_output(stdout: &str) -> HerdrProbeResult {
         if !in_block {
             continue;
         }
-        if let Some(v) = trimmed.strip_prefix("BIN=") {
+        if let Some(v) = trimmed.strip_prefix("BACKEND=") {
+            backend = v.trim().to_owned();
+        } else if let Some(v) = trimmed.strip_prefix("BIN=") {
             binary_path = v.trim().to_owned();
         } else if let Some(v) = trimmed.strip_prefix("VER=") {
             version = v.trim().to_owned();
@@ -127,14 +205,17 @@ pub fn parse_probe_output(stdout: &str) -> HerdrProbeResult {
     }
 
     let installed = !binary_path.is_empty();
-    let attach_command = if installed {
-        format!("{} attach", shell_quote(&binary_path))
+    let attach_command = if !installed {
+        HERDR_INSTALL_COMMAND.to_owned()
+    } else if backend == "herdr" {
+        shell_quote(&binary_path)
     } else {
-        HC_INSTALL_COMMAND.to_owned()
+        format!("{} attach", shell_quote(&binary_path))
     };
 
     HerdrProbeResult {
         installed,
+        backend,
         binary_path,
         version,
         running,
@@ -153,14 +234,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_herdr_core_probe_output() {
-        let out = "banner\nTERMKITE_HC_PROBE_V3\nBIN=/home/u/.cargo/bin/hc\nVER=hc 0.5.0\nRUNNING=1\nSESSIONS=default,work\nSOCKET=/run/user/1000/herdr-core/default.sock\n";
+    fn parses_herdr_server_probe_output() {
+        let out = "banner\nTERMKITE_HERDR_PROBE_V4\nBACKEND=herdr\nBIN=/usr/bin/herdr\nVER=herdr 0.9.5\nRUNNING=1\nSESSIONS=default\nSOCKET=/home/u/.config/herdr/herdr.sock\n";
         let res = parse_probe_output(out);
         assert!(res.installed);
-        assert_eq!(res.binary_path, "/home/u/.cargo/bin/hc");
-        assert_eq!(res.version, "hc 0.5.0");
+        assert_eq!(res.backend, "herdr");
+        assert_eq!(res.binary_path, "/usr/bin/herdr");
+        assert_eq!(res.version, "herdr 0.9.5");
         assert!(res.running);
-        assert_eq!(res.sessions, vec!["default", "work"]);
-        assert_eq!(res.socket_path, "/run/user/1000/herdr-core/default.sock");
+        assert_eq!(res.sessions, vec!["default"]);
+        assert_eq!(res.socket_path, "/home/u/.config/herdr/herdr.sock");
+        assert_eq!(res.attach_command, "'/usr/bin/herdr'");
+    }
+
+    #[test]
+    fn parses_herdr_core_probe_output() {
+        let out = "TERMKITE_HERDR_PROBE_V4\nBACKEND=core\nBIN=/home/u/.cargo/bin/hc\nVER=hc 0.5.0\nRUNNING=1\nSESSIONS=default,work\nSOCKET=/run/user/1000/herdr-core/default.sock\n";
+        let res = parse_probe_output(out);
+        assert!(res.installed);
+        assert_eq!(res.backend, "core");
+        assert_eq!(res.binary_path, "/home/u/.cargo/bin/hc");
+        assert_eq!(res.attach_command, "'/home/u/.cargo/bin/hc' attach");
     }
 }

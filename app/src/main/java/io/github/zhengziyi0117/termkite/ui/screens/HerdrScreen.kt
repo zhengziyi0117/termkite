@@ -210,7 +210,7 @@ fun HerdrScreen(
                     color = cs.onBackground,
                 )
                 Text(
-                    text = "Herdr Core · 原生对话式 AI 协作（免看终端）",
+                    text = "原生对话式 AI 协作 · 免看终端直连 Herdr / Core",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
@@ -346,7 +346,7 @@ fun HerdrScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             BadgePill(
-                                text = probe.version.ifBlank { "Herdr Core" },
+                                text = dashboard?.version?.ifBlank { null } ?: probe.version.ifBlank { "Herdr" },
                                 containerColor = cs.tertiaryContainer,
                                 contentColor = cs.onTertiaryContainer,
                             )
@@ -1372,7 +1372,7 @@ private fun EmptyHerdrNoHostCard(onOpenHosts: () -> Unit) {
                 }
                 Text("连接主机以开启 Herdr AI", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
                 Text(
-                    "TermKite 专注新版 Herdr Core (hc)，连接后直接以 ChatGPT 风格的原生气泡界面与远端 Claude / Codex / OpenCode 对话，完全不需要看终端。",
+                    "支持 Herdr (0.9+) 与 Herdr Core (hc)，连接后直接以 ChatGPT 风格的原生气泡界面与远端 Agy / Claude / Codex / OpenCode 对话，完全不需要看终端。",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
@@ -1409,12 +1409,12 @@ private fun HerdrCoreInstallCard(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "${session.label.removeSuffix(" · Herdr")} 未检测到 Herdr Core (hc)",
+                    text = "${session.label.removeSuffix(" · Herdr")} 未检测到 Herdr",
                     style = MaterialTheme.typography.titleMedium,
                     color = cs.onSurface,
                 )
                 Text(
-                    text = "TermKite 仅支持新版 Herdr Core (hc)。已自动扫描常见 PATH、~/.local/bin、~/.cargo/bin、~/.herdr/bin、Homebrew 与 Nix 路径。",
+                    text = "已自动扫描 herdr 与 hc（涵盖 /usr/bin、/usr/local/bin、~/.local/bin、~/.cargo/bin、~/.herdr/bin、Homebrew 与 Nix 路径）。",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
@@ -1426,7 +1426,7 @@ private fun HerdrCoreInstallCard(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("一键安装 Herdr Core")
+                        Text("一键安装 Herdr")
                     }
                     OutlinedButton(onClick = onRetry, shape = RoundedCornerShape(12.dp)) {
                         Text("重新探测")

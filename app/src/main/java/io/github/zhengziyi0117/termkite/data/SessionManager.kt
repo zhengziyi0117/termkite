@@ -316,8 +316,13 @@ class SessionManager(private val context: Context) {
 
     fun attachHerdrInNewTab(session: ActiveSession, targetId: String? = null, onOpened: () -> Unit) {
         val host = _hosts.value.find { it.id == session.hostId } ?: return
-        val bin = shellQuote(session.herdr.binaryPath.ifBlank { "hc" })
-        val cmd = if (!targetId.isNullOrBlank()) "$bin attach ${shellQuote(targetId)}" else "$bin attach"
+        val isHerdrServer = session.herdr.backend == "herdr" || session.herdr.binaryPath.endsWith("/herdr")
+        val bin = shellQuote(session.herdr.binaryPath.ifBlank { if (isHerdrServer) "herdr" else "hc" })
+        val cmd = if (isHerdrServer) {
+            if (!targetId.isNullOrBlank()) "$bin agent attach ${shellQuote(targetId)} || $bin" else bin
+        } else {
+            if (!targetId.isNullOrBlank()) "$bin attach ${shellQuote(targetId)}" else "$bin attach"
+        }
         connect(host, initialCommand = cmd, isHerdrTab = true) { onOpened() }
     }
 
