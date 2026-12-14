@@ -53,6 +53,7 @@ private fun normalizedLangToken(hintOrPath: String?): String {
 private val CONFIG_DATA_TOKENS = setOf(
     "json", "jsonl", "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "properties",
     "xml", "html", "htm", "svg", "css", "scss", "sql", "dockerfile", "md", "markdown", "mdx",
+    "sh", "bash", "zsh", "shell", "fish",
 )
 
 private val JSON_KEY_REGEX = Regex(""""(?:\\.|[^"\\])*"(?=\s*:)""")
@@ -62,6 +63,16 @@ private val BOOL_NULL_REGEX = Regex("""\b(?:true|false|null|none|yes|no)\b""", R
 private val YAML_KEY_REGEX = Regex("""(?m)^(\s*-?\s*)([A-Za-z0-9_.-]+)(\s*:)""")
 private val TOML_SECTION_REGEX = Regex("""(?m)^\s*\[+[^\]]+\]+""")
 private val HASH_COMMENT_REGEX = Regex("""(?m)(?:^|\s)#[^\n]*""")
+private val SHELL_KEYWORD_REGEX = Regex(
+    """\b(?:if|then|else|elif|fi|for|in|do|done|while|until|case|esac|function|local|export|unset|return|exit|set|shift|trap|eval|exec|source|sudo|cd|ls|cat|grep|rg|sed|awk|find|xargs|head|tail|curl|wget|git|gh|cargo|rustc|gradle|gradlew|npm|pnpm|yarn|python3?|pip|docker|kubectl|ssh|scp|rsync|chmod|chown|mkdir|rm|cp|mv|ln|tar|unzip|zip|echo|printf|test|true|false|herdr|hc|adb|sdkmanager)\b""",
+)
+private val SHELL_VAR_REGEX = Regex("""\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9?#@*]""")
+private val SHELL_FLAG_REGEX = Regex("""(?<=^|\s)--?[A-Za-z0-9][A-Za-z0-9_.-]*""")
+private val SHELL_OP_REGEX = Regex("""&&|\|\||2>&1|>>|<<|\||;|>|<""")
+private val TERM_ERR_REGEX = Regex("""(?i)\b(?:error(?:\[[^\]]+\])?|failed|failure|fatal|panic|exception|unhandled|denied|refused)\b""")
+private val TERM_WARN_REGEX = Regex("""(?i)\b(?:warning|warn|deprecated|skipped)\b""")
+private val TERM_OK_REGEX = Regex("""(?i)\b(?:ok|passed|success|successful|succeeded|done|finished)\b|✓|✔""")
+private val TERM_PATH_REGEX = Regex("""(?:^|[\s(])((?:~|/)?[\w./-]+\.(?:kt|kts|rs|java|py|ts|tsx|js|jsx|go|c|cpp|h|hpp|json|jsonl|yaml|yml|toml|xml|md|sh|sql|gradle)(?::\d+(?::\d+)?)?)""")
 private val SQL_KEYWORD_REGEX = Regex(
     """\b(?:SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|TABLE|ALTER|DROP|INDEX|JOIN|LEFT|RIGHT|INNER|OUTER|ON|GROUP|BY|ORDER|ASC|DESC|LIMIT|OFFSET|HAVING|UNION|ALL|AS|AND|OR|NOT|IN|IS|NULL|PRIMARY|KEY|FOREIGN|REFERENCES|DEFAULT|UNIQUE|DISTINCT|CASE|WHEN|THEN|ELSE|END|COUNT|SUM|AVG|MIN|MAX)\b""",
     RegexOption.IGNORE_CASE,
@@ -193,6 +204,88 @@ private fun highlightStructuredFormat(
                     addStyle(SpanStyle(color = sectionColor), it.range.first, it.range.last + 1)
                 }
             }
+
+            "sh", "bash", "zsh", "shell", "fish" -> {
+                SHELL_OP_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = keywordColor, fontWeight = FontWeight.SemiBold), it.range.first, it.range.last + 1)
+                }
+                SHELL_KEYWORD_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = tagColor, fontWeight = FontWeight.SemiBold), it.range.first, it.range.last + 1)
+                }
+                SHELL_FLAG_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = numberColor), it.range.first, it.range.last + 1)
+                }
+                SHELL_VAR_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = sectionColor, fontWeight = FontWeight.Medium), it.range.first, it.range.last + 1)
+                }
+                STRING_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = stringColor), it.range.first, it.range.last + 1)
+                }
+                HASH_COMMENT_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = commentColor), it.range.first, it.range.last + 1)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Highlights command/tool terminal stdout with semantic colors for errors, warnings, success markers,
+ * file paths with line numbers, and inline diff markers.
+ */
+fun highlightTerminalOutput(
+    output: String,
+    isDark: Boolean,
+): AnnotatedString {
+    if (output.isEmpty() || output.length > MAX_HIGHLIGHT_CHARS) {
+        return AnnotatedString(output)
+    }
+    val errColor = if (isDark) Color(0xFFFF7B72) else Color(0xFFCF222E)
+    val warnColor = if (isDark) Color(0xFFF2CC60) else Color(0xFF9A6700)
+    val okColor = if (isDark) Color(0xFF7EE787) else Color(0xFF116329)
+    val pathColor = if (isDark) Color(0xFF79C0FF) else Color(0xFF0550AE)
+    val hunkColor = if (isDark) Color(0xFFD2A8FF) else Color(0xFF8250DF)
+
+    return buildAnnotatedString {
+        append(output)
+        var lineStart = 0
+        for (i in 0..output.length) {
+            if (i == output.length || output[i] == '\n') {
+                if (i > lineStart) {
+                    val line = output.substring(lineStart, i)
+                    when {
+                        line.startsWith("@@") -> addStyle(
+                            SpanStyle(color = hunkColor, fontWeight = FontWeight.Medium),
+                            lineStart,
+                            i,
+                        )
+                        line.startsWith("+") && !line.startsWith("+++") -> addStyle(
+                            SpanStyle(color = okColor),
+                            lineStart,
+                            i,
+                        )
+                        line.startsWith("-") && !line.startsWith("---") -> addStyle(
+                            SpanStyle(color = errColor),
+                            lineStart,
+                            i,
+                        )
+                    }
+                }
+                lineStart = i + 1
+            }
+        }
+        TERM_PATH_REGEX.findAll(output).forEach { m ->
+            val g = m.groups[1] ?: return@forEach
+            addStyle(SpanStyle(color = pathColor), g.range.first, g.range.last + 1)
+        }
+        TERM_OK_REGEX.findAll(output).forEach {
+            addStyle(SpanStyle(color = okColor, fontWeight = FontWeight.SemiBold), it.range.first, it.range.last + 1)
+        }
+        TERM_WARN_REGEX.findAll(output).forEach {
+            addStyle(SpanStyle(color = warnColor, fontWeight = FontWeight.SemiBold), it.range.first, it.range.last + 1)
+        }
+        TERM_ERR_REGEX.findAll(output).forEach {
+            addStyle(SpanStyle(color = errColor, fontWeight = FontWeight.SemiBold), it.range.first, it.range.last + 1)
         }
     }
 }
