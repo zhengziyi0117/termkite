@@ -148,7 +148,7 @@ fun ConversationStickyHeader(
                     enabled = state.canJumpPrev,
                     size = 30.dp,
                     iconSize = 18.dp,
-                    contentColor = if (state.canJumpPrev) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.35f),
+                    contentColor = cs.onSurface,
                     onClick = onJumpPrev,
                 )
                 ExpressiveIconButton(
@@ -157,7 +157,7 @@ fun ConversationStickyHeader(
                     enabled = state.canJumpNext,
                     size = 30.dp,
                     iconSize = 18.dp,
-                    contentColor = if (state.canJumpNext) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.35f),
+                    contentColor = cs.onSurface,
                     onClick = onJumpNext,
                 )
                 ExpressiveIconButton(

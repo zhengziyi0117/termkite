@@ -58,6 +58,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -133,6 +135,7 @@ import io.github.zhengziyi0117.termkite.data.HarnessCommandAction
 import io.github.zhengziyi0117.termkite.data.HarnessCommandAdapter
 import io.github.zhengziyi0117.termkite.data.HarnessInfoKind
 import io.github.zhengziyi0117.termkite.data.HarnessSlashSpec
+import io.github.zhengziyi0117.termkite.data.InlineMentionHelper
 import io.github.zhengziyi0117.termkite.data.ModelCatalogGrouper
 import io.github.zhengziyi0117.termkite.data.OutgoingMessageState
 import io.github.zhengziyi0117.termkite.data.PendingOutgoingMessage
@@ -146,6 +149,7 @@ import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
+import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.ui.components.ActiveBackgroundActivityStrip
 import io.github.zhengziyi0117.termkite.ui.components.AgentBrandAvatar
 import io.github.zhengziyi0117.termkite.ui.components.AttachmentActionSheet
@@ -806,9 +810,14 @@ private fun HerdrAiChatView(
     var uploadingAttachment by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
     var commandFeedback by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
+    var compactingActive by remember(session.sessionId, item.id) { mutableStateOf(false) }
+    var compactingBaselinePct by remember(session.sessionId, item.id) { mutableStateOf(-1) }
+    var compactingBaselineCompactCount by remember(session.sessionId, item.id) { mutableStateOf(0) }
     var optimisticModelLabel by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
     var optimisticEffort by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
     var optimisticFastMode by remember(session.sessionId, item.id) { mutableStateOf<Boolean?>(null) }
+    var mentionDirCache by remember(session.sessionId, item.id) { mutableStateOf<Map<String, List<SftpEntryDto>>>(emptyMap()) }
+    var mentionLoadingDir by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
 
     var showControlSheet by remember { mutableStateOf(false) }
     var showRawPeek by remember { mutableStateOf(false) }
@@ -947,11 +956,16 @@ private fun HerdrAiChatView(
             is HarnessCommandAction.SwitchModelSilent -> {
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
                 val shown = displayModelOverride?.takeIf { it.isNotBlank() } ?: action.displayModel
+                val rawTarget = action.commandToSend.removePrefix("/model ").trim()
                 optimisticModelLabel = shown
-                val extractedEffort = ModelCatalogGrouper.extractEffortFromModel(action.commandToSend.removePrefix("/model ").trim())
-                    ?: ModelCatalogGrouper.extractEffortFromModel(shown)
-                if (!extractedEffort.isNullOrBlank()) {
-                    optimisticEffort = extractedEffort
+                if (ModelCatalogGrouper.isOrchestratorModel(rawTarget, shown)) {
+                    optimisticEffort = ""
+                } else {
+                    val extractedEffort = ModelCatalogGrouper.extractEffortFromModel(rawTarget)
+                        ?: ModelCatalogGrouper.extractEffortFromModel(shown)
+                    if (!extractedEffort.isNullOrBlank()) {
+                        optimisticEffort = extractedEffort
+                    }
                 }
                 commandFeedback = "已切换模型 → $shown"
                 dispatchPrompt(action.commandToSend, showOptimistic = false)
@@ -983,7 +997,16 @@ private fun HerdrAiChatView(
             }
             is HarnessCommandAction.RunSilentControl -> {
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
-                commandFeedback = action.feedbackText
+                val isCompact = action.commandToSend.trim().startsWith("/compact", ignoreCase = true)
+                if (isCompact) {
+                    compactingBaselinePct = contextInfo.contextPercent
+                    compactingBaselineCompactCount = chatSnapshot?.messages.orEmpty()
+                        .count { it.id.startsWith("a-compact-") || it.text.contains("上下文已压缩") }
+                    compactingActive = true
+                    commandFeedback = null
+                } else {
+                    commandFeedback = action.feedbackText
+                }
                 dispatchPrompt(action.commandToSend, showOptimistic = false)
                 scope.launch {
                     delay(900)
@@ -1094,6 +1117,70 @@ private fun HerdrAiChatView(
             allSlashCommands.filter { it.command.lowercase().startsWith(q) || it.command.lowercase().contains(q) }.take(6)
         } else {
             emptyList()
+        }
+    }
+
+    val activeAtMention = remember(composerText) {
+        InlineMentionHelper.findActiveMention(composerText)
+    }
+    val mentionTargetDir = remember(activeAtMention, effectiveCwd) {
+        activeAtMention?.let { InlineMentionHelper.resolveRemoteDir(effectiveCwd, it.subDirRel) }
+    }
+    LaunchedEffect(session.sessionId, mentionTargetDir) {
+        val dir = mentionTargetDir ?: return@LaunchedEffect
+        if (mentionDirCache.containsKey(dir)) return@LaunchedEffect
+        mentionLoadingDir = dir
+        sessionManager.sftpListDir(session.sessionId, dir).onSuccess { listing ->
+            val sorted = listing.entries
+                .filterNot { it.name.startsWith(".") }
+                .sortedWith(compareByDescending<SftpEntryDto> { it.isDir }.thenBy { it.name.lowercase() })
+            mentionDirCache = mentionDirCache + (dir to sorted)
+        }
+        if (mentionLoadingDir == dir) mentionLoadingDir = null
+    }
+    val inlineAtMatches = remember(activeAtMention, mentionTargetDir, mentionDirCache) {
+        val m = activeAtMention ?: return@remember emptyList<SftpEntryDto>()
+        val entries = mentionTargetDir?.let { mentionDirCache[it] }.orEmpty()
+        val q = m.nameFilter.trim().lowercase()
+        val matched = if (q.isEmpty()) entries else entries.filter { it.name.lowercase().contains(q) }
+        matched.take(8)
+    }
+
+    // Active /compact lifecycle watcher: polls briskly while compacting and updates Context Ring immediately on done.
+    LaunchedEffect(compactingActive) {
+        if (!compactingActive) return@LaunchedEffect
+        val deadline = System.currentTimeMillis() + 45_000L
+        var sawWorking = false
+        while (isActive && compactingActive && System.currentTimeMillis() < deadline) {
+            delay(1_200)
+            pollChat()
+            val snap = chatSnapshot
+            val nowCompactCount = snap?.messages.orEmpty()
+                .count { it.id.startsWith("a-compact-") || it.text.contains("上下文已压缩") }
+            val nowPct = snap?.context?.contextPercent ?: -1
+            val nowStatus = snap?.status.orEmpty()
+            if (nowStatus == "working") sawWorking = true
+
+            val checkpointArrived = nowCompactCount > compactingBaselineCompactCount
+            val pctDropped = compactingBaselinePct > 2 && nowPct in 0 until compactingBaselinePct
+            val workingFinished = sawWorking && nowStatus == "idle" &&
+                (snap?.statusMessage.orEmpty().contains("压缩").not())
+
+            if (checkpointArrived || pctDropped || workingFinished) {
+                compactingActive = false
+                refreshCapabilities(force = true)
+                commandFeedback = if (compactingBaselinePct >= 0 && nowPct >= 0) {
+                    "上下文已压缩（${compactingBaselinePct}% → ${nowPct}%）"
+                } else {
+                    "上下文压缩完成"
+                }
+                break
+            }
+        }
+        if (compactingActive) {
+            compactingActive = false
+            pollChat()
+            refreshCapabilities(force = true)
         }
     }
 
@@ -1578,6 +1665,47 @@ private fun HerdrAiChatView(
             }
         }
 
+        // Live Compaction Progress Banner (visible while /compact is running)
+        AnimatedVisibility(visible = compactingActive || chatSnapshot?.statusMessage?.contains("压缩") == true) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = cs.primaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ExpressiveLoadingIndicator(
+                            size = 18.dp,
+                            color = cs.onPrimaryContainer,
+                        )
+                        Text(
+                            text = if (compactingBaselinePct >= 0) {
+                                "正在压缩上下文（当前 ${compactingBaselinePct}%）…"
+                            } else {
+                                "正在压缩上下文…"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = cs.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    ExpressiveWavyProgress(
+                        color = cs.primary,
+                        trackColor = cs.onPrimaryContainer.copy(alpha = 0.16f),
+                    )
+                }
+            }
+        }
+
         // Inline Native Command Feedback Pill (auto-dismissing, zero ghost bubbles)
         AnimatedVisibility(visible = commandFeedback != null) {
             Surface(
@@ -1676,6 +1804,105 @@ private fun HerdrAiChatView(
             }
         }
 
+        // Live Inline @File Mention Suggestions
+        AnimatedVisibility(visible = activeAtMention != null && inlineSlashMatches.isEmpty()) {
+            val mention = activeAtMention
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (mentionLoadingDir != null && inlineAtMatches.isEmpty()) {
+                    item(key = "mention_loading") {
+                        Surface(shape = RoundedCornerShape(14.dp), color = cs.surfaceContainerHigh) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.8.dp)
+                                Text("读取工作区文件…", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                items(inlineAtMatches, key = { it.path }) { entry ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.surfaceContainerHigh,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                if (mention != null) {
+                                    val nextText = InlineMentionHelper.applySelection(
+                                        currentText = composerText,
+                                        mention = mention,
+                                        entryName = entry.name,
+                                        isDir = entry.isDir,
+                                    )
+                                    sessionManager.updateChatDraft(session.hostId, item.id, nextText)
+                                }
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (entry.isDir) Icons.Rounded.Folder else Icons.Rounded.Description,
+                                contentDescription = null,
+                                tint = if (entry.isDir) cs.primary else cs.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = if (entry.isDir) "${entry.name}/" else entry.name,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                item(key = "mention_browse_all") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.secondaryContainer,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                if (mention != null) {
+                                    val trimmed = composerText.substring(0, mention.startIndex).trimEnd()
+                                    sessionManager.updateChatDraft(session.hostId, item.id, trimmed)
+                                }
+                                showRemoteFileSheet = true
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                tint = cs.onSecondaryContainer,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "浏览全部…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSecondaryContainer,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Pending Attachments Preview Strip (tappable full-screen image zoom & remote file viewer)
         AnimatedVisibility(visible = uploadingAttachment || pendingAttachments.isNotEmpty()) {
             ChatAttachmentPendingStrip(
@@ -1736,7 +1963,7 @@ private fun HerdrAiChatView(
                 ) {
                     if (composerText.isEmpty()) {
                         Text(
-                            text = "输入消息或 / 命令…",
+                            text = "输入消息、@ 文件或 / 命令…",
                             style = MaterialTheme.typography.bodyLarge,
                             color = cs.onSurfaceVariant.copy(alpha = 0.72f),
                             maxLines = 1,
@@ -1753,7 +1980,7 @@ private fun HerdrAiChatView(
                     )
                 }
 
-                // Persistent bottom action row inside the composer dock
+                // Persistent bottom action row inside the composer dock (all uploads unified under '+')
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1761,22 +1988,35 @@ private fun HerdrAiChatView(
                 ) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Add,
-                        contentDescription = "附件与引用",
+                        contentDescription = "图片与文件",
                         containerColor = cs.surfaceContainerHighest,
                         contentColor = cs.onSurface,
                         size = 34.dp,
                         iconSize = 18.dp,
                         onClick = { showAttachmentSheet = true },
                     )
-                    ExpressiveIconButton(
-                        icon = Icons.Rounded.PhotoLibrary,
-                        contentDescription = "相册图片",
-                        containerColor = Color.Transparent,
-                        contentColor = cs.onSurfaceVariant,
-                        size = 34.dp,
-                        iconSize = 19.dp,
-                        onClick = { imagePickerLauncher.launch("image/*") },
-                    )
+                    // Clean '@' pill to quote remote project files (or trigger inline @ autocomplete)
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.surfaceContainerHighest,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .clickable { showRemoteFileSheet = true },
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "@",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
                     // Clean '/' pill for slash commands (no duplicate lightning bolt icon)
                     Surface(
                         shape = CircleShape,

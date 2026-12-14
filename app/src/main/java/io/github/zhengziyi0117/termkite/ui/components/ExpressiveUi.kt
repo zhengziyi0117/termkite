@@ -240,12 +240,16 @@ fun ExpressiveIconButton(
         label = "icon_btn_corner",
     )
     val bg by animateColorAsState(
-        targetValue = if (enabled) containerColor else containerColor.copy(alpha = 0.45f),
+        targetValue = when {
+            enabled -> containerColor
+            containerColor.alpha == 0f -> Color.Transparent
+            else -> containerColor.copy(alpha = containerColor.alpha * 0.45f)
+        },
         animationSpec = ExpressiveTokens.effectsSpring(),
         label = "icon_btn_bg",
     )
     val fg by animateColorAsState(
-        targetValue = if (enabled) contentColor else contentColor.copy(alpha = 0.4f),
+        targetValue = if (enabled) contentColor else contentColor.copy(alpha = contentColor.alpha * 0.34f),
         animationSpec = ExpressiveTokens.effectsSpring(),
         label = "icon_btn_fg",
     )
