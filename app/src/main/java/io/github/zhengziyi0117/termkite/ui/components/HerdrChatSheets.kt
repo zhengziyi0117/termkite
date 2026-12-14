@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
@@ -2128,30 +2129,38 @@ fun ToolCallDetailSheet(
     onOpenFileLink: (ParsedFileLink) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val isDark = cs.background.luminance() < 0.5f
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var copiedInput by remember(tool) { mutableStateOf(false) }
+    var copiedMeta by remember(tool) { mutableStateOf(false) }
     var copiedOutput by remember(tool) { mutableStateOf(false) }
+    var fullscreenTerminalOutput by remember(tool) { mutableStateOf<Pair<String, String>?>(null) }
 
-    val fileLink = remember(tool, baseCwd) {
-        val candidate = when {
-            looksLikeFilePath(tool.summary) -> tool.summary
-            else -> tool.inputDetail.lines().firstNotNullOfOrNull { line ->
-                val trimmed = line.trim()
-                val value = when {
-                    trimmed.startsWith("Path:") -> trimmed.removePrefix("Path:").trim()
-                    trimmed.startsWith("file_path:") -> trimmed.removePrefix("file_path:").trim()
-                    trimmed.startsWith("path:") -> trimmed.removePrefix("path:").trim()
-                    else -> null
-                }
-                value?.takeIf { looksLikeFilePath(it) }
+    val presentation = remember(tool) { classifyToolPresentation(tool) }
+
+    val fileLink = remember(presentation, baseCwd) {
+        presentation.filePath?.let { rawPath ->
+            val withRange = when {
+                presentation.lineRangeStart != null && presentation.lineRangeEnd != null ->
+                    "$rawPath#L${presentation.lineRangeStart}-L${presentation.lineRangeEnd}"
+                presentation.lineRangeStart != null ->
+                    "$rawPath#L${presentation.lineRangeStart}"
+                else -> rawPath
             }
+            parseFileLinkTarget(withRange, baseCwd)
         }
-        candidate?.let { parseFileLinkTarget(it, baseCwd) }
     }
 
     val isError = tool.status.equals("error", ignoreCase = true)
-    val inputText = tool.inputDetail.ifBlank { tool.summary }
+    val headerIcon = when (presentation.category) {
+        ToolCategory.COMMAND -> Icons.Rounded.Terminal
+        ToolCategory.EDIT -> Icons.Rounded.Edit
+        ToolCategory.WRITE -> Icons.Rounded.Edit
+        ToolCategory.READ -> Icons.Rounded.Description
+        ToolCategory.SEARCH -> Icons.Rounded.Search
+        ToolCategory.GENERIC -> Icons.Rounded.Build
+    }
+    val fileBaseName = presentation.filePath?.substringAfterLast('/')
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2160,10 +2169,10 @@ fun ToolCallDetailSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.82f)
+                .fillMaxHeight(0.86f)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // Header
             Row(
@@ -2179,7 +2188,7 @@ fun ToolCallDetailSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Build,
+                        imageVector = headerIcon,
                         contentDescription = null,
                         tint = if (isError) cs.onErrorContainer else cs.onSecondaryContainer,
                         modifier = Modifier.size(18.dp),
@@ -2247,17 +2256,50 @@ fun ToolCallDetailSheet(
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (inputText.isNotBlank()) {
+                // 1. Highlighted Command block (run_command / Bash / exec_command)
+                if (!presentation.commandCode.isNullOrBlank()) {
+                    RichCodeBlockCard(
+                        code = presentation.commandCode,
+                        language = "bash",
+                        codeFontFamily = codeFont,
+                        isDark = isDark,
+                        headerLabel = "bash · 指令",
+                    )
+                }
+
+                // 2. Highlighted GitHub-style Diff block (edit_file / Edit / patch)
+                if (!presentation.diffText.isNullOrBlank()) {
+                    DiffCodeCard(
+                        code = presentation.diffText,
+                        codeFontFamily = codeFont,
+                        isDark = isDark,
+                        headerLabel = if (!fileBaseName.isNullOrBlank()) "diff · $fileBaseName" else "diff",
+                    )
+                }
+
+                // 3. Highlighted written file content (write_file / Write)
+                if (!presentation.writtenCode.isNullOrBlank()) {
+                    RichCodeBlockCard(
+                        code = presentation.writtenCode,
+                        language = presentation.fileLanguage,
+                        codeFontFamily = codeFont,
+                        isDark = isDark,
+                        headerLabel = fileBaseName ?: presentation.fileLanguage ?: "write",
+                    )
+                }
+
+                // 4. Structured metadata key/value rows (Path, StartLine, EndLine, query, pattern, etc.)
+                if (presentation.metaPairs.isNotEmpty()) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = cs.surfaceContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2265,7 +2307,7 @@ fun ToolCallDetailSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "调用参数 / 指令",
+                                    text = "参数详情",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = cs.primary,
@@ -2276,8 +2318,9 @@ fun ToolCallDetailSheet(
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .clickable {
-                                            clipboard.setText(AnnotatedString(inputText))
-                                            copiedInput = true
+                                            val raw = tool.inputDetail.ifBlank { tool.summary }
+                                            clipboard.setText(AnnotatedString(raw))
+                                            copiedMeta = true
                                         },
                                 ) {
                                     Row(
@@ -2286,110 +2329,205 @@ fun ToolCallDetailSheet(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Icon(
-                                            imageVector = if (copiedInput) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                            imageVector = if (copiedMeta) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                                             contentDescription = "复制参数",
-                                            tint = if (copiedInput) SemanticColors.Emerald else cs.onSurfaceVariant,
+                                            tint = if (copiedMeta) SemanticColors.Emerald else cs.onSurfaceVariant,
                                             modifier = Modifier.size(12.dp),
                                         )
                                         Text(
-                                            text = if (copiedInput) "已复制" else "复制",
+                                            text = if (copiedMeta) "已复制" else "复制",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (copiedInput) SemanticColors.Emerald else cs.onSurfaceVariant,
+                                            color = if (copiedMeta) SemanticColors.Emerald else cs.onSurfaceVariant,
                                         )
                                     }
                                 }
                             }
                             SelectionContainer {
-                                Text(
-                                    text = inputText,
-                                    fontFamily = codeFont,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.5.sp,
-                                    color = cs.onSurface,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    presentation.metaPairs.forEach { (k, v) ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.Top,
+                                        ) {
+                                            Text(
+                                                text = k,
+                                                fontFamily = codeFont,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 11.5.sp,
+                                                color = cs.primary,
+                                                modifier = Modifier.width(86.dp),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = v,
+                                                fontFamily = codeFont,
+                                                fontSize = 11.5.sp,
+                                                lineHeight = 16.5.sp,
+                                                color = cs.onSurface,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
+                } else if (!presentation.fallbackRawInput.isNullOrBlank()) {
+                    val fallbackText = presentation.fallbackRawInput
+                    RichCodeBlockCard(
+                        code = fallbackText,
+                        language = if (fallbackText.trimStart().startsWith("{")) "json" else presentation.fileLanguage,
+                        codeFontFamily = codeFont,
+                        isDark = isDark,
+                        headerLabel = "调用参数",
+                    )
                 }
 
-                if (tool.outputDetail.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isError) cs.errorContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                // 5. Highlighted Execution Output (syntax-highlighted code for read_file, DiffCard for diffs, semantic terminal highlight for commands)
+                when (val out = presentation.output) {
+                    is ToolOutputPresentation.Diff -> {
+                        DiffCodeCard(
+                            code = out.diffText,
+                            codeFontFamily = codeFont,
+                            isDark = isDark,
+                            headerLabel = out.label,
+                        )
+                    }
+
+                    is ToolOutputPresentation.HighlightedCode -> {
+                        RichCodeBlockCard(
+                            code = out.code,
+                            language = out.language,
+                            codeFontFamily = codeFont,
+                            isDark = isDark,
+                            startLineNumber = out.startLine,
+                            headerLabel = out.label ?: out.language ?: "输出",
+                        )
+                    }
+
+                    is ToolOutputPresentation.Terminal -> {
+                        val highlightedOut = remember(out.text, isDark) {
+                            highlightTerminalOutput(out.text, isDark)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isError) cs.errorContainer.copy(alpha = 0.35f) else cs.surfaceContainerLowest,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = if (isError) "执行输出（异常）" else "执行输出",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isError) cs.error else cs.onSurfaceVariant,
-                                )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = cs.surfaceContainerHigh,
+                            Column {
+                                Row(
                                     modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            clipboard.setText(AnnotatedString(tool.outputDetail))
+                                        .fillMaxWidth()
+                                        .background(
+                                            if (isError) cs.errorContainer.copy(alpha = 0.55f)
+                                            else cs.surfaceContainerLow.copy(alpha = 0.7f),
+                                        )
+                                        .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = if (isError) "执行输出（异常）" else "执行输出",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isError) cs.error else cs.onSurfaceVariant,
+                                    )
+                                    out.exitCode?.let { code ->
+                                        val okExit = code == 0
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (okExit) {
+                                                if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg
+                                            } else {
+                                                cs.errorContainer
+                                            },
+                                        ) {
+                                            Text(
+                                                text = "exit $code",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (okExit) SemanticColors.Emerald else cs.error,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    IconButton(
+                                        onClick = {
+                                            fullscreenTerminalOutput = (tool.name.ifBlank { "输出" }) to out.text
+                                        },
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.OpenInFull,
+                                            contentDescription = "全屏查看输出",
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(out.text))
                                             copiedOutput = true
                                         },
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.size(28.dp),
                                     ) {
                                         Icon(
                                             imageVector = if (copiedOutput) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                                             contentDescription = "复制输出",
                                             tint = if (copiedOutput) SemanticColors.Emerald else cs.onSurfaceVariant,
-                                            modifier = Modifier.size(12.dp),
+                                            modifier = Modifier.size(14.dp),
                                         )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    SelectionContainer {
                                         Text(
-                                            text = if (copiedOutput) "已复制" else "复制",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (copiedOutput) SemanticColors.Emerald else cs.onSurfaceVariant,
+                                            text = highlightedOut,
+                                            fontFamily = codeFont,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.8.sp,
+                                            color = cs.onSurface,
                                         )
                                     }
                                 }
                             }
-                            SelectionContainer {
-                                Text(
-                                    text = tool.outputDetail,
-                                    fontFamily = codeFont,
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 16.5.sp,
-                                    color = cs.onSurface,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
                         }
                     }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "该步骤暂无捕获到输出内容（部分历史或精简日志不含返回体）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        )
+
+                    null -> {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = cs.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "该步骤暂无捕获到输出内容（部分历史或精简日志不含返回体）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    fullscreenTerminalOutput?.let { (title, content) ->
+        FullscreenCodeDialog(
+            title = title,
+            code = content,
+            language = presentation.fileLanguage ?: "bash",
+            onDismiss = { fullscreenTerminalOutput = null },
+        )
     }
 }

@@ -100,6 +100,8 @@ fun RichCodeBlockCard(
     language: String?,
     codeFontFamily: FontFamily,
     isDark: Boolean,
+    startLineNumber: Int = 1,
+    headerLabel: String? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
@@ -113,8 +115,13 @@ fun RichCodeBlockCard(
     val isLong = totalLines > COLLAPSE_LINE_THRESHOLD
     var expanded by remember(code) { mutableStateOf(!isLong) }
     val visibleLines = if (expanded || !isLong) highlightedLines else highlightedLines.take(COLLAPSED_PREVIEW_LINES)
-    val showLineNumbers = totalLines >= 3
-    val lineNumWidth = if (totalLines >= 100) 28.dp else 22.dp
+    val showLineNumbers = totalLines >= 3 || startLineNumber > 1
+    val maxDisplayedLine = startLineNumber + totalLines - 1
+    val lineNumWidth = when {
+        maxDisplayedLine >= 1000 -> 34.dp
+        maxDisplayedLine >= 100 -> 28.dp
+        else -> 22.dp
+    }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -133,15 +140,22 @@ fun RichCodeBlockCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = language?.takeIf { it.isNotBlank() } ?: "code",
+                    text = headerLabel?.takeIf { it.isNotBlank() } ?: language?.takeIf { it.isNotBlank() } ?: "code",
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.sp,
                     color = cs.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 if (totalLines > 1) {
                     Text(
-                        text = "$totalLines 行",
+                        text = if (startLineNumber > 1) {
+                            "L$startLineNumber–${startLineNumber + totalLines - 1}"
+                        } else {
+                            "$totalLines 行"
+                        },
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.5.sp,
                         color = cs.onSurfaceVariant,
@@ -189,7 +203,7 @@ fun RichCodeBlockCard(
                         ) {
                             if (showLineNumbers) {
                                 Text(
-                                    text = (idx + 1).toString(),
+                                    text = (startLineNumber + idx).toString(),
                                     fontFamily = codeFontFamily,
                                     fontSize = 10.5.sp,
                                     lineHeight = 17.5.sp,
@@ -258,6 +272,7 @@ fun DiffCodeCard(
     code: String,
     codeFontFamily: FontFamily,
     isDark: Boolean,
+    headerLabel: String? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
@@ -297,11 +312,14 @@ fun DiffCodeCard(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "diff",
+                    text = headerLabel?.takeIf { it.isNotBlank() } ?: "diff",
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 11.sp,
                     color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 if (addedCount > 0) {
                     Text(
@@ -973,7 +991,7 @@ fun ScrollableMarkdownTable(
  * Fullscreen Sora Editor code reader modal for inspecting long code snippets from chat.
  */
 @Composable
-private fun FullscreenCodeDialog(
+internal fun FullscreenCodeDialog(
     title: String,
     code: String,
     language: String?,

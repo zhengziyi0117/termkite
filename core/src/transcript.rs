@@ -1723,11 +1723,11 @@ fn format_tool_input_detail(input: Option<&Value>) -> String {
             append_formatted_arg(&mut lines, k, v);
         }
         if !lines.is_empty() {
-            return truncate_detail(&lines.join("\n"), 6000);
+            return truncate_detail(&lines.join("\n"), 16_000);
         }
     }
     match serde_json::to_string_pretty(val) {
-        Ok(pretty) => truncate_detail(&pretty, 6000),
+        Ok(pretty) => truncate_detail(&pretty, 16_000),
         Err(_) => String::new(),
     }
 }
@@ -1742,10 +1742,11 @@ fn append_formatted_arg(lines: &mut Vec<String>, key: &str, v: &Value) {
     if trimmed.is_empty() {
         return;
     }
-    if trimmed.contains('\n') {
-        lines.push(format!("{key}:\n{trimmed}"));
+    let bounded = truncate_detail(trimmed, 6_000);
+    if bounded.contains('\n') {
+        lines.push(format!("{key}:\n{bounded}"));
     } else {
-        lines.push(format!("{key}: {trimmed}"));
+        lines.push(format!("{key}: {bounded}"));
     }
 }
 
@@ -1754,7 +1755,7 @@ fn extract_tool_result_text(content: Option<&Value>) -> String {
         return String::new();
     };
     match val {
-        Value::String(s) => truncate_detail(s.trim(), 8000),
+        Value::String(s) => truncate_detail(s.trim(), 12_000),
         Value::Array(arr) => {
             let mut parts = Vec::new();
             for item in arr {
@@ -1768,9 +1769,9 @@ fn extract_tool_result_text(content: Option<&Value>) -> String {
                     }
                 }
             }
-            truncate_detail(&parts.join("\n"), 8000)
+            truncate_detail(&parts.join("\n"), 12_000)
         }
-        other => truncate_detail(&other.to_string(), 8000),
+        other => truncate_detail(&other.to_string(), 12_000),
     }
 }
 
