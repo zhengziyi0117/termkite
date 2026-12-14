@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.OpenInFull
@@ -1918,6 +1920,193 @@ private fun AttachmentOptionRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RemoteDirectoryPickerSheet(
+    sessionId: Long,
+    initialPath: String,
+    sessionManager: SessionManager,
+    onDismiss: () -> Unit,
+    onSelectDirectory: (fullPath: String) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var currentPath by remember(initialPath) { mutableStateOf(initialPath.ifBlank { "~" }) }
+    var entries by remember { mutableStateOf<List<SftpEntryDto>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var filter by remember { mutableStateOf("") }
+
+    LaunchedEffect(sessionId, currentPath) {
+        loading = true
+        errorMsg = null
+        sessionManager.sftpListDir(sessionId, currentPath)
+            .onSuccess { listing ->
+                currentPath = listing.path
+                entries = listing.entries
+            }
+            .onFailure { err ->
+                errorMsg = err.message ?: "无法读取目录"
+            }
+        loading = false
+    }
+
+    val visibleDirs = remember(entries, filter) {
+        val q = filter.trim().lowercase()
+        entries.filter {
+            it.isDir && !it.name.startsWith(".") && (q.isEmpty() || it.name.lowercase().contains(q))
+        }.sortedBy { it.name.lowercase() }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.78f)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("选择项目目录", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = currentPath,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (currentPath != "/" && currentPath.contains('/')) {
+                    ExpressiveIconButton(
+                        icon = Icons.Rounded.ArrowUpward,
+                        contentDescription = "上级目录",
+                        size = 36.dp,
+                        onClick = {
+                            val parent = currentPath.trimEnd('/').substringBeforeLast('/', "/")
+                            currentPath = parent.ifEmpty { "/" }
+                        },
+                    )
+                }
+                Button(
+                    shape = CircleShape,
+                    onClick = {
+                        onSelectDirectory(currentPath)
+                        onDismiss()
+                    },
+                ) {
+                    Text("选此目录")
+                }
+            }
+
+            OutlinedTextField(
+                value = filter,
+                onValueChange = { filter = it },
+                placeholder = { Text("搜索文件夹…") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                singleLine = true,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            when {
+                loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ExpressiveLoadingIndicator(size = 36.dp)
+                    }
+                }
+
+                errorMsg != null -> {
+                    Text(errorMsg.orEmpty(), color = cs.error, style = MaterialTheme.typography.bodySmall)
+                }
+
+                visibleDirs.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (filter.isNotBlank()) "无匹配子目录" else "当前目录下无子文件夹，可直接点击右上角「选此目录」",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
+                    ) {
+                        itemsIndexed(visibleDirs, key = { _, e -> e.path }) { idx, dir ->
+                            ExpressiveGroupedRow(
+                                shape = groupedItemShape(idx, visibleDirs.size),
+                                onClick = {
+                                    filter = ""
+                                    currentPath = dir.path
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(cs.primaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FolderOpen,
+                                            contentDescription = null,
+                                            tint = cs.onPrimaryContainer,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = dir.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

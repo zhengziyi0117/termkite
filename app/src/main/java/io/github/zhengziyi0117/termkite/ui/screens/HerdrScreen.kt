@@ -180,6 +180,7 @@ import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
 import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.NativeInteractiveMenuCard
 import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
+import io.github.zhengziyi0117.termkite.ui.components.RemoteDirectoryPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.RemoteFilePickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ResumeHistorySheet
 import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
@@ -591,6 +592,9 @@ fun HerdrScreen(
         }
 
         if (showNewChatSheet) {
+            val recentCwds = remember(allItems) {
+                allItems.mapNotNull { it.cwd.trim().takeIf(String::isNotBlank) }.distinct().take(4)
+            }
             NewAiChatSheet(
                 sessionId = currentSession.sessionId,
                 preferences = preferences,
@@ -598,13 +602,14 @@ fun HerdrScreen(
                 initialAgent = prefillNewChatAgent,
                 initialPermissionMode = prefillNewChatPerm,
                 initialCwd = prefillNewChatCwd,
+                recentCwds = recentCwds,
                 onDismiss = {
                     showNewChatSheet = false
                     prefillNewChatAgent = null
                     prefillNewChatPerm = null
                     prefillNewChatCwd = ""
                 },
-                onStart = { name, cmd, cwd, openingPrompt ->
+                onStart = { name, cmd, cwd ->
                     showNewChatSheet = false
                     prefillNewChatAgent = null
                     prefillNewChatPerm = null
@@ -631,15 +636,6 @@ fun HerdrScreen(
                                 if (found != null) {
                                     cachedOpenedItem = found
                                     sessionManager.setActiveHerdrConversation(currentSession.sessionId, found.id)
-                                    if (openingPrompt.isNotBlank()) {
-                                        sessionManager.sendHerdrPromptAfterDelay(
-                                            sessionId = currentSession.sessionId,
-                                            hostId = currentSession.hostId,
-                                            targetId = found.id,
-                                            text = openingPrompt,
-                                            delayMs = 2_200L,
-                                        )
-                                    }
                                 } else {
                                     statusBanner = "已启动 $name"
                                 }
@@ -3193,37 +3189,25 @@ private fun NewAiChatSheet(
     initialAgent: String?,
     initialPermissionMode: AiPermissionMode?,
     initialCwd: String,
+    recentCwds: List<String>,
     onDismiss: () -> Unit,
-    onStart: (name: String, command: String, cwd: String, openingPrompt: String) -> Unit,
+    onStart: (name: String, command: String, cwd: String) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedAgent by remember { mutableStateOf(initialAgent ?: preferences.defaultAiAgent) }
     var permissionMode by remember { mutableStateOf(initialPermissionMode ?: preferences.defaultAiPermissionMode) }
     var customCmd by remember { mutableStateOf("") }
-    var modelOverride by remember { mutableStateOf("") }
     var continueLast by remember { mutableStateOf(preferences.defaultAiContinueLast) }
     var cwd by remember { mutableStateOf(initialCwd) }
-    var openingPrompt by remember { mutableStateOf("") }
-    var discoveredModels by remember(selectedAgent) { mutableStateOf<List<String>>(emptyList()) }
-    var loadingModels by remember(selectedAgent) { mutableStateOf(false) }
+    var showDirPicker by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
 
-    LaunchedEffect(sessionId, selectedAgent) {
-        if (selectedAgent == "custom") return@LaunchedEffect
-        loadingModels = true
-        sessionManager.discoverHerdrAgentCapabilities(sessionId, selectedAgent, cwd)
-            .onSuccess { caps ->
-                discoveredModels = caps.models.map { it.id }.take(12)
-            }
-        loadingModels = false
-    }
-
-    val previewCmd = remember(selectedAgent, permissionMode, modelOverride, continueLast, customCmd) {
+    val launchCmd = remember(selectedAgent, permissionMode, continueLast, customCmd) {
         buildAgentLaunchCommand(
             agent = selectedAgent,
             permissionMode = permissionMode,
-            model = modelOverride,
+            model = "",
             continueLast = continueLast,
             customCmd = customCmd,
         )
@@ -3249,33 +3233,76 @@ private fun NewAiChatSheet(
             ) {
                 Text("新建对话", style = MaterialTheme.typography.titleLarge)
                 Button(
-                    enabled = !submitting && previewCmd.isNotBlank(),
+                    enabled = !submitting && launchCmd.isNotBlank(),
                     shape = CircleShape,
                     onClick = {
                         if (submitting) return@Button
                         submitting = true
-                        val title = if (selectedAgent == "custom") previewCmd.ifBlank { "AI" } else selectedAgent
-                        onStart(title, previewCmd, cwd, openingPrompt.trim())
+                        val title = if (selectedAgent == "custom") launchCmd.ifBlank { "AI" } else selectedAgent
+                        onStart(title, launchCmd, cwd.trim())
                     },
                 ) {
                     Text("启动")
                 }
             }
 
-            ExpressiveSegmentedGroup(
-                options = listOf(
-                    SegmentedOption("agy", "Agy", drawableRes = R.drawable.ic_agent_agy_color, preserveDrawableColor = true),
-                    SegmentedOption("claude", "Claude", drawableRes = R.drawable.ic_agent_claude),
-                    SegmentedOption("codex", "Codex", drawableRes = R.drawable.ic_agent_codex),
-                    SegmentedOption("opencode", "Open", drawableRes = R.drawable.ic_agent_opencode),
-                    SegmentedOption("custom", "自定义", icon = Icons.Rounded.Terminal),
-                ),
-                selected = selectedAgent,
-                onSelect = {
-                    selectedAgent = it
-                    modelOverride = ""
-                },
-            )
+            // Horizontal scrollable agent pills (never truncates Claude / OpenCode)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val agents = listOf(
+                    Triple("agy", "Agy", R.drawable.ic_agent_agy_color),
+                    Triple("claude", "Claude", R.drawable.ic_agent_claude),
+                    Triple("codex", "Codex", R.drawable.ic_agent_codex),
+                    Triple("opencode", "OpenCode", R.drawable.ic_agent_opencode),
+                    Triple("custom", "自定义", null),
+                )
+                agents.forEach { (id, label, resId) ->
+                    val selected = selectedAgent == id
+                    val bg = if (selected) cs.primaryContainer else cs.surfaceContainerHigh
+                    val fg = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
+                    Surface(
+                        shape = CircleShape,
+                        color = bg,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { selectedAgent = id },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (resId != null) {
+                                Icon(
+                                    painter = androidx.compose.ui.res.painterResource(resId),
+                                    contentDescription = null,
+                                    tint = if (id == "agy") Color.Unspecified else fg,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Terminal,
+                                    contentDescription = null,
+                                    tint = fg,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = fg,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
 
             if (selectedAgent == "custom") {
                 OutlinedTextField(
@@ -3297,88 +3324,144 @@ private fun NewAiChatSheet(
                     selected = permissionMode,
                     onSelect = { permissionMode = it },
                 )
+            }
 
-                if (loadingModels || discoveredModels.isNotEmpty()) {
-                    Row(
+            // SFTP Directory Picker Row (1-tap remote folder browser, aligned to 14dp + 36dp + 12dp grid)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = cs.surfaceContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { showDirPicker = true },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(cs.primaryContainer),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        if (loadingModels) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        }
-                        CompactPillChip(
-                            label = "默认模型",
-                            selected = modelOverride.isBlank(),
-                            onClick = { modelOverride = "" },
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            tint = cs.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp),
                         )
-                        discoveredModels.forEach { m ->
-                            CompactPillChip(
-                                label = m,
-                                selected = modelOverride == m,
-                                onClick = { modelOverride = if (modelOverride == m) "" else m },
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "项目目录",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.onSurfaceVariant,
+                        )
+                        Text(
+                            text = cwd.trim().ifBlank { "~（默认主目录）" },
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (cwd.isNotBlank()) {
+                        IconButton(
+                            onClick = { cwd = "" },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "恢复默认目录",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "选择目录",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
+            }
 
-                if (selectedAgent == "agy" || selectedAgent == "claude" || selectedAgent == "codex") {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = cs.surfaceContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { continueLast = !continueLast },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(Icons.Rounded.History, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            Text("续接上次会话", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                            Switch(checked = continueLast, onCheckedChange = { continueLast = it })
-                        }
+            if (recentCwds.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    recentCwds.forEach { recent ->
+                        CompactPillChip(
+                            label = shortPath(recent),
+                            selected = cwd.trim() == recent,
+                            onClick = { cwd = recent },
+                        )
                     }
                 }
             }
 
-            OutlinedTextField(
-                value = cwd,
-                onValueChange = { cwd = it },
-                placeholder = { Text("项目目录（可选，如 ~/RustProject）") },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = openingPrompt,
-                onValueChange = { openingPrompt = it },
-                placeholder = { Text("首条消息（可选）") },
-                maxLines = 3,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            if (previewCmd.isNotBlank()) {
+            if (selectedAgent == "agy" || selectedAgent == "claude" || selectedAgent == "codex") {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = cs.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = cs.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { continueLast = !continueLast },
                 ) {
-                    Text(
-                        text = "$ $previewCmd",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHighest),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Text(
+                            text = "续接上次会话",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(checked = continueLast, onCheckedChange = { continueLast = it })
+                    }
                 }
             }
         }
+    }
+
+    if (showDirPicker) {
+        RemoteDirectoryPickerSheet(
+            sessionId = sessionId,
+            initialPath = cwd.trim().ifBlank { "~" },
+            sessionManager = sessionManager,
+            onDismiss = { showDirPicker = false },
+            onSelectDirectory = { selectedPath -> cwd = selectedPath },
+        )
     }
 }
 
