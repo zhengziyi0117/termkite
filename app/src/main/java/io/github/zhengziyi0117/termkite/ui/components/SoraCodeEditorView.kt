@@ -60,6 +60,12 @@ import java.io.File
 class SoraEditorController {
     internal var editor: CodeEditor? = null
 
+    val isAttached: Boolean
+        get() = editor != null
+
+    /** Returns null when the underlying CodeEditor view is detached so callers never write accidental empty strings. */
+    fun readTextOrNull(): String? = editor?.text?.toString()
+
     fun currentText(): String = editor?.text?.toString().orEmpty()
 
     fun setText(text: String) {

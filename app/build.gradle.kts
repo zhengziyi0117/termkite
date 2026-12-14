@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.zhengziyi0117.termkite"
         minSdk = 26
         targetSdk = 35
-        versionCode = 312
-        versionName = "3.9.0"
+        versionCode = 313
+        versionName = "3.10.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -91,4 +91,11 @@ dependencies {
     implementation("io.github.rosemoe:editor:0.23.7")
     implementation("com.valentinilk.shimmer:compose-shimmer:1.3.3")
     implementation("ru.noties:jlatexmath-android:0.2.0")
+
+    // Official AndroidX WebKit for WebViewAssetLoader (sandboxed offline Mermaid rendering)
+    implementation("androidx.webkit:webkit:1.12.1")
+
+    // Unit testing for state machines, storage safety, editor retries & routing
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }

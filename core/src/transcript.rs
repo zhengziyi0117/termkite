@@ -86,20 +86,137 @@ pub struct HerdrChatSnapshot {
     pub interactive_prompt: Option<InteractivePrompt>,
 }
 
+#[derive(Clone)]
 struct ParsedTranscript {
     messages: Vec<ChatMessage>,
     context: ChatContextInfo,
 }
 
-pub async fn fetch_chat_snapshot(
+#[derive(Clone)]
+pub struct TranscriptCacheEntry {
+    locator_key: String,
+    resolved_path: String,
+    inode: String,
+    offset: u64,
+    mtime: String,
+    partial_line: String,
+    raw_window: String,
+    parsed: ParsedTranscript,
+    codex_config_model: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TranscriptLocatorKind {
+    ExactPath(String),
+    AgySessionId(String),
+    ClaudeSessionId(String),
+    ClaudeSingleCwd(String),
+    CodexSessionId(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TranscriptLocator {
+    source: &'static str,
+    kind: TranscriptLocatorKind,
+}
+
+impl TranscriptLocator {
+    fn cache_key(&self) -> String {
+        match &self.kind {
+            TranscriptLocatorKind::ExactPath(p) => format!("{}|path|{p}", self.source),
+            TranscriptLocatorKind::AgySessionId(id) => format!("{}|id|{id}", self.source),
+            TranscriptLocatorKind::ClaudeSessionId(id) => format!("{}|id|{id}", self.source),
+            TranscriptLocatorKind::ClaudeSingleCwd(c) => format!("{}|cwd|{c}", self.source),
+            TranscriptLocatorKind::CodexSessionId(id) => format!("{}|id|{id}", self.source),
+        }
+    }
+}
+
+/// Strictly resolves a transcript source bound to this pane/session.
+/// Never guesses a globally most-recently-modified log file across unrelated sessions/projects.
+fn resolve_transcript_locator(item: &HerdrItem) -> Option<TranscriptLocator> {
+    let lower_agent = item.agent_kind.to_ascii_lowercase();
+    let explicit_kind = item
+        .labels
+        .get("herdr.transcript.kind")
+        .or_else(|| item.labels.get("whip.transcript.kind"))
+        .map(String::as_str);
+    let explicit_val = item
+        .labels
+        .get("herdr.transcript.value")
+        .or_else(|| item.labels.get("whip.transcript.value"))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+
+    if explicit_kind == Some("path") {
+        if let Some(path) = explicit_val {
+            let source = if lower_agent.contains("codex") {
+                "codex_jsonl"
+            } else if lower_agent == "agy" || lower_agent.contains("antigravity") {
+                "agy_jsonl"
+            } else {
+                "claude_jsonl"
+            };
+            return Some(TranscriptLocator {
+                source,
+                kind: TranscriptLocatorKind::ExactPath(path.to_owned()),
+            });
+        }
+    }
+
+    let session_id = if explicit_kind == Some("id") {
+        explicit_val
+    } else {
+        None
+    };
+
+    if lower_agent == "agy" || lower_agent.contains("antigravity") {
+        return session_id.map(|id| TranscriptLocator {
+            source: "agy_jsonl",
+            kind: TranscriptLocatorKind::AgySessionId(id.to_owned()),
+        });
+    }
+
+    if lower_agent.contains("codex") {
+        return session_id.map(|id| TranscriptLocator {
+            source: "codex_jsonl",
+            kind: TranscriptLocatorKind::CodexSessionId(id.to_owned()),
+        });
+    }
+
+    if lower_agent.contains("claude") {
+        if let Some(id) = session_id {
+            return Some(TranscriptLocator {
+                source: "claude_jsonl",
+                kind: TranscriptLocatorKind::ClaudeSessionId(id.to_owned()),
+            });
+        }
+        let cwd = item.cwd.trim();
+        if !cwd.is_empty() {
+            return Some(TranscriptLocator {
+                source: "claude_jsonl",
+                kind: TranscriptLocatorKind::ClaudeSingleCwd(encode_claude_project_dir(cwd)),
+            });
+        }
+    }
+
+    None
+}
+
+pub async fn fetch_chat_snapshot_cached(
     handle: &Handle<ClientHandler>,
     probe: &HerdrProbeResult,
     target_id: &str,
-) -> Result<HerdrChatSnapshot, String> {
-    let item = herdr_client::get_item(handle, probe, target_id)
-        .await
-        .ok()
-        .flatten();
+    cached_item: Option<HerdrItem>,
+    cached_transcript: Option<TranscriptCacheEntry>,
+) -> Result<(HerdrChatSnapshot, Option<TranscriptCacheEntry>), String> {
+    let item = match cached_item {
+        Some(i) => Some(i),
+        None => herdr_client::get_item(handle, probe, target_id)
+            .await
+            .ok()
+            .flatten(),
+    };
     let raw_tail = herdr_client::read_output(handle, probe, target_id, 200)
         .await
         .map(|o| o.plain_text)
@@ -130,9 +247,11 @@ pub async fn fetch_chat_snapshot(
         .unwrap_or_default();
     let interactive_prompt = parse_interactive_prompt(&raw_tail);
 
-    // 1. Try reading authentic structured JSONL transcript (Agy / Claude Code / Codex) from remote host.
+    // 1. Try reading strictly bound structured JSONL transcript (incrementally cached by path+offset).
     if let Some(ref info) = item {
-        if let Some((source, mut parsed)) = try_read_jsonl_transcript(handle, info).await {
+        if let Some((source, mut parsed, next_cache)) =
+            try_read_jsonl_transcript_cached(handle, info, cached_transcript).await
+        {
             if !parsed.messages.is_empty() {
                 if parsed.context.cwd.is_empty() {
                     parsed.context.cwd = base_cwd;
@@ -143,26 +262,30 @@ pub async fn fetch_chat_snapshot(
                 if parsed.context.permission_mode.is_empty() {
                     parsed.context.permission_mode = detect_permission_mode_from_command(&base_cmd);
                 } else {
-                    parsed.context.permission_mode = normalize_permission_mode(&parsed.context.permission_mode);
+                    parsed.context.permission_mode =
+                        normalize_permission_mode(&parsed.context.permission_mode);
                 }
                 enrich_context_from_status_bar(&mut parsed.context, &raw_tail);
                 parsed.context.turn_count = parsed.messages.len() as u32;
-                return Ok(HerdrChatSnapshot {
-                    target_id: target_id.to_owned(),
-                    source,
-                    agent_kind,
-                    status,
-                    status_message,
-                    messages: parsed.messages,
-                    raw_tail,
-                    context: parsed.context,
-                    interactive_prompt,
-                });
+                return Ok((
+                    HerdrChatSnapshot {
+                        target_id: target_id.to_owned(),
+                        source,
+                        agent_kind,
+                        status,
+                        status_message,
+                        messages: parsed.messages,
+                        raw_tail,
+                        context: parsed.context,
+                        interactive_prompt,
+                    },
+                    Some(next_cache),
+                ));
             }
         }
     }
 
-    // 2. Fallback: smart conversation parser from terminal read so EVERY agent works out of the box!
+    // 2. Reliable fallback: parse the current pane's live terminal output when no unique transcript is bound.
     let messages = parse_terminal_into_chat(&raw_tail);
     let mut context = ChatContextInfo {
         cwd: base_cwd,
@@ -174,139 +297,83 @@ pub async fn fetch_chat_snapshot(
     };
     enrich_context_from_status_bar(&mut context, &raw_tail);
 
-    Ok(HerdrChatSnapshot {
-        target_id: target_id.to_owned(),
-        source: "terminal_parsed".to_owned(),
-        agent_kind,
-        status,
-        status_message,
-        messages,
-        raw_tail,
-        context,
-        interactive_prompt,
-    })
+    Ok((
+        HerdrChatSnapshot {
+            target_id: target_id.to_owned(),
+            source: "terminal_parsed".to_owned(),
+            agent_kind,
+            status,
+            status_message,
+            messages,
+            raw_tail,
+            context,
+            interactive_prompt,
+        },
+        None,
+    ))
 }
 
-async fn try_read_jsonl_transcript(
+async fn try_read_jsonl_transcript_cached(
     handle: &Handle<ClientHandler>,
     item: &HerdrItem,
-) -> Option<(String, ParsedTranscript)> {
-    let lower_agent = item.agent_kind.to_ascii_lowercase();
-    let explicit_kind = item
-        .labels
-        .get("herdr.transcript.kind")
-        .or_else(|| item.labels.get("whip.transcript.kind"))
-        .map(String::as_str);
-    let explicit_val = item
-        .labels
-        .get("herdr.transcript.value")
-        .or_else(|| item.labels.get("whip.transcript.value"))
-        .map(String::as_str);
+    cached: Option<TranscriptCacheEntry>,
+) -> Option<(String, ParsedTranscript, TranscriptCacheEntry)> {
+    let locator = resolve_transcript_locator(item)?;
+    let locator_key = locator.cache_key();
+    let valid_cache = cached.filter(|c| c.locator_key == locator_key);
 
-    // Explicit transcript path label wins immediately.
-    if explicit_kind == Some("path") {
-        if let Some(path) = explicit_val {
-            let cmd = format!("tail -c 400000 {} 2>/dev/null", shell_quote(path));
-            if let Ok(raw) = exec_on_handle(handle, &cmd, Duration::from_secs(5)).await {
-                if lower_agent.contains("codex") {
-                    return Some(("codex_jsonl".to_owned(), parse_codex_jsonl_full(&raw)));
-                }
-                if lower_agent == "agy" || lower_agent.contains("antigravity") {
-                    return Some(("agy_jsonl".to_owned(), parse_agy_jsonl_full(&raw)));
-                }
-                return Some(("claude_jsonl".to_owned(), parse_claude_jsonl_full(&raw)));
-            }
-        }
+    let script = build_incremental_read_script(&locator, valid_cache.as_ref());
+    let output = exec_on_handle(
+        handle,
+        &format!("/bin/sh -c {}", shell_quote(&script)),
+        Duration::from_secs(5),
+    )
+    .await
+    .ok()?;
+
+    let mut lines = output.splitn(2, '\n');
+    let header = lines.next().unwrap_or_default().trim();
+    let body = lines.next().unwrap_or_default();
+
+    if header == "TK_UNCHANGED" {
+        let entry = valid_cache?;
+        return Some((locator.source.to_owned(), entry.parsed.clone(), entry));
     }
 
-    if lower_agent == "agy" || lower_agent.contains("antigravity") {
-        let session_id = if explicit_kind == Some("id") {
-            explicit_val.unwrap_or_default()
-        } else {
-            ""
-        };
-        let script = if !session_id.is_empty() {
-            format!(
-                "f=\"$HOME/.gemini/antigravity-cli/brain/{id}/.system_generated/logs/transcript.jsonl\"; \
-                 [ -r \"$f\" ] && tail -c 400000 \"$f\"",
-                id = session_id.replace('\'', "").replace('/', "")
-            )
-        } else {
-            "f=$(ls -t \"$HOME/.gemini/antigravity-cli/brain\"/*/.system_generated/logs/transcript.jsonl 2>/dev/null | head -n 1); \
-             [ -r \"$f\" ] && tail -c 400000 \"$f\""
-                .to_owned()
-        };
-        if let Ok(raw) = exec_on_handle(
-            handle,
-            &format!("/bin/sh -c {}", shell_quote(&script)),
-            Duration::from_secs(5),
-        )
-        .await
-        {
-            let parsed = parse_agy_jsonl_full(&raw);
-            if !parsed.messages.is_empty() {
-                return Some(("agy_jsonl".to_owned(), parsed));
-            }
+    let parts: Vec<&str> = header.split('|').collect();
+    if parts.len() < 5 {
+        return None;
+    }
+    let mode = parts[0];
+    let resolved_path = parts[1].to_owned();
+    let inode = parts[2].to_owned();
+    let size: u64 = parts[3].parse().ok()?;
+    let mtime = parts[4].to_owned();
+
+    let (raw_window, partial_line, codex_cfg_cache) = match mode {
+        "TK_DELTA" => {
+            let prev = valid_cache?;
+            let (next_window, next_partial) =
+                append_delta_window(&prev.raw_window, &prev.partial_line, body, 400_000);
+            (next_window, next_partial, prev.codex_config_model)
         }
-    } else if lower_agent.contains("claude") {
-        let encoded_cwd = encode_claude_project_dir(&item.cwd);
-        let session_id = if explicit_kind == Some("id") {
-            explicit_val.unwrap_or_default()
-        } else {
-            ""
-        };
-        let script = if !session_id.is_empty() {
-            format!(
-                "f=$(find \"$HOME/.claude/projects\" -maxdepth 3 -name {}.jsonl 2>/dev/null | head -n 1); [ -r \"$f\" ] && tail -c 400000 \"$f\"",
-                shell_quote(session_id)
-            )
-        } else {
-            format!(
-                "dir=\"$HOME/.claude/projects/{enc}\"; \
-                 f=$(ls -t \"$dir\"/*.jsonl 2>/dev/null | head -n 1); \
-                 if [ -z \"$f\" ]; then f=$(ls -t \"$HOME/.claude/projects\"/*/*.jsonl 2>/dev/null | head -n 1); fi; \
-                 [ -r \"$f\" ] && tail -c 400000 \"$f\"",
-                enc = encoded_cwd
-            )
-        };
-        if let Ok(raw) = exec_on_handle(
-            handle,
-            &format!("/bin/sh -c {}", shell_quote(&script)),
-            Duration::from_secs(5),
-        )
-        .await
-        {
-            let parsed = parse_claude_jsonl_full(&raw);
-            if !parsed.messages.is_empty() {
-                return Some(("claude_jsonl".to_owned(), parsed));
-            }
+        "TK_FULL" => {
+            let (win, partial) = split_complete_lines_window(body, 400_000);
+            let prev_cfg = valid_cache.and_then(|c| c.codex_config_model);
+            (win, partial, prev_cfg)
         }
-    } else if lower_agent.contains("codex") {
-        let session_id = if explicit_kind == Some("id") {
-            explicit_val.unwrap_or_default()
-        } else {
-            ""
-        };
-        let script = if !session_id.is_empty() {
-            format!(
-                "f=$(find \"$HOME/.codex/sessions\" -type f -name '*{}*.jsonl' 2>/dev/null | head -n 1); [ -r \"$f\" ] && tail -c 400000 \"$f\"",
-                session_id.replace('\'', "")
-            )
-        } else {
-            "f=$(find \"$HOME/.codex/sessions\" -type f -name '*.jsonl' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-); \
-             if [ -z \"$f\" ]; then f=$(ls -t \"$HOME/.codex/sessions\"/*/*/*/*.jsonl 2>/dev/null | head -n 1); fi; \
-             [ -r \"$f\" ] && tail -c 400000 \"$f\""
-                .to_owned()
-        };
-        if let Ok(raw) = exec_on_handle(
-            handle,
-            &format!("/bin/sh -c {}", shell_quote(&script)),
-            Duration::from_secs(5),
-        )
-        .await
-        {
-            let mut parsed = parse_codex_jsonl_full(&raw);
-            // Also peek `~/.codex/config.toml` for configured default model if present.
+        _ => return None,
+    };
+
+    let mut parsed = match locator.source {
+        "codex_jsonl" => parse_codex_jsonl_full(&raw_window),
+        "agy_jsonl" => parse_agy_jsonl_full(&raw_window),
+        _ => parse_claude_jsonl_full(&raw_window),
+    };
+
+    let mut codex_config_model = codex_cfg_cache;
+    if locator.source == "codex_jsonl" {
+        if codex_config_model.is_none() {
             if let Ok(cfg) = exec_on_handle(
                 handle,
                 "grep -E '^model[[:space:]]*=' \"$HOME/.codex/config.toml\" 2>/dev/null | head -n 1",
@@ -314,20 +381,152 @@ async fn try_read_jsonl_transcript(
             )
             .await
             {
-                if let Some(m) = extract_toml_string_value(&cfg) {
-                    push_unique(&mut parsed.context.available_models, &m);
-                    if parsed.context.model.is_empty() {
-                        parsed.context.model = m;
-                    }
-                }
+                codex_config_model = extract_toml_string_value(&cfg);
             }
-            if !parsed.messages.is_empty() {
-                return Some(("codex_jsonl".to_owned(), parsed));
+        }
+        if let Some(ref m) = codex_config_model {
+            push_unique(&mut parsed.context.available_models, m);
+            if parsed.context.model.is_empty() {
+                parsed.context.model = m.clone();
             }
         }
     }
 
-    None
+    if parsed.messages.is_empty() {
+        return None;
+    }
+
+    let next_cache = TranscriptCacheEntry {
+        locator_key,
+        resolved_path,
+        inode,
+        offset: size,
+        mtime,
+        partial_line,
+        raw_window,
+        parsed: parsed.clone(),
+        codex_config_model,
+    };
+    Some((locator.source.to_owned(), parsed, next_cache))
+}
+
+fn build_incremental_read_script(
+    locator: &TranscriptLocator,
+    cached: Option<&TranscriptCacheEntry>,
+) -> String {
+    let find_file_snippet = match &locator.kind {
+        TranscriptLocatorKind::ExactPath(path) => format!("f={}", shell_quote(path)),
+        TranscriptLocatorKind::AgySessionId(id) => {
+            let safe_id = id.replace('\'', "").replace('/', "");
+            format!(
+                "f=\"$HOME/.gemini/antigravity-cli/brain/{safe_id}/.system_generated/logs/transcript.jsonl\""
+            )
+        }
+        TranscriptLocatorKind::ClaudeSessionId(id) => {
+            let safe_id = id.replace('\'', "").replace('/', "");
+            format!(
+                "f=$(find \"$HOME/.claude/projects\" -maxdepth 3 -type f -name {} 2>/dev/null | head -n 1)",
+                shell_quote(&format!("{safe_id}.jsonl"))
+            )
+        }
+        TranscriptLocatorKind::ClaudeSingleCwd(enc) => {
+            // Only bind by project cwd when there is unambiguously a single transcript file in that project dir.
+            format!(
+                "dir=\"$HOME/.claude/projects/{enc}\"; \
+                 cnt=$(find \"$dir\" -maxdepth 1 -type f -name '*.jsonl' 2>/dev/null | wc -l | tr -d ' '); \
+                 if [ \"$cnt\" = \"1\" ]; then f=$(find \"$dir\" -maxdepth 1 -type f -name '*.jsonl' 2>/dev/null | head -n 1); else f=\"\"; fi"
+            )
+        }
+        TranscriptLocatorKind::CodexSessionId(id) => {
+            let safe_id = id.replace('\'', "").replace('/', "");
+            format!(
+                "f=$(find \"$HOME/.codex/sessions\" -type f -name '*{}*.jsonl' 2>/dev/null | head -n 1)",
+                safe_id
+            )
+        }
+    };
+
+    let cached_path = cached.map(|c| c.resolved_path.as_str()).unwrap_or("");
+    let cached_inode = cached.map(|c| c.inode.as_str()).unwrap_or("");
+    let cached_offset = cached.map(|c| c.offset).unwrap_or(0);
+    let cached_mtime = cached.map(|c| c.mtime.as_str()).unwrap_or("");
+
+    format!(
+        "f={cpath}; \
+         if [ -z \"$f\" ] || [ ! -r \"$f\" ]; then {find_file_snippet}; fi; \
+         [ -n \"$f\" ] && [ -r \"$f\" ] || exit 0; \
+         meta=$(stat -c '%i|%s|%Y' \"$f\" 2>/dev/null || stat -f '%i|%z|%m' \"$f\" 2>/dev/null); \
+         [ -n \"$meta\" ] || exit 0; \
+         ino=${{meta%%|*}}; rest=${{meta#*|}}; sz=${{rest%%|*}}; mt=${{rest#*|}}; \
+         if [ \"$ino\" = {cino} ] && [ \"$sz\" = \"{coff}\" ] && [ \"$mt\" = {cmt} ]; then \
+           printf 'TK_UNCHANGED\\n'; exit 0; \
+         fi; \
+         if [ \"$ino\" = {cino} ] && [ \"{coff}\" -gt 0 ] && [ \"$sz\" -gt \"{coff}\" ] && [ $((sz - {coff})) -le 400000 ]; then \
+           printf 'TK_DELTA|%s|%s|%s|%s\\n' \"$f\" \"$ino\" \"$sz\" \"$mt\"; \
+           tail -c +$(( {coff} + 1 )) \"$f\"; \
+         else \
+           printf 'TK_FULL|%s|%s|%s|%s\\n' \"$f\" \"$ino\" \"$sz\" \"$mt\"; \
+           tail -c 400000 \"$f\"; \
+         fi",
+        cpath = shell_quote(cached_path),
+        cino = shell_quote(cached_inode),
+        coff = cached_offset,
+        cmt = shell_quote(cached_mtime),
+    )
+}
+
+fn split_complete_lines_window(raw: &str, max_bytes: usize) -> (String, String) {
+    let trimmed = if raw.len() > max_bytes {
+        // Align to a UTF-8 char boundary and drop leading partial line.
+        let mut start = raw.len() - max_bytes;
+        while start < raw.len() && !raw.is_char_boundary(start) {
+            start += 1;
+        }
+        let slice = &raw[start..];
+        if let Some(nl) = slice.find('\n') {
+            &slice[nl + 1..]
+        } else {
+            slice
+        }
+    } else {
+        raw
+    };
+    if let Some(last_nl) = trimmed.rfind('\n') {
+        (
+            trimmed[..=last_nl].to_owned(),
+            trimmed[last_nl + 1..].to_owned(),
+        )
+    } else {
+        // Single line without trailing newline: if valid JSON object, keep in window, else hold as partial.
+        if serde_json::from_str::<Value>(trimmed.trim()).is_ok() {
+            (trimmed.to_owned(), String::new())
+        } else {
+            (String::new(), trimmed.to_owned())
+        }
+    }
+}
+
+fn append_delta_window(
+    prev_window: &str,
+    prev_partial: &str,
+    delta: &str,
+    max_bytes: usize,
+) -> (String, String) {
+    let mut combined_delta = String::with_capacity(prev_partial.len() + delta.len());
+    combined_delta.push_str(prev_partial);
+    combined_delta.push_str(delta);
+
+    let (complete_delta, next_partial) = split_complete_lines_window(&combined_delta, max_bytes);
+    let mut merged = String::with_capacity(prev_window.len() + complete_delta.len());
+    merged.push_str(prev_window);
+    merged.push_str(&complete_delta);
+
+    if merged.len() > max_bytes {
+        let (clamped, _) = split_complete_lines_window(&merged, max_bytes);
+        (clamped, next_partial)
+    } else {
+        (merged, next_partial)
+    }
 }
 
 fn encode_claude_project_dir(cwd: &str) -> String {
@@ -552,10 +751,20 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CodexEventSource {
+    EventMsg,
+    ResponseItem,
+}
+
 fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
     let mut out: Vec<ChatMessage> = Vec::new();
     let mut seq = 0usize;
     let mut call_index: HashMap<String, (usize, usize)> = HashMap::new();
+    // Track per-turn mirror dedup state so (event_msg <-> response_item) in EITHER order
+    // collapses to a single message, while two genuine repeated user prompts are both preserved.
+    let mut last_user_unpaired: Option<(CodexEventSource, String)> = None;
+    let mut last_assistant_unpaired: Option<(CodexEventSource, String)> = None;
     let mut ctx = ChatContextInfo {
         context_percent: -1,
         ..Default::default()
@@ -621,24 +830,50 @@ fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
                     if let Some(msg) = payload.get("message").and_then(Value::as_str) {
                         let cleaned = msg.trim();
                         if !cleaned.is_empty() {
-                            seq += 1;
-                            out.push(ChatMessage {
-                                id: format!("x-{seq}"),
-                                role: "user".to_owned(),
-                                text: cleaned.to_owned(),
-                                thinking: String::new(),
-                                tools: Vec::new(),
-                            });
+                            last_assistant_unpaired = None;
+                            let is_mirror = matches!(
+                                &last_user_unpaired,
+                                Some((CodexEventSource::ResponseItem, prev)) if prev == cleaned
+                            );
+                            if is_mirror {
+                                last_user_unpaired = None;
+                            } else {
+                                seq += 1;
+                                out.push(ChatMessage {
+                                    id: format!("x-{seq}"),
+                                    role: "user".to_owned(),
+                                    text: cleaned.to_owned(),
+                                    thinking: String::new(),
+                                    tools: Vec::new(),
+                                });
+                                last_user_unpaired =
+                                    Some((CodexEventSource::EventMsg, cleaned.to_owned()));
+                            }
                         }
                     }
                 }
                 "agent_message" => {
                     if let Some(msg) = payload.get("message").and_then(Value::as_str) {
-                        append_assistant_part(&mut out, &mut seq, msg.trim(), "", Vec::new());
+                        let cleaned = msg.trim();
+                        if !cleaned.is_empty() {
+                            last_user_unpaired = None;
+                            let is_mirror = matches!(
+                                &last_assistant_unpaired,
+                                Some((CodexEventSource::ResponseItem, prev)) if prev == cleaned
+                            );
+                            if is_mirror {
+                                last_assistant_unpaired = None;
+                            } else {
+                                append_assistant_part(&mut out, &mut seq, cleaned, "", Vec::new());
+                                last_assistant_unpaired =
+                                    Some((CodexEventSource::EventMsg, cleaned.to_owned()));
+                            }
+                        }
                     }
                 }
                 "agent_reasoning" => {
                     if let Some(r) = payload.get("text").and_then(Value::as_str) {
+                        last_user_unpaired = None;
                         append_assistant_part(&mut out, &mut seq, "", r.trim(), Vec::new());
                     }
                 }
@@ -665,19 +900,36 @@ fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
                         continue;
                     }
                     if role == "user" {
-                        if out.last().map(|m| m.role == "user" && m.text == joined) != Some(true) {
+                        last_assistant_unpaired = None;
+                        let is_mirror = matches!(
+                            &last_user_unpaired,
+                            Some((CodexEventSource::EventMsg, prev)) if prev == &joined
+                        );
+                        if is_mirror {
+                            last_user_unpaired = None;
+                        } else {
                             seq += 1;
                             out.push(ChatMessage {
                                 id: format!("x-{seq}"),
                                 role: "user".to_owned(),
-                                text: joined,
+                                text: joined.clone(),
                                 thinking: String::new(),
                                 tools: Vec::new(),
                             });
+                            last_user_unpaired = Some((CodexEventSource::ResponseItem, joined));
                         }
                     } else if role == "assistant" {
-                        if out.last().map(|m| m.role == "assistant" && m.text.ends_with(&joined)) != Some(true) {
+                        last_user_unpaired = None;
+                        let is_mirror = matches!(
+                            &last_assistant_unpaired,
+                            Some((CodexEventSource::EventMsg, prev)) if prev == &joined
+                        );
+                        if is_mirror {
+                            last_assistant_unpaired = None;
+                        } else {
                             append_assistant_part(&mut out, &mut seq, &joined, "", Vec::new());
+                            last_assistant_unpaired =
+                                Some((CodexEventSource::ResponseItem, joined));
                         }
                     }
                 }
@@ -1681,5 +1933,107 @@ Gemini 4 Neon high · ~/RustProject · Context 12% used";
             detect_permission_mode_from_command("codex --full-auto"),
             "auto"
         );
+    }
+
+    #[test]
+    fn strict_transcript_binding_never_guesses_global_latest() {
+        let mut codex_unbound = HerdrItem {
+            id: "p1".into(),
+            name: "codex".into(),
+            title: "Codex".into(),
+            workspace: "A".into(),
+            command: "codex".into(),
+            cwd: "/work/project-a".into(),
+            pid: None,
+            is_agent: true,
+            agent_kind: "Codex".into(),
+            status: "idle".into(),
+            status_message: String::new(),
+            progress: None,
+            exit_code: None,
+            created_ms: 0,
+            labels: Default::default(),
+        };
+        // Without explicit session id or path, Codex & Agy must NOT guess globally newest log.
+        assert_eq!(resolve_transcript_locator(&codex_unbound), None);
+
+        let agy_unbound = HerdrItem {
+            agent_kind: "Agy".into(),
+            ..codex_unbound.clone()
+        };
+        assert_eq!(resolve_transcript_locator(&agy_unbound), None);
+
+        // With explicit session id, Codex binds strictly to that id.
+        codex_unbound
+            .labels
+            .insert("herdr.transcript.kind".into(), "id".into());
+        codex_unbound
+            .labels
+            .insert("herdr.transcript.value".into(), "sess-a".into());
+        assert_eq!(
+            resolve_transcript_locator(&codex_unbound),
+            Some(TranscriptLocator {
+                source: "codex_jsonl",
+                kind: TranscriptLocatorKind::CodexSessionId("sess-a".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn codex_deduplicates_both_event_orders_and_preserves_repeated_user_prompts() {
+        // Case 1: response_item FIRST, then event_msg (regression case from v3.8 review)
+        let reverse_order = r#"
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Check status"}]}}
+{"type":"event_msg","payload":{"type":"user_message","message":"Check status"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"All green!"}]}}
+{"type":"event_msg","payload":{"type":"agent_message","message":"All green!"}}
+"#;
+        let p1 = parse_codex_jsonl_full(reverse_order);
+        assert_eq!(p1.messages.len(), 2);
+        assert_eq!(p1.messages[0].role, "user");
+        assert_eq!(p1.messages[0].text, "Check status");
+        assert_eq!(p1.messages[1].role, "assistant");
+        assert_eq!(p1.messages[1].text, "All green!");
+
+        // Case 2: event_msg FIRST, then response_item
+        let normal_order = r#"
+{"type":"event_msg","payload":{"type":"user_message","message":"Check status"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Check status"}]}}
+{"type":"event_msg","payload":{"type":"agent_message","message":"All green!"}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"All green!"}]}}
+"#;
+        let p2 = parse_codex_jsonl_full(normal_order);
+        assert_eq!(p2.messages.len(), 2);
+        assert_eq!(p2.messages[0].text, "Check status");
+        assert_eq!(p2.messages[1].text, "All green!");
+
+        // Case 3: User intentionally sends the exact same prompt twice in a row -> keep BOTH!
+        let repeated_user = r#"
+{"type":"event_msg","payload":{"type":"user_message","message":"ping"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"ping"}]}}
+{"type":"event_msg","payload":{"type":"user_message","message":"ping"}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"ping"}]}}
+"#;
+        let p3 = parse_codex_jsonl_full(repeated_user);
+        assert_eq!(p3.messages.len(), 2);
+        assert_eq!(p3.messages[0].role, "user");
+        assert_eq!(p3.messages[1].role, "user");
+        assert_eq!(p3.messages[0].text, "ping");
+        assert_eq!(p3.messages[1].text, "ping");
+    }
+
+    #[test]
+    fn incremental_delta_handles_partial_trailing_jsonl_line() {
+        let chunk1 = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"hi\"}}\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_mes";
+        let (win1, partial1) = split_complete_lines_window(chunk1, 400_000);
+        assert_eq!(parse_codex_jsonl_full(&win1).messages.len(), 1);
+        assert!(!partial1.is_empty());
+
+        let chunk2 = "sage\",\"message\":\"hello!\"}}\n";
+        let (win2, partial2) = append_delta_window(&win1, &partial1, chunk2, 400_000);
+        assert!(partial2.is_empty());
+        let parsed = parse_codex_jsonl_full(&win2);
+        assert_eq!(parsed.messages.len(), 2);
+        assert_eq!(parsed.messages[1].text, "hello!");
     }
 }

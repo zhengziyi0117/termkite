@@ -45,6 +45,14 @@ data class SshKeyEntry(
 )
 
 @Serializable
+data class TrustedHostKey(
+    val hostPort: String,
+    val fingerprint: String,
+    val keyType: String = "",
+    val trustedAt: Long = System.currentTimeMillis(),
+)
+
+@Serializable
 enum class AppThemeMode {
     SYSTEM,
     DARK,

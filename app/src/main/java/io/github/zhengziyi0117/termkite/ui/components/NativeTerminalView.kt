@@ -32,8 +32,10 @@ import io.github.zhengziyi0117.termkite.nativecore.RustBridge
 import io.github.zhengziyi0117.termkite.nativecore.TerminalSnapshotDto
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalTheme
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.floor
 import kotlin.math.max
@@ -70,6 +72,7 @@ class TerminalCanvasView(context: Context) : View(context) {
     var onPinchFontSize: ((Float) -> Unit)? = null
 
     private var snapshot: TerminalSnapshotDto? = null
+    @Volatile
     private var lastGeneration: Long = 0L
     private var fontSizeSp: Float = 13.5f
     private var lineHeightMultiplier: Float = 1.25f
@@ -81,8 +84,9 @@ class TerminalCanvasView(context: Context) : View(context) {
     private var cellWidth: Float = 20f
     private var cellHeight: Float = 40f
     private var baselineOffset: Float = 30f
-    private var currentRows: Int = 24
-    private var currentCols: Int = 80
+    private var currentRows: Int = 0
+    private var currentCols: Int = 0
+    private var lastResizedSessionId: Long = -1L
     private var scrollbackLines: Int = 0
     private var scrollAccumulatorPx: Float = 0f
 
@@ -191,14 +195,22 @@ class TerminalCanvasView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun pollNow() {
-        val id = sessionId
-        if (id <= 0L) return
-        val next = RustBridge.pollSnapshot(id, lastGeneration) ?: return
+    fun currentGeneration(): Long = lastGeneration
+
+    fun applySnapshot(expectedSessionId: Long, next: TerminalSnapshotDto) {
+        if (sessionId != expectedSessionId) return
+        if (next.generation == lastGeneration) return
         lastGeneration = next.generation
         snapshot = next
         scrollbackLines = next.scrollbackOffset
         invalidate()
+    }
+
+    fun pollNow() {
+        val id = sessionId
+        if (id <= 0L) return
+        val next = RustBridge.pollSnapshot(id, lastGeneration) ?: return
+        applySnapshot(id, next)
     }
 
     fun showKeyboard() {
@@ -228,11 +240,13 @@ class TerminalCanvasView(context: Context) : View(context) {
         val usableH = max(1f, height - padV * 2)
         val cols = floor(usableW / cellWidth).toInt().coerceIn(20, 260)
         val rows = floor(usableH / cellHeight).toInt().coerceIn(6, 160)
-        if (rows != currentRows || cols != currentCols) {
+        val id = sessionId
+        if (rows != currentRows || cols != currentCols || id != lastResizedSessionId) {
             currentRows = rows
             currentCols = cols
-            if (sessionId > 0L) {
-                RustBridge.resize(sessionId, rows, cols)
+            if (id > 0L) {
+                lastResizedSessionId = id
+                RustBridge.resize(id, rows, cols)
             }
         }
     }
@@ -438,7 +452,23 @@ class TerminalCanvasView(context: Context) : View(context) {
                 }
 
                 if (span.text.isNotEmpty()) {
-                    canvas.drawText(span.text, xLeft, yBase, textPaint)
+                    if (visualCols == span.text.length && !containsNonBmpOrWide(span.text)) {
+                        // Fast path for pure narrow ASCII spans: single Canvas drawText call.
+                        canvas.drawText(span.text, xLeft, yBase, textPaint)
+                    } else {
+                        // Exact cell-grid placement for coalesced CJK / wide-glyph spans.
+                        var curCol = span.col
+                        var idx = 0
+                        val len = span.text.length
+                        while (idx < len) {
+                            val cp = span.text.codePointAt(idx)
+                            val count = Character.charCount(cp)
+                            val wCols = if (isWideCodePoint(cp)) 2 else 1
+                            canvas.drawText(span.text, idx, idx + count, padH + curCol * cellWidth, yBase, textPaint)
+                            curCol += wCols
+                            idx += count
+                        }
+                    }
                 }
 
                 if (underline) {
@@ -481,6 +511,14 @@ class TerminalCanvasView(context: Context) : View(context) {
         return max(1, total)
     }
 
+    private fun containsNonBmpOrWide(text: String): Boolean {
+        for (i in text.indices) {
+            val ch = text[i]
+            if (ch.code >= 0x1100 || Character.isSurrogate(ch)) return true
+        }
+        return false
+    }
+
     private fun isWideCodePoint(cp: Int): Boolean {
         return cp >= 0x1100 && (
             cp in 0x1100..0x115F ||
@@ -513,11 +551,18 @@ fun NativeTerminalSurface(
     }
     var viewRef by remember { mutableStateOf<TerminalCanvasView?>(null) }
 
-    // 60fps lightweight generation poll — returns immediately with null when idle.
+    // Offload JNI snapshot fetch + JSON decode onto Dispatchers.Default; commit latest frame on Main.
     LaunchedEffect(sessionId, viewRef) {
         val view = viewRef ?: return@LaunchedEffect
+        if (sessionId <= 0L) return@LaunchedEffect
         while (isActive) {
-            view.pollNow()
+            val gen = view.currentGeneration()
+            val next = withContext(Dispatchers.Default) {
+                RustBridge.pollSnapshot(sessionId, gen)
+            }
+            if (next != null) {
+                view.applySnapshot(sessionId, next)
+            }
             delay(16)
         }
     }
