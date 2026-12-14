@@ -42,9 +42,50 @@ pub struct AgentCapabilities {
     pub agent_kind: String,
     pub default_model: String,
     pub default_permission_mode: String,
+    #[serde(default)]
+    pub credits_summary: String,
     pub models: Vec<DiscoveredModel>,
     pub commands: Vec<DiscoveredCommand>,
     pub quotas: Vec<QuotaBucket>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct GitDiffFile {
+    pub path: String,
+    /// "M" | "A" | "D" | "R" | "??"
+    pub status: String,
+    pub additions: u32,
+    pub deletions: u32,
+    pub diff: String,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct GitDiffSnapshot {
+    pub branch: String,
+    pub is_repo: bool,
+    pub clean: bool,
+    pub summary: String,
+    pub files: Vec<GitDiffFile>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct HistorySessionItem {
+    pub id: String,
+    pub title: String,
+    pub cwd: String,
+    pub updated_at: String,
+    pub step_count: u32,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct HarnessQueryResult {
+    pub kind: String,
+    pub title: String,
+    pub subtitle: String,
+    pub content: String,
+    pub is_code: bool,
+    pub language: String,
 }
 
 pub async fn discover_agent_capabilities(
@@ -89,12 +130,14 @@ async fn discover_agy_models(handle: &Handle<ClientHandler>, caps: &mut AgentCap
         }
     }
 
-    // Run native `agy models` and `agy -p /usage` (with PATH augmentation for non-interactive shells)
+    // Run native `agy models`, `agy -p /usage`, and `agy -p /credits` in parallel
     let models_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy models 2>/dev/null'"#;
     let usage_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy -p "/usage" 2>/dev/null'"#;
-    let (models_res, usage_res) = tokio::join!(
+    let credits_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy -p "/credits" 2>/dev/null'"#;
+    let (models_res, usage_res, credits_res) = tokio::join!(
         exec_on_handle(handle, models_cmd, Duration::from_secs(12)),
         exec_on_handle(handle, usage_cmd, Duration::from_secs(12)),
+        exec_on_handle(handle, credits_cmd, Duration::from_secs(10)),
     );
     if let Ok(raw) = models_res {
         caps.models = parse_agy_models_output(&raw);
@@ -102,6 +145,29 @@ async fn discover_agy_models(handle: &Handle<ClientHandler>, caps: &mut AgentCap
     if let Ok(raw) = usage_res {
         caps.quotas = parse_agy_usage_output(&raw);
     }
+    if let Ok(raw) = credits_res {
+        caps.credits_summary = parse_agy_credits_output(&raw);
+    }
+}
+
+pub fn parse_agy_credits_output(raw: &str) -> String {
+    let cleaned = crate::herdr_client::strip_ansi(raw);
+    for line in cleaned.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("remaining credits") {
+            let val = trimmed
+                .split('\t')
+                .nth(1)
+                .or_else(|| trimmed.split_whitespace().last())
+                .unwrap_or_default()
+                .trim();
+            if !val.is_empty() {
+                return val.to_owned();
+            }
+        }
+    }
+    String::new()
 }
 
 pub fn parse_agy_usage_output(raw: &str) -> Vec<QuotaBucket> {
@@ -112,9 +178,9 @@ pub fn parse_agy_usage_output(raw: &str) -> Vec<QuotaBucket> {
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("quota:") {
             continue;
         }
-        // Expected format from `agy -p "/usage"`:
-        // Gemini Models          Weekly Limit Remaining     90%   2026-12-20 13:14 CST
-        // Gemini Models          Five Hour Limit Remaining  92%   2026-12-14 14:35 CST
+        // Expected formats from `agy -p "/usage"`:
+        // Tab-separated ISO-8601: Gemini Models\tWeekly Limit Remaining\t82%\t2026-12-20T05:14:19Z
+        // Space-aligned local:    Gemini Models          Weekly Limit Remaining     90%   2026-12-20 13:14 CST
         let Some(pct_idx) = trimmed.find('%') else {
             continue;
         };
@@ -143,20 +209,7 @@ pub fn parse_agy_usage_output(raw: &str) -> Vec<QuotaBucket> {
         };
 
         let group = normalize_quota_group(group_raw.trim());
-        let reset_at = if after_pct.starts_with("1970-01-01") || after_pct.is_empty() {
-            String::new()
-        } else {
-            // Trim leading year `2026-` and trailing timezone if present for compact display
-            let compact = after_pct
-                .strip_prefix("20")
-                .and_then(|s| s.get(3..))
-                .unwrap_or(after_pct);
-            compact
-                .split_whitespace()
-                .take(2)
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
+        let reset_at = format_usage_reset_time(after_pct);
 
         quotas.push(QuotaBucket {
             group,
@@ -166,6 +219,40 @@ pub fn parse_agy_usage_output(raw: &str) -> Vec<QuotaBucket> {
         });
     }
     quotas
+}
+
+fn format_usage_reset_time(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with("1970-01-01") {
+        return String::new();
+    }
+    // ISO-8601 UTC: `2026-12-20T05:14:19Z` -> `12-20 05:14 UTC`
+    if let Some((date_part, time_part)) = trimmed.split_once('T') {
+        if date_part.len() == 10
+            && date_part.as_bytes().get(4) == Some(&b'-')
+            && date_part.as_bytes().get(7) == Some(&b'-')
+            && time_part.len() >= 5
+            && time_part.as_bytes().get(2) == Some(&b':')
+        {
+            let md = date_part
+                .strip_prefix("20")
+                .and_then(|s| s.get(3..))
+                .unwrap_or(date_part);
+            let hm = &time_part[..5];
+            let suffix = if trimmed.ends_with('Z') { " UTC" } else { "" };
+            return format!("{md} {hm}{suffix}");
+        }
+    }
+    // Space-separated: `2026-12-20 13:14 CST` -> `12-20 13:14`
+    let compact = trimmed
+        .strip_prefix("20")
+        .and_then(|s| s.get(3..))
+        .unwrap_or(trimmed);
+    compact
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn normalize_quota_group(raw: &str) -> String {
@@ -534,6 +621,491 @@ fn push_model(list: &mut Vec<DiscoveredModel>, id: &str, label: &str, source: &s
     });
 }
 
+/// Native `/diff` query: inspects Git status & unified diff in `cwd` directly over SSH,
+/// without touching or scraping the interactive AI terminal.
+pub async fn fetch_git_diff(
+    handle: &Handle<ClientHandler>,
+    cwd: &str,
+) -> Result<GitDiffSnapshot, String> {
+    let dir = cwd.trim();
+    let dir_q = if dir.is_empty() {
+        "\"$HOME\"".to_owned()
+    } else if dir == "~" {
+        "\"$HOME\"".to_owned()
+    } else if let Some(rest) = dir.strip_prefix("~/") {
+        format!("\"$HOME\"/{}", shell_quote(rest))
+    } else {
+        shell_quote(dir)
+    };
+
+    let script = format!(
+        r#"/bin/sh -c '
+cd {dir_q} 2>/dev/null || {{ printf "TK_NOT_REPO\n"; exit 0; }}
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  printf "TK_NOT_REPO\n"; exit 0
+fi
+branch=$(git branch --show-current 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || printf "HEAD")
+printf "TK_BRANCH:%s\n" "$branch"
+printf "TK_STATUS_START\n"
+git status --porcelain=v1 2>/dev/null
+printf "TK_DIFF_START\n"
+if git rev-parse --verify HEAD >/dev/null 2>&1; then
+  git diff --no-color -U3 HEAD 2>/dev/null | head -c 180000
+else
+  git diff --no-color -U3 --cached 2>/dev/null | head -c 90000
+  git diff --no-color -U3 2>/dev/null | head -c 90000
+fi
+'"#
+    );
+
+    let out = exec_on_handle(handle, &script, Duration::from_secs(8)).await?;
+    Ok(parse_git_diff_output(&out))
+}
+
+pub fn parse_git_diff_output(raw: &str) -> GitDiffSnapshot {
+    if raw.trim_start().starts_with("TK_NOT_REPO") {
+        return GitDiffSnapshot {
+            is_repo: false,
+            clean: true,
+            summary: "当前目录不是 Git 仓库".to_owned(),
+            ..Default::default()
+        };
+    }
+
+    let mut branch = String::new();
+    let mut status_lines = Vec::new();
+    let mut diff_section = String::new();
+    let mut section = 0u8; // 0=header, 1=status, 2=diff
+
+    for line in raw.lines() {
+        if let Some(b) = line.strip_prefix("TK_BRANCH:") {
+            branch = b.trim().to_owned();
+            continue;
+        }
+        if line == "TK_STATUS_START" {
+            section = 1;
+            continue;
+        }
+        if line == "TK_DIFF_START" {
+            section = 2;
+            continue;
+        }
+        match section {
+            1 => {
+                if !line.trim().is_empty() {
+                    status_lines.push(line);
+                }
+            }
+            2 => {
+                diff_section.push_str(line);
+                diff_section.push('\n');
+            }
+            _ => {}
+        }
+    }
+
+    // Parse status entries first so untracked/new files are always listed even if not in `git diff HEAD`.
+    let mut files: Vec<GitDiffFile> = Vec::new();
+    for sl in status_lines {
+        if sl.len() < 4 {
+            continue;
+        }
+        let code = sl[..2].trim();
+        let path_part = sl[3..].trim();
+        let path = path_part
+            .rsplit(" -> ")
+            .next()
+            .unwrap_or(path_part)
+            .trim_matches('"')
+            .to_owned();
+        if path.is_empty() {
+            continue;
+        }
+        let norm_status = if code == "??" {
+            "??"
+        } else if code.contains('A') {
+            "A"
+        } else if code.contains('D') {
+            "D"
+        } else if code.contains('R') {
+            "R"
+        } else {
+            "M"
+        };
+        if !files.iter().any(|f| f.path == path) {
+            files.push(GitDiffFile {
+                path,
+                status: norm_status.to_owned(),
+                additions: 0,
+                deletions: 0,
+                diff: String::new(),
+            });
+        }
+    }
+
+    // Split unified diff into per-file chunks on `diff --git a/... b/...`.
+    let mut current_path: Option<String> = None;
+    let mut current_buf = String::new();
+    let flush_chunk = |path_opt: &mut Option<String>, buf: &mut String, list: &mut Vec<GitDiffFile>| {
+        if let Some(p) = path_opt.take() {
+            let chunk = std::mem::take(buf);
+            let mut adds = 0u32;
+            let mut dels = 0u32;
+            for l in chunk.lines() {
+                if l.starts_with('+') && !l.starts_with("+++") {
+                    adds += 1;
+                } else if l.starts_with('-') && !l.starts_with("---") {
+                    dels += 1;
+                }
+            }
+            let bounded = truncate_bytes_utf8(&chunk, 24_000);
+            if let Some(existing) = list.iter_mut().find(|f| f.path == p) {
+                existing.additions = adds;
+                existing.deletions = dels;
+                existing.diff = bounded;
+            } else {
+                list.push(GitDiffFile {
+                    path: p,
+                    status: "M".to_owned(),
+                    additions: adds,
+                    deletions: dels,
+                    diff: bounded,
+                });
+            }
+        } else {
+            buf.clear();
+        }
+    };
+
+    for line in diff_section.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            flush_chunk(&mut current_path, &mut current_buf, &mut files);
+            // Parse `a/foo b/foo`
+            let path = rest
+                .split(" b/")
+                .nth(1)
+                .map(|s| s.trim().trim_matches('"').to_owned())
+                .unwrap_or_default();
+            current_path = if path.is_empty() { None } else { Some(path) };
+            current_buf.push_str(line);
+            current_buf.push('\n');
+        } else if current_path.is_some() {
+            current_buf.push_str(line);
+            current_buf.push('\n');
+        }
+    }
+    flush_chunk(&mut current_path, &mut current_buf, &mut files);
+
+    let total_adds: u32 = files.iter().map(|f| f.additions).sum();
+    let total_dels: u32 = files.iter().map(|f| f.deletions).sum();
+    let clean = files.is_empty();
+    let summary = if clean {
+        "工作区干净，无未提交改动".to_owned()
+    } else {
+        format!("{} 个文件变动 · +{} / -{}", files.len(), total_adds, total_dels)
+    };
+
+    GitDiffSnapshot {
+        branch,
+        is_repo: true,
+        clean,
+        summary,
+        files,
+    }
+}
+
+/// Native `/resume` query: lists recent resumable conversations by harness (`agy` / `claude` / `codex`).
+pub async fn list_history_sessions(
+    handle: &Handle<ClientHandler>,
+    agent_kind: &str,
+    cwd: &str,
+) -> Result<Vec<HistorySessionItem>, String> {
+    let lower = agent_kind.trim().to_ascii_lowercase();
+    let script = if lower == "agy" || lower.contains("antigravity") {
+        // Read Agy's native SQLite index `conversation_summaries.db` read-only.
+        r#"/bin/sh -c '
+db="$HOME/.gemini/antigravity-cli/conversation_summaries.db"
+if [ -r "$db" ] && command -v python3 >/dev/null 2>&1; then
+  python3 -c "
+import json, os, sqlite3, urllib.parse
+db = os.path.expanduser(\"~/.gemini/antigravity-cli/conversation_summaries.db\")
+con = sqlite3.connect(f\"file:{db}?mode=ro\", uri=True, timeout=2.0)
+cur = con.cursor()
+rows = cur.execute(\"\"\"
+  SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status
+  FROM conversation_summaries
+  WHERE nesting_depth = 0 AND (killed = 0 OR killed IS NULL)
+  ORDER BY last_modified_time DESC
+  LIMIT 30
+\"\"\").fetchall()
+out = []
+for cid, title, preview, steps, lmt, uris, status in rows:
+    ws = \"\"
+    try:
+        arr = json.loads(uris or \"[]\")
+        if arr and isinstance(arr[0], str):
+            u = arr[0]
+            ws = urllib.parse.unquote(u[7:]) if u.startswith(\"file://\") else u
+    except Exception:
+        pass
+    out.append({
+        \"id\": cid or \"\",
+        \"title\": (title or preview or cid or \"\")[:120],
+        \"cwd\": ws,
+        \"updated_at\": str(lmt or \"\")[:19].replace(\"T\", \" \"),
+        \"step_count\": int(steps or 0),
+        \"status\": (status or \"\").replace(\"CASCADE_RUN_STATUS_\", \"\").lower(),
+    })
+print(json.dumps(out, ensure_ascii=False))
+" 2>/dev/null
+fi
+'"#
+        .to_owned()
+    } else if lower.contains("claude") {
+        let _ = cwd;
+        r#"/bin/sh -c '
+if command -v python3 >/dev/null 2>&1; then
+  python3 -c "
+import glob, json, os, time
+base = os.path.expanduser(\"~/.claude/projects\")
+files = glob.glob(os.path.join(base, \"*\", \"*.jsonl\"))
+files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+out = []
+for fp in files[:25]:
+    sid = os.path.splitext(os.path.basename(fp))[0]
+    title = sid
+    ws = \"\"
+    steps = 0
+    try:
+        with open(fp, encoding=\"utf-8\", errors=\"ignore\") as f:
+            for line in f:
+                steps += 1
+                if steps > 60 and title != sid and ws:
+                    continue
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                if not ws and isinstance(d.get(\"cwd\"), str):
+                    ws = d[\"cwd\"]
+                if title == sid and d.get(\"type\") == \"user\":
+                    msg = d.get(\"message\", {})
+                    c = msg.get(\"content\") if isinstance(msg, dict) else \"\"
+                    if isinstance(c, str) and c.strip() and not c.strip().startswith(\"<\"):
+                        title = c.strip().splitlines()[0][:100]
+    except Exception:
+        pass
+    mt = time.strftime(\"%Y-%m-%d %H:%M\", time.localtime(os.path.getmtime(fp)))
+    out.append({\"id\": sid, \"title\": title, \"cwd\": ws, \"updated_at\": mt, \"step_count\": steps, \"status\": \"idle\"})
+print(json.dumps(out, ensure_ascii=False))
+" 2>/dev/null
+fi
+'"#
+        .to_owned()
+    } else if lower.contains("codex") {
+        r#"/bin/sh -c '
+if command -v python3 >/dev/null 2>&1; then
+  python3 -c "
+import glob, json, os, time
+base = os.path.expanduser(\"~/.codex/sessions\")
+files = glob.glob(os.path.join(base, \"**\", \"*.jsonl\"), recursive=True)
+files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+out = []
+for fp in files[:25]:
+    sid = os.path.splitext(os.path.basename(fp))[0]
+    title = sid
+    ws = \"\"
+    steps = 0
+    try:
+        with open(fp, encoding=\"utf-8\", errors=\"ignore\") as f:
+            for line in f:
+                steps += 1
+                if steps > 80 and title != sid and ws:
+                    continue
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                p = d.get(\"payload\", {})
+                if d.get(\"type\") == \"session_meta\" and isinstance(p, dict):
+                    if p.get(\"id\"): sid = p[\"id\"]
+                    if p.get(\"cwd\"): ws = p[\"cwd\"]
+                if title == sid and d.get(\"type\") == \"event_msg\" and isinstance(p, dict) and p.get(\"type\") == \"user_message\":
+                    m = (p.get(\"message\") or \"\").strip()
+                    if m: title = m.splitlines()[0][:100]
+    except Exception:
+        pass
+    mt = time.strftime(\"%Y-%m-%d %H:%M\", time.localtime(os.path.getmtime(fp)))
+    out.append({\"id\": sid, \"title\": title, \"cwd\": ws, \"updated_at\": mt, \"step_count\": steps, \"status\": \"idle\"})
+print(json.dumps(out, ensure_ascii=False))
+" 2>/dev/null
+fi
+'"#
+        .to_owned()
+    } else {
+        return Ok(Vec::new());
+    };
+
+    let raw = exec_on_handle(handle, &script, Duration::from_secs(6)).await?;
+    Ok(parse_history_sessions_json(&raw))
+}
+
+pub fn parse_history_sessions_json(raw: &str) -> Vec<HistorySessionItem> {
+    let Ok(val) = serde_json::from_str::<Value>(raw.trim()) else {
+        return Vec::new();
+    };
+    let Some(arr) = val.as_array() else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            let id = item.get("id").and_then(Value::as_str)?.trim().to_owned();
+            if id.is_empty() {
+                return None;
+            }
+            Some(HistorySessionItem {
+                id,
+                title: item
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                cwd: item
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                updated_at: item
+                    .get("updated_at")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+                step_count: item
+                    .get("step_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as u32,
+                status: item
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Native harness-specific query panels (currently specialized for Agy CLI:
+/// `agents`, `mcp`, `plugins`, `config`, `changelog`).
+pub async fn run_harness_query(
+    handle: &Handle<ClientHandler>,
+    agent_kind: &str,
+    query_kind: &str,
+    _cwd: &str,
+) -> Result<HarnessQueryResult, String> {
+    let lower_agent = agent_kind.trim().to_ascii_lowercase();
+    let lower_query = query_kind.trim().to_ascii_lowercase();
+    let is_agy = lower_agent == "agy" || lower_agent.contains("antigravity");
+
+    let (title, subtitle, cmd, is_code, language) = match (is_agy, lower_query.as_str()) {
+        (true, "mcp") => (
+            "MCP 服务器",
+            "agy mcp list",
+            r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; agy mcp list 2>&1'"#,
+            false,
+            "",
+        ),
+        (true, "plugins") => (
+            "已安装插件",
+            "agy plugins list",
+            r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; agy plugins list 2>&1'"#,
+            false,
+            "",
+        ),
+        (true, "agents") => (
+            "自定义 Agents",
+            "agy agents",
+            r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; agy agents 2>&1'"#,
+            false,
+            "",
+        ),
+        (true, "config") => (
+            "Agy 配置",
+            "~/.gemini/antigravity-cli/settings.json",
+            r#"/bin/sh -c 'cat "$HOME/.gemini/antigravity-cli/settings.json" 2>/dev/null || printf "{}\n"'"#,
+            true,
+            "json",
+        ),
+        (true, "changelog") => (
+            "Agy 更新日志",
+            "agy changelog",
+            r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; agy changelog 2>&1 | head -n 120'"#,
+            false,
+            "",
+        ),
+        (false, "config") if lower_agent.contains("claude") => (
+            "Claude 配置",
+            "~/.claude/settings.json",
+            r#"/bin/sh -c 'python3 -c "
+import json, os
+p = os.path.expanduser(\"~/.claude/settings.json\")
+d = json.load(open(p)) if os.path.exists(p) else {}
+if isinstance(d.get(\"env\"), dict):
+    d[\"env\"] = {k: (\"***\" if any(s in k.upper() for s in (\"TOKEN\",\"KEY\",\"SECRET\")) else v) for k, v in d[\"env\"].items()}
+print(json.dumps(d, indent=2, ensure_ascii=False))
+" 2>/dev/null || printf "{}\n"'"#,
+            true,
+            "json",
+        ),
+        (false, "config") if lower_agent.contains("codex") => (
+            "Codex 配置",
+            "~/.codex/config.toml",
+            r##"/bin/sh -c 'sed -E "s/(token|key|secret)([[:space:]]*=[[:space:]]*).*/\1\2\"***\"/Ig" "$HOME/.codex/config.toml" 2>/dev/null || printf "(empty)\n"'"##,
+            true,
+            "toml",
+        ),
+        _ => {
+            return Ok(HarnessQueryResult {
+                kind: lower_query,
+                title: "暂不支持".to_owned(),
+                subtitle: agent_kind.to_owned(),
+                content: "当前 Agent 暂未适配该查询命令。".to_owned(),
+                is_code: false,
+                language: String::new(),
+            });
+        }
+    };
+
+    let raw = exec_on_handle(handle, cmd, Duration::from_secs(10)).await?;
+    let cleaned = crate::herdr_client::strip_ansi(&raw).trim().to_owned();
+    Ok(HarnessQueryResult {
+        kind: lower_query,
+        title: title.to_owned(),
+        subtitle: subtitle.to_owned(),
+        content: if cleaned.is_empty() {
+            "（无输出）".to_owned()
+        } else {
+            truncate_bytes_utf8(&cleaned, 24_000)
+        },
+        is_code,
+        language: language.to_owned(),
+    })
+}
+
+fn truncate_bytes_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n…（内容过长已截断）", &s[..end])
+}
+
 fn truncate_chars(s: &str, max_chars: usize) -> String {
     let mut out = String::new();
     for (idx, ch) in s.chars().enumerate() {
@@ -587,5 +1159,55 @@ mod tests {
         assert_eq!(quotas[2].group, "Claude & GPT");
         assert_eq!(quotas[2].remaining_percent, 100);
         assert!(quotas[2].reset_at.is_empty());
+
+        // Tab-separated ISO-8601 format emitted by Agy CLI 1.5.x
+        let iso_sample = "Gemini Models\tWeekly Limit Remaining\t82%\t2026-12-20T05:14:19Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
+        let iso_quotas = parse_agy_usage_output(iso_sample);
+        assert_eq!(iso_quotas.len(), 2);
+        assert_eq!(iso_quotas[0].remaining_percent, 82);
+        assert_eq!(iso_quotas[0].reset_at, "12-20 05:14 UTC");
+        assert!(iso_quotas[1].reset_at.is_empty());
+
+        assert_eq!(
+            parse_agy_credits_output("Remaining credits\t42\nUpgrade\thttps://example.com\n"),
+            "42"
+        );
+    }
+
+    #[test]
+    fn parses_git_diff_snapshot_and_history_json() {
+        let raw_diff = "\
+TK_BRANCH:main
+TK_STATUS_START
+ M src/main.rs
+?? notes.md
+TK_DIFF_START
+diff --git a/src/main.rs b/src/main.rs
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,2 +1,3 @@
+ fn main() {
+-    println!(\"old\");
++    println!(\"new\");
++    println!(\"more\");
+ }
+";
+        let snap = parse_git_diff_output(raw_diff);
+        assert!(snap.is_repo);
+        assert!(!snap.clean);
+        assert_eq!(snap.branch, "main");
+        assert_eq!(snap.files.len(), 2);
+        assert_eq!(snap.files[0].path, "src/main.rs");
+        assert_eq!(snap.files[0].additions, 2);
+        assert_eq!(snap.files[0].deletions, 1);
+        assert_eq!(snap.files[1].path, "notes.md");
+        assert_eq!(snap.files[1].status, "??");
+
+        let history_raw = r#"[{"id":"uuid-1","title":"Termkite Fix","cwd":"/work","updated_at":"2026-12-14 07:22:30","step_count":42,"status":"idle"}]"#;
+        let history = parse_history_sessions_json(history_raw);
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].id, "uuid-1");
+        assert_eq!(history[0].title, "Termkite Fix");
+        assert_eq!(history[0].step_count, 42);
     }
 }

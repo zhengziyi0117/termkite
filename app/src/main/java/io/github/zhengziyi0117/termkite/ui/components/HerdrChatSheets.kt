@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -94,8 +95,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
+import io.github.zhengziyi0117.termkite.data.CommandExecutionMode
+import io.github.zhengziyi0117.termkite.data.HarnessCommandAdapter
+import io.github.zhengziyi0117.termkite.data.HarnessSlashSpec
 import io.github.zhengziyi0117.termkite.data.RemoteFileEditorController
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
@@ -109,14 +114,6 @@ import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import kotlinx.coroutines.launch
 import net.engawapg.lib.zoomable.rememberZoomState
 import net.engawapg.lib.zoomable.zoomable
-
-data class SlashCommandSpec(
-    val command: String,
-    val title: String,
-    val description: String,
-    val category: String,
-    val immediate: Boolean = true,
-)
 
 data class ModelOption(
     val id: String,
@@ -183,91 +180,11 @@ fun permissionModeDisplay(rawMode: String): Triple<String, String, Color> = when
         Triple("标准审批", "执行前逐步确认", Color(0xFF94A3B8))
 }
 
-fun slashCommandsForAgent(agentKind: String): List<SlashCommandSpec> {
-    val kind = agentKind.lowercase()
-    return when {
-        kind.contains("agy") || kind.contains("antigravity") -> listOf(
-            SlashCommandSpec("/usage", "额度用量", "查看 5 小时与周剩余额度", "内置", immediate = true),
-            SlashCommandSpec("/compact", "压缩上下文", "总结历史释放上下文窗口", "内置", immediate = true),
-            SlashCommandSpec("/plan", "规划模式", "分步规划后再执行", "内置", immediate = false),
-            SlashCommandSpec("/boost", "深度思考", "多视角分析与严格验证", "内置", immediate = false),
-            SlashCommandSpec("/goal", "目标模式", "持续推进直到完成", "内置", immediate = false),
-            SlashCommandSpec("/grill-me", "方案对齐", "交互澄清关键设计决策", "内置", immediate = false),
-            SlashCommandSpec("/teamwork", "多 Agent 团队", "多智能体协同处理任务", "内置", immediate = false),
-            SlashCommandSpec("/learn", "持久化经验", "记住当前配置或偏好", "内置", immediate = false),
-            SlashCommandSpec("/schedule", "定时任务", "设置周期或一次性任务", "内置", immediate = false),
-            SlashCommandSpec("/browser", "浏览器", "网页检索与页面交互", "内置", immediate = false),
-            SlashCommandSpec("/model", "切换模型", "打开模型选择列表", "内置", immediate = true),
-            SlashCommandSpec("/clear", "清空对话", "重置当前会话上下文", "内置", immediate = true),
-        )
-
-        kind.contains("claude") -> listOf(
-            SlashCommandSpec("/usage", "额度用量", "查看套餐剩余额度与重置时间", "内置", immediate = true),
-            SlashCommandSpec("/compact", "压缩上下文", "摘要历史节省 Token", "内置", immediate = true),
-            SlashCommandSpec("/clear", "清空上下文", "清除历史重置窗口", "内置", immediate = true),
-            SlashCommandSpec("/context", "上下文占比", "查看上下文占用详情", "内置", immediate = true),
-            SlashCommandSpec("/model", "切换模型", "切换 Opus / Sonnet / Haiku", "内置", immediate = true),
-            SlashCommandSpec("/permissions", "权限策略", "查看调整工具审批规则", "内置", immediate = true),
-            SlashCommandSpec("/cost", "费用统计", "查看本次会话 Token 与费用", "内置", immediate = true),
-            SlashCommandSpec("/review", "代码审查", "审查当前改动", "内置", immediate = false),
-            SlashCommandSpec("/diff", "查看改动", "查看工作区代码变更", "内置", immediate = true),
-            SlashCommandSpec("/resume", "恢复会话", "切换历史对话记录", "内置", immediate = true),
-            SlashCommandSpec("/status", "会话状态", "查看模型与连接状态", "内置", immediate = true),
-        )
-
-        kind.contains("codex") -> listOf(
-            SlashCommandSpec("/status", "状态与额度", "查看模型、目录与额度使用", "内置", immediate = true),
-            SlashCommandSpec("/model", "切换模型", "切换 Codex 模型与推理强度", "内置", immediate = true),
-            SlashCommandSpec("/approvals", "审批模式", "切换命令审批策略", "内置", immediate = true),
-            SlashCommandSpec("/compact", "压缩上下文", "压缩对话释放窗口", "内置", immediate = true),
-            SlashCommandSpec("/new", "新建会话", "开启全新对话", "内置", immediate = true),
-            SlashCommandSpec("/diff", "Git Diff", "查看工作区改动", "内置", immediate = true),
-            SlashCommandSpec("/review", "代码审查", "执行自动化 Review", "内置", immediate = false),
-        )
-
-        else -> listOf(
-            SlashCommandSpec("/usage", "额度用量", "查看剩余额度", "内置", immediate = true),
-            SlashCommandSpec("/model", "切换模型", "切换当前模型", "内置", immediate = true),
-            SlashCommandSpec("/compact", "压缩上下文", "压缩历史上下文", "内置", immediate = true),
-            SlashCommandSpec("/clear", "清空上下文", "清空对话重来", "内置", immediate = true),
-            SlashCommandSpec("/status", "状态", "查看助手状态", "内置", immediate = true),
-        )
-    }
-}
-
 fun mergeSlashCommands(
     agentKind: String,
     discovered: List<DiscoveredCommandDto>,
-): List<SlashCommandSpec> {
-    val seen = LinkedHashSet<String>()
-    val result = mutableListOf<SlashCommandSpec>()
-
-    for (d in discovered) {
-        if (d.command.isBlank() || !seen.add(d.command.lowercase())) continue
-        val cat = when (d.source) {
-            "project_command" -> "项目命令"
-            "project_skill" -> "项目 Skill"
-            "user_command" -> "用户命令"
-            "user_skill" -> "用户 Skill"
-            "builtin_skill" -> "远端 Skill"
-            else -> "远端"
-        }
-        result += SlashCommandSpec(
-            command = d.command,
-            title = d.title.ifBlank { d.command.removePrefix("/") },
-            description = d.description,
-            category = cat,
-            immediate = d.immediate,
-        )
-    }
-
-    for (b in slashCommandsForAgent(agentKind)) {
-        if (seen.add(b.command.lowercase())) {
-            result += b
-        }
-    }
-    return result
-}
+): List<HarnessSlashSpec> =
+    HarnessCommandAdapter.mergeCatalog(AgentHarness.fromAgentKind(agentKind), discovered)
 
 fun modelOptionsForAgent(
     agentKind: String,
@@ -473,6 +390,7 @@ fun ModeControlSheet(
     onDismiss: () -> Unit,
     onSendKeys: (List<String>) -> Unit,
     onSendCommand: (String) -> Unit,
+    onPrefillCommand: (String) -> Unit,
     onStartNewYoloSession: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -596,40 +514,69 @@ fun ModeControlSheet(
                     }
                 }
 
-                lower.contains("agy") -> {
-                    // Single-line 40dp connected M3E buttons — never wraps onto 2 lines!
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ModeActionPill(
-                            icon = Icons.Rounded.Map,
-                            label = "/plan",
+                lower.contains("agy") || lower.contains("antigravity") -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ExpressiveGroupedRow(
+                            shape = groupedItemShape(0, 1),
                             onClick = {
                                 onDismiss()
-                                onSendCommand("/plan")
+                                onSendKeys(listOf("shift+tab"))
                             },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ModeActionPill(
-                            icon = Icons.Rounded.Bolt,
-                            label = "/boost",
-                            onClick = {
-                                onDismiss()
-                                onSendCommand("/boost")
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ModeActionPill(
-                            icon = Icons.Rounded.Flag,
-                            label = "/goal",
-                            onClick = {
-                                onDismiss()
-                                onSendCommand("/goal")
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("循环切换审批模式 (Shift+Tab)", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                    Text(
+                                        text = "在 Auto / Accept Edits / Plan 间原地切换",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+
+                        // Workflow prompt prefills (fills composer so user can type the task!)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ModeActionPill(
+                                icon = Icons.Rounded.Map,
+                                label = "/plan",
+                                onClick = {
+                                    onDismiss()
+                                    onPrefillCommand("/plan ")
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ModeActionPill(
+                                icon = Icons.Rounded.Bolt,
+                                label = "/boost",
+                                onClick = {
+                                    onDismiss()
+                                    onPrefillCommand("/boost ")
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ModeActionPill(
+                                icon = Icons.Rounded.Flag,
+                                label = "/goal",
+                                onClick = {
+                                    onDismiss()
+                                    onPrefillCommand("/goal ")
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -740,11 +687,13 @@ fun ChatContextSheet(
     source: String,
     contextInfo: ChatContextInfoDto,
     quotas: List<QuotaBucketDto>,
+    creditsSummary: String = "",
     loadingQuotas: Boolean,
     onRefreshQuotas: () -> Unit,
     onDismiss: () -> Unit,
     onRunSlashCommand: (String) -> Unit,
-    onOpenRemoteFilePicker: () -> Unit,
+    onOpenGitDiff: () -> Unit,
+    onOpenResumeHistory: () -> Unit,
     onOpenModelPicker: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -922,6 +871,9 @@ fun ChatContextSheet(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     ContextMetaRow("权限", permBadge)
+                    if (creditsSummary.isNotBlank()) {
+                        ContextMetaRow("积分", "$creditsSummary G1 Credits")
+                    }
                     val sourceLabel = when (source) {
                         "agy_jsonl" -> "Agy 结构化记录"
                         "claude_jsonl" -> "Claude 结构化记录"
@@ -989,20 +941,20 @@ fun ChatContextSheet(
                     modifier = Modifier.weight(1f),
                 )
                 ModeActionPill(
-                    icon = Icons.Rounded.DataUsage,
-                    label = "/usage",
+                    icon = Icons.Rounded.Code,
+                    label = "Diff",
                     onClick = {
                         onDismiss()
-                        onRunSlashCommand("/usage")
+                        onOpenGitDiff()
                     },
                     modifier = Modifier.weight(1f),
                 )
                 ModeActionPill(
-                    icon = Icons.Rounded.Code,
-                    label = "@文件",
+                    icon = Icons.Rounded.History,
+                    label = "历史",
                     onClick = {
                         onDismiss()
-                        onOpenRemoteFilePicker()
+                        onOpenResumeHistory()
                     },
                     modifier = Modifier.weight(1f),
                 )
@@ -1131,7 +1083,8 @@ fun ModelPickerSheet(
     loadingCapabilities: Boolean,
     onRefreshCapabilities: () -> Unit,
     onDismiss: () -> Unit,
-    onSelectModelCommand: (String) -> Unit,
+    onSelectModelCommand: (command: String, displayLabel: String) -> Unit,
+    onSelectEffort: (String) -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1141,7 +1094,9 @@ fun ModelPickerSheet(
     var customModel by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var reasoningEffort by remember { mutableStateOf("") }
-    val isCodex = agentName.equals("Codex", ignoreCase = true)
+    val harness = remember(agentName) { AgentHarness.fromAgentKind(agentName) }
+    val isCodex = harness == AgentHarness.CODEX
+    val isAgy = harness == AgentHarness.AGY
 
     val filtered = remember(options, search) {
         val q = search.trim().lowercase()
@@ -1157,7 +1112,7 @@ fun ModelPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.8f)
+                .fillMaxHeight(0.82f)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1192,17 +1147,6 @@ fun ModelPickerSheet(
                     enabled = !loadingCapabilities,
                     onClick = onRefreshCapabilities,
                 )
-                FilledTonalButton(
-                    onClick = {
-                        onDismiss()
-                        onSelectModelCommand("/model")
-                    },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier.height(36.dp),
-                ) {
-                    Text("/model", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                }
             }
 
             if (options.size > 6) {
@@ -1217,7 +1161,31 @@ fun ModelPickerSheet(
                 )
             }
 
-            if (isCodex) {
+            if (isAgy) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "推理强度 (/effort)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                    ExpressiveSegmentedGroup(
+                        options = listOf(
+                            SegmentedOption("low", "Low"),
+                            SegmentedOption("medium", "Med"),
+                            SegmentedOption("high", "High"),
+                            SegmentedOption("xhigh", "xHigh"),
+                            SegmentedOption("max", "Max"),
+                        ),
+                        selected = reasoningEffort,
+                        onSelect = { level ->
+                            reasoningEffort = level
+                            onDismiss()
+                            onSelectEffort(level)
+                        },
+                        height = 34.dp,
+                    )
+                }
+            } else if (isCodex) {
                 ExpressiveSegmentedGroup(
                     options = listOf(
                         SegmentedOption("", "默认"),
@@ -1250,7 +1218,7 @@ fun ModelPickerSheet(
                                 "/model ${opt.commandValue}"
                             }
                             onDismiss()
-                            onSelectModelCommand(cmd)
+                            onSelectModelCommand(cmd, opt.label)
                         },
                     ) {
                         Row(
@@ -1324,7 +1292,7 @@ fun ModelPickerSheet(
                     onClick = {
                         val target = customModel.trim()
                         onDismiss()
-                        onSelectModelCommand("/model $target")
+                        onSelectModelCommand("/model $target", target)
                     },
                     shape = CircleShape,
                 ) {
@@ -1339,11 +1307,11 @@ fun ModelPickerSheet(
 @Composable
 fun SlashCommandSheet(
     agentName: String,
-    commands: List<SlashCommandSpec>,
+    commands: List<HarnessSlashSpec>,
     loadingCapabilities: Boolean,
     onRefreshCapabilities: () -> Unit,
     onDismiss: () -> Unit,
-    onSelectCommand: (SlashCommandSpec) -> Unit,
+    onSelectCommand: (HarnessSlashSpec) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1365,7 +1333,7 @@ fun SlashCommandSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.78f)
+                .fillMaxHeight(0.8f)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1374,7 +1342,14 @@ fun SlashCommandSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("命令与 Skills", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("命令与 Skills", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "$agentName · 原生适配面板与 AI 技能",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Refresh,
                     contentDescription = "刷新",
@@ -1399,6 +1374,29 @@ fun SlashCommandSheet(
                 verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
             ) {
                 itemsIndexed(filtered, key = { _, s -> s.command }) { idx, spec ->
+                    val badgeBg = when (spec.mode) {
+                        CommandExecutionMode.NATIVE_PANEL -> cs.primaryContainer
+                        CommandExecutionMode.SILENT_CONTROL -> cs.secondaryContainer
+                        CommandExecutionMode.PROMPT_TEMPLATE, CommandExecutionMode.AI_PROMPT -> cs.tertiaryContainer
+                    }
+                    val badgeFg = when (spec.mode) {
+                        CommandExecutionMode.NATIVE_PANEL -> cs.onPrimaryContainer
+                        CommandExecutionMode.SILENT_CONTROL -> cs.onSecondaryContainer
+                        CommandExecutionMode.PROMPT_TEMPLATE, CommandExecutionMode.AI_PROMPT -> cs.onTertiaryContainer
+                    }
+                    val actionIcon = when (spec.mode) {
+                        CommandExecutionMode.NATIVE_PANEL -> Icons.Rounded.Tune
+                        CommandExecutionMode.SILENT_CONTROL -> Icons.Rounded.Bolt
+                        CommandExecutionMode.PROMPT_TEMPLATE -> Icons.Rounded.Edit
+                        CommandExecutionMode.AI_PROMPT -> Icons.Rounded.AutoAwesome
+                    }
+                    val actionTint = when (spec.mode) {
+                        CommandExecutionMode.NATIVE_PANEL -> cs.primary
+                        CommandExecutionMode.SILENT_CONTROL -> SemanticColors.Emerald
+                        CommandExecutionMode.PROMPT_TEMPLATE -> cs.onSurfaceVariant
+                        CommandExecutionMode.AI_PROMPT -> SemanticColors.Indigo
+                    }
+
                     ExpressiveGroupedRow(
                         shape = groupedItemShape(idx, filtered.size),
                         onClick = {
@@ -1416,7 +1414,7 @@ fun SlashCommandSheet(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(if (spec.category == "内置") cs.primaryContainer else cs.tertiaryContainer)
+                                    .background(badgeBg)
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                             ) {
                                 Text(
@@ -1424,18 +1422,30 @@ fun SlashCommandSheet(
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp,
-                                    color = if (spec.category == "内置") cs.onPrimaryContainer else cs.onTertiaryContainer,
+                                    color = badgeFg,
                                     maxLines = 1,
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = spec.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = cs.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = spec.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    Text(
+                                        text = spec.category,
+                                        fontSize = 10.sp,
+                                        color = cs.onSurfaceVariant.copy(alpha = 0.8f),
+                                        maxLines = 1,
+                                    )
+                                }
                                 if (spec.description.isNotBlank()) {
                                     Text(
                                         text = spec.description,
@@ -1447,9 +1457,9 @@ fun SlashCommandSheet(
                                 }
                             }
                             Icon(
-                                imageVector = if (spec.immediate) Icons.Rounded.Bolt else Icons.Rounded.Edit,
+                                imageVector = actionIcon,
                                 contentDescription = null,
-                                tint = if (spec.immediate) SemanticColors.Emerald else cs.onSurfaceVariant,
+                                tint = actionTint,
                                 modifier = Modifier.size(16.dp),
                             )
                         }

@@ -9,9 +9,12 @@ import android.webkit.MimeTypeMap
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import io.github.zhengziyi0117.termkite.nativecore.ConnectRequestDto
+import io.github.zhengziyi0117.termkite.nativecore.GitDiffSnapshotDto
+import io.github.zhengziyi0117.termkite.nativecore.HarnessQueryResultDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrOutputDto
+import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
 import io.github.zhengziyi0117.termkite.nativecore.HostKeyVerifyPayloadDto
 import io.github.zhengziyi0117.termkite.nativecore.RustBridge
 import io.github.zhengziyi0117.termkite.nativecore.SftpDirListingDto
@@ -694,6 +697,28 @@ class SessionManager(private val context: Context) {
             if (!targetId.isNullOrBlank()) "$bin attach ${shellQuote(targetId)}" else "$bin attach"
         }
         connect(host, initialCommand = cmd, isHerdrTab = true) { onOpened() }
+    }
+
+    suspend fun fetchHerdrGitDiff(sessionId: Long, cwd: String): Result<GitDiffSnapshotDto> =
+        withContext(Dispatchers.IO) {
+            RustBridge.herdrGitDiff(sessionId, cwd)
+        }
+
+    suspend fun listHerdrHistorySessions(
+        sessionId: Long,
+        agentKind: String,
+        cwd: String,
+    ): Result<List<HistorySessionDto>> = withContext(Dispatchers.IO) {
+        RustBridge.herdrListHistory(sessionId, agentKind, cwd)
+    }
+
+    suspend fun runHerdrHarnessQuery(
+        sessionId: Long,
+        agentKind: String,
+        queryKind: String,
+        cwd: String,
+    ): Result<HarnessQueryResultDto> = withContext(Dispatchers.IO) {
+        RustBridge.herdrHarnessQuery(sessionId, agentKind, queryKind, cwd)
     }
 
     // --- Native SFTP Operations ---
