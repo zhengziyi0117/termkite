@@ -43,10 +43,17 @@ jobs:
       - name: Prepare Android ARM64 NDK & Rust target
         run: |
           ndk="$ANDROID_HOME/ndk/27.1.12297006"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006"
-          rustup target add aarch64-linux-android
           bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for attempt in 1 2 3; do
+            if [ -x "$bin/aarch64-linux-android26-clang" ] && [ -d "$ANDROID_HOME/platforms/android-35" ]; then
+              break
+            fi
+            [ -x "$bin/aarch64-linux-android26-clang" ] || rm -rf "$ndk"
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006" && break
+            sleep 5
+          done
+          rustup target add aarch64-linux-android
           test -x "$bin/aarch64-linux-android26-clang"
           {
             echo "ANDROID_NDK_HOME=$ndk"
