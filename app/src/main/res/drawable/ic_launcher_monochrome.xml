@@ -4,17 +4,10 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Dedicated single-color Monet / Material You themed icon silhouette -->
     <path
         android:fillColor="#FFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M 49.86,30.12 Q 54.00,26.50 58.14,30.12 L 72.98,43.06 Q 77.50,47.00 73.30,51.29 L 57.85,67.07 Q 54.00,71.00 50.15,67.07 L 34.70,51.29 Q 30.50,47.00 35.02,43.06 Z M 44.44,40.57 L 52.04,46.37 A 2.05,2.05 0 0,1 52.04,49.63 L 44.44,55.43 A 2.05,2.05 0 0,1 41.96,52.17 L 47.42,48.00 L 41.96,43.83 A 2.05,2.05 0 0,1 44.44,40.57 Z M 56.20,51.75 L 64.80,51.75 A 2.05,2.05 0 0,1 64.80,55.85 L 56.20,55.85 A 2.05,2.05 0 0,1 56.20,51.75 Z" />
-    <path
-        android:pathData="M 54.00,70.20 C 54.00,75.20 48.60,76.40 49.00,79.40 C 49.40,82.20 55.60,82.40 60.40,79.80"
-        android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round"
-        android:strokeWidth="3.3" />
+        android:pathData="M30 42Q27 40 30.2 38.4L46 29.5Q49 28 51.5 30.2L71 50Q73.2 52 71 54L49 76Q47 78 44 76.8L30 71Q27 69.8 29.5 67.6L45 53Q46 52 45 51Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M 61.00,77.50 A 2.00,2.00 0 1,0 61.00,81.50 A 2.00,2.00 0 1,0 61.00,77.50 Z" />
+        android:pathData="M56 77L66.5 66H78Q80 66 78.7 67.7L72 77Z" />
 </vector>
