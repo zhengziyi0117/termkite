@@ -1,6 +1,8 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,8 +21,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -32,12 +38,14 @@ import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Tune
@@ -63,13 +71,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -85,6 +96,7 @@ import io.github.zhengziyi0117.termkite.nativecore.DiscoveredModelDto
 import io.github.zhengziyi0117.termkite.nativecore.InteractivePromptDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
+import kotlinx.coroutines.launch
 
 data class SlashCommandSpec(
     val command: String,
@@ -1500,6 +1512,365 @@ fun RemoteFilePickerSheet(
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 11.sp,
                                             color = cs.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatRemoteFileViewerSheet(
+    sessionId: Long,
+    fileLink: ParsedFileLink,
+    baseCwd: String,
+    codeFont: FontFamily,
+    sessionManager: SessionManager,
+    onDismiss: () -> Unit,
+    onAttachToChat: (relPath: String, fullPath: String, sizeBytes: Long) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val listState = rememberLazyListState()
+
+    val isImageExt = remember(fileLink.path) {
+        val ext = fileLink.path.substringAfterLast('.', "").lowercase()
+        ext in setOf("png", "jpg", "jpeg", "webp", "gif")
+    }
+
+    var loading by remember(fileLink.path) { mutableStateOf(true) }
+    var errorMsg by remember(fileLink.path) { mutableStateOf<String?>(null) }
+    var textContent by remember(fileLink.path) { mutableStateOf("") }
+    var fileSize by remember(fileLink.path) { mutableStateOf(0L) }
+    var truncated by remember(fileLink.path) { mutableStateOf(false) }
+    var isBinary by remember(fileLink.path) { mutableStateOf(false) }
+    var previewBitmap by remember(fileLink.path) { mutableStateOf<Bitmap?>(null) }
+
+    var editMode by remember(fileLink.path) { mutableStateOf(false) }
+    var editDraft by remember(fileLink.path) { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var statusToast by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(sessionId, fileLink.path) {
+        loading = true
+        errorMsg = null
+        statusToast = null
+        if (isImageExt) {
+            sessionManager.sftpLoadImagePreview(sessionId, fileLink.path)
+                .onSuccess { bmp ->
+                    previewBitmap = bmp
+                    isBinary = true
+                }
+                .onFailure { err -> errorMsg = err.message ?: "无法加载远端图片" }
+        } else {
+            sessionManager.sftpReadText(sessionId, fileLink.path)
+                .onSuccess { res ->
+                    textContent = res.content
+                    editDraft = res.content
+                    fileSize = res.size
+                    truncated = res.truncated
+                    isBinary = res.isBinary
+                }
+                .onFailure { err -> errorMsg = err.message ?: "无法通过 SFTP 读取文件" }
+        }
+        loading = false
+    }
+
+    val lines = remember(textContent) { textContent.lines() }
+    val targetStart = fileLink.startLine
+    val targetEnd = fileLink.endLine ?: fileLink.startLine
+
+    LaunchedEffect(lines.size, targetStart, editMode) {
+        if (!editMode && targetStart != null && lines.isNotEmpty()) {
+            val scrollIdx = (targetStart - 4).coerceIn(0, lines.lastIndex)
+            listState.scrollToItem(scrollIdx)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.86f)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = if (isImageExt) Icons.Rounded.PhotoLibrary else Icons.Rounded.Description,
+                    contentDescription = null,
+                    tint = cs.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = fileLink.fileName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (fileLink.lineBadge.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = cs.primaryContainer,
+                            ) {
+                                Text(
+                                    text = fileLink.lineBadge,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = cs.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = fileLink.path + if (fileSize > 0) " · ${formatByteSize(fileSize)}" else "",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Action bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        val cleanBase = baseCwd.trimEnd('/')
+                        val rel = if (cleanBase.isNotEmpty() && fileLink.path.startsWith("$cleanBase/")) {
+                            fileLink.path.removePrefix("$cleanBase/")
+                        } else {
+                            fileLink.path
+                        }
+                        onAttachToChat(rel, fileLink.path, fileSize)
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("引用到对话 @", fontSize = 12.sp)
+                }
+                if (!isImageExt && !isBinary && textContent.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(textContent))
+                            statusToast = "已复制文件内容"
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("复制", fontSize = 12.sp)
+                    }
+                    if (!truncated) {
+                        if (editMode) {
+                            Button(
+                                enabled = !saving,
+                                onClick = {
+                                    scope.launch {
+                                        saving = true
+                                        sessionManager.sftpWriteText(sessionId, fileLink.path, editDraft)
+                                            .onSuccess {
+                                                textContent = editDraft
+                                                editMode = false
+                                                statusToast = "已保存回远端主机"
+                                            }
+                                            .onFailure { err ->
+                                                statusToast = "保存失败：${err.message}"
+                                            }
+                                        saving = false
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (saving) "保存中…" else "保存", fontSize = 12.sp)
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    editDraft = textContent
+                                    editMode = true
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("编辑", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (statusToast != null) {
+                Text(
+                    text = statusToast.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SemanticColors.Emerald,
+                )
+            }
+
+            // Content body
+            when {
+                loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+
+                errorMsg != null -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = errorMsg.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onErrorContainer,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                }
+
+                previewBitmap != null -> {
+                    val bmp = previewBitmap
+                    if (bmp != null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = cs.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, cs.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        ) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = fileLink.fileName,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(8.dp),
+                            )
+                        }
+                    }
+                }
+
+                isBinary -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "这是一个二进制文件（${formatByteSize(fileSize)}），请前往「文件」页下载查看。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                }
+
+                editMode -> {
+                    OutlinedTextField(
+                        value = editDraft,
+                        onValueChange = { editDraft = it },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = codeFont,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    )
+                }
+
+                else -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, cs.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) {
+                        SelectionContainer {
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(vertical = 8.dp),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                itemsIndexed(lines) { idx, lineText ->
+                                    val lineNo = idx + 1
+                                    val highlighted = targetStart != null && targetEnd != null && lineNo in targetStart..targetEnd
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                if (highlighted) cs.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 1.5.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            text = lineNo.toString().padStart(4, ' '),
+                                            fontFamily = codeFont,
+                                            fontSize = 11.sp,
+                                            lineHeight = 17.sp,
+                                            color = if (highlighted) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.65f),
+                                        )
+                                        Text(
+                                            text = lineText,
+                                            fontFamily = codeFont,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 17.sp,
+                                            color = cs.onSurface,
+                                            modifier = Modifier.weight(1f),
                                         )
                                     }
                                 }
