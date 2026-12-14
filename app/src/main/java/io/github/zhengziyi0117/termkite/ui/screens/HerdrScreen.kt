@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
@@ -144,8 +146,10 @@ import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
+import io.github.zhengziyi0117.termkite.ui.components.ActiveBackgroundActivityStrip
 import io.github.zhengziyi0117.termkite.ui.components.AgentBrandAvatar
 import io.github.zhengziyi0117.termkite.ui.components.AttachmentActionSheet
+import io.github.zhengziyi0117.termkite.ui.components.BackgroundActivitySheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatContextSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatRemoteFileViewerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ConversationStickyHeader
@@ -792,6 +796,7 @@ private fun HerdrAiChatView(
     var showGitDiffSheet by remember { mutableStateOf(false) }
     var showResumeSheet by remember { mutableStateOf(false) }
     var showTurnJumpSheet by remember { mutableStateOf(false) }
+    var showActivitySheet by remember { mutableStateOf(false) }
     var activeHarnessInfo by remember { mutableStateOf<HarnessInfoKind?>(null) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showRemoteFileSheet by remember { mutableStateOf(false) }
@@ -1070,6 +1075,12 @@ private fun HerdrAiChatView(
     val messages = remember(chatSnapshot) {
         chatSnapshot?.messages.orEmpty()
     }
+    val activities = remember(chatSnapshot) {
+        chatSnapshot?.activities.orEmpty()
+    }
+    val runningActivities = remember(activities) {
+        activities.filter { it.status == "running" }
+    }
     val conversationTurns = remember(messages) {
         ConversationNavigator.buildTurns(messages)
     }
@@ -1250,6 +1261,24 @@ private fun HerdrAiChatView(
                                 showSlashSheet = true
                             },
                         )
+                        if (activities.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (runningActivities.isNotEmpty()) {
+                                            "Subagents / 后台 (${runningActivities.size} 运行中)"
+                                        } else {
+                                            "Subagents / 后台任务 (${activities.size})"
+                                        },
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.Hub, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showActivitySheet = true
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("工作区改动 (Diff)") },
                             leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null) },
@@ -1321,6 +1350,15 @@ private fun HerdrAiChatView(
                     onOpenJumpSheet = { showTurnJumpSheet = true },
                 )
             }
+        }
+
+        // Live Subagents & Background Tasks Strip (only visible while >= 1 is running)
+        AnimatedVisibility(visible = runningActivities.isNotEmpty()) {
+            ActiveBackgroundActivityStrip(
+                runningActivities = runningActivities,
+                totalCount = activities.size,
+                onClick = { showActivitySheet = true },
+            )
         }
 
         // Borderless native Chat feed with bottom anchor & floating jump-to-bottom FAB
@@ -1962,6 +2000,17 @@ private fun HerdrAiChatView(
             onDismiss = { showEffortSheet = false },
             onSelectEffort = { level ->
                 executeHarnessInput("/effort $level", fromMenuClick = false)
+            },
+        )
+    }
+
+    if (showActivitySheet && activities.isNotEmpty()) {
+        BackgroundActivitySheet(
+            activities = activities,
+            codeFont = codeFont,
+            onDismiss = { showActivitySheet = false },
+            onOpenLogFile = { logPath ->
+                previewFileLink = ParsedFileLink(path = logPath)
             },
         )
     }
@@ -2737,11 +2786,16 @@ private fun SingleToolRow(
     val cs = MaterialTheme.colorScheme
     val hasFile = remember(tool.summary, baseCwd) { looksLikeFilePath(tool.summary) }
     val isError = tool.status.equals("error", ignoreCase = true)
+    val isRunning = tool.status.equals("running", ignoreCase = true)
     val (icon, tint) = toolVisualMeta(tool.name, hasFile, cs.primary, cs.onSurfaceVariant)
 
     Surface(
         shape = shape,
-        color = if (isError) cs.errorContainer.copy(alpha = 0.45f) else cs.surfaceContainer,
+        color = when {
+            isError -> cs.errorContainer.copy(alpha = 0.45f)
+            isRunning -> cs.secondaryContainer.copy(alpha = 0.55f)
+            else -> cs.surfaceContainer
+        },
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
@@ -2752,12 +2806,20 @@ private fun SingleToolRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Icon(
-                imageVector = if (isError) Icons.Rounded.ErrorOutline else icon,
-                contentDescription = null,
-                tint = if (isError) cs.error else tint,
-                modifier = Modifier.size(14.dp),
-            )
+            if (isRunning) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 1.8.dp,
+                    color = cs.primary,
+                )
+            } else {
+                Icon(
+                    imageVector = if (isError) Icons.Rounded.ErrorOutline else icon,
+                    contentDescription = null,
+                    tint = if (isError) cs.error else tint,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
             Text(
                 text = tool.name,
                 style = MaterialTheme.typography.labelSmall,
@@ -2795,6 +2857,10 @@ private fun toolVisualMeta(
 ): Pair<ImageVector, Color> {
     val n = name.lowercase()
     return when {
+        n.contains("subagent") || n == "agent" || n == "task" || n.contains("swarm") || n.contains("spawn_agent") ->
+            Icons.Rounded.Hub to SemanticColors.Violet
+        n.contains("schedule") || n.contains("manage_task") || n.contains("workflow") || n.contains("taskoutput") ->
+            Icons.Rounded.Schedule to SemanticColors.Indigo
         n.contains("bash") || n.contains("shell") || n.contains("command") || n.contains("exec") || n.contains("term") ->
             Icons.Rounded.Terminal to SemanticColors.Indigo
         n.contains("edit") || n.contains("write") || n.contains("patch") || n.contains("replace") ->
