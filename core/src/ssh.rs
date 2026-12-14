@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 
 use crate::agent_meta::{
     self, AgentCapabilities, GitDiffSnapshot, HarnessQueryResult, HistorySessionItem,
+    OrchestratorConfig,
 };
 use crate::herdr::{parse_probe_output, probe_script, HerdrProbeResult};
 use crate::herdr_client::{self, HerdrDashboard, HerdrOutput};
@@ -740,6 +741,16 @@ impl SessionRegistry {
     ) -> Result<AgentCapabilities, String> {
         let session = self.get(session_id)?;
         agent_meta::discover_agent_capabilities(&session.handle, agent_kind, cwd).await
+    }
+
+    pub async fn herdr_set_agy_orchestrator(
+        &self,
+        session_id: u64,
+        planner: &str,
+        executor: &str,
+    ) -> Result<OrchestratorConfig, String> {
+        let session = self.get(session_id)?;
+        agent_meta::update_agy_orchestrator_config(&session.handle, planner, executor).await
     }
 
     pub async fn herdr_git_diff(

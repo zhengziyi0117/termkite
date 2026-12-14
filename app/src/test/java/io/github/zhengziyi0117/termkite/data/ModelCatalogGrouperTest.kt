@@ -80,4 +80,81 @@ class ModelCatalogGrouperTest {
         assertEquals("Codex", stripLeadingHarnessPrefix("Codex", "codex"))
         assertEquals("Custom · app", stripLeadingHarnessPrefix("Custom · app", "custom-tool"))
     }
+
+    @Test
+    fun resolvesAgyOrchestratorPlannerAndExecutorFromLiveCatalog() {
+        val live = listOf(
+            ModelOption("gemini-4-neon-low", "Gemini 4 Neon (Low)", "agy models"),
+            ModelOption("gemini-4-neon-medium", "Gemini 4 Neon (Medium)", "agy models"),
+            ModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)", "agy models"),
+            ModelOption("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)", "agy models"),
+            ModelOption("gemini-4-carbon-low", "Gemini 4 Carbon (Low)", "agy models"),
+            ModelOption("gemini-4-carbon-high", "Gemini 4 Carbon (High)", "agy models"),
+            ModelOption("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)", "agy models"),
+            ModelOption("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)", "agy models"),
+            ModelOption("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", "agy models"),
+            ModelOption("gemini-pro-orchestrator", "Orchestrator (Carbon)", "agy models"),
+            ModelOption("gemini-pro-orchestrator-argon", "Orchestrator (Argon)", "agy models"),
+            ModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)", "agy models"),
+            ModelOption("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)", "agy models"),
+            ModelOption("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)", "agy models"),
+        )
+        val families = ModelCatalogGrouper.groupModels(live, "agy")
+        val orchFamily = families.first { it.isOrchestrator }
+
+        // Default resolution matches Agy Pro/Ultra: Planner = Neon/Carbon/Opus (no Argon since not enabled!),
+        // Executor = Hydrogen/Neon/Sonnet, defaulting to Neon (High) + Hydrogen (High).
+        val defaults = ModelCatalogGrouper.resolveOrchestratorRoles(families)
+        assertEquals(
+            listOf("gemini-4-neon", "gemini-4-carbon", "claude-opus-5-5"),
+            defaults.plannerFamilies.map { it.familyKey },
+        )
+        assertEquals(
+            listOf("gemini-4-hydrogen", "gemini-4-neon", "claude-sonnet-5-5"),
+            defaults.executorFamilies.map { it.familyKey },
+        )
+        assertEquals("gemini-4-neon-high", defaults.activePlanner?.id)
+        assertEquals("gemini-4-hydrogen-high", defaults.activeExecutor?.id)
+
+        // Respects explicit settings.json planner + executor overrides
+        val custom = ModelCatalogGrouper.resolveOrchestratorRoles(
+            families = families,
+            configuredPlanner = "claude-opus-5-5-high",
+            configuredExecutor = "claude-sonnet-5-5-medium",
+        )
+        assertEquals("claude-opus-5-5-high", custom.activePlanner?.id)
+        assertEquals("claude-sonnet-5-5-medium", custom.activeExecutor?.id)
+
+        // Two-phase Orchestrator command uses base orchestrator when planner is Claude Opus
+        val (opusCmd, opusLabel) = ModelCatalogGrouper.resolveOrchestratorCommand(
+            orchestratorFamily = orchFamily,
+            plannerOption = custom.activePlanner,
+            executorOption = custom.activeExecutor,
+        )
+        assertEquals("/model gemini-pro-orchestrator", opusCmd)
+        assertEquals("Orchestrator (Opus 5.5)", opusLabel)
+
+        // Identical planner & executor runs single-agent directly (matching Agy 1.5.x)
+        val neonHigh = families.first { it.familyKey == "gemini-4-neon" }
+            .variants.first { it.effortKey == "high" }.option
+        val (singleCmd, singleLabel) = ModelCatalogGrouper.resolveOrchestratorCommand(
+            orchestratorFamily = orchFamily,
+            plannerOption = neonHigh,
+            executorOption = neonHigh,
+        )
+        assertEquals("/model gemini-4-neon-high", singleCmd)
+        assertEquals("Gemini 4 Neon (High)", singleLabel)
+
+        // Dynamic Orchestrator status-bar labels select the Orchestrator family & format cleanly
+        assertTrue(ModelCatalogGrouper.isFamilySelected(orchFamily, "Orchestrator (Gemini 4 Neon)"))
+        assertEquals(
+            "Orchestrator · Opus 5.5",
+            ModelCatalogGrouper.formatCompactHeaderModel(
+                activeModel = "gemini-pro-orchestrator",
+                activeEffort = "",
+                fastMode = false,
+                orchestratorPlanner = "claude-opus-5-5-high",
+            ),
+        )
+    }
 }

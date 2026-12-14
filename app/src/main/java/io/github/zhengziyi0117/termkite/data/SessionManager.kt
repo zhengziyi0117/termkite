@@ -821,6 +821,25 @@ class SessionManager(private val context: Context) {
         res
     }
 
+    suspend fun setAgyOrchestratorConfig(
+        sessionId: Long,
+        planner: String,
+        executor: String,
+    ): Result<io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto> = withContext(Dispatchers.IO) {
+        val res = RustBridge.herdrSetAgyOrchestrator(sessionId, planner, executor)
+        res.onSuccess { saved ->
+            val prefix = "$sessionId|"
+            capabilitiesCache.keys.toList().forEach { k ->
+                if (k.startsWith(prefix)) {
+                    capabilitiesCache[k]?.let { cached ->
+                        capabilitiesCache[k] = cached.copy(orchestrator = saved)
+                    }
+                }
+            }
+        }
+        res
+    }
+
     suspend fun readHerdrOutput(sessionId: Long, targetId: String, lines: Int = 250): Result<HerdrOutputDto> =
         withContext(Dispatchers.IO) {
             RustBridge.herdrReadOutput(sessionId, targetId, lines)

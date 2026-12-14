@@ -21,6 +21,13 @@ data class GroupedModelFamily(
     val hasEffortVariants: Boolean get() = variants.size > 1
 }
 
+data class OrchestratorRoleCandidates(
+    val plannerFamilies: List<GroupedModelFamily>,
+    val executorFamilies: List<GroupedModelFamily>,
+    val activePlanner: ModelOption?,
+    val activeExecutor: ModelOption?,
+)
+
 object ModelCatalogGrouper {
     private val EFFORT_ORDER = listOf("low", "medium", "high", "xhigh", "max")
     private val ORCHESTRATOR_ORDER = listOf("neon", "carbon", "argon")
@@ -120,7 +127,7 @@ object ModelCatalogGrouper {
                         brandKey = "gemini",
                         isFast = false,
                         isOrchestrator = true,
-                        subtitle = "智能调度 · 选择具体子模型",
+                        subtitle = "Planner + Executor 双模型调度",
                     )
                 }
                 if (!fam.variantsByKey.containsKey(tierKey)) {
@@ -211,6 +218,7 @@ object ModelCatalogGrouper {
 
     fun isFamilySelected(family: GroupedModelFamily, activeModel: String): Boolean {
         if (activeModel.isBlank()) return false
+        if (family.isOrchestrator && isOrchestratorModel(activeModel, activeModel)) return true
         if (family.variants.any { matchesActiveModel(it.option, activeModel) }) return true
         return family.standaloneOption?.let { matchesActiveModel(it, activeModel) } == true
     }
@@ -232,20 +240,165 @@ object ModelCatalogGrouper {
     }
 
     /**
+     * Agy 1.5.x Orchestrator defaults each role to `high` when offered, falling back to the
+     * family's highest offered reasoning level otherwise.
+     */
+    fun pickOrchestratorRoleDefaultVariant(family: GroupedModelFamily): ModelOption? {
+        if (family.variants.isEmpty()) return family.standaloneOption
+        for (preferred in listOf("high", "xhigh", "max", "medium", "low")) {
+            family.variants.firstOrNull { it.effortKey == preferred }?.let { return it.option }
+        }
+        return family.variants.last().option
+    }
+
+    /**
+     * Dynamically derives Agy Orchestrator Planner & Executor candidate families strictly from
+     * the account's live non-orchestrator models returned by `agy models`.
+     */
+    fun resolveOrchestratorRoles(
+        families: List<GroupedModelFamily>,
+        configuredPlanner: String = "",
+        configuredExecutor: String = "",
+    ): OrchestratorRoleCandidates {
+        val standalone = families.filter { !it.isOrchestrator }
+        if (standalone.isEmpty()) {
+            return OrchestratorRoleCandidates(emptyList(), emptyList(), null, null)
+        }
+
+        fun plannerRank(fam: GroupedModelFamily): Int {
+            val k = fam.familyKey.lowercase()
+            return when {
+                k.contains("gemini") && k.contains("neon") -> 0
+                k.contains("gemini") && k.contains("carbon") -> 1
+                k.contains("claude") && k.contains("opus") -> 2
+                k.contains("gemini") && k.contains("argon") -> 3
+                configuredPlanner.isNotBlank() && isFamilySelected(fam, configuredPlanner) -> 4
+                else -> -1
+            }
+        }
+
+        fun executorRank(fam: GroupedModelFamily): Int {
+            val k = fam.familyKey.lowercase()
+            return when {
+                k.contains("gemini") && k.contains("hydrogen") -> 0
+                k.contains("gemini") && k.contains("neon") -> 1
+                k.contains("claude") && k.contains("sonnet") -> 2
+                fam.isFastModel -> 3
+                configuredExecutor.isNotBlank() && isFamilySelected(fam, configuredExecutor) -> 4
+                else -> -1
+            }
+        }
+
+        val plannerFamilies = standalone
+            .mapNotNull { fam -> plannerRank(fam).takeIf { it >= 0 }?.let { it to fam } }
+            .sortedBy { it.first }
+            .map { it.second }
+            .ifEmpty { standalone }
+
+        val executorFamilies = standalone
+            .mapNotNull { fam -> executorRank(fam).takeIf { it >= 0 }?.let { it to fam } }
+            .sortedBy { it.first }
+            .map { it.second }
+            .ifEmpty { standalone }
+
+        fun findMatchingOption(pool: List<GroupedModelFamily>, target: String): ModelOption? {
+            if (target.isBlank()) return null
+            for (fam in pool) {
+                fam.variants.firstOrNull { matchesActiveModel(it.option, target) }?.let { return it.option }
+                fam.standaloneOption?.takeIf { matchesActiveModel(it, target) }?.let { return it }
+            }
+            for (fam in pool) {
+                if (fam.familyKey.equals(target.trim(), ignoreCase = true) ||
+                    fam.displayName.equals(target.trim(), ignoreCase = true)
+                ) {
+                    return pickOrchestratorRoleDefaultVariant(fam)
+                }
+            }
+            return null
+        }
+
+        val activePlanner = findMatchingOption(plannerFamilies, configuredPlanner)
+            ?: findMatchingOption(standalone, configuredPlanner)
+            ?: plannerFamilies.firstOrNull()?.let(::pickOrchestratorRoleDefaultVariant)
+
+        val activeExecutor = findMatchingOption(executorFamilies, configuredExecutor)
+            ?: findMatchingOption(standalone, configuredExecutor)
+            ?: executorFamilies.firstOrNull()?.let(::pickOrchestratorRoleDefaultVariant)
+
+        return OrchestratorRoleCandidates(
+            plannerFamilies = plannerFamilies,
+            executorFamilies = executorFamilies,
+            activePlanner = activePlanner,
+            activeExecutor = activeExecutor,
+        )
+    }
+
+    /**
+     * Resolves the `/model` slash command and display label for an Orchestrator Planner + Executor pair.
+     * Matches Agy 1.5.x behavior: identical planner & executor runs directly as a single model.
+     */
+    fun resolveOrchestratorCommand(
+        orchestratorFamily: GroupedModelFamily?,
+        plannerOption: ModelOption?,
+        executorOption: ModelOption?,
+    ): Pair<String, String> {
+        if (plannerOption != null &&
+            executorOption != null &&
+            plannerOption.id.equals(executorOption.id, ignoreCase = true)
+        ) {
+            return "/model ${plannerOption.commandValue}" to plannerOption.label
+        }
+        val plannerLower = plannerOption?.id?.lowercase().orEmpty()
+        val variants = orchestratorFamily?.variants.orEmpty()
+        val preferredAlias = when {
+            plannerLower.contains("neon") -> variants.firstOrNull { it.effortKey == "neon" }?.option
+            plannerLower.contains("carbon") -> variants.firstOrNull { it.effortKey == "carbon" }?.option
+            plannerLower.contains("argon") -> variants.firstOrNull { it.effortKey == "argon" }?.option
+            else -> null
+        } ?: variants.firstOrNull { it.option.id.equals("gemini-pro-orchestrator", ignoreCase = true) }?.option
+            ?: variants.firstOrNull()?.option
+            ?: orchestratorFamily?.standaloneOption
+
+        val cmdValue = preferredAlias?.commandValue?.ifBlank { null } ?: "gemini-pro-orchestrator"
+        val shortPlanner = plannerOption?.let { compactOrchestratorRoleLabel(it.label.ifBlank { it.id }) }.orEmpty()
+        val displayLabel = if (shortPlanner.isNotBlank()) "Orchestrator ($shortPlanner)" else "Orchestrator"
+        return "/model $cmdValue" to displayLabel
+    }
+
+    fun compactOrchestratorRoleLabel(modelIdOrLabel: String): String {
+        val trimmed = modelIdOrLabel.trim()
+        if (trimmed.isEmpty()) return ""
+        val cleanBase = LABEL_EFFORT_PAREN_RE.matchEntire(trimmed)?.groupValues?.get(1)?.trim()
+            ?: ID_EFFORT_SUFFIX_RE.matchEntire(trimmed)?.groupValues?.get(1)?.let(::prettifyFamilyId)
+            ?: trimmed
+        return cleanBase
+            .removePrefix("Gemini 4 ")
+            .removePrefix("Claude ")
+            .trim()
+            .ifBlank { cleanBase }
+    }
+
+    /**
      * Produces a compact top-bar display string such as `Gemini 4 Neon · High`,
-     * `Orchestrator · Neon`, or `gpt-6.2-sol · xHigh · Fast`.
+     * `Orchestrator · Neon`, `Orchestrator · Opus 5.5`, or `gpt-6.2-sol · xHigh · Fast`.
      */
     fun formatCompactHeaderModel(
         activeModel: String,
         activeEffort: String,
         fastMode: Boolean,
+        orchestratorPlanner: String = "",
     ): String {
         val base = activeModel.trim()
         if (base.isEmpty()) return "选择模型"
 
         val orchTier = extractOrchestratorTier(base, base)
         if (orchTier != null) {
-            return "Orchestrator · ${orchTier.second}"
+            val plannerShort = compactOrchestratorRoleLabel(orchestratorPlanner)
+            if (plannerShort.isNotBlank()) {
+                return "Orchestrator · $plannerShort"
+            }
+            val tierShort = compactOrchestratorRoleLabel(orchTier.second).ifBlank { orchTier.second }
+            return "Orchestrator · $tierShort"
         }
 
         val embeddedEffort = extractEffortFromModel(base)
@@ -276,11 +429,23 @@ object ModelCatalogGrouper {
     }
 
     private fun prettifyFamilyId(rawId: String): String {
-        return rawId.split('-')
-            .filter { it.isNotBlank() }
-            .joinToString(" ") { token ->
-                if (token.all { it.isDigit() || it == '.' }) token
-                else token.replaceFirstChar { it.uppercase() }
+        val tokens = rawId.split('-').filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return rawId
+        val out = StringBuilder()
+        for (i in tokens.indices) {
+            val token = tokens[i]
+            val formatted = if (token.all { it.isDigit() || it == '.' }) {
+                token
+            } else {
+                token.replaceFirstChar { it.uppercase() }
             }
+            if (i > 0) {
+                val prevIsDigits = tokens[i - 1].all { it.isDigit() }
+                val currIsDigits = token.all { it.isDigit() }
+                out.append(if (prevIsDigits && currIsDigits) '.' else ' ')
+            }
+            out.append(formatted)
+        }
+        return out.toString()
     }
 }

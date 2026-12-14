@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -102,6 +103,7 @@ import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.CommandExecutionMode
+import io.github.zhengziyi0117.termkite.data.GroupedModelFamily
 import io.github.zhengziyi0117.termkite.data.HarnessCommandAdapter
 import io.github.zhengziyi0117.termkite.data.HarnessSlashSpec
 import io.github.zhengziyi0117.termkite.data.ModelCatalogGrouper
@@ -112,6 +114,7 @@ import io.github.zhengziyi0117.termkite.nativecore.ChatToolCallDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredCommandDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredModelDto
 import io.github.zhengziyi0117.termkite.nativecore.InteractivePromptDto
+import io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto
 import io.github.zhengziyi0117.termkite.nativecore.QuotaBucketDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
@@ -1110,6 +1113,8 @@ fun ModelPickerSheet(
     activeModel: String,
     activeEffort: String = "",
     activeFastMode: Boolean = false,
+    cliVersion: String = "",
+    orchestratorConfig: OrchestratorConfigDto = OrchestratorConfigDto(),
     discoveredLive: List<DiscoveredModelDto>,
     transcriptModels: List<String>,
     loadingCapabilities: Boolean,
@@ -1118,8 +1123,13 @@ fun ModelPickerSheet(
     onSelectModelCommand: (command: String, displayLabel: String) -> Unit,
     onSelectEffort: (String) -> Unit = {},
     onToggleFastMode: (Boolean) -> Unit = {},
+    onApplyOrchestratorConfig: suspend (planner: ModelOption, executor: ModelOption) -> Result<Unit> = { _, _ ->
+        Result.failure(IllegalStateException("Orchestrator role config not supported"))
+    },
 ) {
     val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val options = remember(agentName, activeModel, discoveredLive, transcriptModels) {
         modelOptionsForAgent(agentName, activeModel, discoveredLive, transcriptModels)
@@ -1146,6 +1156,29 @@ fun ModelPickerSheet(
     val activeFamily = remember(families, activeModel) {
         families.firstOrNull { ModelCatalogGrouper.isFamilySelected(it, activeModel) }
     }
+    val roleCandidates = remember(families, orchestratorConfig.planner, orchestratorConfig.executor) {
+        ModelCatalogGrouper.resolveOrchestratorRoles(
+            families = families,
+            configuredPlanner = orchestratorConfig.planner,
+            configuredExecutor = orchestratorConfig.executor,
+        )
+    }
+    val supportsAgyRoleEditor = isAgy &&
+        orchestratorConfig.supportsRoleConfig &&
+        roleCandidates.plannerFamilies.isNotEmpty() &&
+        roleCandidates.executorFamilies.isNotEmpty()
+
+    var editingOrchestrator by remember(activeFamily?.isOrchestrator, supportsAgyRoleEditor) {
+        mutableStateOf(supportsAgyRoleEditor && activeFamily?.isOrchestrator == true)
+    }
+    var selectedPlanner by remember(roleCandidates.activePlanner?.id) {
+        mutableStateOf(roleCandidates.activePlanner)
+    }
+    var selectedExecutor by remember(roleCandidates.activeExecutor?.id) {
+        mutableStateOf(roleCandidates.activeExecutor)
+    }
+    var savingOrchestrator by remember { mutableStateOf(false) }
+    var orchestratorError by remember { mutableStateOf<String?>(null) }
 
     val filteredFamilies = remember(families, search, familyFilter) {
         val q = search.trim().lowercase()
@@ -1194,6 +1227,7 @@ fun ModelPickerSheet(
                         activeModel = activeModel,
                         activeEffort = reasoningEffort,
                         fastMode = fastEnabled,
+                        orchestratorPlanner = orchestratorConfig.planner,
                     )
                     Text(
                         text = summary,
@@ -1212,7 +1246,9 @@ fun ModelPickerSheet(
                 )
             }
 
-            // Context-aware Reasoning Effort / Orchestrator Tier / Fast Mode control card
+            // Context-aware Reasoning Effort / Legacy Orchestrator Tier / Fast Mode control card.
+            // On Agy >= 1.5.14 with Orchestrator active, the full Planner + Executor editor lives
+            // inside the scrollable LazyColumn so small screens & 200% font scale never starve the list.
             val activeOrchVariant = remember(activeFamily, activeModel) {
                 if (activeFamily?.isOrchestrator == true) {
                     ModelCatalogGrouper.findActiveVariant(activeFamily, activeModel)
@@ -1220,7 +1256,9 @@ fun ModelPickerSheet(
                     null
                 }
             }
-            if (isAgy || isClaude || isCodex) {
+            val isAgyOrch = isAgy && activeFamily?.isOrchestrator == true
+            val showTopControlCard = (isAgy || isClaude || isCodex) && !(isAgyOrch && supportsAgyRoleEditor)
+            if (showTopControlCard) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = cs.surfaceContainer,
@@ -1230,14 +1268,13 @@ fun ModelPickerSheet(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val isAgyOrch = isAgy && activeFamily?.isOrchestrator == true
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = if (isAgyOrch) "调度目标模型 (Orchestrator)" else "推理强度 (Effort)",
+                                text = if (isAgyOrch) "预设调度别名 (Orchestrator)" else "推理强度 (Effort)",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = cs.onSurfaceVariant,
                             )
@@ -1355,6 +1392,18 @@ fun ModelPickerSheet(
                             )
                         }
 
+                        if (isAgyOrch) {
+                            Text(
+                                text = if (cliVersion.isNotBlank()) {
+                                    "远端 agy v$cliVersion 仅支持预设别名（来自 agy models），升级至 v1.5.14+ 可自选 Planner / Executor"
+                                } else {
+                                    "当前显示远端 agy models 返回的预设调度别名"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+
                         if (supportsFastToggle) {
                             Row(
                                 modifier = Modifier
@@ -1431,7 +1480,12 @@ fun ModelPickerSheet(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
-                                .clickable { familyFilter = key }
+                                .clickable {
+                                    familyFilter = key
+                                    if (key == "orchestrator" && supportsAgyRoleEditor) {
+                                        editingOrchestrator = true
+                                    }
+                                }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             Text(
@@ -1459,18 +1513,84 @@ fun ModelPickerSheet(
             }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
             ) {
+                if (supportsAgyRoleEditor && editingOrchestrator) {
+                    item(key = "agy_orchestrator_role_editor") {
+                        AgyOrchestratorConfigCard(
+                            cliVersion = cliVersion,
+                            plannerFamilies = roleCandidates.plannerFamilies,
+                            executorFamilies = roleCandidates.executorFamilies,
+                            selectedPlanner = selectedPlanner,
+                            selectedExecutor = selectedExecutor,
+                            saving = savingOrchestrator,
+                            errorMessage = orchestratorError,
+                            onSelectPlanner = { opt ->
+                                orchestratorError = null
+                                selectedPlanner = opt
+                            },
+                            onSelectExecutor = { opt ->
+                                orchestratorError = null
+                                selectedExecutor = opt
+                            },
+                            onCollapse = if (familyFilter != "orchestrator") {
+                                { editingOrchestrator = false }
+                            } else {
+                                null
+                            },
+                            onApply = {
+                                val plannerOpt = selectedPlanner ?: return@AgyOrchestratorConfigCard
+                                val executorOpt = selectedExecutor ?: return@AgyOrchestratorConfigCard
+                                if (savingOrchestrator) return@AgyOrchestratorConfigCard
+                                savingOrchestrator = true
+                                orchestratorError = null
+                                scope.launch {
+                                    val result = onApplyOrchestratorConfig(plannerOpt, executorOpt)
+                                    savingOrchestrator = false
+                                    if (result.isSuccess) {
+                                        onDismiss()
+                                    } else {
+                                        orchestratorError = result.exceptionOrNull()?.message
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: "保存 Orchestrator 配置失败"
+                                    }
+                                }
+                            },
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+
                 itemsIndexed(filteredFamilies, key = { _, f -> f.familyKey }) { idx, family ->
                     val isSelected = ModelCatalogGrouper.isFamilySelected(family, activeModel)
                     val activeVariant = ModelCatalogGrouper.findActiveVariant(family, activeModel)
                     val defaultOption = ModelCatalogGrouper.pickBestVariant(family, reasoningEffort)
+                    val isRoleConfigurableOrch = family.isOrchestrator && supportsAgyRoleEditor
+                    val rowSubtitle = if (isRoleConfigurableOrch) {
+                        val pLabel = selectedPlanner?.label ?: roleCandidates.activePlanner?.label
+                        val eLabel = selectedExecutor?.label ?: roleCandidates.activeExecutor?.label
+                        if (!pLabel.isNullOrBlank() && !eLabel.isNullOrBlank()) {
+                            "规划 $pLabel · 执行 $eLabel"
+                        } else {
+                            "Planner + Executor 双模型调度"
+                        }
+                    } else if (family.isOrchestrator && isAgy && !supportsAgyRoleEditor) {
+                        if (cliVersion.isNotBlank()) "预设别名（agy v$cliVersion）" else "预设别名（来自 agy models）"
+                    } else {
+                        family.subtitle
+                    }
 
                     ExpressiveGroupedRow(
                         shape = groupedItemShape(idx, filteredFamilies.size),
                         containerColor = if (isSelected) cs.primaryContainer else cs.surfaceContainer,
                         onClick = {
+                            if (isRoleConfigurableOrch) {
+                                editingOrchestrator = true
+                                scope.launch { listState.animateScrollToItem(0) }
+                                return@ExpressiveGroupedRow
+                            }
                             val chosen = defaultOption ?: return@ExpressiveGroupedRow
                             val cmd = if (isCodex && reasoningEffort.isNotBlank()) {
                                 "/model ${chosen.commandValue} $reasoningEffort"
@@ -1532,12 +1652,12 @@ fun ModelPickerSheet(
                                             }
                                         }
                                     }
-                                    if (family.subtitle.isNotBlank()) {
+                                    if (rowSubtitle.isNotBlank()) {
                                         Text(
-                                            text = family.subtitle,
+                                            text = rowSubtitle,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isSelected) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     } else if (!family.hasEffortVariants) {
@@ -1554,7 +1674,19 @@ fun ModelPickerSheet(
                                         }
                                     }
                                 }
-                                if (isSelected) {
+                                if (isRoleConfigurableOrch) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isSelected) cs.surface.copy(alpha = 0.55f) else cs.surfaceContainerHighest,
+                                    ) {
+                                        Text(
+                                            text = if (editingOrchestrator) "编辑中" else "配置",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                } else if (isSelected) {
                                     Icon(
                                         Icons.Rounded.Check,
                                         contentDescription = null,
@@ -1564,7 +1696,7 @@ fun ModelPickerSheet(
                                 }
                             }
 
-                            if (family.hasEffortVariants) {
+                            if (family.hasEffortVariants && !isRoleConfigurableOrch) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1645,6 +1777,258 @@ fun ModelPickerSheet(
                     Text("应用", maxLines = 1, softWrap = false)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AgyOrchestratorConfigCard(
+    cliVersion: String,
+    plannerFamilies: List<GroupedModelFamily>,
+    executorFamilies: List<GroupedModelFamily>,
+    selectedPlanner: ModelOption?,
+    selectedExecutor: ModelOption?,
+    saving: Boolean,
+    errorMessage: String?,
+    onSelectPlanner: (ModelOption) -> Unit,
+    onSelectExecutor: (ModelOption) -> Unit,
+    onCollapse: (() -> Unit)?,
+    onApply: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val isSingleModelPair = selectedPlanner != null &&
+        selectedExecutor != null &&
+        selectedPlanner.id.equals(selectedExecutor.id, ignoreCase = true)
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = cs.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Tune,
+                    contentDescription = null,
+                    tint = cs.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Orchestrator 双模型调度",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cs.onSurface,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (cliVersion.isNotBlank()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.surfaceContainerHighest,
+                    ) {
+                        Text(
+                            text = "agy $cliVersion",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                if (onCollapse != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.surfaceContainer,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(enabled = !saving, onClick = onCollapse),
+                    ) {
+                        Text(
+                            text = "收起",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+
+            OrchestratorRoleSelectorBlock(
+                roleTitle = "Planner · 规划与评审",
+                families = plannerFamilies,
+                selectedOption = selectedPlanner,
+                enabled = !saving,
+                onSelect = onSelectPlanner,
+            )
+
+            OrchestratorRoleSelectorBlock(
+                roleTitle = "Executor · 搜索与执行",
+                families = executorFamilies,
+                selectedOption = selectedExecutor,
+                enabled = !saving,
+                onSelect = onSelectExecutor,
+            )
+
+            if (selectedPlanner != null && selectedExecutor != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = cs.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (isSingleModelPair) {
+                            "相同模型与强度：将直接以 ${selectedPlanner.label} 单模型运行"
+                        } else {
+                            "规划 ${selectedPlanner.label} → 执行 ${selectedExecutor.label}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.error,
+                )
+            }
+
+            Button(
+                enabled = !saving && selectedPlanner != null && selectedExecutor != null,
+                onClick = onApply,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (saving) {
+                    ExpressiveLoadingIndicator(size = 18.dp, color = cs.onPrimary)
+                    Spacer(Modifier.width(8.dp))
+                    Text("正在写入远端配置…", maxLines = 1, softWrap = false)
+                } else {
+                    Text(
+                        text = if (isSingleModelPair) "切换为单模型运行" else "应用 Orchestrator 调度",
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrchestratorRoleSelectorBlock(
+    roleTitle: String,
+    families: List<GroupedModelFamily>,
+    selectedOption: ModelOption?,
+    enabled: Boolean,
+    onSelect: (ModelOption) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val activeFamily = remember(families, selectedOption?.id) {
+        val target = selectedOption?.id.orEmpty()
+        families.firstOrNull { fam ->
+            target.isNotBlank() && (
+                fam.variants.any { ModelCatalogGrouper.matchesActiveModel(it.option, target) } ||
+                    fam.standaloneOption?.let { ModelCatalogGrouper.matchesActiveModel(it, target) } == true
+                )
+        } ?: families.firstOrNull()
+    }
+    val activeVariant = remember(activeFamily, selectedOption?.id) {
+        val target = selectedOption?.id.orEmpty()
+        activeFamily?.variants?.firstOrNull { ModelCatalogGrouper.matchesActiveModel(it.option, target) }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = roleTitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = cs.onSurfaceVariant,
+            )
+            if (activeVariant != null) {
+                Text(
+                    text = activeVariant.effortLabel,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                    color = cs.primary,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            families.forEach { fam ->
+                val famSelected = activeFamily?.familyKey == fam.familyKey
+                Surface(
+                    shape = CircleShape,
+                    color = if (famSelected) cs.primaryContainer else cs.surfaceContainer,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = enabled) {
+                            val currentEffort = activeVariant?.effortKey.orEmpty()
+                            val nextOpt = fam.variants.firstOrNull { it.effortKey == currentEffort }?.option
+                                ?: ModelCatalogGrouper.pickOrchestratorRoleDefaultVariant(fam)
+                            if (nextOpt != null) {
+                                onSelect(nextOpt)
+                            }
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AgentBrandGlyph(
+                            agentKind = fam.brandKey,
+                            size = 15.dp,
+                            preferColor = !famSelected,
+                            tintOverride = if (famSelected) cs.onPrimaryContainer else null,
+                        )
+                        Text(
+                            text = fam.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (famSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (famSelected) cs.onPrimaryContainer else cs.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (activeFamily != null && activeFamily.hasEffortVariants) {
+            ExpressiveSegmentedGroup(
+                options = activeFamily.variants.map { SegmentedOption(it.effortKey, it.effortLabel) },
+                selected = activeVariant?.effortKey.orEmpty(),
+                onSelect = { effortKey ->
+                    if (!enabled) return@ExpressiveSegmentedGroup
+                    val matched = activeFamily.variants.firstOrNull { it.effortKey == effortKey }?.option
+                    if (matched != null) {
+                        onSelect(matched)
+                    }
+                },
+                height = 32.dp,
+            )
         }
     }
 }
