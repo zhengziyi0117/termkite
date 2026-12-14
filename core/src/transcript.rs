@@ -1778,7 +1778,27 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
             "CHECKPOINT" => {
                 pending_tools.clear();
                 let step_status = val.get("status").and_then(Value::as_str).unwrap_or_default();
-                let in_tok = val.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                let uncached_in = val.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                let cache_read_in = val
+                    .get("cache_read_tokens")
+                    .or_else(|| val.get("cache_read_input_tokens"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let cache_create_in = val
+                    .get("cache_creation_tokens")
+                    .or_else(|| val.get("cache_creation_input_tokens"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let raw_total_in = uncached_in
+                    .saturating_add(cache_read_in)
+                    .saturating_add(cache_create_in);
+                // Prefer the larger of CHECKPOINT's full prompt tokens (uncached + cache_read)
+                // and the last known pre-compact context size so cached prompts never look tiny.
+                let pre_tok = if raw_total_in > 0 {
+                    raw_total_in.max(ctx.context_tokens)
+                } else {
+                    ctx.context_tokens
+                };
                 let out_tok = val.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
                 if step_status.eq_ignore_ascii_case("RUNNING") {
                     compacting = true;
@@ -1788,16 +1808,18 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                     compacted_freshly = true;
                     if out_tok > 0 {
                         ctx.context_tokens = out_tok;
-                    } else if in_tok > 0 {
-                        ctx.context_tokens = (in_tok / 10).max(1024);
+                    } else if pre_tok > 0 {
+                        ctx.context_tokens = (pre_tok / 10).max(1024);
                     }
                     seq += 1;
-                    let summary_text = if in_tok > 0 && out_tok > 0 {
+                    let summary_text = if pre_tok > 0 && out_tok > 0 && pre_tok > out_tok {
                         format!(
                             "✦ 上下文已压缩（{} → {}）",
-                            format_compact_tokens(in_tok),
+                            format_compact_tokens(pre_tok),
                             format_compact_tokens(out_tok)
                         )
+                    } else if out_tok > 0 {
+                        format!("✦ 上下文已压缩（当前 {}）", format_compact_tokens(out_tok))
                     } else {
                         "✦ 上下文已压缩".to_owned()
                     };
@@ -2993,5 +3015,18 @@ Do you trust the contents of this project?
         assert_eq!(parsed.activities.len(), 1);
         assert_eq!(parsed.activities[0].id, "conv-1/task-2841");
         assert_eq!(parsed.activities[0].status, "killed");
+    }
+
+    #[test]
+    fn agy_checkpoint_includes_cache_read_tokens_in_compact_summary() {
+        let raw = r##"
+{"type":"USER_INPUT","content":"<USER_REQUEST>\n/compact\n</USER_REQUEST>"}
+{"type":"CHECKPOINT","status":"DONE","input_tokens":2519,"cache_read_tokens":327426,"output_tokens":5220,"content":"# Resuming from a compaction"}
+"##;
+        let parsed = parse_agy_jsonl_full(raw);
+        let msg = parsed.messages.last().expect("checkpoint summary message");
+        assert_eq!(msg.text, "✦ 上下文已压缩（329.9K → 5.2K）");
+        assert_eq!(parsed.context.context_tokens, 5220);
+        assert_eq!(parsed.context.context_percent, 1);
     }
 }

@@ -158,6 +158,8 @@ import io.github.zhengziyi0117.termkite.ui.components.ChatAttachmentPendingStrip
 import io.github.zhengziyi0117.termkite.ui.components.ChatContextSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatControlSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatRemoteFileViewerSheet
+import io.github.zhengziyi0117.termkite.ui.components.ConnectionStateBanner
+import io.github.zhengziyi0117.termkite.ui.components.ConnectionStatusPill
 import io.github.zhengziyi0117.termkite.ui.components.ConversationStickyHeader
 import io.github.zhengziyi0117.termkite.ui.components.EffortPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
@@ -212,9 +214,11 @@ fun HerdrScreen(
     sessions: List<ActiveSession>,
     selectedSessionId: Long?,
     dashboards: Map<Long, HerdrDashboardDto>,
+    reconnectingHostIds: Set<String>,
     preferences: AppPreferences,
     sessionManager: SessionManager,
     onSelectHostSession: (Long) -> Unit,
+    onReconnectSession: (ActiveSession) -> Unit,
     onAttachRawTerminal: (ActiveSession, targetId: String?) -> Unit,
     onOpenHostFiles: () -> Unit,
     onInstallHerdr: (ActiveSession) -> Unit,
@@ -224,15 +228,20 @@ fun HerdrScreen(
     val isDark = cs.background.luminance() < 0.5f
     val scope = rememberCoroutineScope()
 
-    val liveByHost = remember(sessions) {
-        sessions.filter { it.connected }.distinctBy { it.hostId }
+    // Keep one representative session per host (preferring connected), NEVER dropping
+    // disconnected sessions so screen-off / network drops never blank out the workspace.
+    val sessionsByHost = remember(sessions) {
+        sessions
+            .sortedByDescending { it.connected }
+            .distinctBy { it.hostId }
     }
-    val currentSession = remember(liveByHost, selectedSessionId) {
-        liveByHost.find { it.sessionId == selectedSessionId } ?: liveByHost.firstOrNull()
+    val currentSession = remember(sessionsByHost, sessions, selectedSessionId) {
+        sessions.find { it.sessionId == selectedSessionId }
+            ?: sessionsByHost.firstOrNull()
     }
 
     val activeConversationKey by sessionManager.activeHerdrConversationKey.collectAsStateWithLifecycle()
-    var cachedOpenedItem by remember(currentSession?.sessionId) { mutableStateOf<HerdrItemDto?>(null) }
+    var cachedOpenedItem by remember(currentSession?.hostId) { mutableStateOf<HerdrItemDto?>(null) }
     var loading by remember { mutableStateOf(false) }
     var filterMode by remember { mutableStateOf("all") }
     var hostMenuOpen by remember { mutableStateOf(false) }
@@ -253,18 +262,19 @@ fun HerdrScreen(
             ?: cachedOpenedItem?.takeIf { it.id == persistedItemId }
     }
 
-    // Clear stale conversation key if dashboard loaded and target item no longer exists.
-    LaunchedEffect(persistedItemId, currentSession?.sessionId, dashboards, openedItem) {
-        val sid = currentSession?.sessionId ?: return@LaunchedEffect
-        if (persistedItemId != null && dashboards[sid] != null && openedItem == null) {
+    // Clear stale conversation key only while connected and dashboard has loaded without this item.
+    LaunchedEffect(persistedItemId, currentSession?.sessionId, currentSession?.connected, dashboards, openedItem) {
+        val sess = currentSession ?: return@LaunchedEffect
+        if (sess.connected && persistedItemId != null && dashboards[sess.sessionId] != null && openedItem == null) {
             sessionManager.setActiveHerdrConversation(null, null)
         }
     }
 
-    // Only poll the session list when the list view itself is visible (eliminates redundant list+chat overlap).
-    LaunchedEffect(currentSession?.sessionId, openedItem != null) {
-        val sid = currentSession?.sessionId ?: return@LaunchedEffect
-        if (openedItem != null) return@LaunchedEffect
+    // Only poll the session list while connected and the list view itself is visible.
+    LaunchedEffect(currentSession?.sessionId, currentSession?.connected, openedItem != null) {
+        val sess = currentSession ?: return@LaunchedEffect
+        if (!sess.connected || openedItem != null) return@LaunchedEffect
+        val sid = sess.sessionId
         loading = dashboards[sid] == null
         sessionManager.refreshHerdrDashboard(sid, force = false)
         loading = false
@@ -274,7 +284,7 @@ fun HerdrScreen(
         }
     }
 
-    if (liveByHost.isEmpty() || currentSession == null) {
+    if (sessionsByHost.isEmpty() || currentSession == null) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -292,6 +302,9 @@ fun HerdrScreen(
         return
     }
 
+    val currentHostLabel = currentSession.label.removeSuffix(" · Herdr")
+    val isCurrentReconnecting = reconnectingHostIds.contains(currentSession.hostId)
+
     if (openedItem != null) {
         val latestItem = dashboards[currentSession.sessionId]?.items?.find { it.id == openedItem.id } ?: openedItem
         BackHandler {
@@ -300,9 +313,11 @@ fun HerdrScreen(
         }
         HerdrAiChatView(
             session = currentSession,
+            isReconnecting = isCurrentReconnecting,
             item = latestItem,
             preferences = preferences,
             sessionManager = sessionManager,
+            onReconnect = { onReconnectSession(currentSession) },
             onBack = {
                 cachedOpenedItem = null
                 sessionManager.setActiveHerdrConversation(null, null)
@@ -382,10 +397,10 @@ fun HerdrScreen(
             .fillMaxSize()
             .background(cs.background),
     ) {
-        // Unified single-line 56dp M3E Top Bar (with leading ← back to Hosts)
+        // Unified single-line 56dp M3E Top Bar (with leading ← back to Hosts + live connection status)
         Box {
             ExpressiveTopBar(
-                title = currentSession.label.removeSuffix(" · Herdr"),
+                title = currentHostLabel,
                 leading = {
                     ExpressiveIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -395,7 +410,7 @@ fun HerdrScreen(
                     )
                 },
                 titleExtra = {
-                    if (liveByHost.size > 1) {
+                    if (sessionsByHost.size > 1) {
                         Icon(
                             Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "切换主机",
@@ -403,6 +418,15 @@ fun HerdrScreen(
                             modifier = Modifier.size(18.dp),
                         )
                     }
+                    ConnectionStatusPill(
+                        connected = currentSession.connected,
+                        reconnecting = isCurrentReconnecting,
+                        hostLabel = "已连接",
+                        compact = true,
+                        onClick = if (!currentSession.connected && !isCurrentReconnecting) {
+                            { onReconnectSession(currentSession) }
+                        } else null,
+                    )
                     if (workingCount > 0) {
                         ExpressiveMiniStat(SemanticColors.Emerald, "$workingCount")
                     }
@@ -410,17 +434,21 @@ fun HerdrScreen(
                         ExpressiveMiniStat(SemanticColors.Amber, "$waitingCount")
                     }
                 },
-                onTitleClick = if (liveByHost.size > 1) ({ hostMenuOpen = true }) else null,
+                onTitleClick = if (sessionsByHost.size > 1) ({ hostMenuOpen = true }) else null,
                 actions = {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Refresh,
-                        contentDescription = "刷新",
+                        contentDescription = if (currentSession.connected) "刷新" else "重连",
                         onClick = {
-                            scope.launch {
-                                loading = true
-                                sessionManager.refreshHerdr(currentSession.sessionId)
-                                sessionManager.refreshHerdrDashboard(currentSession.sessionId)
-                                loading = false
+                            if (!currentSession.connected) {
+                                onReconnectSession(currentSession)
+                            } else {
+                                scope.launch {
+                                    loading = true
+                                    sessionManager.refreshHerdr(currentSession.sessionId)
+                                    sessionManager.refreshHerdrDashboard(currentSession.sessionId, force = true)
+                                    loading = false
+                                }
                             }
                         },
                     )
@@ -430,7 +458,14 @@ fun HerdrScreen(
                             contentDescription = "新建 AI 对话",
                             containerColor = cs.primaryContainer,
                             contentColor = cs.onPrimaryContainer,
-                            onClick = { showNewChatSheet = true },
+                            onClick = {
+                                if (!currentSession.connected) {
+                                    onReconnectSession(currentSession)
+                                    statusBanner = "连接已断开，正在为你重新连接…"
+                                } else {
+                                    showNewChatSheet = true
+                                }
+                            },
                         )
                     }
                 },
@@ -440,9 +475,16 @@ fun HerdrScreen(
                 expanded = hostMenuOpen,
                 onDismissRequest = { hostMenuOpen = false },
             ) {
-                liveByHost.forEach { s ->
+                sessionsByHost.forEach { s ->
                     DropdownMenuItem(
-                        text = { Text(s.label.removeSuffix(" · Herdr")) },
+                        text = {
+                            val stateSuffix = when {
+                                reconnectingHostIds.contains(s.hostId) -> " · 重连中"
+                                s.connected -> ""
+                                else -> " · 已断开"
+                            }
+                            Text("${s.label.removeSuffix(" · Herdr")}$stateSuffix")
+                        },
                         trailingIcon = {
                             if (s.sessionId == currentSession.sessionId) {
                                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -457,6 +499,17 @@ fun HerdrScreen(
                 }
             }
         }
+
+        // Non-destructive connection state banner (keeps cached AI session list intact on screen-off drop)
+        ConnectionStateBanner(
+            hostId = currentSession.hostId,
+            hostLabel = currentHostLabel,
+            connected = currentSession.connected,
+            reconnecting = isCurrentReconnecting,
+            errorMessage = currentSession.error,
+            cachedHint = "已保留会话列表，恢复连接后自动同步",
+            onReconnect = { onReconnectSession(currentSession) },
+        )
 
         AnimatedVisibility(visible = statusBanner != null) {
             Surface(
@@ -772,9 +825,11 @@ private fun ConversationRowItem(
 @Composable
 private fun HerdrAiChatView(
     session: ActiveSession,
+    isReconnecting: Boolean,
     item: HerdrItemDto,
     preferences: AppPreferences,
     sessionManager: SessionManager,
+    onReconnect: () -> Unit,
     onBack: () -> Unit,
     onOpenHostFiles: () -> Unit,
     onOpenRawTerminal: () -> Unit,
@@ -800,20 +855,24 @@ private fun HerdrAiChatView(
     val outgoingForItem = allOutgoing[memKey].orEmpty()
     val sending = outgoingForItem.any { it.state == OutgoingMessageState.SENDING }
 
-    var chatSnapshot by remember(session.sessionId, item.id) { mutableStateOf<HerdrChatSnapshotDto?>(null) }
-    var capabilities by remember(session.sessionId, item.id) { mutableStateOf<AgentCapabilitiesDto?>(null) }
-    var loadingCapabilities by remember(session.sessionId, item.id) { mutableStateOf(false) }
+    // Key chat state by (hostId, item.id) and seed from SessionManager cache so SSH reconnects
+    // with a fresh sessionId NEVER clear or flicker the transcript.
+    var chatSnapshot by remember(session.hostId, item.id) {
+        mutableStateOf<HerdrChatSnapshotDto?>(sessionManager.getCachedChatSnapshot(session.hostId, item.id))
+    }
+    var capabilities by remember(session.hostId, item.id) { mutableStateOf<AgentCapabilitiesDto?>(null) }
+    var loadingCapabilities by remember(session.hostId, item.id) { mutableStateOf(false) }
     var uploadingAttachment by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
-    var commandFeedback by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
-    var compactingActive by remember(session.sessionId, item.id) { mutableStateOf(false) }
-    var compactingBaselinePct by remember(session.sessionId, item.id) { mutableStateOf(-1) }
-    var compactingBaselineCompactCount by remember(session.sessionId, item.id) { mutableStateOf(0) }
-    var optimisticModelLabel by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
-    var optimisticEffort by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
-    var optimisticFastMode by remember(session.sessionId, item.id) { mutableStateOf<Boolean?>(null) }
-    var mentionDirCache by remember(session.sessionId, item.id) { mutableStateOf<Map<String, List<SftpEntryDto>>>(emptyMap()) }
-    var mentionLoadingDir by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
+    var commandFeedback by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
+    var compactingActive by remember(session.hostId, item.id) { mutableStateOf(false) }
+    var compactingBaselinePct by remember(session.hostId, item.id) { mutableStateOf(-1) }
+    var compactingBaselineCompactCount by remember(session.hostId, item.id) { mutableStateOf(0) }
+    var optimisticModelLabel by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
+    var optimisticEffort by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
+    var optimisticFastMode by remember(session.hostId, item.id) { mutableStateOf<Boolean?>(null) }
+    var mentionDirCache by remember(session.hostId, item.id) { mutableStateOf<Map<String, List<SftpEntryDto>>>(emptyMap()) }
+    var mentionLoadingDir by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
 
     var showControlSheet by remember { mutableStateOf(false) }
     var showRawPeek by remember { mutableStateOf(false) }
@@ -867,6 +926,7 @@ private fun HerdrAiChatView(
     }
 
     suspend fun pollChat() {
+        if (!session.connected) return
         val prevModel = chatSnapshot?.context?.model.orEmpty()
         val prevMsgCount = chatSnapshot?.messages?.size ?: 0
         sessionManager.fetchHerdrChatSnapshot(session.sessionId, item.id)
@@ -882,6 +942,7 @@ private fun HerdrAiChatView(
     }
 
     fun refreshCapabilities(force: Boolean) {
+        if (!session.connected) return
         scope.launch {
             loadingCapabilities = true
             sessionManager.discoverHerdrAgentCapabilities(
@@ -1054,7 +1115,8 @@ private fun HerdrAiChatView(
         }
     }
 
-    LaunchedEffect(session.sessionId, item.id) {
+    LaunchedEffect(session.sessionId, session.connected, item.id) {
+        if (!session.connected) return@LaunchedEffect
         pollChat()
         while (isActive) {
             delay(1_800)
@@ -1090,7 +1152,8 @@ private fun HerdrAiChatView(
         }
     }
 
-    LaunchedEffect(item.id, agentName, effectiveCwd) {
+    LaunchedEffect(session.sessionId, session.connected, item.id, agentName, effectiveCwd) {
+        if (!session.connected) return@LaunchedEffect
         if (capabilities == null) {
             loadingCapabilities = true
             sessionManager.discoverHerdrAgentCapabilities(
@@ -1122,7 +1185,8 @@ private fun HerdrAiChatView(
     val mentionTargetDir = remember(activeAtMention, effectiveCwd) {
         activeAtMention?.let { InlineMentionHelper.resolveRemoteDir(effectiveCwd, it.subDirRel) }
     }
-    LaunchedEffect(session.sessionId, mentionTargetDir) {
+    LaunchedEffect(session.sessionId, session.connected, mentionTargetDir) {
+        if (!session.connected) return@LaunchedEffect
         val dir = mentionTargetDir ?: return@LaunchedEffect
         if (mentionDirCache.containsKey(dir)) return@LaunchedEffect
         mentionLoadingDir = dir
@@ -1298,19 +1362,20 @@ private fun HerdrAiChatView(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        val dotColor = when (liveStatus) {
-                            "working" -> SemanticColors.Emerald
-                            "waiting" -> SemanticColors.Amber
-                            else -> null
-                        }
-                        if (dotColor != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor),
-                            )
-                        }
+                        val hostShortLabel = session.label.removeSuffix(" · Herdr")
+                        ConnectionStatusPill(
+                            connected = session.connected,
+                            reconnecting = isReconnecting,
+                            hostLabel = hostShortLabel,
+                            compact = true,
+                            onClick = {
+                                if (!session.connected && !isReconnecting) {
+                                    onReconnect()
+                                } else {
+                                    showControlSheet = true
+                                }
+                            },
+                        )
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1351,6 +1416,17 @@ private fun HerdrAiChatView(
                 )
             }
         }
+
+        // Non-destructive SSH connection state banner (keeps cached chat readable during screen-off reconnect)
+        ConnectionStateBanner(
+            hostId = session.hostId,
+            hostLabel = session.label.removeSuffix(" · Herdr"),
+            connected = session.connected,
+            reconnecting = isReconnecting,
+            errorMessage = session.error,
+            cachedHint = "已保留聊天记录与草稿，恢复连接后自动同步",
+            onReconnect = onReconnect,
+        )
 
         // Sticky Conversation Navigation Header (pinned under TopBar, zero overlap)
         AnimatedVisibility(visible = stickyBannerState != null) {
@@ -2094,6 +2170,11 @@ private fun HerdrAiChatView(
                             size = 36.dp,
                             iconSize = 18.dp,
                             onClick = {
+                                if (!session.connected) {
+                                    onReconnect()
+                                    commandFeedback = "连接已断开，正在重连，输入内容已保留"
+                                    return@ExpressiveIconButton
+                                }
                                 val rawText = composerText.trim()
                                 val atts = pendingAttachments
                                 // Route pure slash commands through the by-harness native adapter
@@ -2141,6 +2222,10 @@ private fun HerdrAiChatView(
         ChatControlSheet(
             agentName = agentName,
             sessionTitle = item.title.ifBlank { shortPath(effectiveCwd).ifBlank { "对话" } },
+            hostLabel = session.label.removeSuffix(" · Herdr"),
+            hostAddress = session.address,
+            connected = session.connected,
+            reconnecting = isReconnecting,
             cwd = effectiveCwd,
             modelSummary = ModelCatalogGrouper.formatCompactHeaderModel(
                 activeModel = activeModel,
@@ -2153,6 +2238,7 @@ private fun HerdrAiChatView(
             totalActivities = activities.size,
             runningActivities = runningActivities.size,
             onDismiss = { showControlSheet = false },
+            onReconnectHost = onReconnect,
             onOpenModelPicker = { showModelSheet = true },
             onOpenModeControl = { showModeSheet = true },
             onOpenContextUsage = { showContextSheet = true },
