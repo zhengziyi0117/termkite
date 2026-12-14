@@ -102,4 +102,31 @@ class ConversationStateStoreTest {
         assertEquals("fix login bug", store.getDraft("host-b", "pane-2"))
         assertTrue(store.outgoingMessages.value[memKey].isNullOrEmpty())
     }
+
+    @Test
+    fun migrateSessionIdPreservesOpenChatAttachmentsAndOutgoingMessages() = runTest {
+        val store = ConversationStateStore(initialDrafts = emptyMap(), persistDrafts = {})
+        store.setActiveConversation(101L, "pane-7")
+        store.addAttachment(101L, "pane-7", ChatAttachment("att-1", "shot.png", "/tmp/shot.png", isImage = true))
+        store.dispatchPromptOnce(
+            scope = this,
+            sessionId = 101L,
+            hostId = "host-1",
+            targetId = "pane-7",
+            text = "hello after unlock",
+            trackOptimistic = true,
+            sendAction = { _, _, _ -> Result.failure(IllegalStateException("SSH transport closed")) },
+        )
+        advanceUntilIdle()
+
+        store.migrateSessionId(oldSessionId = 101L, newSessionId = 202L)
+
+        assertEquals(ConversationKeys.memoryKey(202L, "pane-7"), store.activeConversationKey.value)
+        assertTrue(store.pendingAttachments.value[ConversationKeys.memoryKey(101L, "pane-7")].isNullOrEmpty())
+        assertEquals(1, store.pendingAttachments.value[ConversationKeys.memoryKey(202L, "pane-7")]?.size)
+        val migratedOutgoing = store.outgoingMessages.value[ConversationKeys.memoryKey(202L, "pane-7")].orEmpty()
+        assertEquals(1, migratedOutgoing.size)
+        assertEquals(202L, migratedOutgoing.first().sessionId)
+        assertEquals("hello after unlock", migratedOutgoing.first().text)
+    }
 }

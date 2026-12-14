@@ -111,6 +111,51 @@ class ConversationStateStore(
     }
 
     /**
+     * Atomically migrates runtime conversation bindings from a dropped SSH session ID to its
+     * reconnected replacement so the open chat, pending attachments, and outgoing status survive
+     * mobile screen-off / network transitions seamlessly.
+     */
+    fun migrateSessionId(oldSessionId: Long, newSessionId: Long) {
+        if (oldSessionId == newSessionId) return
+        val oldPrefix = "$oldSessionId|"
+        val newPrefix = "$newSessionId|"
+
+        val curActive = _activeConversationKey.value
+        if (curActive != null && curActive.startsWith(oldPrefix)) {
+            _activeConversationKey.value = newPrefix + curActive.removePrefix(oldPrefix)
+        }
+
+        _pendingAttachments.update { map ->
+            if (map.keys.none { it.startsWith(oldPrefix) }) return@update map
+            val next = LinkedHashMap<String, List<ChatAttachment>>(map.size)
+            for ((k, v) in map) {
+                if (k.startsWith(oldPrefix)) {
+                    val migratedKey = newPrefix + k.removePrefix(oldPrefix)
+                    next[migratedKey] = (next[migratedKey].orEmpty() + v)
+                } else {
+                    next[k] = (next[k].orEmpty() + v)
+                }
+            }
+            next
+        }
+
+        _outgoingMessages.update { map ->
+            if (map.keys.none { it.startsWith(oldPrefix) }) return@update map
+            val next = LinkedHashMap<String, List<PendingOutgoingMessage>>(map.size)
+            for ((k, v) in map) {
+                if (k.startsWith(oldPrefix)) {
+                    val migratedKey = newPrefix + k.removePrefix(oldPrefix)
+                    val migratedItems = v.map { it.copy(sessionId = newSessionId) }
+                    next[migratedKey] = (next[migratedKey].orEmpty() + migratedItems)
+                } else {
+                    next[k] = (next[k].orEmpty() + v)
+                }
+            }
+            next
+        }
+    }
+
+    /**
      * Dispatches a prompt ONCE inside [scope].
      * Never automatically re-submits on timeout/ambiguous errors; instead marks the item as
      * [OutgoingMessageState.AMBIGUOUS_NEED_RECONCILE] and triggers [onReconcileRequested] so

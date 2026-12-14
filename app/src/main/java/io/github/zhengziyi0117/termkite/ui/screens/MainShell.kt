@@ -85,6 +85,7 @@ fun MainShell(
     val sessions by sessionManager.sessions.collectAsStateWithLifecycle()
     val activeSessionId by sessionManager.activeSessionId.collectAsStateWithLifecycle()
     val connectingHostIds by sessionManager.connectingHostIds.collectAsStateWithLifecycle()
+    val reconnectingHostIds by sessionManager.reconnectingHostIds.collectAsStateWithLifecycle()
     val bannerError by sessionManager.bannerError.collectAsStateWithLifecycle()
     val encryptionWarning by sessionManager.encryptionWarning.collectAsStateWithLifecycle()
     val fgsTimeoutNotice by sessionManager.fgsTimeoutNotice.collectAsStateWithLifecycle()
@@ -153,17 +154,17 @@ fun MainShell(
         val hid = workspaceHostId
         if (hid == null) emptyList() else sessions.filter { it.hostId == hid }
     }
-    val workspaceLiveSession = remember(workspaceSessions, activeSessionId) {
+    val workspacePrimarySession = remember(workspaceSessions, activeSessionId) {
         workspaceSessions.find { it.sessionId == activeSessionId && it.connected }
             ?: workspaceSessions.firstOrNull { it.connected }
+            ?: workspaceSessions.find { it.sessionId == activeSessionId }
+            ?: workspaceSessions.firstOrNull()
     }
-    val workspaceActiveSessionId = remember(workspaceSessions, activeSessionId) {
-        workspaceSessions.find { it.sessionId == activeSessionId }?.sessionId
-            ?: workspaceLiveSession?.sessionId
-            ?: workspaceSessions.firstOrNull()?.sessionId
+    val workspaceActiveSessionId = remember(workspacePrimarySession) {
+        workspacePrimarySession?.sessionId
     }
-    val workspaceHerdrBadge = remember(workspaceLiveSession, herdrDashboards) {
-        val s = workspaceLiveSession ?: return@remember 0
+    val workspaceHerdrBadge = remember(workspacePrimarySession, herdrDashboards) {
+        val s = workspacePrimarySession ?: return@remember 0
         val count = herdrDashboards[s.sessionId]?.items?.size ?: 0
         if (count > 0) count else if (s.herdr.installed) 1 else 0
     }
@@ -173,10 +174,12 @@ fun MainShell(
 
     // Inside a specific AI chat conversation: never show any bottom navigation bar
     // (ChatGPT Android pattern — only the grounded composer dock sits at the bottom).
+    // Uses workspacePrimarySession (not only connected) so screen-off disconnects never
+    // kick the user out of their chat or flash the bottom bar.
     val inAiChat = workspaceHostId != null &&
         hostTab == HostWorkspaceTab.AI &&
-        workspaceLiveSession != null &&
-        activeConversationKey?.startsWith("${workspaceLiveSession.sessionId}|") == true
+        workspacePrimarySession != null &&
+        activeConversationKey?.startsWith("${workspacePrimarySession.sessionId}|") == true
 
     // System back from a host workspace hub returns cleanly to the Hosts root screen.
     BackHandler(enabled = workspaceHostId != null && !inAiChat) {
@@ -436,11 +439,15 @@ fun MainShell(
                                 sessions = sessions,
                                 selectedSessionId = workspaceActiveSessionId,
                                 dashboards = herdrDashboards,
+                                reconnectingHostIds = reconnectingHostIds,
                                 preferences = preferences,
                                 sessionManager = sessionManager,
                                 onSelectHostSession = { sid ->
                                     sessionManager.selectSession(sid)
                                     sessions.find { it.sessionId == sid }?.let { workspaceHostId = it.hostId }
+                                },
+                                onReconnectSession = { deadSession ->
+                                    sessionManager.reconnectSession(deadSession.sessionId, silent = false, isAuto = false)
                                 },
                                 onAttachRawTerminal = { session, targetId ->
                                     sessionManager.setActiveHerdrConversation(null, null)
@@ -467,11 +474,15 @@ fun MainShell(
                             HostWorkspaceTab.FILES -> SftpScreen(
                                 sessions = sessions,
                                 selectedSessionId = workspaceActiveSessionId,
+                                reconnectingHostIds = reconnectingHostIds,
                                 preferences = preferences,
                                 sessionManager = sessionManager,
                                 onSelectHostSession = { sid ->
                                     sessionManager.selectSession(sid)
                                     sessions.find { it.sessionId == sid }?.let { workspaceHostId = it.hostId }
+                                },
+                                onReconnectSession = { deadSession ->
+                                    sessionManager.reconnectSession(deadSession.sessionId, silent = false, isAuto = false)
                                 },
                                 onOpenHosts = ::exitHostWorkspace,
                             )
@@ -486,13 +497,7 @@ fun MainShell(
                                 },
                                 onCloseSession = sessionManager::disconnect,
                                 onReconnectSession = { deadSession ->
-                                    val host = hosts.find { it.id == deadSession.hostId }
-                                    if (host != null) {
-                                        sessionManager.disconnect(deadSession.sessionId)
-                                        sessionManager.connect(host) { connected ->
-                                            workspaceHostId = connected.hostId
-                                        }
-                                    }
+                                    sessionManager.reconnectSession(deadSession.sessionId, silent = false, isAuto = false)
                                 },
                                 onOpenHosts = ::exitHostWorkspace,
                                 onOpenHerdr = { hostTab = HostWorkspaceTab.AI },

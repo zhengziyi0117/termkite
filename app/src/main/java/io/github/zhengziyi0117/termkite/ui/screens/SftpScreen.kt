@@ -110,6 +110,8 @@ import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpFileContentDto
+import io.github.zhengziyi0117.termkite.ui.components.ConnectionStateBanner
+import io.github.zhengziyi0117.termkite.ui.components.ConnectionStatusPill
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
@@ -143,24 +145,29 @@ private enum class SftpSort(val label: String) {
 fun SftpScreen(
     sessions: List<ActiveSession>,
     selectedSessionId: Long?,
+    reconnectingHostIds: Set<String>,
     preferences: AppPreferences,
     sessionManager: SessionManager,
     onSelectHostSession: (Long) -> Unit,
+    onReconnectSession: (ActiveSession) -> Unit,
     onOpenHosts: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val scope = rememberCoroutineScope()
 
-    val liveByHost = remember(sessions) {
-        sessions.filter { it.connected }.distinctBy { it.hostId }
+    val sessionsByHost = remember(sessions) {
+        sessions
+            .sortedByDescending { it.connected }
+            .distinctBy { it.hostId }
     }
-    val currentSession = remember(liveByHost, selectedSessionId) {
-        liveByHost.find { it.sessionId == selectedSessionId } ?: liveByHost.firstOrNull()
+    val currentSession = remember(sessionsByHost, sessions, selectedSessionId) {
+        sessions.find { it.sessionId == selectedSessionId }
+            ?: sessionsByHost.firstOrNull()
     }
 
-    var currentPath by remember(currentSession?.sessionId) { mutableStateOf("~") }
-    var entries by remember(currentSession?.sessionId) { mutableStateOf<List<SftpEntryDto>>(emptyList()) }
+    var currentPath by remember(currentSession?.hostId) { mutableStateOf("~") }
+    var entries by remember(currentSession?.hostId) { mutableStateOf<List<SftpEntryDto>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var toastMsg by remember { mutableStateOf<String?>(null) }
@@ -179,7 +186,9 @@ fun SftpScreen(
     var deleteTarget by remember { mutableStateOf<SftpEntryDto?>(null) }
 
     fun loadDirectory(path: String) {
-        val sid = currentSession?.sessionId ?: return
+        val sess = currentSession ?: return
+        if (!sess.connected) return
+        val sid = sess.sessionId
         scope.launch {
             loading = true
             errorMsg = null
@@ -195,9 +204,10 @@ fun SftpScreen(
         }
     }
 
-    LaunchedEffect(currentSession?.sessionId) {
-        if (currentSession != null) {
-            loadDirectory("~")
+    LaunchedEffect(currentSession?.sessionId, currentSession?.connected) {
+        val sess = currentSession ?: return@LaunchedEffect
+        if (sess.connected) {
+            loadDirectory(currentPath.ifBlank { "~" })
         }
     }
 
@@ -277,7 +287,7 @@ fun SftpScreen(
                     )
                 },
                 titleExtra = {
-                    if (liveByHost.size > 1) {
+                    if (sessionsByHost.size > 1) {
                         Icon(
                             Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "切换主机",
@@ -285,8 +295,20 @@ fun SftpScreen(
                             modifier = Modifier.size(18.dp),
                         )
                     }
+                    if (currentSession != null) {
+                        val isReconnecting = reconnectingHostIds.contains(currentSession.hostId)
+                        ConnectionStatusPill(
+                            connected = currentSession.connected,
+                            reconnecting = isReconnecting,
+                            hostLabel = "已连接",
+                            compact = true,
+                            onClick = if (!currentSession.connected && !isReconnecting) {
+                                { onReconnectSession(currentSession) }
+                            } else null,
+                        )
+                    }
                 },
-                onTitleClick = if (liveByHost.size > 1) ({ hostMenuOpen = true }) else null,
+                onTitleClick = if (sessionsByHost.size > 1) ({ hostMenuOpen = true }) else null,
                 actions = {
                     if (currentSession != null) {
                         ExpressiveIconButton(
@@ -350,9 +372,16 @@ fun SftpScreen(
                 expanded = hostMenuOpen,
                 onDismissRequest = { hostMenuOpen = false },
             ) {
-                liveByHost.forEach { s ->
+                sessionsByHost.forEach { s ->
                     DropdownMenuItem(
-                        text = { Text(s.label.removeSuffix(" · Herdr")) },
+                        text = {
+                            val suffix = when {
+                                reconnectingHostIds.contains(s.hostId) -> " · 重连中"
+                                s.connected -> ""
+                                else -> " · 已断开"
+                            }
+                            Text("${s.label.removeSuffix(" · Herdr")}$suffix")
+                        },
                         trailingIcon = {
                             if (s.sessionId == currentSession?.sessionId) {
                                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -367,7 +396,19 @@ fun SftpScreen(
             }
         }
 
-        if (liveByHost.isEmpty() || currentSession == null) {
+        if (currentSession != null) {
+            ConnectionStateBanner(
+                hostId = currentSession.hostId,
+                hostLabel = currentSession.label.removeSuffix(" · Herdr"),
+                connected = currentSession.connected,
+                reconnecting = reconnectingHostIds.contains(currentSession.hostId),
+                errorMessage = currentSession.error,
+                cachedHint = "已保留当前目录列表，恢复连接后自动刷新",
+                onReconnect = { onReconnectSession(currentSession) },
+            )
+        }
+
+        if (sessionsByHost.isEmpty() || currentSession == null) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,

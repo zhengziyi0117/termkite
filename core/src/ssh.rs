@@ -448,10 +448,16 @@ impl SessionRegistry {
     }
 
     pub fn status(&self, session_id: u64) -> Option<SessionStatus> {
-        self.sessions
-            .lock()
-            .get(&session_id)
-            .map(|s| s.status.lock().clone())
+        self.sessions.lock().get(&session_id).map(|s| {
+            let mut st = s.status.lock();
+            if s.handle.is_closed() && st.state != "closed" {
+                st.state = "closed".to_owned();
+                if st.error.is_none() {
+                    st.error = Some("SSH transport closed".to_owned());
+                }
+            }
+            st.clone()
+        })
     }
 
     pub async fn probe_herdr(&self, session_id: u64) -> Result<HerdrProbeResult, String> {
@@ -742,11 +748,39 @@ impl SessionRegistry {
 
     pub async fn ping(&self, session_id: u64) -> Result<u64, String> {
         let session = self.get(session_id)?;
+        if session.handle.is_closed() {
+            let mut st = session.status.lock();
+            st.state = "closed".to_owned();
+            if st.error.is_none() {
+                st.error = Some("SSH transport closed".to_owned());
+            }
+            return Err("SSH transport closed".to_owned());
+        }
         let started = Instant::now();
-        let _ = exec_on_handle(&session.handle, "true", Duration::from_secs(6)).await?;
-        let rtt = started.elapsed().as_millis() as u64;
-        session.status.lock().latency_ms = Some(rtt);
-        Ok(rtt)
+        match exec_on_handle(&session.handle, "true", Duration::from_secs(4)).await {
+            Ok(_) => {
+                let rtt = started.elapsed().as_millis() as u64;
+                session.status.lock().latency_ms = Some(rtt);
+                Ok(rtt)
+            }
+            Err(err) => {
+                let lower = err.to_ascii_lowercase();
+                if session.handle.is_closed()
+                    || lower.contains("timed out")
+                    || lower.contains("closed")
+                    || lower.contains("disconnect")
+                    || lower.contains("eof")
+                    || lower.contains("channel")
+                    || lower.contains("broken pipe")
+                    || lower.contains("reset")
+                {
+                    let mut st = session.status.lock();
+                    st.state = "closed".to_owned();
+                    st.error = Some(err.clone());
+                }
+                Err(err)
+            }
+        }
     }
 
     pub async fn disconnect(&self, session_id: u64) {

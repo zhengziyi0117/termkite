@@ -99,6 +99,9 @@ class SessionManager(private val context: Context) {
     private val _connectingHostIds = MutableStateFlow<Set<String>>(emptySet())
     val connectingHostIds: StateFlow<Set<String>> = _connectingHostIds.asStateFlow()
 
+    private val _reconnectingHostIds = MutableStateFlow<Set<String>>(emptySet())
+    val reconnectingHostIds: StateFlow<Set<String>> = _reconnectingHostIds.asStateFlow()
+
     private val _bannerError = MutableStateFlow<String?>(null)
     val bannerError: StateFlow<String?> = _bannerError.asStateFlow()
 
@@ -123,6 +126,8 @@ class SessionManager(private val context: Context) {
     val outgoingMessages: StateFlow<Map<String, List<PendingOutgoingMessage>>> = conversationStore.outgoingMessages
 
     private val capabilitiesCache = ConcurrentHashMap<String, AgentCapabilitiesDto>()
+    private val chatSnapshotCache = ConcurrentHashMap<String, HerdrChatSnapshotDto>()
+    private val lastAutoReconnectMs = ConcurrentHashMap<String, Long>()
 
     // Single-flight deduplication & monotonic sequence protection for dashboard refreshes
     private val inFlightDashboards = ConcurrentHashMap<Long, Deferred<Result<HerdrDashboardDto>>>()
@@ -144,11 +149,88 @@ class SessionManager(private val context: Context) {
     }
 
     fun setAppForeground(inForeground: Boolean) {
+        val wasInBackground = !appInForeground
         appInForeground = inForeground
-        if (inForeground && fgsTimedOutInBackground) {
-            fgsTimedOutInBackground = false
-            // Resume foreground service automatically if sessions are still alive.
+        if (inForeground) {
+            if (fgsTimedOutInBackground) {
+                fgsTimedOutInBackground = false
+                // Resume foreground service automatically if sessions are still alive.
+                syncLiveService()
+            }
+            if (wasInBackground && _sessions.value.isNotEmpty()) {
+                verifyAndRecoverSessionsOnResume()
+            }
+        }
+    }
+
+    fun getCachedChatSnapshot(hostId: String, targetId: String): HerdrChatSnapshotDto? =
+        chatSnapshotCache[ConversationKeys.draftKey(hostId, targetId)]
+
+    private fun verifyAndRecoverSessionsOnResume() {
+        val snapshot = _sessions.value
+        if (snapshot.isEmpty()) return
+        snapshot.forEach { session ->
+            scope.launch {
+                val status = RustBridge.getStatus(session.sessionId)
+                if (status == null || status.state == "closed") {
+                    markSessionDisconnected(session.sessionId, status?.error ?: session.error)
+                    reconnectSession(session.sessionId, silent = true, isAuto = true)
+                } else {
+                    // Actively probe the SSH transport to catch half-open TCP sockets after screen-off / Wi-Fi switch.
+                    val rtt = RustBridge.ping(session.sessionId)
+                    if (rtt != null) {
+                        _sessions.update { list ->
+                            list.map { if (it.sessionId == session.sessionId) it.copy(connected = true, latencyMs = rtt, error = null) else it }
+                        }
+                    } else {
+                        val afterStatus = RustBridge.getStatus(session.sessionId)
+                        if (afterStatus == null || afterStatus.state == "closed") {
+                            markSessionDisconnected(session.sessionId, afterStatus?.error ?: "连接已断开")
+                            reconnectSession(session.sessionId, silent = true, isAuto = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun markSessionDisconnected(sessionId: Long, error: String?) {
+        var changed = false
+        _sessions.update { list ->
+            list.map { s ->
+                if (s.sessionId == sessionId) {
+                    if (s.connected || (error != null && s.error != error)) changed = true
+                    s.copy(connected = false, error = error ?: s.error)
+                } else s
+            }
+        }
+        if (changed) {
             syncLiveService()
+        }
+    }
+
+    private fun looksLikeTransportDrop(errorMessage: String?): Boolean {
+        if (errorMessage.isNullOrBlank()) return false
+        val lower = errorMessage.lowercase()
+        return lower.contains("closed") ||
+            lower.contains("disconnect") ||
+            lower.contains("unknown session") ||
+            lower.contains("broken pipe") ||
+            lower.contains("connection reset") ||
+            lower.contains("eof") ||
+            lower.contains("channel")
+    }
+
+    private fun inspectSessionAfterRpcFailure(sessionId: Long, errorMessage: String?) {
+        if (!looksLikeTransportDrop(errorMessage)) return
+        scope.launch {
+            val status = RustBridge.getStatus(sessionId)
+            if (status == null || status.state == "closed") {
+                markSessionDisconnected(sessionId, status?.error ?: errorMessage)
+                if (appInForeground) {
+                    reconnectSession(sessionId, silent = true, isAuto = true)
+                }
+            }
         }
     }
 
@@ -209,10 +291,14 @@ class SessionManager(private val context: Context) {
                 val current = _sessions.value
                 if (current.isEmpty()) continue
                 var changed = false
+                val newlyDropped = mutableListOf<Long>()
                 val updated = current.map { s ->
                     val status = RustBridge.getStatus(s.sessionId)
                     if (status == null || status.state == "closed") {
-                        if (s.connected) changed = true
+                        if (s.connected) {
+                            changed = true
+                            newlyDropped += s.sessionId
+                        }
                         s.copy(connected = false, error = status?.error ?: s.error)
                     } else if (status.latencyMs != null && status.latencyMs != s.latencyMs) {
                         changed = true
@@ -224,6 +310,11 @@ class SessionManager(private val context: Context) {
                 if (changed) {
                     _sessions.value = updated
                     syncLiveService()
+                    if (appInForeground && newlyDropped.isNotEmpty()) {
+                        newlyDropped.forEach { sid ->
+                            reconnectSession(sid, silent = true, isAuto = true)
+                        }
+                    }
                 }
                 // Only run background Herdr summary sync when live notifications are enabled,
                 // app is in background (foreground screens already drive shared single-flight refreshes),
@@ -376,6 +467,150 @@ class SessionManager(private val context: Context) {
         )
     }
 
+    /**
+     * Reconnects a dropped SSH session IN PLACE: preserves the open Host Workspace, AI conversation,
+     * cached dashboard/transcript, pending attachments, and outgoing messages by atomically migrating
+     * runtime bindings from [deadSessionId] to the newly established SSH session ID.
+     */
+    fun reconnectSession(
+        deadSessionId: Long,
+        silent: Boolean = false,
+        isAuto: Boolean = false,
+    ) {
+        val deadSession = _sessions.value.find { it.sessionId == deadSessionId } ?: return
+        val profile = _hosts.value.find { it.id == deadSession.hostId } ?: return
+
+        if (isAuto) {
+            val now = System.currentTimeMillis()
+            val last = lastAutoReconnectMs[profile.id] ?: 0L
+            if (now - last < 8_000L) return
+            lastAutoReconnectMs[profile.id] = now
+        }
+        if (_reconnectingHostIds.value.contains(profile.id) || _connectingHostIds.value.contains(profile.id)) {
+            return
+        }
+
+        _reconnectingHostIds.update { it + profile.id }
+        _connectingHostIds.update { it + profile.id }
+        if (!silent) _bannerError.value = null
+
+        scope.launch {
+            val keyEntry = profile.keyId?.let { id -> _keys.value.find { it.id == id } }
+            val privateKey = keyEntry?.privateKeyPem ?: profile.privateKeyInline
+            val passphrase = keyEntry?.passphrase?.ifEmpty { profile.passphrase } ?: profile.passphrase
+            val port = if (profile.port <= 0) 22 else profile.port
+            val hostPortKey = "${profile.host.trim().lowercase()}:$port"
+            val expectedHostKey = _trustedHostKeys.value[hostPortKey]?.fingerprint
+
+            val request = ConnectRequestDto(
+                host = profile.host.trim(),
+                port = port,
+                username = profile.username.trim(),
+                authMode = if (profile.authMode == AuthMode.KEY) "key" else "password",
+                password = profile.password,
+                privateKey = privateKey,
+                passphrase = passphrase,
+                rows = 32,
+                cols = 80,
+                initialCommand = null,
+                expectedHostKey = expectedHostKey,
+                trustedFingerprint = null,
+            )
+
+            val result = RustBridge.connect(request)
+            _reconnectingHostIds.update { it - profile.id }
+            _connectingHostIds.update { it - profile.id }
+
+            result.onSuccess { resp ->
+                if (resp.hostKeyFingerprint.isNotBlank() && _trustedHostKeys.value[hostPortKey]?.fingerprint != resp.hostKeyFingerprint) {
+                    val savedKey = TrustedHostKey(
+                        hostPort = hostPortKey,
+                        fingerprint = resp.hostKeyFingerprint,
+                        keyType = resp.hostKeyType,
+                    )
+                    _trustedHostKeys.update { current ->
+                        val next = current + (hostPortKey to savedKey)
+                        store.saveTrustedHostKeys(next)
+                        next
+                    }
+                }
+
+                val newSessionId = resp.sessionId
+                val replacement = deadSession.copy(
+                    sessionId = newSessionId,
+                    connected = true,
+                    latencyMs = resp.latencyMs,
+                    error = null,
+                    herdr = if (resp.herdr.installed || resp.herdr.running) resp.herdr else deadSession.herdr,
+                )
+
+                // Migrate dashboard, capabilities, conversation store, and active session atomically
+                val oldDash = _herdrDashboards.value[deadSessionId]
+                _herdrDashboards.update { map ->
+                    val withoutOld = map - deadSessionId
+                    if (oldDash != null) withoutOld + (newSessionId to oldDash) else withoutOld
+                }
+                val oldCapPrefix = "$deadSessionId|"
+                val newCapPrefix = "$newSessionId|"
+                capabilitiesCache.keys.filter { it.startsWith(oldCapPrefix) }.forEach { oldKey ->
+                    capabilitiesCache.remove(oldKey)?.let { cap ->
+                        capabilitiesCache[newCapPrefix + oldKey.removePrefix(oldCapPrefix)] = cap
+                    }
+                }
+                conversationStore.migrateSessionId(deadSessionId, newSessionId)
+
+                lastDashboardFetchMs.remove(deadSessionId)
+                appliedDashboardSeq.remove(deadSessionId)
+                inFlightDashboards.remove(deadSessionId)
+
+                _sessions.update { list ->
+                    val hasOld = list.any { it.sessionId == deadSessionId }
+                    if (hasOld) {
+                        list.map { if (it.sessionId == deadSessionId) replacement else it }
+                    } else {
+                        list + replacement
+                    }
+                }
+                if (_activeSessionId.value == deadSessionId || _activeSessionId.value == null) {
+                    _activeSessionId.value = newSessionId
+                }
+                activeChatTelemetry?.let { tel ->
+                    if (tel.sessionId == deadSessionId) {
+                        activeChatTelemetry = tel.copy(sessionId = newSessionId)
+                    }
+                }
+
+                // Dispose old native handle cleanly in background
+                runCatching { RustBridge.disconnect(deadSessionId) }
+
+                fgsTimedOutInBackground = false
+                _fgsTimeoutNotice.value = null
+                syncLiveService()
+
+                if (replacement.herdr.installed || oldDash != null) {
+                    scope.launch { refreshHerdrDashboard(newSessionId, force = true) }
+                }
+            }.onFailure { err ->
+                val hostKeyPrompt = RustBridge.parseHostKeyVerifyError(err.message)
+                if (hostKeyPrompt != null && !silent) {
+                    _pendingHostKeyPrompt.value = PendingHostKeyPrompt(
+                        profile = profile,
+                        initialCommand = null,
+                        isHerdrTab = deadSession.isHerdrTab,
+                        onConnected = {},
+                        payload = hostKeyPrompt,
+                    )
+                } else {
+                    val msg = err.message ?: "重连 ${profile.displayTitle} 失败"
+                    markSessionDisconnected(deadSessionId, msg)
+                    if (!silent) {
+                        _bannerError.value = msg
+                    }
+                }
+            }
+        }
+    }
+
     private fun connectInternal(
         profile: HostProfile,
         initialCommand: String?,
@@ -441,7 +676,20 @@ class SessionManager(private val context: Context) {
                     herdr = resp.herdr,
                     isHerdrTab = isHerdrTab,
                 )
-                _sessions.update { it + session }
+                val staleDeadIds = _sessions.value
+                    .filter { it.hostId == profile.id && !it.connected }
+                    .map { it.sessionId }
+                staleDeadIds.forEach { oldId ->
+                    val oldDash = _herdrDashboards.value[oldId]
+                    if (oldDash != null) {
+                        _herdrDashboards.update { (it - oldId) + (session.sessionId to oldDash) }
+                    }
+                    conversationStore.migrateSessionId(oldId, session.sessionId)
+                    runCatching { RustBridge.disconnect(oldId) }
+                }
+                _sessions.update { list ->
+                    list.filterNot { it.hostId == profile.id && !it.connected } + session
+                }
                 _activeSessionId.value = session.sessionId
                 fgsTimedOutInBackground = false
                 _fgsTimeoutNotice.value = null
@@ -534,6 +782,8 @@ class SessionManager(private val context: Context) {
                     }
                     syncLiveService()
                 }
+            }.onFailure { err ->
+                inspectSessionAfterRpcFailure(sessionId, err.message)
             }
             activeDeferred.complete(result)
         } finally {
@@ -544,7 +794,16 @@ class SessionManager(private val context: Context) {
 
     suspend fun fetchHerdrChatSnapshot(sessionId: Long, targetId: String): Result<HerdrChatSnapshotDto> =
         withContext(Dispatchers.IO) {
-            RustBridge.herdrChatSnapshot(sessionId, targetId)
+            val res = RustBridge.herdrChatSnapshot(sessionId, targetId)
+            res.onSuccess { snap ->
+                val hostId = _sessions.value.find { it.sessionId == sessionId }?.hostId
+                if (!hostId.isNullOrBlank()) {
+                    chatSnapshotCache[ConversationKeys.draftKey(hostId, targetId)] = snap
+                }
+            }.onFailure { err ->
+                inspectSessionAfterRpcFailure(sessionId, err.message)
+            }
+            res
         }
 
     suspend fun discoverHerdrAgentCapabilities(
@@ -734,7 +993,9 @@ class SessionManager(private val context: Context) {
 
     suspend fun sftpListDir(sessionId: Long, path: String): Result<SftpDirListingDto> =
         withContext(Dispatchers.IO) {
-            RustBridge.sftpListDir(sessionId, path)
+            val res = RustBridge.sftpListDir(sessionId, path)
+            res.onFailure { err -> inspectSessionAfterRpcFailure(sessionId, err.message) }
+            res
         }
 
     suspend fun sftpReadText(sessionId: Long, path: String): Result<SftpFileContentDto> =

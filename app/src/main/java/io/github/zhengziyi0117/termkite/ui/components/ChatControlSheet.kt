@@ -19,6 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -62,6 +64,10 @@ import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 fun ChatControlSheet(
     agentName: String,
     sessionTitle: String,
+    hostLabel: String,
+    hostAddress: String,
+    connected: Boolean,
+    reconnecting: Boolean,
     cwd: String,
     modelSummary: String,
     permissionMode: String,
@@ -70,6 +76,7 @@ fun ChatControlSheet(
     totalActivities: Int,
     runningActivities: Int,
     onDismiss: () -> Unit,
+    onReconnectHost: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onOpenModeControl: () -> Unit,
     onOpenContextUsage: () -> Unit,
@@ -257,13 +264,37 @@ fun ChatControlSheet(
                 )
             }
 
-            // Section 2: Host & Debug shortcuts
+            // Section 2: Host & Connection shortcuts
             Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
                 Text(
-                    text = "主机与终端",
+                    text = "主机与连接",
                     style = MaterialTheme.typography.labelMedium,
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(start = 14.dp, bottom = 4.dp),
+                )
+                ControlSheetRow(
+                    icon = if (connected) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                    badgeBg = when {
+                        reconnecting -> if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg
+                        connected -> if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg
+                        else -> cs.errorContainer
+                    },
+                    badgeTint = when {
+                        reconnecting -> SemanticColors.Amber
+                        connected -> SemanticColors.Emerald
+                        else -> cs.onErrorContainer
+                    },
+                    title = hostLabel.ifBlank { "SSH 主机" },
+                    subtitle = when {
+                        reconnecting -> "正在重新连接 · $hostAddress"
+                        connected -> "SSH 已连接 · $hostAddress（点此重连）"
+                        else -> "SSH 已断开 · 点此立即重新连接"
+                    },
+                    shape = groupedItemShape(0, 4),
+                    onClick = {
+                        onDismiss()
+                        onReconnectHost()
+                    },
                 )
                 ControlSheetRow(
                     icon = Icons.Rounded.FolderOpen,
@@ -271,7 +302,7 @@ fun ChatControlSheet(
                     badgeTint = cs.onSurfaceVariant,
                     title = "浏览主机文件",
                     subtitle = "打开当前主机的 SFTP 文件管理器",
-                    shape = groupedItemShape(0, 3),
+                    shape = groupedItemShape(1, 4),
                     onClick = {
                         onDismiss()
                         onOpenHostFiles()
@@ -283,7 +314,7 @@ fun ChatControlSheet(
                     badgeTint = cs.onSurfaceVariant,
                     title = "打开原始终端",
                     subtitle = "以 TTY 终端附着当前会话",
-                    shape = groupedItemShape(1, 3),
+                    shape = groupedItemShape(2, 4),
                     onClick = {
                         onDismiss()
                         onOpenRawTerminal()
@@ -295,7 +326,7 @@ fun ChatControlSheet(
                     badgeTint = cs.onSurfaceVariant,
                     title = "查看原始输出",
                     subtitle = "检查底层终端尾部输出日志",
-                    shape = groupedItemShape(2, 3),
+                    shape = groupedItemShape(3, 4),
                     onClick = {
                         onDismiss()
                         onOpenRawOutput()
