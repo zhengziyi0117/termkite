@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
@@ -102,10 +103,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.data.ActiveSession
+import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.ChatAttachment
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
+import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
@@ -114,13 +117,17 @@ import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
 import io.github.zhengziyi0117.termkite.ui.components.AttachmentActionSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatContextSheet
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
+import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
 import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
+import io.github.zhengziyi0117.termkite.ui.components.NativeInteractiveMenuCard
 import io.github.zhengziyi0117.termkite.ui.components.RemoteFilePickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSheet
 import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSpec
+import io.github.zhengziyi0117.termkite.ui.components.buildAgentLaunchCommand
 import io.github.zhengziyi0117.termkite.ui.components.formatByteSize
 import io.github.zhengziyi0117.termkite.ui.components.formatTokenCount
-import io.github.zhengziyi0117.termkite.ui.components.slashCommandsForAgent
+import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
+import io.github.zhengziyi0117.termkite.ui.components.permissionModeDisplay
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.delay
@@ -155,6 +162,9 @@ fun HerdrScreen(
     var loading by remember { mutableStateOf(false) }
     var filterMode by remember { mutableStateOf("all") }
     var showNewChatDialog by remember { mutableStateOf(false) }
+    var prefillNewChatCwd by remember { mutableStateOf("") }
+    var prefillNewChatAgent by remember { mutableStateOf<String?>(null) }
+    var prefillNewChatPerm by remember { mutableStateOf<AiPermissionMode?>(null) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
     // Keep Herdr Core dashboard synced automatically in the background.
@@ -191,6 +201,13 @@ fun HerdrScreen(
                     sessionManager.killHerdrItem(currentSession.sessionId, latestItem.id)
                     activeChatItem = null
                 }
+            },
+            onStartNewYoloSession = { agentId, cwd ->
+                activeChatItem = null
+                prefillNewChatAgent = agentId
+                prefillNewChatCwd = cwd
+                prefillNewChatPerm = AiPermissionMode.YOLO
+                showNewChatDialog = true
             },
         )
         return
@@ -490,9 +507,23 @@ fun HerdrScreen(
 
         if (showNewChatDialog) {
             NewAiChatDialog(
-                onDismiss = { showNewChatDialog = false },
+                sessionId = currentSession.sessionId,
+                preferences = preferences,
+                sessionManager = sessionManager,
+                initialAgent = prefillNewChatAgent,
+                initialPermissionMode = prefillNewChatPerm,
+                initialCwd = prefillNewChatCwd,
+                onDismiss = {
+                    showNewChatDialog = false
+                    prefillNewChatAgent = null
+                    prefillNewChatPerm = null
+                    prefillNewChatCwd = ""
+                },
                 onStart = { name, cmd, cwd, openingPrompt ->
                     showNewChatDialog = false
+                    prefillNewChatAgent = null
+                    prefillNewChatPerm = null
+                    prefillNewChatCwd = ""
                     scope.launch {
                         sessionManager.runHerdrItem(currentSession.sessionId, name, cmd, cwd)
                             .onSuccess { createdId ->
@@ -635,6 +666,7 @@ private fun HerdrAiChatView(
     onBack: () -> Unit,
     onOpenRawTerminal: () -> Unit,
     onKillConversation: () -> Unit,
+    onStartNewYoloSession: (agentId: String, cwd: String) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
@@ -643,6 +675,8 @@ private fun HerdrAiChatView(
     val listState = rememberLazyListState()
 
     var chatSnapshot by remember(item.id) { mutableStateOf<HerdrChatSnapshotDto?>(null) }
+    var capabilities by remember(item.id) { mutableStateOf<AgentCapabilitiesDto?>(null) }
+    var loadingCapabilities by remember(item.id) { mutableStateOf(false) }
     var optimisticUserMsg by remember(item.id) { mutableStateOf<String?>(null) }
     var composerText by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
@@ -653,6 +687,7 @@ private fun HerdrAiChatView(
     var showRawPeek by remember { mutableStateOf(false) }
     var showContextSheet by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
+    var showModeSheet by remember { mutableStateOf(false) }
     var showSlashSheet by remember { mutableStateOf(false) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showRemoteFileSheet by remember { mutableStateOf(false) }
@@ -753,7 +788,39 @@ private fun HerdrAiChatView(
     val liveStatus = chatSnapshot?.status ?: item.status
     val agentName = (chatSnapshot?.agentKind?.ifBlank { null } ?: item.agentKind.ifBlank { null } ?: "AI 助手")
     val contextInfo = chatSnapshot?.context ?: ChatContextInfoDto(cwd = item.cwd)
-    val allSlashCommands = remember(agentName) { slashCommandsForAgent(agentName) }
+    val effectiveCwd = contextInfo.cwd.ifBlank { item.cwd }
+    val effectivePermissionMode = contextInfo.permissionMode.ifBlank { capabilities?.defaultPermissionMode.orEmpty() }
+    val (permBadge, _, permAccent) = permissionModeDisplay(effectivePermissionMode)
+
+    fun refreshCapabilities(force: Boolean) {
+        scope.launch {
+            loadingCapabilities = true
+            sessionManager.discoverHerdrAgentCapabilities(
+                sessionId = session.sessionId,
+                agentKind = agentName,
+                cwd = effectiveCwd,
+                forceRefresh = force,
+            ).onSuccess { capabilities = it }
+            loadingCapabilities = false
+        }
+    }
+
+    LaunchedEffect(item.id, agentName, effectiveCwd) {
+        if (capabilities == null) {
+            loadingCapabilities = true
+            sessionManager.discoverHerdrAgentCapabilities(
+                sessionId = session.sessionId,
+                agentKind = agentName,
+                cwd = effectiveCwd,
+                forceRefresh = false,
+            ).onSuccess { capabilities = it }
+            loadingCapabilities = false
+        }
+    }
+
+    val allSlashCommands = remember(agentName, capabilities) {
+        mergeSlashCommands(agentName, capabilities?.commands.orEmpty())
+    }
     val inlineSlashMatches = remember(composerText, allSlashCommands) {
         val trimmed = composerText.trimStart()
         if (trimmed.startsWith("/") && !trimmed.contains('\n') && !trimmed.contains(' ')) {
@@ -933,6 +1000,35 @@ private fun HerdrAiChatView(
                         }
                     }
 
+                    // Permission / Mode Pill
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = cs.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            if (effectivePermissionMode.isNotBlank()) permAccent.copy(alpha = 0.6f) else cs.outlineVariant,
+                        ),
+                        modifier = Modifier.clickable { showModeSheet = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Security,
+                                contentDescription = null,
+                                tint = permAccent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = permBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurface,
+                            )
+                        }
+                    }
+
                     // Slash Command Palette Pill
                     Surface(
                         shape = RoundedCornerShape(999.dp),
@@ -1068,8 +1164,38 @@ private fun HerdrAiChatView(
             }
         }
 
-        // One-Tap Approval Card when Agent asks for permission!
-        AnimatedVisibility(visible = liveStatus == "waiting") {
+        // Native Interactive TUI Menu Card (for /model, /resume, ask_question, approval menus!)
+        val activeInteractive = chatSnapshot?.interactivePrompt
+        AnimatedVisibility(visible = activeInteractive != null) {
+            if (activeInteractive != null) {
+                NativeInteractiveMenuCard(
+                    prompt = activeInteractive,
+                    onSelectOption = { targetIdx ->
+                        scope.launch {
+                            val delta = targetIdx - activeInteractive.selectedIndex
+                            val keys = buildList {
+                                if (delta > 0) repeat(delta) { add("down") }
+                                else if (delta < 0) repeat(-delta) { add("up") }
+                                add("enter")
+                            }
+                            sessionManager.sendHerdrKeys(session.sessionId, item.id, keys)
+                            delay(350)
+                            pollChat()
+                        }
+                    },
+                    onCancelEsc = {
+                        scope.launch {
+                            sessionManager.sendHerdrKeys(session.sessionId, item.id, listOf("esc"))
+                            delay(250)
+                            pollChat()
+                        }
+                    },
+                )
+            }
+        }
+
+        // One-Tap Approval Card when Agent asks for permission (only if no richer TUI menu detected)!
+        AnimatedVisibility(visible = liveStatus == "waiting" && activeInteractive == null) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg,
@@ -1446,21 +1572,53 @@ private fun HerdrAiChatView(
         )
     }
 
-    // Model Switcher Sheet
+    // Model Switcher Sheet (with live discovered remote host models!)
     if (showModelSheet) {
         ModelPickerSheet(
             agentName = agentName,
-            activeModel = contextInfo.model,
-            discoveredModels = contextInfo.availableModels,
+            activeModel = contextInfo.model.ifBlank { capabilities?.defaultModel.orEmpty() },
+            discoveredLive = capabilities?.models.orEmpty(),
+            transcriptModels = contextInfo.availableModels,
+            loadingCapabilities = loadingCapabilities,
+            onRefreshCapabilities = { refreshCapabilities(force = true) },
             onDismiss = { showModelSheet = false },
             onSelectModelCommand = { cmd -> dispatchPrompt(cmd, showOptimistic = true) },
         )
     }
 
-    // Slash Command Palette Sheet
+    // Permission & Collaboration Mode Control Sheet
+    if (showModeSheet) {
+        ModeControlSheet(
+            agentName = agentName,
+            currentPermissionMode = effectivePermissionMode,
+            onDismiss = { showModeSheet = false },
+            onSendKeys = { keys ->
+                scope.launch {
+                    sessionManager.sendHerdrKeys(session.sessionId, item.id, keys)
+                    delay(350)
+                    pollChat()
+                }
+            },
+            onSendCommand = { cmd -> dispatchPrompt(cmd, showOptimistic = true) },
+            onStartNewYoloSession = {
+                val normalized = when {
+                    agentName.contains("claude", ignoreCase = true) -> "claude"
+                    agentName.contains("codex", ignoreCase = true) -> "codex"
+                    agentName.contains("opencode", ignoreCase = true) -> "opencode"
+                    else -> "agy"
+                }
+                onStartNewYoloSession(normalized, effectiveCwd)
+            },
+        )
+    }
+
+    // Slash Command Palette Sheet (merged remote commands/skills + built-in CLI commands!)
     if (showSlashSheet) {
         SlashCommandSheet(
             agentName = agentName,
+            commands = allSlashCommands,
+            loadingCapabilities = loadingCapabilities,
+            onRefreshCapabilities = { refreshCapabilities(force = true) },
             onDismiss = { showSlashSheet = false },
             onSelectCommand = { spec -> applySlashSpec(spec) },
         )
@@ -1711,30 +1869,63 @@ private fun AssistantChatTurn(
 
 @Composable
 private fun NewAiChatDialog(
+    sessionId: Long,
+    preferences: AppPreferences,
+    sessionManager: SessionManager,
+    initialAgent: String?,
+    initialPermissionMode: AiPermissionMode?,
+    initialCwd: String,
     onDismiss: () -> Unit,
     onStart: (name: String, command: String, cwd: String, openingPrompt: String) -> Unit,
 ) {
-    var selectedAgent by remember { mutableStateOf("claude") }
+    val cs = MaterialTheme.colorScheme
+    var selectedAgent by remember { mutableStateOf(initialAgent ?: preferences.defaultAiAgent) }
+    var permissionMode by remember { mutableStateOf(initialPermissionMode ?: preferences.defaultAiPermissionMode) }
     var customCmd by remember { mutableStateOf("") }
     var modelOverride by remember { mutableStateOf("") }
-    var continueLast by remember { mutableStateOf(false) }
-    var cwd by remember { mutableStateOf("") }
+    var continueLast by remember { mutableStateOf(preferences.defaultAiContinueLast) }
+    var cwd by remember { mutableStateOf(initialCwd) }
     var openingPrompt by remember { mutableStateOf("") }
+    var discoveredModels by remember(selectedAgent) { mutableStateOf<List<String>>(emptyList()) }
+    var loadingModels by remember(selectedAgent) { mutableStateOf(false) }
+
+    LaunchedEffect(sessionId, selectedAgent) {
+        if (selectedAgent == "custom") return@LaunchedEffect
+        loadingModels = true
+        sessionManager.discoverHerdrAgentCapabilities(sessionId, selectedAgent, cwd)
+            .onSuccess { caps ->
+                discoveredModels = caps.models.map { it.id }.take(12)
+            }
+        loadingModels = false
+    }
+
+    val previewCmd = remember(selectedAgent, permissionMode, modelOverride, continueLast, customCmd) {
+        buildAgentLaunchCommand(
+            agent = selectedAgent,
+            permissionMode = permissionMode,
+            model = modelOverride,
+            continueLast = continueLast,
+            customCmd = customCmd,
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("新建 Herdr AI 对话") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text("选择 AI 助手", style = MaterialTheme.typography.labelMedium)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     listOf(
+                        "agy" to "Agy",
                         "claude" to "Claude Code",
                         "codex" to "Codex",
-                        "agy" to "Agy",
                         "opencode" to "OpenCode",
                         "custom" to "自定义",
                     ).forEach { (cmd, label) ->
@@ -1748,43 +1939,93 @@ private fun NewAiChatDialog(
                         )
                     }
                 }
+
                 if (selectedAgent == "custom") {
                     OutlinedTextField(
                         value = customCmd,
                         onValueChange = { customCmd = it },
                         label = { Text("启动命令") },
-                        placeholder = { Text("例如：claude --continue") },
+                        placeholder = { Text("例如：claude --dangerously-skip-permissions") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
-                    if (selectedAgent == "claude" || selectedAgent == "codex") {
-                        OutlinedTextField(
-                            value = modelOverride,
-                            onValueChange = { modelOverride = it },
-                            label = { Text("指定模型（可选）") },
-                            placeholder = {
-                                Text(if (selectedAgent == "claude") "如：opus / sonnet / haiku" else "如：gpt-6.2-sol / gpt-5.4")
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    Text("权限与运行模式", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AiPermissionMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = permissionMode == mode,
+                                onClick = { permissionMode = mode },
+                                label = { Text(mode.badge, fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = permissionMode.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("指定模型（可选）", style = MaterialTheme.typography.labelMedium)
+                        if (loadingModels) {
+                            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                        }
+                    }
+                    if (discoveredModels.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FilterChip(
+                                selected = modelOverride.isBlank(),
+                                onClick = { modelOverride = "" },
+                                label = { Text("默认", fontSize = 11.5.sp) },
+                            )
+                            discoveredModels.forEach { m ->
+                                FilterChip(
+                                    selected = modelOverride == m,
+                                    onClick = { modelOverride = if (modelOverride == m) "" else m },
+                                    label = { Text(m, fontSize = 11.5.sp) },
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = modelOverride,
+                        onValueChange = { modelOverride = it },
+                        placeholder = { Text("手动输入模型 ID 或从上方点选…") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    if (selectedAgent == "agy" || selectedAgent == "claude" || selectedAgent == "codex") {
                         FilterChip(
                             selected = continueLast,
                             onClick = { continueLast = !continueLast },
                             label = {
-                                Text(if (selectedAgent == "claude") "继续上次会话 (--continue)" else "恢复上次会话 (resume --last)")
+                                Text(
+                                    if (selectedAgent == "codex") "恢复上次会话 (resume --last)"
+                                    else "继续上次会话 (--continue)",
+                                )
                             },
                         )
                     }
                 }
+
                 OutlinedTextField(
                     value = cwd,
                     onValueChange = { cwd = it },
                     label = { Text("项目目录（可选）") },
-                    placeholder = { Text("例如：~/projects/myapp") },
+                    placeholder = { Text("例如：~/RustProject") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -1798,28 +2039,30 @@ private fun NewAiChatDialog(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                if (previewCmd.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = cs.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "$ $previewCmd",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
+                enabled = previewCmd.isNotBlank(),
                 onClick = {
-                    val m = modelOverride.trim()
-                    val cmd = when (selectedAgent) {
-                        "custom" -> customCmd.trim()
-                        "claude" -> buildString {
-                            append("claude")
-                            if (continueLast) append(" --continue")
-                            if (m.isNotEmpty()) append(" --model $m")
-                        }
-                        "codex" -> buildString {
-                            append("codex")
-                            if (continueLast) append(" resume --last")
-                            if (m.isNotEmpty()) append(" -m $m")
-                        }
-                        else -> selectedAgent
-                    }
-                    val title = if (selectedAgent == "custom") cmd.ifBlank { "AI" } else selectedAgent
-                    onStart(title, cmd, cwd, openingPrompt.trim())
+                    val title = if (selectedAgent == "custom") previewCmd.ifBlank { "AI" } else selectedAgent
+                    onStart(title, previewCmd, cwd, openingPrompt.trim())
                 },
             ) {
                 Text("开始对话")

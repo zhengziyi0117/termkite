@@ -747,6 +747,13 @@ fn map_herdr_key(key: &str) -> String {
         "Enter" | "enter" | "Return" => "enter".to_owned(),
         "Escape" | "Esc" | "esc" => "esc".to_owned(),
         "Tab" | "tab" => "tab".to_owned(),
+        "S-Tab" | "BTab" | "Shift+Tab" | "shift+tab" => "shift+tab".to_owned(),
+        "Up" | "up" => "up".to_owned(),
+        "Down" | "down" => "down".to_owned(),
+        "Left" | "left" => "left".to_owned(),
+        "Right" | "right" => "right".to_owned(),
+        "Space" | "space" => "space".to_owned(),
+        "Backspace" | "BSpace" | "backspace" => "backspace".to_owned(),
         other => other.to_owned(),
     }
 }

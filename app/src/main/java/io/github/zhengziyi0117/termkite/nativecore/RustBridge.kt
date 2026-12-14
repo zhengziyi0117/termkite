@@ -95,6 +95,47 @@ data class ChatContextInfoDto(
 )
 
 @Serializable
+data class InteractiveOptionDto(
+    val index: Int = 0,
+    val label: String = "",
+    val selected: Boolean = false,
+    @SerialName("number_key") val numberKey: String = "",
+)
+
+@Serializable
+data class InteractivePromptDto(
+    val title: String = "",
+    val hint: String = "",
+    @SerialName("selected_index") val selectedIndex: Int = 0,
+    val options: List<InteractiveOptionDto> = emptyList(),
+)
+
+@Serializable
+data class DiscoveredModelDto(
+    val id: String = "",
+    val label: String = "",
+    val source: String = "",
+)
+
+@Serializable
+data class DiscoveredCommandDto(
+    val command: String = "",
+    val title: String = "",
+    val description: String = "",
+    val source: String = "",
+    val immediate: Boolean = false,
+)
+
+@Serializable
+data class AgentCapabilitiesDto(
+    @SerialName("agent_kind") val agentKind: String = "",
+    @SerialName("default_model") val defaultModel: String = "",
+    @SerialName("default_permission_mode") val defaultPermissionMode: String = "",
+    val models: List<DiscoveredModelDto> = emptyList(),
+    val commands: List<DiscoveredCommandDto> = emptyList(),
+)
+
+@Serializable
 data class HerdrChatSnapshotDto(
     @SerialName("target_id") val targetId: String = "",
     val source: String = "terminal_parsed",
@@ -104,6 +145,7 @@ data class HerdrChatSnapshotDto(
     val messages: List<ChatMessageDto> = emptyList(),
     @SerialName("raw_tail") val rawTail: String = "",
     val context: ChatContextInfoDto = ChatContextInfoDto(),
+    @SerialName("interactive_prompt") val interactivePrompt: InteractivePromptDto? = null,
 )
 
 @Serializable
@@ -246,6 +288,9 @@ object RustBridge {
     private external fun nativeHerdrChatSnapshot(sessionId: Long, targetId: String): String
 
     @JvmStatic
+    private external fun nativeHerdrAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): String
+
+    @JvmStatic
     private external fun nativeSftpListDir(sessionId: Long, path: String): String
 
     @JvmStatic
@@ -346,6 +391,9 @@ object RustBridge {
 
     fun herdrChatSnapshot(sessionId: Long, targetId: String): Result<HerdrChatSnapshotDto> =
         decodeResult(nativeHerdrChatSnapshot(sessionId, targetId), "Failed to fetch AI chat transcript")
+
+    fun herdrAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): Result<AgentCapabilitiesDto> =
+        decodeResult(nativeHerdrAgentCapabilities(sessionId, agentKind, cwd), "Failed to discover remote agent capabilities")
 
     // --- Native SFTP Operations ---
 

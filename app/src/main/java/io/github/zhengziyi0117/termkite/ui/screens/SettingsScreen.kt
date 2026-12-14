@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.BuildConfig
+import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.AppThemeMode
 import io.github.zhengziyi0117.termkite.data.CursorStyle
@@ -376,7 +379,71 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Connection & Live Updates / Island
+            // 4. Default AI Agent & Permission Mode
+            item(key = "ai_defaults") {
+                SettingsCard(title = "Herdr AI 默认启动策略") {
+                    Text(
+                        "默认 AI 助手",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            "agy" to "Agy",
+                            "claude" to "Claude Code",
+                            "codex" to "Codex",
+                            "opencode" to "OpenCode",
+                        ).forEach { (id, label) ->
+                            FilterChip(
+                                selected = preferences.defaultAiAgent == id,
+                                onClick = { onUpdatePreferences { it.copy(defaultAiAgent = id) } },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+
+                    Text(
+                        "默认权限与运行模式",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AiPermissionMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = preferences.defaultAiPermissionMode == mode,
+                                onClick = { onUpdatePreferences { it.copy(defaultAiPermissionMode = mode) } },
+                                label = { Text(mode.badge) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = preferences.defaultAiPermissionMode.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+
+                    SettingsToggleRow(
+                        title = "新建对话默认继续上次会话",
+                        subtitle = "自动附加 --continue / resume --last",
+                        checked = preferences.defaultAiContinueLast,
+                        onCheckedChange = { enabled ->
+                            onUpdatePreferences { it.copy(defaultAiContinueLast = enabled) }
+                        },
+                    )
+                }
+            }
+
+            // 5. Connection & Live Updates / Island
             item(key = "connection_live") {
                 SettingsCard(title = "连接保活与实况通知") {
                     SettingsToggleRow(

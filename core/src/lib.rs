@@ -1,3 +1,4 @@
+mod agent_meta;
 mod herdr;
 mod herdr_client;
 mod keygen;
@@ -205,6 +206,28 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
     let json = match keygen::generate_ed25519(&comment_str) {
         Ok(kp) => ok_json(kp),
         Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrAgentCapabilities(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    agent_kind: JString,
+    cwd: JString,
+) -> jstring {
+    let json = match (get_string(&mut env, &agent_kind), get_string(&mut env, &cwd)) {
+        (Ok(kind), Ok(dir)) => match runtime().block_on(registry().herdr_agent_capabilities(
+            session_id as u64,
+            &kind,
+            &dir,
+        )) {
+            Ok(caps) => ok_json(caps),
+            Err(e) => err_json(e),
+        },
+        (Err(e), _) | (_, Err(e)) => err_json(e),
     };
     to_jstring(&mut env, &json)
 }

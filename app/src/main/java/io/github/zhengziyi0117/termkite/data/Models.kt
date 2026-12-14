@@ -66,6 +66,18 @@ enum class CursorStyle {
 }
 
 @Serializable
+enum class AiPermissionMode(
+    val label: String,
+    val badge: String,
+    val description: String,
+) {
+    DEFAULT("标准安全审批", "🔒 默认", "按 CLI 默认权限策略逐步确认"),
+    AUTO("自动放行安全操作", "🤖 自动", "自动批准常规编辑/命令，高危操作再确认"),
+    PLAN("规划模式 (Plan)", "📋 规划", "先制定方案再动手，不直接改动文件"),
+    YOLO("权限全放开 (YOLO)", "⚡ 全放开", "自动附带 --dangerously-skip-permissions 等全放行参数"),
+}
+
+@Serializable
 data class AppPreferences(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
@@ -78,6 +90,9 @@ data class AppPreferences(
     val cursorStyle: CursorStyle = CursorStyle.BAR,
     val keepScreenOn: Boolean = true,
     val liveNotificationEnabled: Boolean = true,
+    val defaultAiAgent: String = "agy",
+    val defaultAiPermissionMode: AiPermissionMode = AiPermissionMode.YOLO,
+    val defaultAiContinueLast: Boolean = false,
 )
 
 data class ActiveSession(

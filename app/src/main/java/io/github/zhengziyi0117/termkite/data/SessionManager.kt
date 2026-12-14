@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.ConnectRequestDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
@@ -64,6 +65,8 @@ class SessionManager(private val context: Context) {
 
     private val _herdrDashboards = MutableStateFlow<Map<Long, HerdrDashboardDto>>(emptyMap())
     val herdrDashboards: StateFlow<Map<Long, HerdrDashboardDto>> = _herdrDashboards.asStateFlow()
+
+    private val capabilitiesCache = java.util.concurrent.ConcurrentHashMap<String, AgentCapabilitiesDto>()
 
     init {
         startHealthLoop()
@@ -293,6 +296,21 @@ class SessionManager(private val context: Context) {
         withContext(Dispatchers.IO) {
             RustBridge.herdrChatSnapshot(sessionId, targetId)
         }
+
+    suspend fun discoverHerdrAgentCapabilities(
+        sessionId: Long,
+        agentKind: String,
+        cwd: String,
+        forceRefresh: Boolean = false,
+    ): Result<AgentCapabilitiesDto> = withContext(Dispatchers.IO) {
+        val key = "$sessionId|${agentKind.lowercase()}|$cwd"
+        if (!forceRefresh) {
+            capabilitiesCache[key]?.let { return@withContext Result.success(it) }
+        }
+        val res = RustBridge.herdrAgentCapabilities(sessionId, agentKind, cwd)
+        res.onSuccess { caps -> capabilitiesCache[key] = caps }
+        res
+    }
 
     suspend fun readHerdrOutput(sessionId: Long, targetId: String, lines: Int = 250): Result<HerdrOutputDto> =
         withContext(Dispatchers.IO) {
