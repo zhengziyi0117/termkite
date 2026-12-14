@@ -97,6 +97,10 @@ pub struct HerdrChatSnapshot {
     pub agent_kind: String,
     pub status: String,
     pub status_message: String,
+    #[serde(default)]
+    pub session_title: String,
+    #[serde(default)]
+    pub session_summary: String,
     pub messages: Vec<ChatMessage>,
     pub raw_tail: String,
     pub context: ChatContextInfo,
@@ -316,6 +320,10 @@ pub async fn fetch_chat_snapshot_cached(
                     status_message = "正在压缩上下文…".to_owned();
                 }
                 parsed.context.turn_count = parsed.messages.len() as u32;
+                let (session_title, session_summary) = item
+                    .as_ref()
+                    .map(|i| (i.title.clone(), i.summary.clone()))
+                    .unwrap_or_default();
                 return Ok((
                     HerdrChatSnapshot {
                         target_id: target_id.to_owned(),
@@ -323,6 +331,8 @@ pub async fn fetch_chat_snapshot_cached(
                         agent_kind,
                         status,
                         status_message,
+                        session_title,
+                        session_summary,
                         messages: parsed.messages,
                         raw_tail,
                         context: parsed.context,
@@ -355,6 +365,10 @@ pub async fn fetch_chat_snapshot_cached(
     };
     enrich_context_from_status_bar(&mut context, &raw_tail);
 
+    let (session_title, session_summary) = item
+        .as_ref()
+        .map(|i| (i.title.clone(), i.summary.clone()))
+        .unwrap_or_default();
     Ok((
         HerdrChatSnapshot {
             target_id: target_id.to_owned(),
@@ -362,6 +376,8 @@ pub async fn fetch_chat_snapshot_cached(
             agent_kind,
             status,
             status_message,
+            session_title,
+            session_summary,
             messages,
             raw_tail,
             context,
@@ -2846,6 +2862,7 @@ Do you trust the contents of this project?
             id: "p1".into(),
             name: "codex".into(),
             title: "Codex".into(),
+            summary: String::new(),
             workspace: "A".into(),
             command: "codex".into(),
             cwd: "/work/project-a".into(),
@@ -2858,6 +2875,7 @@ Do you trust the contents of this project?
             exit_code: None,
             created_ms: 0,
             labels: Default::default(),
+            has_explicit_title: false,
         };
         // Without explicit session id or path, Codex & Agy must NOT guess globally newest log.
         assert_eq!(resolve_transcript_locator(&codex_unbound), None);

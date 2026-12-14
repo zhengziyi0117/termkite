@@ -72,6 +72,8 @@ pub struct HerdrItem {
     pub id: String,
     pub name: String,
     pub title: String,
+    #[serde(default)]
+    pub summary: String,
     pub workspace: String,
     pub command: String,
     pub cwd: String,
@@ -86,6 +88,22 @@ pub struct HerdrItem {
     pub created_ms: u64,
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub has_explicit_title: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionTitleMeta {
+    pub title: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTitleQuery {
+    pub cache_key: String,
+    pub agent: String,
+    pub kind: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -215,6 +233,28 @@ pub fn parse_herdr_server_snapshot(result_val: &Value, fallback_version: &str) -
         }
     }
 
+    let mut agents_by_pane: HashMap<String, &Value> = HashMap::new();
+    if let Some(agent_arr) = snapshot.get("agents").and_then(Value::as_array) {
+        for a in agent_arr {
+            if let Some(pid) = a.get("pane_id").and_then(Value::as_str) {
+                if !pid.is_empty() {
+                    agents_by_pane.insert(pid.to_owned(), a);
+                }
+            }
+        }
+    }
+
+    let mut tab_labels: HashMap<String, String> = HashMap::new();
+    if let Some(tab_arr) = snapshot.get("tabs").and_then(Value::as_array) {
+        for t in tab_arr {
+            let tid = t.get("tab_id").and_then(Value::as_str).unwrap_or_default();
+            let lbl = t.get("label").and_then(Value::as_str).unwrap_or_default().trim();
+            if !tid.is_empty() && !lbl.is_empty() {
+                tab_labels.insert(tid.to_owned(), lbl.to_owned());
+            }
+        }
+    }
+
     let mut items: Vec<HerdrItem> = Vec::new();
     let panes = snapshot
         .get("panes")
@@ -223,7 +263,11 @@ pub fn parse_herdr_server_snapshot(result_val: &Value, fallback_version: &str) -
 
     if let Some(pane_arr) = panes {
         for (idx, p) in pane_arr.iter().enumerate() {
-            if let Some(item) = parse_herdr_pane(p, &ws_labels, idx) {
+            let pid = p.get("pane_id").and_then(Value::as_str).unwrap_or_default();
+            let agent_info = agents_by_pane.get(pid).copied();
+            let tab_id = p.get("tab_id").and_then(Value::as_str).unwrap_or_default();
+            let tab_label = tab_labels.get(tab_id).map(String::as_str);
+            if let Some(item) = parse_herdr_pane(p, agent_info, tab_label, &ws_labels, idx) {
                 if !workspaces.contains(&item.workspace) {
                     workspaces.push(item.workspace.clone());
                 }
@@ -243,8 +287,106 @@ pub fn parse_herdr_server_snapshot(result_val: &Value, fallback_version: &str) -
     }
 }
 
+fn non_empty_trimmed(val: Option<&Value>) -> Option<&str> {
+    val.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn is_generic_cli_or_shell_title(s: &str, agent_kind: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.starts_with('/') || trimmed.starts_with("~/") || trimmed == "~" {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let first_tok = lower.split_whitespace().next().unwrap_or_default();
+    let first_base = first_tok.rsplit('/').next().unwrap_or(first_tok);
+    if matches!(
+        first_base,
+        "agy"
+            | "antigravity"
+            | "claude"
+            | "codex"
+            | "gemini"
+            | "opencode"
+            | "deepseek"
+            | "cursor"
+            | "pi"
+            | "zsh"
+            | "bash"
+            | "sh"
+            | "fish"
+            | "tmux"
+            | "screen"
+            | "node"
+            | "python"
+            | "python3"
+            | "herdr"
+            | "ssh"
+            | "shell"
+    ) {
+        return true;
+    }
+    if lower == "claude code" || lower == "antigravity cli" || lower == "openai codex" {
+        return true;
+    }
+    if !agent_kind.is_empty() && lower == agent_kind.to_ascii_lowercase() {
+        return true;
+    }
+    // Typical shell title `user@host: /path`
+    if let Some((left, right)) = trimmed.split_once(':') {
+        if left.contains('@') && !left.contains(' ') && (right.trim().starts_with('~') || right.trim().starts_with('/')) {
+            return true;
+        }
+    }
+    false
+}
+
+fn strip_leading_status_glyphs(s: &str) -> &str {
+    let mut rest = s.trim();
+    loop {
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
+        let is_spinner_or_bullet = matches!(
+            ch,
+            '✳' | '✴' | '✶' | '✷' | '✸' | '✹' | '✺' | '✻' | '✼' | '✽'
+                | '•' | '·' | '▸' | '▶' | '▹' | '►' | '⚡' | '✦' | '✧'
+                | '⏳' | '⌛' | '⠋'..='⣿'
+        );
+        if is_spinner_or_bullet {
+            rest = rest[ch.len_utf8()..].trim_start();
+        } else {
+            break;
+        }
+    }
+    rest
+}
+
+pub fn extract_meaningful_terminal_title(term_title: &str, agent_kind: &str) -> Option<String> {
+    let cleaned = strip_leading_status_glyphs(term_title).trim();
+    if cleaned.is_empty() || is_generic_cli_or_shell_title(cleaned, agent_kind) {
+        return None;
+    }
+    Some(cleaned.to_owned())
+}
+
+fn extract_meaningful_tab_label(tab_label: Option<&str>, agent_kind: &str) -> Option<String> {
+    let lbl = tab_label?.trim();
+    if lbl.is_empty() || lbl.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    if is_generic_cli_or_shell_title(lbl, agent_kind) {
+        return None;
+    }
+    Some(lbl.to_owned())
+}
+
 fn parse_herdr_pane(
     p: &Value,
+    agent_info: Option<&Value>,
+    tab_label: Option<&str>,
     ws_labels: &HashMap<String, String>,
     idx: usize,
 ) -> Option<HerdrItem> {
@@ -275,20 +417,19 @@ fn parse_herdr_pane(
         .cloned()
         .unwrap_or_else(|| folder_label(&cwd));
 
-    let raw_agent = p
-        .get("display_agent")
-        .or_else(|| p.get("agent"))
-        .and_then(Value::as_str)
+    let raw_agent = non_empty_trimmed(p.get("display_agent"))
+        .or_else(|| agent_info.and_then(|a| non_empty_trimmed(a.get("display_agent"))))
+        .or_else(|| non_empty_trimmed(p.get("agent")))
+        .or_else(|| agent_info.and_then(|a| non_empty_trimmed(a.get("agent"))))
         .unwrap_or_default();
-    let agent_name = p
-        .get("agent_name")
-        .or_else(|| p.get("name"))
-        .and_then(Value::as_str)
+    let pane_label = non_empty_trimmed(p.get("label")).unwrap_or_default();
+    let agent_name = non_empty_trimmed(p.get("agent_name"))
+        .or_else(|| agent_info.and_then(|a| non_empty_trimmed(a.get("name"))))
+        .or_else(|| non_empty_trimmed(p.get("name")))
         .unwrap_or_default();
-    let term_title = p
-        .get("terminal_title_stripped")
-        .or_else(|| p.get("terminal_title"))
-        .and_then(Value::as_str)
+    let term_title = non_empty_trimmed(p.get("terminal_title_stripped"))
+        .or_else(|| agent_info.and_then(|a| non_empty_trimmed(a.get("terminal_title_stripped"))))
+        .or_else(|| non_empty_trimmed(p.get("terminal_title")))
         .unwrap_or_default();
 
     let mut labels = BTreeMap::new();
@@ -300,7 +441,11 @@ fn parse_herdr_pane(
     }
 
     let mut session_agent = String::new();
-    if let Some(sess) = p.get("agent_session").and_then(Value::as_object) {
+    let sess_obj = p
+        .get("agent_session")
+        .and_then(Value::as_object)
+        .or_else(|| agent_info.and_then(|a| a.get("agent_session")).and_then(Value::as_object));
+    if let Some(sess) = sess_obj {
         if let Some(a) = sess.get("agent").and_then(Value::as_str) {
             session_agent = a.to_owned();
             labels.insert("herdr.transcript.agent".to_owned(), a.to_owned());
@@ -325,26 +470,35 @@ fn parse_herdr_pane(
         .unwrap_or("idle");
     let status = normalize_status(raw_status, false);
 
-    let custom_title = p
-        .get("custom_name")
-        .or_else(|| p.get("title"))
-        .and_then(Value::as_str)
+    let metadata_title = non_empty_trimmed(p.get("custom_name"))
+        .or_else(|| non_empty_trimmed(p.get("title")))
+        .or_else(|| agent_info.and_then(|a| non_empty_trimmed(a.get("title"))))
         .unwrap_or_default();
+    let meaningful_term_title = extract_meaningful_terminal_title(term_title, &agent_kind);
+    let meaningful_tab_label = extract_meaningful_tab_label(tab_label, &agent_kind);
 
-    let title = if !custom_title.is_empty() {
-        custom_title.to_owned()
-    } else if !agent_name.is_empty() {
-        format!("{agent_name} · {workspace}")
+    let (title, has_explicit_title) = if !metadata_title.is_empty() {
+        (metadata_title.to_owned(), true)
+    } else if !pane_label.is_empty() && pane_label != id {
+        (pane_label.to_owned(), true)
+    } else if !agent_name.is_empty() && agent_name != id {
+        (agent_name.to_owned(), true)
+    } else if let Some(t) = meaningful_term_title {
+        (t, true)
+    } else if let Some(t) = meaningful_tab_label {
+        (t, true)
     } else if is_agent {
-        format!("{agent_kind} · {workspace}")
+        (format!("{agent_kind} · {workspace}"), false)
     } else if !term_title.is_empty() {
-        term_title.to_owned()
+        (term_title.to_owned(), false)
     } else {
-        format!("{workspace} ({id})")
+        (format!("{workspace} ({id})"), false)
     };
 
     let name = if !agent_name.is_empty() {
         agent_name.to_owned()
+    } else if !pane_label.is_empty() {
+        pane_label.to_owned()
     } else {
         id.clone()
     };
@@ -357,10 +511,26 @@ fn parse_herdr_pane(
         "shell".to_owned()
     };
 
+    let state_label_msg = p
+        .get("state_labels")
+        .or_else(|| agent_info.and_then(|a| a.get("state_labels")))
+        .and_then(Value::as_object)
+        .and_then(|m| {
+            m.get(raw_status)
+                .or_else(|| m.get(&status))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+
     let status_message = p
         .get("metadata")
         .and_then(|m| m.get("status_text"))
         .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(state_label_msg)
+        .or_else(|| non_empty_trimmed(p.get("restore_error")))
         .unwrap_or_default()
         .to_owned();
 
@@ -372,6 +542,7 @@ fn parse_herdr_pane(
     };
     let seq = p
         .get("state_change_seq")
+        .or_else(|| agent_info.and_then(|a| a.get("state_change_seq")))
         .and_then(Value::as_u64)
         .unwrap_or(0);
 
@@ -379,6 +550,7 @@ fn parse_herdr_pane(
         id,
         name,
         title,
+        summary: String::new(),
         workspace,
         command,
         cwd,
@@ -391,6 +563,7 @@ fn parse_herdr_pane(
         exit_code: None,
         created_ms: focused_bonus + seq + (1000u64.saturating_sub(idx as u64)),
         labels,
+        has_explicit_title,
     })
 }
 
@@ -1126,6 +1299,7 @@ fn parse_terminal_item(t: &Value) -> Option<HerdrItem> {
         .unwrap_or_default();
     let agent_kind = detect_agent_kind(label_agent, &app_from_record, fg_name, &argv);
     let is_agent = !agent_kind.is_empty();
+    let has_explicit_title = !title.is_empty();
     if title.is_empty() {
         title = if is_agent {
             format!("{agent_kind} · {}", folder_label(&cwd))
@@ -1144,6 +1318,7 @@ fn parse_terminal_item(t: &Value) -> Option<HerdrItem> {
         id,
         name,
         title,
+        summary: String::new(),
         workspace,
         command,
         cwd,
@@ -1156,6 +1331,7 @@ fn parse_terminal_item(t: &Value) -> Option<HerdrItem> {
         exit_code,
         created_ms: t.get("created_ms").and_then(Value::as_u64).unwrap_or(0),
         labels,
+        has_explicit_title,
     })
 }
 
@@ -1402,6 +1578,351 @@ pub fn strip_ansi(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+pub fn session_title_query_for_item(item: &HerdrItem) -> Option<SessionTitleQuery> {
+    let raw_val = item
+        .labels
+        .get("herdr.transcript.value")
+        .or_else(|| item.labels.get("whip.transcript.value"))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())?;
+    let raw_kind = item
+        .labels
+        .get("herdr.transcript.kind")
+        .or_else(|| item.labels.get("whip.transcript.kind"))
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if raw_val.contains('/') {
+                "path".to_owned()
+            } else {
+                "id".to_owned()
+            }
+        });
+    let raw_agent = item
+        .labels
+        .get("herdr.transcript.agent")
+        .or_else(|| item.labels.get("whip.transcript.agent"))
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| item.agent_kind.trim().to_ascii_lowercase());
+
+    let agent = if raw_agent == "agy" || raw_agent.contains("antigravity") {
+        "agy"
+    } else if raw_agent.contains("claude") {
+        "claude"
+    } else if raw_agent.contains("codex") {
+        "codex"
+    } else {
+        return None;
+    };
+
+    Some(SessionTitleQuery {
+        cache_key: format!("{agent}|{raw_kind}|{raw_val}"),
+        agent: agent.to_owned(),
+        kind: raw_kind,
+        value: raw_val.to_owned(),
+    })
+}
+
+fn clean_single_line_meta(raw: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut prev_ws = false;
+    for ch in raw.trim().chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            if !prev_ws && !out.is_empty() {
+                out.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            out.push(ch);
+            prev_ws = false;
+        }
+    }
+    let trimmed = out.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_owned();
+    }
+    let mut clipped: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+    clipped = clipped.trim_end().to_owned();
+    clipped.push('…');
+    clipped
+}
+
+pub fn apply_session_title_meta(item: &mut HerdrItem, meta: &SessionTitleMeta) {
+    let clean_title = clean_single_line_meta(&meta.title, 96);
+    let clean_summary = clean_single_line_meta(&meta.summary, 140);
+    if clean_title.is_empty() && clean_summary.is_empty() {
+        return;
+    }
+
+    if !item.has_explicit_title {
+        if !clean_title.is_empty() {
+            item.title = clean_title;
+            if !clean_summary.is_empty() && clean_summary != item.title {
+                item.summary = clean_summary;
+            }
+        } else if !clean_summary.is_empty() {
+            item.title = clean_single_line_meta(&clean_summary, 96);
+        }
+    } else {
+        // Keep the user/Herdr explicit title as primary headline and surface the session's
+        // generated title or summary as secondary brief when distinct.
+        let secondary = if !clean_title.is_empty() && clean_title != item.title {
+            clean_title
+        } else if !clean_summary.is_empty() && clean_summary != item.title {
+            clean_summary
+        } else {
+            String::new()
+        };
+        if !secondary.is_empty() {
+            item.summary = secondary;
+        }
+    }
+}
+
+pub fn parse_session_titles_json(raw: &str) -> HashMap<String, SessionTitleMeta> {
+    let mut out = HashMap::new();
+    let Ok(val) = serde_json::from_str::<Value>(raw.trim()) else {
+        return out;
+    };
+    let Some(obj) = val.as_object() else {
+        return out;
+    };
+    for (key, entry) in obj {
+        let title = entry
+            .get("title")
+            .and_then(Value::as_str)
+            .map(|s| clean_single_line_meta(s, 96))
+            .unwrap_or_default();
+        let mut summary = entry
+            .get("summary")
+            .and_then(Value::as_str)
+            .map(|s| clean_single_line_meta(s, 140))
+            .unwrap_or_default();
+        if summary == title {
+            summary.clear();
+        }
+        out.insert(key.clone(), SessionTitleMeta { title, summary });
+    }
+    out
+}
+
+pub async fn fetch_session_titles_batch(
+    handle: &Handle<ClientHandler>,
+    queries: &[SessionTitleQuery],
+) -> HashMap<String, SessionTitleMeta> {
+    if queries.is_empty() {
+        return HashMap::new();
+    }
+    let payload = json!(queries
+        .iter()
+        .map(|q| json!({
+            "key": q.cache_key,
+            "agent": q.agent,
+            "kind": q.kind,
+            "value": q.value,
+        }))
+        .collect::<Vec<_>>());
+    let Ok(payload_str) = serde_json::to_string(&payload) else {
+        return HashMap::new();
+    };
+
+    const PY_SCRIPT: &str = r#"
+import glob, json, os, sqlite3, sys
+
+try:
+    queries = json.loads(sys.argv[1])
+except Exception:
+    print("{}")
+    raise SystemExit(0)
+
+def clean(text, limit=140):
+    if not isinstance(text, str):
+        return ""
+    s = " ".join(text.strip().split())
+    if not s or s.startswith("<"):
+        return ""
+    return s[:limit]
+
+res = {}
+
+agy_ids = {}
+codex_ids = {}
+codex_paths = {}
+claude_queries = []
+
+for q in queries:
+    key = q.get("key") or ""
+    agent = q.get("agent") or ""
+    kind = q.get("kind") or ""
+    val = (q.get("value") or "").strip()
+    if not key or not val:
+        continue
+    if agent == "agy" and kind == "id":
+        agy_ids.setdefault(val, []).append(key)
+    elif agent == "codex":
+        if kind == "path":
+            codex_paths.setdefault(val, []).append(key)
+        else:
+            codex_ids.setdefault(val, []).append(key)
+    elif agent == "claude":
+        claude_queries.append((key, kind, val))
+
+# 1. Agy: exact conversation_id lookup in conversation_summaries.db
+if agy_ids:
+    db = os.path.expanduser("~/.gemini/antigravity-cli/conversation_summaries.db")
+    if os.path.isfile(db):
+        try:
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.5)
+            ids = list(agy_ids.keys())
+            ph = ",".join("?" for _ in ids)
+            rows = con.execute(
+                f"SELECT conversation_id, title, preview FROM conversation_summaries WHERE conversation_id IN ({ph})",
+                ids,
+            ).fetchall()
+            con.close()
+            for cid, title, preview in rows:
+                t = clean(title, 96)
+                p = clean(preview, 140)
+                if not t and p:
+                    t, p = p[:96], ""
+                if p == t:
+                    p = ""
+                for key in agy_ids.get(cid, ()):
+                    res[key] = {"title": t, "summary": p}
+        except Exception:
+            pass
+
+# 2. Codex: exact id/rollout_path lookup in state_5.sqlite + session_index.jsonl
+if codex_ids or codex_paths:
+    db5 = os.path.expanduser("~/.codex/state_5.sqlite")
+    if os.path.isfile(db5):
+        try:
+            con = sqlite3.connect(f"file:{db5}?mode=ro", uri=True, timeout=1.5)
+            if codex_ids:
+                ids = list(codex_ids.keys())
+                ph = ",".join("?" for _ in ids)
+                rows = con.execute(
+                    f"SELECT id, name, title, preview, first_user_message FROM threads WHERE id IN ({ph})",
+                    ids,
+                ).fetchall()
+                for tid, name, title, preview, first_msg in rows:
+                    n = clean(name, 96)
+                    desc = clean(preview or title or first_msg, 140)
+                    t = n or clean(title or preview or first_msg, 96)
+                    s = desc if (n and desc and desc != n) else ""
+                    for key in codex_ids.get(tid, ()):
+                        res[key] = {"title": t, "summary": s}
+            if codex_paths:
+                paths = list(codex_paths.keys())
+                ph = ",".join("?" for _ in paths)
+                rows = con.execute(
+                    f"SELECT rollout_path, name, title, preview, first_user_message FROM threads WHERE rollout_path IN ({ph})",
+                    paths,
+                ).fetchall()
+                for rpath, name, title, preview, first_msg in rows:
+                    n = clean(name, 96)
+                    desc = clean(preview or title or first_msg, 140)
+                    t = n or clean(title or preview or first_msg, 96)
+                    s = desc if (n and desc and desc != n) else ""
+                    for key in codex_paths.get(rpath, ()):
+                        res[key] = {"title": t, "summary": s}
+            con.close()
+        except Exception:
+            pass
+
+    missing_codex_ids = {tid: keys for tid, keys in codex_ids.items() if any(k not in res or not res[k].get("title") for k in keys)}
+    if missing_codex_ids:
+        idx_path = os.path.expanduser("~/.codex/session_index.jsonl")
+        if os.path.isfile(idx_path):
+            try:
+                with open(idx_path, encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        try:
+                            d = json.loads(line)
+                        except Exception:
+                            continue
+                        tid = d.get("id")
+                        if tid in missing_codex_ids:
+                            tn = clean(d.get("thread_name"), 96)
+                            if tn:
+                                for key in missing_codex_ids[tid]:
+                                    prev_sum = res.get(key, {}).get("summary", "")
+                                    res[key] = {"title": tn, "summary": prev_sum if prev_sum != tn else ""}
+            except Exception:
+                pass
+
+# 3. Claude: exact jsonl path or exact <session_id>.jsonl match under ~/.claude/projects/*/
+for key, kind, val in claude_queries:
+    fp = None
+    if kind == "path":
+        cand = os.path.expanduser(val)
+        if os.path.isfile(cand) and cand.endswith(".jsonl"):
+            fp = cand
+    elif kind == "id" and "/" not in val and "\\" not in val and ".." not in val:
+        matches = glob.glob(os.path.expanduser(f"~/.claude/projects/*/{val}.jsonl"))
+        if matches:
+            fp = matches[0]
+    if not fp:
+        continue
+    custom_title = ""
+    summary_text = ""
+    first_user = ""
+    try:
+        with open(fp, encoding="utf-8", errors="ignore") as f:
+            for idx, line in enumerate(f):
+                if idx > 400 and (custom_title or summary_text) and first_user:
+                    break
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                t = d.get("type")
+                if t == "custom-title":
+                    ct = clean(d.get("customTitle") or d.get("title"), 96)
+                    if ct:
+                        custom_title = ct
+                elif t == "summary":
+                    st = clean(d.get("summary"), 140)
+                    if st:
+                        summary_text = st
+                elif not first_user and t == "user":
+                    msg = d.get("message")
+                    c = msg.get("content") if isinstance(msg, dict) else ""
+                    if isinstance(c, str):
+                        fu = clean(c, 120)
+                        if fu:
+                            first_user = fu
+                    elif isinstance(c, list):
+                        for blk in c:
+                            if isinstance(blk, dict) and blk.get("type") == "text":
+                                fu = clean(blk.get("text"), 120)
+                                if fu:
+                                    first_user = fu
+                                    break
+    except Exception:
+        pass
+    title = custom_title or clean(summary_text, 96) or clean(first_user, 96)
+    desc = summary_text if (custom_title and summary_text and summary_text != custom_title) else ""
+    if not desc and title != first_user and (custom_title or summary_text):
+        desc = first_user
+    if title or desc:
+        res[key] = {"title": title, "summary": desc if desc != title else ""}
+
+print(json.dumps(res, ensure_ascii=False))
+"#;
+
+    let cmd = format!(
+        "if command -v python3 >/dev/null 2>&1; then python3 -c {} {}; fi",
+        shell_quote(PY_SCRIPT),
+        shell_quote(&payload_str),
+    );
+    match exec_on_handle(handle, &cmd, Duration::from_secs(3)).await {
+        Ok(out) => parse_session_titles_json(&out),
+        Err(_) => HashMap::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1428,6 +1949,19 @@ mod tests {
                 "version": "0.9.5",
                 "workspaces": [
                     { "workspace_id": "w1", "label": "RustProject", "focused": true }
+                ],
+                "tabs": [
+                    { "tab_id": "w1:t1", "workspace_id": "w1", "label": "agy", "number": 1 }
+                ],
+                "agents": [
+                    {
+                        "pane_id": "w1:p1",
+                        "tab_id": "w1:t1",
+                        "workspace_id": "w1",
+                        "agent": "agy",
+                        "agent_status": "working",
+                        "state_change_seq": 199
+                    }
                 ],
                 "panes": [
                     {
@@ -1461,10 +1995,130 @@ mod tests {
         assert_eq!(item.agent_kind, "Agy");
         assert_eq!(item.status, "working");
         assert_eq!(item.title, "Agy · RustProject");
+        assert!(!item.has_explicit_title);
         assert_eq!(
             item.labels.get("herdr.transcript.value").map(String::as_str),
             Some("337a3772-382f-40fe-b50e-3500b3d230cf")
         );
+    }
+
+    #[test]
+    fn merges_agent_metadata_and_meaningful_terminal_title() {
+        let sample = json!({
+            "snapshot": {
+                "version": "0.9.5",
+                "workspaces": [{ "workspace_id": "w1", "label": "app" }],
+                "tabs": [
+                    { "tab_id": "w1:t1", "label": "1" },
+                    { "tab_id": "w1:t2", "label": "release-prep" }
+                ],
+                "agents": [
+                    {
+                        "pane_id": "w1:p1",
+                        "name": "refactor-auth",
+                        "state_labels": { "working": "Running tests" },
+                        "state_change_seq": 42
+                    },
+                    {
+                        "pane_id": "w1:p2",
+                        "state_change_seq": 10
+                    }
+                ],
+                "panes": [
+                    {
+                        "pane_id": "w1:p1",
+                        "tab_id": "w1:t1",
+                        "workspace_id": "w1",
+                        "agent": "claude",
+                        "agent_status": "working",
+                        "cwd": "/work/app",
+                        "terminal_title_stripped": "✳ Fix login timeout"
+                    },
+                    {
+                        "pane_id": "w1:p2",
+                        "tab_id": "w1:t2",
+                        "workspace_id": "w1",
+                        "agent": "claude",
+                        "agent_status": "idle",
+                        "cwd": "/work/app",
+                        "terminal_title_stripped": "✳ Fix login timeout"
+                    }
+                ]
+            }
+        });
+        let dash = parse_herdr_server_snapshot(&sample, "herdr 0.9.5");
+        assert_eq!(dash.items.len(), 2);
+        let p1 = dash.items.iter().find(|i| i.id == "w1:p1").unwrap();
+        assert_eq!(p1.title, "refactor-auth");
+        assert!(p1.has_explicit_title);
+        assert_eq!(p1.status_message, "Running tests");
+
+        let p2 = dash.items.iter().find(|i| i.id == "w1:p2").unwrap();
+        assert_eq!(p2.title, "Fix login timeout");
+        assert!(p2.has_explicit_title);
+    }
+
+    #[test]
+    fn terminal_title_filter_rejects_noise_and_keeps_real_titles() {
+        assert_eq!(
+            extract_meaningful_terminal_title("agy --dangerously-skip-permissions", "Agy"),
+            None
+        );
+        assert_eq!(extract_meaningful_terminal_title("✳ Claude Code", "Claude"), None);
+        assert_eq!(extract_meaningful_terminal_title("user@box: ~/code", ""), None);
+        assert_eq!(extract_meaningful_terminal_title("/home/user/repo", ""), None);
+        assert_eq!(
+            extract_meaningful_terminal_title("✳ Fix SSH reconnect", "Claude"),
+            Some("Fix SSH reconnect".to_owned())
+        );
+        assert_eq!(
+            extract_meaningful_terminal_title("⠋ 优化图标莫奈适配", "Claude"),
+            Some("优化图标莫奈适配".to_owned())
+        );
+    }
+
+    #[test]
+    fn applies_session_title_and_avoids_duplicate_summary() {
+        let parsed = parse_session_titles_json(
+            r#"{
+                "agy|id|u1": {"title": "优化图标与会话标题", "summary": "优化图标与会话标题"},
+                "codex|id|u2": {"title": "SSH 重连修复", "summary": "排查网络切换后断连与重试状态"}
+            }"#,
+        );
+        assert_eq!(parsed["agy|id|u1"].title, "优化图标与会话标题");
+        assert_eq!(parsed["agy|id|u1"].summary, "");
+        assert_eq!(parsed["codex|id|u2"].title, "SSH 重连修复");
+        assert_eq!(parsed["codex|id|u2"].summary, "排查网络切换后断连与重试状态");
+
+        let mut fallback_item = HerdrItem {
+            id: "w1:p1".into(),
+            name: "w1:p1".into(),
+            title: "Agy · RustProject".into(),
+            summary: String::new(),
+            workspace: "RustProject".into(),
+            command: "agy".into(),
+            cwd: "/work/termkite".into(),
+            pid: None,
+            is_agent: true,
+            agent_kind: "Agy".into(),
+            status: "working".into(),
+            status_message: String::new(),
+            progress: None,
+            exit_code: None,
+            created_ms: 1,
+            labels: BTreeMap::new(),
+            has_explicit_title: false,
+        };
+        apply_session_title_meta(&mut fallback_item, &parsed["agy|id|u1"]);
+        assert_eq!(fallback_item.title, "优化图标与会话标题");
+        assert_eq!(fallback_item.summary, "");
+
+        let mut renamed_item = fallback_item.clone();
+        renamed_item.title = "前端重构".into();
+        renamed_item.has_explicit_title = true;
+        apply_session_title_meta(&mut renamed_item, &parsed["codex|id|u2"]);
+        assert_eq!(renamed_item.title, "前端重构");
+        assert_eq!(renamed_item.summary, "SSH 重连修复");
     }
 
     #[test]

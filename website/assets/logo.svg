@@ -1,6 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none">
-  <rect width="96" height="96" rx="24" fill="#5746C4"/>
-  <path d="M21 40L71 22L53 72L44 49Z" fill="#DCD6FF"/>
-  <path d="M21 40L71 22L44 49Z" fill="#FFFFFF"/>
-  <path d="M23 54L32 62L23 70M37 70H45" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs>
+    <linearGradient id="tkBg" x1="8" y1="6" x2="88" y2="90" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#17327A"/>
+      <stop offset="50%" stop-color="#2257D6"/>
+      <stop offset="100%" stop-color="#5641DE"/>
+    </linearGradient>
+    <radialGradient id="tkGlow" cx="34" cy="24" r="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#88BEFF" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#88BEFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="96" height="96" rx="24" fill="url(#tkBg)"/>
+  <rect width="96" height="96" rx="24" fill="url(#tkGlow)"/>
+  <g transform="translate(-14.4, -14.4) scale(1.155)">
+    <path d="M 54.00,70.20 C 54.00,75.20 48.60,76.40 49.00,79.40 C 49.40,82.20 55.60,82.40 60.40,79.80" stroke="#C8DEFF" stroke-width="3.2" stroke-linecap="round"/>
+    <circle cx="61.0" cy="79.5" r="2.0" fill="#FFFFFF"/>
+    <path fill="#FFFFFF" fill-rule="evenodd" d="M 49.86,30.12 Q 54.00,26.50 58.14,30.12 L 72.98,43.06 Q 77.50,47.00 73.30,51.29 L 57.85,67.07 Q 54.00,71.00 50.15,67.07 L 34.70,51.29 Q 30.50,47.00 35.02,43.06 Z M 44.44,40.57 L 52.04,46.37 A 2.05,2.05 0 0,1 52.04,49.63 L 44.44,55.43 A 2.05,2.05 0 0,1 41.96,52.17 L 47.42,48.00 L 41.96,43.83 A 2.05,2.05 0 0,1 44.44,40.57 Z M 56.20,51.75 L 64.80,51.75 A 2.05,2.05 0 0,1 64.80,55.85 L 56.20,55.85 A 2.05,2.05 0 0,1 56.20,51.75 Z"/>
+    <path fill="#D8E6FF" fill-rule="evenodd" d="M 54.00,28.31 Q 56.07,28.31 58.14,30.12 L 72.98,43.06 Q 77.50,47.00 73.30,51.29 L 57.85,67.07 Q 55.92,69.04 54.00,69.04 Z M 56.20,51.75 L 64.80,51.75 A 2.05,2.05 0 0,1 64.80,55.85 L 56.20,55.85 A 2.05,2.05 0 0,1 56.20,51.75 Z"/>
+  </g>
 </svg>

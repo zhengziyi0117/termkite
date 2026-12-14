@@ -64,6 +64,7 @@ import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 fun ChatControlSheet(
     agentName: String,
     sessionTitle: String,
+    sessionSummary: String = "",
     hostLabel: String,
     hostAddress: String,
     connected: Boolean,
@@ -135,21 +136,35 @@ fun ChatControlSheet(
                     isAgent = true,
                     isDark = isDark,
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val displayTitle = stripLeadingHarnessPrefix(sessionTitle, agentName).ifBlank { "当前会话" }
                     Text(
-                        text = stripLeadingHarnessPrefix(sessionTitle, agentName).ifBlank { "当前会话" },
+                        text = displayTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = cs.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val cleanSummary = sessionSummary.trim()
+                    if (cleanSummary.isNotEmpty() && cleanSummary != displayTitle) {
+                        Text(
+                            text = cleanSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     if (cwd.isNotBlank()) {
                         Text(
                             text = cwd,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.5.sp,
-                            color = cs.onSurfaceVariant,
+                            color = cs.onSurfaceVariant.copy(alpha = 0.85f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
