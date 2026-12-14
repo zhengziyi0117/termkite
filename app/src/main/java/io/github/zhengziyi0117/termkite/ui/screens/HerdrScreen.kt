@@ -82,6 +82,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -151,6 +152,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HerdrScreen(
     sessions: List<ActiveSession>,
@@ -409,37 +411,52 @@ fun HerdrScreen(
             }
         }
 
-        if (visibleItems.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                ExpressiveEmptyState(
-                    icon = Icons.Rounded.AutoAwesome,
-                    title = "新建第一个 AI 对话",
-                    actionLabel = "开始对话",
-                    actionIcon = Icons.Rounded.Add,
-                    onAction = { showNewChatSheet = true },
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    horizontal = ExpressiveTokens.ScreenPadding,
-                    vertical = 6.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
-            ) {
-                itemsIndexed(visibleItems, key = { _, it -> it.id }) { idx, item ->
-                    ConversationRowItem(
-                        item = item,
-                        isDark = isDark,
-                        shape = groupedItemShape(idx, visibleItems.size),
-                        onOpenChat = { activeChatItem = item },
+        PullToRefreshBox(
+            isRefreshing = loading,
+            onRefresh = {
+                scope.launch {
+                    loading = true
+                    sessionManager.refreshHerdr(currentSession.sessionId)
+                    sessionManager.refreshHerdrDashboard(currentSession.sessionId)
+                    loading = false
+                }
+            },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            if (visibleItems.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ExpressiveEmptyState(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "新建第一个 AI 对话",
+                        actionLabel = "开始对话",
+                        actionIcon = Icons.Rounded.Add,
+                        onAction = { showNewChatSheet = true },
                     )
                 }
-                item { Spacer(Modifier.height(16.dp)) }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        horizontal = ExpressiveTokens.ScreenPadding,
+                        vertical = 6.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
+                ) {
+                    itemsIndexed(visibleItems, key = { _, it -> it.id }) { idx, item ->
+                        ConversationRowItem(
+                            item = item,
+                            isDark = isDark,
+                            shape = groupedItemShape(idx, visibleItems.size),
+                            onOpenChat = { activeChatItem = item },
+                        )
+                    }
+                    item { Spacer(Modifier.height(16.dp)) }
+                }
             }
         }
 

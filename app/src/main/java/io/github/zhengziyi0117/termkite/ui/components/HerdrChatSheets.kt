@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -76,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -95,6 +97,8 @@ import io.github.zhengziyi0117.termkite.nativecore.QuotaBucketDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import kotlinx.coroutines.launch
+import net.engawapg.lib.zoomable.rememberZoomState
+import net.engawapg.lib.zoomable.zoomable
 
 data class SlashCommandSpec(
     val command: String,
@@ -1715,6 +1719,7 @@ fun ChatRemoteFileViewerSheet(
     onAttachToChat: (relPath: String, fullPath: String, sizeBytes: Long) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val isDark = cs.background.luminance() < 0.5f
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1763,13 +1768,20 @@ fun ChatRemoteFileViewerSheet(
         loading = false
     }
 
-    val lines = remember(textContent) { textContent.lines() }
+    val highlightedLines = remember(textContent, fileLink.fileName, isDark) {
+        highlightCodeLines(textContent, fileLink.fileName, isDark)
+    }
+    val maxWeightedCols = remember(textContent) {
+        textContent.lineSequence().maxOfOrNull { line ->
+            line.sumOf { ch -> if (ch.code > 0x7F) 2 else 1 }
+        } ?: 0
+    }
     val targetStart = fileLink.startLine
     val targetEnd = fileLink.endLine ?: fileLink.startLine
 
-    LaunchedEffect(lines.size, targetStart, editMode) {
-        if (!editMode && targetStart != null && lines.isNotEmpty()) {
-            val scrollIdx = (targetStart - 4).coerceIn(0, lines.lastIndex)
+    LaunchedEffect(highlightedLines.size, targetStart, editMode) {
+        if (!editMode && targetStart != null && highlightedLines.isNotEmpty()) {
+            val scrollIdx = (targetStart - 4).coerceIn(0, highlightedLines.lastIndex)
             listState.scrollToItem(scrollIdx)
         }
     }
@@ -1932,6 +1944,7 @@ fun ChatRemoteFileViewerSheet(
                 previewBitmap != null -> {
                     val bmp = previewBitmap
                     if (bmp != null) {
+                        val zoomState = rememberZoomState()
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = cs.surfaceContainerLowest,
@@ -1945,6 +1958,7 @@ fun ChatRemoteFileViewerSheet(
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .zoomable(zoomState)
                                     .padding(8.dp),
                             )
                         }
@@ -1990,39 +2004,52 @@ fun ChatRemoteFileViewerSheet(
                             .fillMaxWidth()
                             .weight(1f),
                     ) {
-                        SelectionContainer {
-                            LazyColumn(
-                                state = listState,
-                                contentPadding = PaddingValues(vertical = 8.dp),
-                                modifier = Modifier.fillMaxSize(),
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val estimatedWidth = (maxWeightedCols * 7.5f + 76f).dp
+                            val contentWidth = if (estimatedWidth > maxWidth) estimatedWidth else maxWidth
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .horizontalScroll(rememberScrollState()),
                             ) {
-                                itemsIndexed(lines) { idx, lineText ->
-                                    val lineNo = idx + 1
-                                    val highlighted = targetStart != null && targetEnd != null && lineNo in targetStart..targetEnd
-                                    Row(
+                                SelectionContainer {
+                                    LazyColumn(
+                                        state = listState,
+                                        contentPadding = PaddingValues(vertical = 8.dp),
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(
-                                                if (highlighted) cs.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
-                                            )
-                                            .padding(horizontal = 10.dp, vertical = 1.5.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            .fillMaxHeight()
+                                            .width(contentWidth),
                                     ) {
-                                        Text(
-                                            text = lineNo.toString().padStart(4, ' '),
-                                            fontFamily = codeFont,
-                                            fontSize = 11.sp,
-                                            lineHeight = 17.sp,
-                                            color = if (highlighted) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.65f),
-                                        )
-                                        Text(
-                                            text = lineText,
-                                            fontFamily = codeFont,
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 17.sp,
-                                            color = cs.onSurface,
-                                            modifier = Modifier.weight(1f),
-                                        )
+                                        itemsIndexed(highlightedLines) { idx, annotatedLine ->
+                                            val lineNo = idx + 1
+                                            val highlighted = targetStart != null && targetEnd != null && lineNo in targetStart..targetEnd
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(
+                                                        if (highlighted) cs.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
+                                                    )
+                                                    .padding(horizontal = 10.dp, vertical = 1.5.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Text(
+                                                    text = lineNo.toString().padStart(4, ' '),
+                                                    fontFamily = codeFont,
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 17.sp,
+                                                    color = if (highlighted) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.65f),
+                                                )
+                                                Text(
+                                                    text = annotatedLine,
+                                                    fontFamily = codeFont,
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 17.sp,
+                                                    color = cs.onSurface,
+                                                    softWrap = false,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -1,6 +1,5 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,12 +21,10 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -42,6 +40,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.data.SshKeyEntry
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
+import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,20 +73,15 @@ fun KeychainSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .imePadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("SSH 密钥库", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "私钥采用 Android Keystore AES-256-GCM 加密存储于本机。",
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
-            )
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = { onGenerateEd25519(newName.ifBlank { "TermKite Ed25519" }) },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -92,7 +90,7 @@ fun KeychainSheet(
                 }
                 OutlinedButton(
                     onClick = { showImport = !showImport },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(if (showImport) "收起导入" else "导入私钥")
@@ -105,16 +103,16 @@ fun KeychainSheet(
                     onValueChange = { newName = it },
                     label = { Text("密钥名称") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = importPem,
                     onValueChange = { importPem = it },
-                    label = { Text("OpenSSH / PEM 私钥内容") },
+                    label = { Text("OpenSSH / PEM 私钥") },
                     minLines = 3,
                     maxLines = 5,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -122,7 +120,7 @@ fun KeychainSheet(
                     onValueChange = { importPass = it },
                     label = { Text("口令（可选）") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Button(
@@ -136,56 +134,60 @@ fun KeychainSheet(
                         }
                     },
                     enabled = importPem.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("保存到密钥库")
+                    Text("保存私钥")
                 }
             }
 
             if (keys.isEmpty()) {
-                Text(
-                    "暂无保存的密钥，点击上方「生成 Ed25519」可一键生成并复制公钥到服务器 ~/.ssh/authorized_keys。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp),
+                ExpressiveEmptyState(
+                    icon = Icons.Rounded.Key,
+                    title = "暂无 SSH 密钥",
                 )
             } else {
-                keys.forEach { key ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainer,
-                        border = BorderStroke(1.dp, cs.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(key.name, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    key.fingerprint,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
-                            }
-                            if (key.publicKeyOpenssh.isNotBlank()) {
-                                IconButton(onClick = {
-                                    clipboard.setText(AnnotatedString(key.publicKeyOpenssh))
-                                    copiedId = key.id
-                                }) {
-                                    Icon(
-                                        Icons.Rounded.ContentCopy,
-                                        contentDescription = "Copy public key",
-                                        tint = if (copiedId == key.id) cs.secondary else cs.onSurfaceVariant,
+                Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+                    keys.forEachIndexed { idx, key ->
+                        ExpressiveGroupedRow(shape = groupedItemShape(idx, keys.size)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(key.name, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        key.fingerprint,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
                                     )
                                 }
-                            }
-                            IconButton(onClick = { onDeleteKey(key.id) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = cs.error)
+                                if (key.publicKeyOpenssh.isNotBlank()) {
+                                    ExpressiveIconButton(
+                                        icon = Icons.Rounded.ContentCopy,
+                                        contentDescription = "复制公钥",
+                                        contentColor = if (copiedId == key.id) cs.secondary else cs.onSurfaceVariant,
+                                        size = 36.dp,
+                                        iconSize = 18.dp,
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(key.publicKeyOpenssh))
+                                            copiedId = key.id
+                                        },
+                                    )
+                                }
+                                ExpressiveIconButton(
+                                    icon = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "删除",
+                                    contentColor = cs.error,
+                                    size = 36.dp,
+                                    iconSize = 18.dp,
+                                    onClick = { onDeleteKey(key.id) },
+                                )
                             }
                         }
                     }

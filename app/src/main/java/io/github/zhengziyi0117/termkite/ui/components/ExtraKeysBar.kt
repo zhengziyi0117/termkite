@@ -1,7 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -42,8 +41,8 @@ fun ExtraKeysBar(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = cs.surfaceContainer,
-        tonalElevation = 2.dp,
+        color = cs.surfaceContainerLow,
+        tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
@@ -73,7 +72,7 @@ fun ExtraKeysBar(
             KeyCap("↓") { onSendBytes("\u001b[B".toByteArray()) }
             KeyCap("←") { onSendBytes("\u001b[D".toByteArray()) }
             KeyCap("→") { onSendBytes("\u001b[C".toByteArray()) }
-            KeyCap("Ctrl+C") { onSendBytes(byteArrayOf(0x03)) }
+            KeyCap("^C") { onSendBytes(byteArrayOf(0x03)) }
             KeyCap("|") { onSendBytes("|".toByteArray()) }
             KeyCap("/") { onSendBytes("/".toByteArray()) }
             KeyCap("-") { onSendBytes("-".toByteArray()) }
@@ -91,17 +90,12 @@ private fun KeyCap(
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
             .height(34.dp)
             .clip(shape)
             .background(if (active) cs.primary else cs.surfaceContainerHigh)
-            .border(
-                width = 1.dp,
-                color = if (active) cs.primary else cs.outlineVariant,
-                shape = shape,
-            )
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center,

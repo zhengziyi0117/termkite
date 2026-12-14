@@ -9,9 +9,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -19,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -35,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import io.github.zhengziyi0117.termkite.data.AuthMode
 import io.github.zhengziyi0117.termkite.data.HostProfile
 import io.github.zhengziyi0117.termkite.data.SshKeyEntry
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSegmentedGroup
+import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,6 +51,7 @@ fun HostEditorSheet(
     onDismiss: () -> Unit,
     onSave: (HostProfile, connectNow: Boolean) -> Unit,
 ) {
+    val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember { mutableStateOf(initial.name) }
     var host by remember { mutableStateOf(initial.host) }
@@ -82,21 +90,21 @@ fun HostEditorSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .imePadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (initial.host.isBlank()) "添加 SSH 主机" else "编辑主机",
+                text = if (initial.host.isBlank()) "添加主机" else "编辑主机",
                 style = MaterialTheme.typography.titleLarge,
             )
 
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("备注名称（可选）") },
-                placeholder = { Text("例如：Prod Tokyo / Home Lab") },
+                label = { Text("备注（可选）") },
+                placeholder = { Text("Prod Tokyo / Home Lab") },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -107,10 +115,10 @@ fun HostEditorSheet(
                 OutlinedTextField(
                     value = host,
                     onValueChange = { host = it },
-                    label = { Text("主机地址 / MagicDNS") },
-                    placeholder = { Text("192.168.1.10 或 box.ts.net") },
+                    label = { Text("主机地址") },
+                    placeholder = { Text("192.168.1.10 / box.ts.net") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
@@ -119,7 +127,7 @@ fun HostEditorSheet(
                     label = { Text("端口") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(0.35f),
                 )
             }
@@ -130,38 +138,35 @@ fun HostEditorSheet(
                 label = { Text("用户名") },
                 placeholder = { Text("root / ubuntu / dev") },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Row(
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = cs.surfaceContainer,
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column {
-                    Text("Tailscale 内网主机", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "使用本机已连接的 Tailscale 网络",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Tailscale 内网节点", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = isTailscale, onCheckedChange = { isTailscale = it })
                 }
-                Switch(checked = isTailscale, onCheckedChange = { isTailscale = it })
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = authMode == AuthMode.PASSWORD,
-                    onClick = { authMode = AuthMode.PASSWORD },
-                    label = { Text("密码认证") },
-                )
-                FilterChip(
-                    selected = authMode == AuthMode.KEY,
-                    onClick = { authMode = AuthMode.KEY },
-                    label = { Text("SSH 密钥") },
-                )
-            }
+            ExpressiveSegmentedGroup(
+                options = listOf(
+                    SegmentedOption(AuthMode.PASSWORD, "密码", Icons.Rounded.Lock),
+                    SegmentedOption(AuthMode.KEY, "SSH 密钥", Icons.Rounded.Key),
+                ),
+                selected = authMode,
+                onSelect = { authMode = it },
+            )
 
             if (authMode == AuthMode.PASSWORD) {
                 OutlinedTextField(
@@ -170,12 +175,11 @@ fun HostEditorSheet(
                     label = { Text("SSH 密码") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
                 if (keys.isNotEmpty()) {
-                    Text("选择密钥库中的私钥：", style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         keys.forEach { key ->
                             FilterChip(
@@ -192,20 +196,20 @@ fun HostEditorSheet(
                     OutlinedTextField(
                         value = inlineKey,
                         onValueChange = { inlineKey = it },
-                        label = { Text("粘贴私钥（OpenSSH / PEM）") },
+                        label = { Text("OpenSSH / PEM 私钥") },
                         minLines = 3,
                         maxLines = 5,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 OutlinedTextField(
                     value = passphrase,
                     onValueChange = { passphrase = it },
-                    label = { Text("私钥口令（无则留空）") },
+                    label = { Text("私钥口令（可选）") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -213,31 +217,31 @@ fun HostEditorSheet(
             OutlinedTextField(
                 value = startupCommand,
                 onValueChange = { startupCommand = it },
-                label = { Text("登录后自动执行命令（可选）") },
-                placeholder = { Text("例如：tmux attach || tmux") },
+                label = { Text("登录后命令（可选）") },
+                placeholder = { Text("tmux attach || tmux") },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp),
+                    .padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 OutlinedButton(
                     onClick = { onSave(buildProfile(), false) },
                     enabled = canSave,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("仅保存")
+                    Text("保存")
                 }
                 Button(
                     onClick = { onSave(buildProfile(), true) },
                     enabled = canSave,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("保存并连接")

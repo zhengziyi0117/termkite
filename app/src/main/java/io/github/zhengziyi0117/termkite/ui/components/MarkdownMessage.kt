@@ -5,11 +5,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -22,28 +22,37 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withLink
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mikepenz.markdown.coil3.Coil3ImageTransformerImpl
+import com.mikepenz.markdown.compose.components.markdownComponents
+import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
+import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.elements.MarkdownCheckBox
+import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.markdownPadding
+import com.mikepenz.markdown.model.rememberMarkdownState
 
 data class ParsedFileLink(
     val path: String,
@@ -142,9 +151,66 @@ fun looksLikeFilePath(candidate: String): Boolean {
     return false
 }
 
-private sealed interface MdBlock {
-    data class TextBlock(val lines: List<String>) : MdBlock
-    data class CodeBlock(val lang: String, val code: String) : MdBlock
+/**
+ * Converts bare `file:///...` URLs and standalone inline code file references (e.g. `` `core/src/herdr.rs:42` ``)
+ * outside fenced code blocks into clean clickable Markdown links so JetBrains GFM renders them natively.
+ */
+private fun preprocessMarkdownFileLinks(raw: String, enableFileLinks: Boolean): String {
+    if (!enableFileLinks || raw.isBlank()) return raw
+    val sb = StringBuilder(raw.length + 64)
+    var inFence = false
+    val bareFileRegex = Regex("""file://[^\s)\]<>"'，。；、）\]]+""", RegexOption.IGNORE_CASE)
+    val inlineCodeFileRegex = Regex("""`([^`\n]+)`""")
+
+    val lines = raw.split('\n')
+    lines.forEachIndexed { idx, line ->
+        val trimmed = line.trimStart()
+        if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+            inFence = !inFence
+            sb.append(line)
+        } else if (inFence) {
+            sb.append(line)
+        } else {
+            // 1. Replace bare file://... links not already inside ](...)
+            var transformed = bareFileRegex.replace(line) { m ->
+                val start = m.range.first
+                val isAlreadyLinked = (start >= 2 && line.substring(start - 2, start) == "](") ||
+                    (start >= 1 && line[start - 1] == '(') ||
+                    (start >= 1 && line[start - 1] == '<')
+                if (isAlreadyLinked) {
+                    m.value
+                } else {
+                    val parsed = parseFileLinkTarget(m.value)
+                    val label = if (parsed != null) {
+                        val badge = parsed.lineBadge
+                        if (badge.isNotEmpty()) "${parsed.fileName}:$badge" else parsed.fileName
+                    } else {
+                        m.value
+                    }
+                    "[$label](${m.value})"
+                }
+            }
+
+            // 2. Make standalone inline code file paths clickable: `path/to/File.kt` -> [`path/to/File.kt`](file://path/to/File.kt)
+            transformed = inlineCodeFileRegex.replace(transformed) { m ->
+                val inner = m.groupValues[1]
+                val start = m.range.first
+                val endAfter = m.range.last + 1
+                val insideMarkdownLink = (start >= 1 && transformed[start - 1] == '[') &&
+                    (endAfter < transformed.length && transformed[endAfter] == ']')
+                if (!insideMarkdownLink && looksLikeFilePath(inner) && !inner.startsWith("file://", ignoreCase = true)) {
+                    "[`$inner`](file://$inner)"
+                } else {
+                    m.value
+                }
+            }
+            sb.append(transformed)
+        }
+        if (idx < lines.lastIndex) {
+            sb.append('\n')
+        }
+    }
+    return sb.toString()
 }
 
 @Composable
@@ -156,460 +222,206 @@ fun MarkdownMessage(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
-    val clipboard = LocalClipboardManager.current
-    val uriHandler = LocalUriHandler.current
-    val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
+    val isDark = cs.background.luminance() < 0.5f
+    val systemUriHandler = LocalUriHandler.current
+    val enableFileLinks = onOpenFileLink != null
 
-    val handleLink: (String) -> Unit = { target ->
-        val clean = target.trim()
-        if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
-            runCatching { uriHandler.openUri(clean) }
-        } else {
-            val fileLink = parseFileLinkTarget(clean, baseCwd)
-            if (fileLink != null) {
-                onOpenFileLink?.invoke(fileLink)
-            }
-        }
+    val processed = remember(markdown, enableFileLinks) {
+        preprocessMarkdownFileLinks(markdown, enableFileLinks)
     }
 
-    SelectionContainer(modifier = modifier) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            blocks.forEach { block ->
-                when (block) {
-                    is MdBlock.CodeBlock -> {
-                        var copied by remember(block.code) { mutableStateOf(false) }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = cs.surfaceContainerLowest,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = block.lang.ifBlank { "code" },
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        color = cs.onSurfaceVariant,
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            clipboard.setText(AnnotatedString(block.code))
-                                            copied = true
-                                        },
-                                        modifier = Modifier.size(28.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                            contentDescription = "复制代码",
-                                            tint = if (copied) cs.secondary else cs.onSurfaceVariant,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                                ) {
-                                    Text(
-                                        text = block.code,
-                                        fontFamily = codeFontFamily,
-                                        fontSize = 12.sp,
-                                        lineHeight = 17.5.sp,
-                                        color = cs.onSurface,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    is MdBlock.TextBlock -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            block.lines.forEach { rawLine ->
-                                val line = rawLine.trimEnd()
-                                val trimmedStart = line.trimStart()
-                                when {
-                                    trimmedStart.startsWith("### ") -> Text(
-                                        text = renderInlineMarkdown(
-                                            text = trimmedStart.removePrefix("### "),
-                                            codeBg = cs.surfaceContainerHigh,
-                                            codeFg = cs.primary,
-                                            linkColor = cs.primary,
-                                            fileLinkColor = cs.tertiary,
-                                            enableFileLinks = onOpenFileLink != null,
-                                            onOpenTarget = handleLink,
-                                        ),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = cs.onSurface,
-                                    )
-                                    trimmedStart.startsWith("## ") -> Text(
-                                        text = renderInlineMarkdown(
-                                            text = trimmedStart.removePrefix("## "),
-                                            codeBg = cs.surfaceContainerHigh,
-                                            codeFg = cs.primary,
-                                            linkColor = cs.primary,
-                                            fileLinkColor = cs.tertiary,
-                                            enableFileLinks = onOpenFileLink != null,
-                                            onOpenTarget = handleLink,
-                                        ),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = cs.onSurface,
-                                    )
-                                    trimmedStart.startsWith("# ") -> Text(
-                                        text = renderInlineMarkdown(
-                                            text = trimmedStart.removePrefix("# "),
-                                            codeBg = cs.surfaceContainerHigh,
-                                            codeFg = cs.primary,
-                                            linkColor = cs.primary,
-                                            fileLinkColor = cs.tertiary,
-                                            enableFileLinks = onOpenFileLink != null,
-                                            onOpenTarget = handleLink,
-                                        ),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = cs.onSurface,
-                                    )
-                                    trimmedStart.startsWith("- ") || trimmedStart.startsWith("* ") -> {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Text(
-                                                text = "•",
-                                                color = cs.primary,
-                                                fontWeight = FontWeight.Bold,
-                                                lineHeight = 21.sp,
-                                                modifier = Modifier.width(10.dp),
-                                            )
-                                            Text(
-                                                text = renderInlineMarkdown(
-                                                    text = trimmedStart.drop(2),
-                                                    codeBg = cs.surfaceContainerHigh,
-                                                    codeFg = cs.primary,
-                                                    linkColor = cs.primary,
-                                                    fileLinkColor = cs.tertiary,
-                                                    enableFileLinks = onOpenFileLink != null,
-                                                    onOpenTarget = handleLink,
-                                                ),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = cs.onSurface,
-                                                lineHeight = 21.sp,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                    }
-                                    trimmedStart.startsWith("> ") -> {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = cs.surfaceContainerLow,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Text(
-                                                text = renderInlineMarkdown(
-                                                    text = trimmedStart.removePrefix("> "),
-                                                    codeBg = cs.surfaceContainerHigh,
-                                                    codeFg = cs.primary,
-                                                    linkColor = cs.primary,
-                                                    fileLinkColor = cs.tertiary,
-                                                    enableFileLinks = onOpenFileLink != null,
-                                                    onOpenTarget = handleLink,
-                                                ),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = cs.onSurfaceVariant,
-                                                lineHeight = 19.sp,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            )
-                                        }
-                                    }
-                                    line.isNotBlank() -> Text(
-                                        text = renderInlineMarkdown(
-                                            text = line,
-                                            codeBg = cs.surfaceContainerHigh,
-                                            codeFg = cs.primary,
-                                            linkColor = cs.primary,
-                                            fileLinkColor = cs.tertiary,
-                                            enableFileLinks = onOpenFileLink != null,
-                                            onOpenTarget = handleLink,
-                                        ),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = cs.onSurface,
-                                        lineHeight = 21.sp,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun parseMarkdownBlocks(input: String): List<MdBlock> {
-    val result = mutableListOf<MdBlock>()
-    val textLines = mutableListOf<String>()
-    val codeLines = mutableListOf<String>()
-    var inCode = false
-    var codeLang = ""
-
-    fun flushText() {
-        if (textLines.isNotEmpty()) {
-            result.add(MdBlock.TextBlock(textLines.toList()))
-            textLines.clear()
-        }
-    }
-
-    for (line in input.lines()) {
-        val trimmed = line.trimStart()
-        if (trimmed.startsWith("```")) {
-            if (!inCode) {
-                flushText()
-                inCode = true
-                codeLang = trimmed.removePrefix("```").trim()
-                codeLines.clear()
-            } else {
-                result.add(MdBlock.CodeBlock(codeLang, codeLines.joinToString("\n")))
-                codeLines.clear()
-                inCode = false
-                codeLang = ""
-            }
-        } else if (inCode) {
-            codeLines.add(line)
-        } else {
-            textLines.add(line)
-        }
-    }
-    if (inCode && codeLines.isNotEmpty()) {
-        result.add(MdBlock.CodeBlock(codeLang, codeLines.joinToString("\n")))
-    } else {
-        flushText()
-    }
-    return result
-}
-
-private val BARE_URL_PREFIXES = listOf("https://", "http://", "file://")
-
-private fun findUrlEnd(text: String, start: Int): Int {
-    var j = start
-    while (j < text.length) {
-        val c = text[j]
-        if (c.isWhitespace() || c in listOf(')', ']', '>', '"', '\'', '，', '。', '；', '、', '）', '】')) {
-            break
-        }
-        j++
-    }
-    while (j > start && text[j - 1] in listOf('.', ',', ';', ':', '!', '?')) {
-        j--
-    }
-    return j
-}
-
-private fun renderInlineMarkdown(
-    text: String,
-    codeBg: Color,
-    codeFg: Color,
-    linkColor: Color,
-    fileLinkColor: Color,
-    enableFileLinks: Boolean,
-    onOpenTarget: (String) -> Unit,
-): AnnotatedString = buildAnnotatedString {
-    appendInlineMarkdown(
-        text = text,
-        codeBg = codeBg,
-        codeFg = codeFg,
-        linkColor = linkColor,
-        fileLinkColor = fileLinkColor,
-        enableFileLinks = enableFileLinks,
-        onOpenTarget = onOpenTarget,
-        depth = 0,
+    // immediate = true ensures frame-1 height accuracy for LazyColumn auto-scroll
+    val markdownState = rememberMarkdownState(
+        content = processed,
+        immediate = true,
     )
+
+    val customUriHandler = remember(systemUriHandler, baseCwd, onOpenFileLink) {
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                val clean = uri.trim()
+                if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+                    runCatching { systemUriHandler.openUri(clean) }
+                } else {
+                    val fileLink = parseFileLinkTarget(clean, baseCwd)
+                    if (fileLink != null) {
+                        onOpenFileLink?.invoke(fileLink)
+                    } else {
+                        runCatching { systemUriHandler.openUri(clean) }
+                    }
+                }
+            }
+        }
+    }
+
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(
+            color = cs.primary,
+            fontWeight = FontWeight.Medium,
+            textDecoration = TextDecoration.Underline,
+        ),
+    )
+
+    val colors = markdownColor(
+        text = cs.onSurface,
+        codeBackground = cs.surfaceContainerLowest,
+        inlineCodeBackground = cs.surfaceContainerHigh,
+        dividerColor = cs.outlineVariant,
+        tableBackground = cs.surfaceContainerLow,
+    )
+
+    val bodyStyle = MaterialTheme.typography.bodyMedium.copy(
+        lineHeight = 22.sp,
+        color = cs.onSurface,
+    )
+
+    val typography = markdownTypography(
+        h1 = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.Bold, color = cs.onSurface),
+        h2 = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, color = cs.onSurface),
+        h3 = MaterialTheme.typography.titleSmall.copy(fontSize = 15.5.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface),
+        h4 = MaterialTheme.typography.titleSmall.copy(fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface),
+        h5 = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface),
+        h6 = MaterialTheme.typography.labelLarge.copy(color = cs.onSurfaceVariant),
+        text = bodyStyle,
+        paragraph = bodyStyle,
+        ordered = bodyStyle,
+        bullet = bodyStyle,
+        list = bodyStyle,
+        code = TextStyle(
+            fontFamily = codeFontFamily,
+            fontSize = 12.sp,
+            lineHeight = 17.5.sp,
+            color = cs.onSurface,
+        ),
+        inlineCode = TextStyle(
+            fontFamily = codeFontFamily,
+            fontSize = 12.5.sp,
+            color = cs.primary,
+        ),
+        quote = MaterialTheme.typography.bodyMedium.copy(
+            color = cs.onSurfaceVariant,
+            fontStyle = FontStyle.Italic,
+            lineHeight = 20.sp,
+        ),
+        textLink = linkStyles,
+        table = MaterialTheme.typography.bodySmall.copy(
+            color = cs.onSurface,
+            lineHeight = 18.sp,
+        ),
+    )
+
+    val padding = markdownPadding(
+        block = 4.dp,
+        list = 2.dp,
+        listItemTop = 2.dp,
+        listItemBottom = 2.dp,
+        listIndent = 12.dp,
+        codeBlock = PaddingValues(12.dp),
+    )
+
+    val components = markdownComponents(
+        checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) },
+        codeFence = { model ->
+            MarkdownCodeFence(model.content, model.node, model.typography.code) { code, lang, _ ->
+                HighlightedCopyableCodeBox(
+                    code = code,
+                    language = lang,
+                    codeFontFamily = codeFontFamily,
+                    isDark = isDark,
+                )
+            }
+        },
+        codeBlock = { model ->
+            MarkdownCodeBlock(model.content, model.node, model.typography.code) { code, lang, _ ->
+                HighlightedCopyableCodeBox(
+                    code = code,
+                    language = lang,
+                    codeFontFamily = codeFontFamily,
+                    isDark = isDark,
+                )
+            }
+        },
+    )
+
+    CompositionLocalProvider(LocalUriHandler provides customUriHandler) {
+        SelectionContainer(modifier = modifier) {
+            Markdown(
+                markdownState = markdownState,
+                colors = colors,
+                typography = typography,
+                padding = padding,
+                imageTransformer = Coil3ImageTransformerImpl,
+                components = components,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
 }
 
-/**
- * Recursive inline Markdown renderer so nested links inside **bold** or *italic*
- * (e.g. `**设置（[SettingsScreen.kt](file:///...)）**`) render cleanly as clickable links.
- */
-private fun AnnotatedString.Builder.appendInlineMarkdown(
-    text: String,
-    codeBg: Color,
-    codeFg: Color,
-    linkColor: Color,
-    fileLinkColor: Color,
-    enableFileLinks: Boolean,
-    onOpenTarget: (String) -> Unit,
-    depth: Int,
+@Composable
+private fun HighlightedCopyableCodeBox(
+    code: String,
+    language: String?,
+    codeFontFamily: FontFamily,
+    isDark: Boolean,
 ) {
-    var i = 0
-    while (i < text.length) {
-        // 1. Markdown Link: [label](target)
-        if (text[i] == '[') {
-            val closeBracket = text.indexOf(']', i + 1)
-            if (closeBracket > i + 1 && closeBracket + 1 < text.length && text[closeBracket + 1] == '(') {
-                val closeParen = text.indexOf(')', closeBracket + 2)
-                if (closeParen > closeBracket + 2) {
-                    val rawLabel = text.substring(i + 1, closeBracket).trim('`')
-                    val target = text.substring(closeBracket + 2, closeParen).trim()
-                    val isWeb = target.startsWith("http://", ignoreCase = true) ||
-                        target.startsWith("https://", ignoreCase = true)
-                    val isFile = !isWeb && (target.startsWith("file://", ignoreCase = true) || looksLikeFilePath(target))
+    val cs = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(code) { mutableStateOf(false) }
+    val highlighted = remember(code, language, isDark) {
+        highlightCodeToAnnotatedString(code, language, isDark)
+    }
 
-                    if (isWeb || (isFile && enableFileLinks)) {
-                        val color = if (isFile) fileLinkColor else linkColor
-                        val style = TextLinkStyles(
-                            style = SpanStyle(
-                                color = color,
-                                fontWeight = FontWeight.Medium,
-                                textDecoration = TextDecoration.Underline,
-                                fontFamily = if (isFile) FontFamily.Monospace else null,
-                            ),
-                        )
-                        withLink(
-                            LinkAnnotation.Clickable(
-                                tag = target,
-                                styles = style,
-                                linkInteractionListener = { onOpenTarget(target) },
-                            ),
-                        ) {
-                            append(rawLabel)
-                        }
-                        i = closeParen + 1
-                        continue
-                    }
-                }
-            }
-        }
-
-        // 2. Bare URLs: https://..., http://..., file://...
-        val matchedPrefix = BARE_URL_PREFIXES.firstOrNull { text.startsWith(it, startIndex = i, ignoreCase = true) }
-        if (matchedPrefix != null) {
-            val end = findUrlEnd(text, i)
-            if (end > i + matchedPrefix.length) {
-                val url = text.substring(i, end)
-                val isFile = matchedPrefix.equals("file://", ignoreCase = true)
-                if (!isFile || enableFileLinks) {
-                    val color = if (isFile) fileLinkColor else linkColor
-                    val display = if (isFile) {
-                        val parsed = parseFileLinkTarget(url)
-                        if (parsed != null) {
-                            val badge = parsed.lineBadge
-                            if (badge.isNotEmpty()) "${parsed.fileName}:$badge" else parsed.fileName
-                        } else {
-                            url
-                        }
-                    } else {
-                        url
-                    }
-                    withLink(
-                        LinkAnnotation.Clickable(
-                            tag = url,
-                            styles = TextLinkStyles(
-                                style = SpanStyle(
-                                    color = color,
-                                    fontWeight = FontWeight.Medium,
-                                    textDecoration = TextDecoration.Underline,
-                                    fontFamily = if (isFile) FontFamily.Monospace else null,
-                                ),
-                            ),
-                            linkInteractionListener = { onOpenTarget(url) },
-                        ),
-                    ) {
-                        append(display)
-                    }
-                    i = end
-                    continue
-                }
-            }
-        }
-
-        // 3. Inline Code: `...` (automatically clickable via SFTP if it looks like a file path!)
-        if (text[i] == '`') {
-            val end = text.indexOf('`', i + 1)
-            if (end > i + 1) {
-                val codeText = text.substring(i + 1, end)
-                if (enableFileLinks && looksLikeFilePath(codeText)) {
-                    withLink(
-                        LinkAnnotation.Clickable(
-                            tag = codeText,
-                            styles = TextLinkStyles(
-                                style = SpanStyle(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.5.sp,
-                                    background = codeBg,
-                                    color = fileLinkColor,
-                                    textDecoration = TextDecoration.Underline,
-                                ),
-                            ),
-                            linkInteractionListener = { onOpenTarget(codeText) },
-                        ),
-                    ) {
-                        append(" $codeText ")
-                    }
-                } else {
-                    withStyle(
-                        SpanStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.5.sp,
-                            background = codeBg,
-                            color = codeFg,
-                        ),
-                    ) {
-                        append(" $codeText ")
-                    }
-                }
-                i = end + 1
-                continue
-            }
-        }
-
-        // 4. Bold: **...** (recursively parses links and code inside bold spans!)
-        if (depth < 4 && i + 1 < text.length && text[i] == '*' && text[i + 1] == '*') {
-            val end = text.indexOf("**", i + 2)
-            if (end > i + 2) {
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                    appendInlineMarkdown(
-                        text = text.substring(i + 2, end),
-                        codeBg = codeBg,
-                        codeFg = codeFg,
-                        linkColor = linkColor,
-                        fileLinkColor = fileLinkColor,
-                        enableFileLinks = enableFileLinks,
-                        onOpenTarget = onOpenTarget,
-                        depth = depth + 1,
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = cs.surfaceContainerLowest,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = language?.takeIf { it.isNotBlank() } ?: "code",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = cs.onSurfaceVariant,
+                )
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(code))
+                        copied = true
+                    },
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = "复制代码",
+                        tint = if (copied) cs.secondary else cs.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
                     )
                 }
-                i = end + 2
-                continue
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+            ) {
+                Text(
+                    text = highlighted,
+                    fontFamily = codeFontFamily,
+                    fontSize = 12.sp,
+                    lineHeight = 17.5.sp,
+                    color = cs.onSurface,
+                )
             }
         }
-
-        // 5. Italic: *...* (single asterisk, avoids breaking math/wildcards)
-        if (depth < 4 && text[i] == '*' && (i + 1 < text.length && text[i + 1] != ' ' && text[i + 1] != '*')) {
-            val end = text.indexOf('*', i + 1)
-            if (end > i + 1 && text[end - 1] != ' ') {
-                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                    appendInlineMarkdown(
-                        text = text.substring(i + 1, end),
-                        codeBg = codeBg,
-                        codeFg = codeFg,
-                        linkColor = linkColor,
-                        fileLinkColor = fileLinkColor,
-                        enableFileLinks = enableFileLinks,
-                        onOpenTarget = onOpenTarget,
-                        depth = depth + 1,
-                    )
-                }
-                i = end + 1
-                continue
-            }
-        }
-
-        append(text[i])
-        i++
     }
 }
