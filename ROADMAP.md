@@ -1,24 +1,24 @@
 # TermKite · 纸鸢 Roadmap
 
-本文档记录 TermKite 的演进计划与架构路线。
+本文档记录 TermKite 的演进计划与架构路线，完整工程规范见 [AGENTS.md](AGENTS.md)。
 
-## Phase 1 · 纯原生 v3.x 彻底重构与核心能力（已完成）
+## Phase 1 · 纯原生 v3.x 重构与核心体验（已完成）
 
-- [x] **彻底剥离 React Native / Expo / iOS / Whip 历史包袱**：归档旧版，移除 WebView、语音通话、应用内购、LaTeX、16 MB 楷体与 UniFFI C++ 胶水层。
-- [x] **Kotlin Jetpack Compose Material 3 全新 UI**：支持深色/浅色与 Android 12+ Material You 动态取色，UI 回归系统原生默认字体，在线主机卡片直达 Herdr / SFTP / 终端。
-- [x] **极简 Rust 核心 (`core/`)**：使用 `russh` + `russh-sftp` + `vt100` + 直接 JNI，APK 体积从 128 MB 压缩至 **~3 MB** 级别，CI 编译提速至 **3 分钟左右**。
-- [x] **原生 Herdr 数据捕捉控制台（免进终端）**：直接通过 Herdr Core (`hc`) 与 Legacy (`herdr`) 协议捕捉全部会话/Agent 状态与实时输出，原生卡片内自动轮询预览、可自由划选复制文本、一键审批（`y`/`n`/`Enter`/`Ctrl+C`）、发送指令及新建/关闭任务。
-- [x] **原生 SFTP 文件浏览、在线编辑与传输**：复用加密 SSH 通道，支持面包屑导航、搜索/排序、代码与日志在线查看编辑保存、手机上传与下载、新建文件夹、重命名与删除。
-- [x] **60fps 原生 Canvas 终端 & 终端字体完全可配置**：内置 `JetBrains Mono`，支持系统等宽与导入本地 `.ttf` / `.otf` 字体、实时预览字号/行高/光标样式。
-- [x] **后台保活与实况通知基础适配**：`SshForegroundService` 接入 Android 16 Live Updates (`requestPromotedOngoing`) 与澎湃焦点通知元数据。
+- [x] **纯原生 Android ARM64 架构**：彻底剥离 React Native / Expo / iOS / Whip / 语音 / 打赏 / 楷体等历史包袱，基于 Kotlin + Jetpack Compose Material 3 Expressive + Rust (`russh` / `russh-sftp` / `vt100` + 直接 JNI) 构建，UI 坚持系统默认字体。
+- [x] **免进终端的原生 Herdr Core AI 对话控制台**：仅对接新版 Herdr Core (`hc` / `herdr.sock`)，原生支持 `agy` / `claude` / `codex` / `gemini` / `opencode` / `deepseek` 专属品牌图标、4 种权限模式（含 YOLO 全放开）、自动发现远端真实模型/斜杠命令/Skills 与配额用量（Usage）、原生交互式菜单捕捉、图片上传与远程文件引用、文件超链接直达编辑器。
+- [x] **成熟库驱动的富文本与代码编辑体验**：接入 `multiplatform-markdown-renderer`（含横向可滚动 GFM 表格）、**Rosemoe Sora Editor**（行号/缩放/换行/搜索/Undo/Redo/行号跳转 + `.md` 预览切换）、离线 `mermaid@11` 图表、原生 `JLaTeXMath` 公式、GitHub 风格 Diff 卡片、工具调用折叠时间线、官方 M3E 动效（`LoadingIndicator` / `LinearWavyProgressIndicator`）与 `compose-shimmer` 骨架屏。
+- [x] **原生 SFTP 文件管理 & 60fps 原生终端**：复用加密 SSH 通道，支持在线编辑与传输；终端支持系统默认输入法 + `ExtraKeysBar` + 可配置字体（内置 `JetBrains Mono` / 系统等宽 / 导入本地 `.ttf` `.otf`）与配色主题。
+- [x] **后台保活与灵动岛 / 实况通知联动**：接入 Android 16 Live Updates 与小米澎湃超级岛（`miui.focus.param` protocol v3），实时展示 AI Agent 品牌图标、执行进度与等待审批状态，并在设置页提供一键效果测试与权限诊断。
 
-## Phase 2 · 深度体验增强（下一步）
+## Phase 2 · 深度体验增强（进行中 / 下一步）
 
+- [ ] **Herdr Core 实时事件流升级**
+  - 由轮询升级为订阅 `herdr.sock` 的 `events.subscribe` 实时推送，降低延迟与电量消耗。
 - [ ] **终端文本选择与手势增强**
   - 长按拖选终端文本复制、识别 URL 一键打开、鼠标上报模式（SGR 1006）。
-- [ ] **国产 ROM 灵动岛深度定制样式**
-  - 针对小米澎湃 OS 超级岛（HyperIsland）、OPPO ColorOS 流体云、vivo OriginOS 原子岛进一步补充富文本卡片模板与 Agent 等待确认快捷审批按钮。
-- [ ] **端口转发 & SSH Jump Host (ProxyJump)**
-  - 支持本地/远程端口转发规则（`-L` / `-R`）与跳板机链式连接。
-- [ ] **Tailscale 设备自动发现**
-  - 可选接入 Tailscale API 或导入 `~/.ssh/config`，一键同步多台开发机。
+- [ ] **国产 ROM 灵动岛扩展与快捷审批**
+  - 扩展 OPPO ColorOS 流体云、vivo OriginOS 原子岛专属模板，并在灵动岛/实况通知中支持一键审批 AI 指令。
+- [ ] **SFTP 批量操作与传输进度**
+  - 多选批量下载/删除、大文件传输实时进度通知。
+- [ ] **端口转发、ProxyJump 与自动发现**
+  - 支持本地/远程端口转发（`-L` / `-R`）、跳板机链式连接、Tailscale 设备自动发现与导入 `~/.ssh/config`。
