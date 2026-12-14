@@ -1771,11 +1771,7 @@ fun ChatRemoteFileViewerSheet(
     val highlightedLines = remember(textContent, fileLink.fileName, isDark) {
         highlightCodeLines(textContent, fileLink.fileName, isDark)
     }
-    val maxWeightedCols = remember(textContent) {
-        textContent.lineSequence().maxOfOrNull { line ->
-            line.sumOf { ch -> if (ch.code > 0x7F) 2 else 1 }
-        } ?: 0
-    }
+    val maxWeightedCols = remember(textContent) { maxWeightedColumns(textContent) }
     val targetStart = fileLink.startLine
     val targetEnd = fileLink.endLine ?: fileLink.startLine
 
