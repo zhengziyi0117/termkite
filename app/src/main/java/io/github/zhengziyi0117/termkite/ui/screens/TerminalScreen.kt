@@ -285,16 +285,6 @@ private fun SessionTabPill(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            session.latencyMs?.let { rtt ->
-                if (session.connected) {
-                    Text(
-                        text = "${rtt}ms",
-                        fontSize = 10.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (selected) cs.onPrimaryContainer.copy(alpha = 0.72f) else cs.onSurfaceVariant,
-                    )
-                }
-            }
             Box(
                 modifier = Modifier
                     .size(22.dp)

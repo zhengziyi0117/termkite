@@ -165,7 +165,6 @@ class SshForegroundService : Service() {
             isWaiting -> "待确认"
             isWorking && state.contextPercent in 0..100 -> "${state.contextPercent}%"
             isWorking -> "运行中"
-            state.latencyMs >= 0 -> "${state.latencyMs}ms"
             state.activeAgentCount > 0 -> "${state.activeAgentCount} AI"
             else -> "在线"
         }
@@ -176,7 +175,6 @@ class SshForegroundService : Service() {
             isWaiting -> "AI 待确认"
             isWorking && hasAgent -> "${brand.shortTag} $statusBadge"
             hasAgent -> "${brand.shortTag} · $statusBadge"
-            state.latencyMs >= 0 -> "${state.hostTitle.take(8)} ${state.latencyMs}ms"
             else -> state.hostTitle.take(10)
         }
 
@@ -195,8 +193,6 @@ class SshForegroundService : Service() {
             }
             if (state.contextPercent in 0..100 && hasAgent) {
                 append(" · 上下文 ${state.contextPercent}%")
-            } else if (state.latencyMs >= 0 && !isWaiting) {
-                append(" · ${state.latencyMs}ms")
             }
             if (state.sessionCount > 1 && !state.isPreview) {
                 append(" · ${state.sessionCount} 会话")
@@ -336,8 +332,7 @@ class SshForegroundService : Service() {
         val rightSubtitle = when {
             isWaiting -> "点击审批"
             isWorking -> "AI 执行中"
-            state.latencyMs >= 0 -> state.hostTitle.take(10)
-            else -> "TermKite"
+            else -> state.hostTitle.take(10).ifBlank { "TermKite" }
         }
 
         val payload = buildJsonObject {

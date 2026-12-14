@@ -464,17 +464,7 @@ private fun HostRowItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (connected) {
-                        liveSession?.latencyMs?.let { ms ->
-                            Text(
-                                text = "${ms}ms",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = SemanticColors.Emerald,
-                            )
-                        }
-                    } else if (connecting) {
+                    if (connecting) {
                         Text(
                             text = "连接中",
                             style = MaterialTheme.typography.labelSmall,
