@@ -922,7 +922,15 @@ fun ChatContextSheet(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     ContextMetaRow("权限", permBadge)
-                    ContextMetaRow("消息", "${contextInfo.turnCount} 条 · $source")
+                    val sourceLabel = when (source) {
+                        "agy_jsonl" -> "Agy 结构化记录"
+                        "claude_jsonl" -> "Claude 结构化记录"
+                        "codex_jsonl" -> "Codex 结构化记录"
+                        "awaiting_transcript" -> "新会话 · 等待首条对话"
+                        "terminal_parsed" -> "终端输出"
+                        else -> source
+                    }
+                    ContextMetaRow("消息", "${contextInfo.turnCount} 条 · $sourceLabel")
                     if (contextInfo.cwd.isNotBlank()) {
                         ContextMetaRow("目录", contextInfo.cwd, monospace = true)
                     }

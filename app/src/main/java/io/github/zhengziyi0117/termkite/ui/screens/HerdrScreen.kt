@@ -78,6 +78,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -114,6 +115,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1124,9 +1126,9 @@ private fun HerdrAiChatView(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
+                                    .padding(vertical = 56.dp, horizontal = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 AgentBrandAvatar(
                                     agentKind = agentName,
@@ -1140,6 +1142,41 @@ private fun HerdrAiChatView(
                                     style = MaterialTheme.typography.titleMedium,
                                     color = cs.onSurface,
                                 )
+                                Text(
+                                    text = when {
+                                        liveStatus == "exited" -> "会话已结束"
+                                        liveStatus == "working" -> "正在初始化会话…"
+                                        else -> "新会话已就绪，直接发送消息开始对话"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (effectiveCwd.isNotBlank()) {
+                                    Text(
+                                        text = shortPath(effectiveCwd),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = cs.onSurfaceVariant.copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (liveStatus == "exited") {
+                                    Spacer(Modifier.height(4.dp))
+                                    FilledTonalButton(
+                                        onClick = { showRawPeek = true },
+                                        shape = CircleShape,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Terminal,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("查看原始输出")
+                                    }
+                                }
                             }
                         }
                     }
