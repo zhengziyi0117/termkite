@@ -115,6 +115,7 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.highlightCodeLines
+import io.github.zhengziyi0117.termkite.ui.components.maxWeightedColumns
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.launch
@@ -869,11 +870,7 @@ private fun SftpFileViewerSheet(
     val highlightedLines = remember(rawText, entry.name, isTermDark) {
         highlightCodeLines(rawText, entry.name, isTermDark)
     }
-    val maxWeightedCols = remember(rawText) {
-        rawText.lineSequence().maxOfOrNull { line ->
-            line.sumOf { ch -> if (ch.code > 0x7F) 2 else 1 }
-        } ?: 0
-    }
+    val maxWeightedCols = remember(rawText) { maxWeightedColumns(rawText) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

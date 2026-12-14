@@ -109,3 +109,21 @@ fun highlightCodeLines(
     lines.add(annotated.subSequence(lineStart, tailEnd))
     return lines
 }
+
+/**
+ * Estimates maximum display column width across lines (double-width for non-ASCII runes).
+ */
+fun maxWeightedColumns(text: String): Int {
+    var maxCols = 0
+    var curCols = 0
+    for (ch in text) {
+        if (ch == '\n') {
+            if (curCols > maxCols) maxCols = curCols
+            curCols = 0
+        } else if (ch != '\r') {
+            curCols += if (ch.code > 0x7F) 2 else 1
+        }
+    }
+    if (curCols > maxCols) maxCols = curCols
+    return maxCols
+}
