@@ -528,22 +528,35 @@ fun HerdrScreen(
                     prefillNewChatAgent = null
                     prefillNewChatPerm = null
                     prefillNewChatCwd = ""
+                    statusBanner = "正在启动 $name…"
                     scope.launch {
                         sessionManager.runHerdrItem(currentSession.sessionId, name, cmd, cwd)
                             .onSuccess { createdId ->
+                                statusBanner = null
                                 val fresh = sessionManager.refreshHerdrDashboard(currentSession.sessionId, force = true).getOrNull()
                                 val found = fresh?.items?.find { it.id == createdId }
+                                    ?: createdId.takeIf { it.isNotBlank() }?.let { id ->
+                                        HerdrItemDto(
+                                            id = id,
+                                            name = name,
+                                            title = name,
+                                            command = cmd,
+                                            cwd = cwd,
+                                            isAgent = true,
+                                            agentKind = name,
+                                            status = "working",
+                                        )
+                                    }
                                 if (found != null) {
                                     cachedOpenedItem = found
                                     sessionManager.setActiveHerdrConversation(currentSession.sessionId, found.id)
                                     if (openingPrompt.isNotBlank()) {
-                                        delay(1_200)
-                                        sessionManager.sendHerdrPromptReliable(
+                                        sessionManager.sendHerdrPromptAfterDelay(
                                             sessionId = currentSession.sessionId,
                                             hostId = currentSession.hostId,
                                             targetId = found.id,
                                             text = openingPrompt,
-                                            trackOptimistic = true,
+                                            delayMs = 2_200L,
                                         )
                                     }
                                 } else {
@@ -2429,6 +2442,7 @@ private fun NewAiChatSheet(
     var openingPrompt by remember { mutableStateOf("") }
     var discoveredModels by remember(selectedAgent) { mutableStateOf<List<String>>(emptyList()) }
     var loadingModels by remember(selectedAgent) { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
 
     LaunchedEffect(sessionId, selectedAgent) {
         if (selectedAgent == "custom") return@LaunchedEffect
@@ -2470,9 +2484,11 @@ private fun NewAiChatSheet(
             ) {
                 Text("新建对话", style = MaterialTheme.typography.titleLarge)
                 Button(
-                    enabled = previewCmd.isNotBlank(),
+                    enabled = !submitting && previewCmd.isNotBlank(),
                     shape = CircleShape,
                     onClick = {
+                        if (submitting) return@Button
+                        submitting = true
                         val title = if (selectedAgent == "custom") previewCmd.ifBlank { "AI" } else selectedAgent
                         onStart(title, previewCmd, cwd, openingPrompt.trim())
                     },
