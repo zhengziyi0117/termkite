@@ -2,7 +2,9 @@ package io.github.zhengziyi0117.termkite.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -14,123 +16,150 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.data.AppThemeMode
 
+/**
+ * Restrained semantic accents used strictly for live status dots and telemetry indicators,
+ * never as noisy full-bleed borders across cards.
+ */
 object SemanticColors {
     val Emerald = Color(0xFF22C58B)
-    val EmeraldDarkBg = Color(0xFF0E2F24)
-    val EmeraldLightBg = Color(0xFFD9F7EB)
+    val EmeraldDarkBg = Color(0xFF102A21)
+    val EmeraldLightBg = Color(0xFFDDF6EC)
 
-    val Amber = Color(0xFFF5A623)
-    val AmberDarkBg = Color(0xFF34260D)
-    val AmberLightBg = Color(0xFFFFF0D4)
+    val Amber = Color(0xFFF0A12E)
+    val AmberDarkBg = Color(0xFF2E220D)
+    val AmberLightBg = Color(0xFFFFF1D6)
 
     val Indigo = Color(0xFF7B93FF)
-    val IndigoDarkBg = Color(0xFF1C2547)
-    val IndigoLightBg = Color(0xFFE4E9FF)
+    val IndigoDarkBg = Color(0xFF1A2240)
+    val IndigoLightBg = Color(0xFFE6EBFF)
 
-    val Violet = Color(0xFFB388FF)
-    val VioletDarkBg = Color(0xFF2B1F47)
-    val VioletLightBg = Color(0xFFEDE4FF)
+    val Violet = Color(0xFFA78BFA)
+    val VioletDarkBg = Color(0xFF251D3D)
+    val VioletLightBg = Color(0xFFEEE8FF)
 
     val Coral = Color(0xFFFF6B7D)
-    val CoralDarkBg = Color(0xFF3A1620)
-    val CoralLightBg = Color(0xFFFFE2E6)
+    val CoralDarkBg = Color(0xFF38161E)
+    val CoralLightBg = Color(0xFFFFE4E8)
 }
 
-private val MidnightDarkScheme = darkColorScheme(
-    primary = Color(0xFF8AA8FF),
-    onPrimary = Color(0xFF0A1738),
-    primaryContainer = Color(0xFF1B274A),
-    onPrimaryContainer = Color(0xFFDCE5FF),
-    secondary = Color(0xFF56DDA9),
-    onSecondary = Color(0xFF04291C),
-    secondaryContainer = Color(0xFF103629),
-    onSecondaryContainer = Color(0xFFC5F7E2),
-    tertiary = Color(0xFFC4ABFF),
-    onTertiary = Color(0xFF25134D),
-    tertiaryContainer = Color(0xFF2B204A),
-    onTertiaryContainer = Color(0xFFE8DDFF),
-    background = Color(0xFF0B0D13),
-    onBackground = Color(0xFFEDF0F7),
-    surface = Color(0xFF12151E),
-    onSurface = Color(0xFFEDF0F7),
-    surfaceVariant = Color(0xFF1B1F2E),
-    onSurfaceVariant = Color(0xFF98A2BA),
-    surfaceContainerLowest = Color(0xFF080A0F),
-    surfaceContainerLow = Color(0xFF10131C),
-    surfaceContainer = Color(0xFF161A26),
-    surfaceContainerHigh = Color(0xFF1E2333),
-    surfaceContainerHighest = Color(0xFF272E42),
-    outline = Color(0xFF333C54),
-    outlineVariant = Color(0xFF22283A),
-    error = Color(0xFFFF7A8A),
-    onError = Color(0xFF3B0912),
-    errorContainer = Color(0xFF43131E),
-    onErrorContainer = Color(0xFFFFD9DE),
+/**
+ * Material 3 Expressive inspired neutral-tonal dark scheme with crisp surface elevation steps.
+ */
+private val ExpressiveDarkScheme = darkColorScheme(
+    primary = Color(0xFFA8C7FA),
+    onPrimary = Color(0xFF062E6F),
+    primaryContainer = Color(0xFF1E3A6D),
+    onPrimaryContainer = Color(0xFFD3E3FD),
+    secondary = Color(0xFFC2E7FF),
+    onSecondary = Color(0xFF003355),
+    secondaryContainer = Color(0xFF1E3345),
+    onSecondaryContainer = Color(0xFFD7EEFF),
+    tertiary = Color(0xFFD0BCFF),
+    onTertiary = Color(0xFF381E72),
+    tertiaryContainer = Color(0xFF362759),
+    onTertiaryContainer = Color(0xFFEADDFF),
+    background = Color(0xFF0F1115),
+    onBackground = Color(0xFFE6E9F0),
+    surface = Color(0xFF0F1115),
+    onSurface = Color(0xFFE6E9F0),
+    surfaceVariant = Color(0xFF1C2029),
+    onSurfaceVariant = Color(0xFF9BA3B4),
+    surfaceContainerLowest = Color(0xFF0B0D10),
+    surfaceContainerLow = Color(0xFF151820),
+    surfaceContainer = Color(0xFF1A1E27),
+    surfaceContainerHigh = Color(0xFF232834),
+    surfaceContainerHighest = Color(0xFF2C3240),
+    outline = Color(0xFF424A5C),
+    outlineVariant = Color(0xFF282E3B),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF53181C),
+    onErrorContainer = Color(0xFFFFDAD6),
 )
 
-private val CrispLightScheme = lightColorScheme(
-    primary = Color(0xFF3655D6),
+/**
+ * Material 3 Expressive clean light scheme with distinct tonal container contrast (borderless cards).
+ */
+private val ExpressiveLightScheme = lightColorScheme(
+    primary = Color(0xFF1B6EF3),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE2E9FF),
-    onPrimaryContainer = Color(0xFF102063),
-    secondary = Color(0xFF0C865E),
+    primaryContainer = Color(0xFFDCE8FF),
+    onPrimaryContainer = Color(0xFF072B6B),
+    secondary = Color(0xFF0B6A8A),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFD4F5E7),
-    onSecondaryContainer = Color(0xFF053625),
+    secondaryContainer = Color(0xFFD5EEFA),
+    onSecondaryContainer = Color(0xFF052B3B),
     tertiary = Color(0xFF6741D9),
     onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = Color(0xFFECE3FF),
     onTertiaryContainer = Color(0xFF270E6E),
-    background = Color(0xFFF5F7FB),
-    onBackground = Color(0xFF141821),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF141821),
-    surfaceVariant = Color(0xFFEBEFF7),
-    onSurfaceVariant = Color(0xFF535C72),
+    background = Color(0xFFF4F6FA),
+    onBackground = Color(0xFF13161C),
+    surface = Color(0xFFF4F6FA),
+    onSurface = Color(0xFF13161C),
+    surfaceVariant = Color(0xFFE6EAF2),
+    onSurfaceVariant = Color(0xFF5A6376),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF8F9FD),
+    surfaceContainerLow = Color(0xFFFAFBFD),
     surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerHigh = Color(0xFFECEFF6),
-    surfaceContainerHighest = Color(0xFFE2E6F0),
-    outline = Color(0xFFCCD4E3),
-    outlineVariant = Color(0xFFE2E7F0),
-    error = Color(0xFFD63348),
+    surfaceContainerHigh = Color(0xFFECEFF5),
+    surfaceContainerHighest = Color(0xFFE2E6EF),
+    outline = Color(0xFFBFC7D6),
+    outlineVariant = Color(0xFFDCE1EC),
+    error = Color(0xFFBA1A1A),
     onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFFFE5E8),
-    onErrorContainer = Color(0xFF5E0B17),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002),
 )
 
-// Crisp native system typography (zero bloated bundled UI fonts).
+private val ExpressiveShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
+/**
+ * Clean Material 3 Expressive emphasized scale using native system font (zero bundled UI fonts).
+ */
 private val TermKiteTypography = Typography(
     headlineSmall = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Bold,
-        fontSize = 23.sp,
-        lineHeight = 29.sp,
-        letterSpacing = (-0.4).sp,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.5).sp,
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
+        fontSize = 21.sp,
         lineHeight = 26.sp,
-        letterSpacing = (-0.3).sp,
+        letterSpacing = (-0.35).sp,
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.5.sp,
-        lineHeight = 21.sp,
-        letterSpacing = (-0.1).sp,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+        letterSpacing = (-0.15).sp,
     ),
     titleSmall = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.SemiBold,
         fontSize = 13.5.sp,
         lineHeight = 18.sp,
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.Default,
@@ -142,7 +171,7 @@ private val TermKiteTypography = Typography(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 17.sp,
+        lineHeight = 16.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.Default,
@@ -154,13 +183,15 @@ private val TermKiteTypography = Typography(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.5.sp,
-        lineHeight = 16.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.2.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Medium,
         fontSize = 10.5.sp,
         lineHeight = 14.sp,
+        letterSpacing = 0.2.sp,
     ),
 )
 
@@ -181,13 +212,14 @@ fun TermKiteTheme(
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        useDark -> MidnightDarkScheme
-        else -> CrispLightScheme
+        useDark -> ExpressiveDarkScheme
+        else -> ExpressiveLightScheme
     }
 
     MaterialTheme(
         colorScheme = colorScheme,
         typography = TermKiteTypography,
+        shapes = ExpressiveShapes,
         content = content,
     )
 }
