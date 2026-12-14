@@ -19,15 +19,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -38,7 +37,9 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
@@ -46,7 +47,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,6 +56,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,8 +77,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
+import io.github.zhengziyi0117.termkite.nativecore.DiscoveredCommandDto
+import io.github.zhengziyi0117.termkite.nativecore.DiscoveredModelDto
+import io.github.zhengziyi0117.termkite.nativecore.InteractivePromptDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
@@ -96,120 +101,218 @@ data class ModelOption(
     val commandValue: String = id,
 )
 
+fun buildAgentLaunchCommand(
+    agent: String,
+    permissionMode: AiPermissionMode,
+    model: String,
+    continueLast: Boolean,
+    customCmd: String,
+): String {
+    val m = model.trim()
+    return when (agent) {
+        "custom" -> customCmd.trim()
+        "agy" -> buildString {
+            append("agy")
+            if (permissionMode == AiPermissionMode.YOLO) append(" --dangerously-skip-permissions")
+            if (continueLast) append(" --continue")
+            if (m.isNotEmpty()) append(" --model $m")
+        }
+        "claude" -> buildString {
+            append("claude")
+            when (permissionMode) {
+                AiPermissionMode.YOLO -> append(" --dangerously-skip-permissions")
+                AiPermissionMode.AUTO -> append(" --permission-mode auto")
+                AiPermissionMode.PLAN -> append(" --permission-mode plan")
+                AiPermissionMode.DEFAULT -> Unit
+            }
+            if (continueLast) append(" --continue")
+            if (m.isNotEmpty()) append(" --model $m")
+        }
+        "codex" -> buildString {
+            append("codex")
+            if (continueLast) append(" resume --last")
+            when (permissionMode) {
+                AiPermissionMode.YOLO -> append(" --dangerously-bypass-approvals-and-sandbox")
+                AiPermissionMode.AUTO -> append(" --full-auto")
+                AiPermissionMode.PLAN -> append(" -s read-only")
+                AiPermissionMode.DEFAULT -> Unit
+            }
+            if (m.isNotEmpty()) append(" -m $m")
+        }
+        else -> buildString {
+            append(agent)
+            if (m.isNotEmpty()) append(" --model $m")
+        }
+    }
+}
+
+fun permissionModeDisplay(rawMode: String): Triple<String, String, Color> = when (rawMode.lowercase()) {
+    "yolo", "bypass", "bypasspermissions", "never" ->
+        Triple("⚡ 全放开", "权限全放开 (YOLO) · 自动放行工具与命令执行", SemanticColors.Amber)
+    "auto", "full-auto" ->
+        Triple("🤖 自动审批", "自动批准常规编辑与安全命令", SemanticColors.Emerald)
+    "plan" ->
+        Triple("📋 规划模式", "仅规划不改代码，确认后再执行", SemanticColors.Indigo)
+    "accept_edits", "acceptedits" ->
+        Triple("✎ 自动改文件", "自动批准文件修改，终端命令仍需确认", SemanticColors.Violet)
+    else ->
+        Triple("🔒 标准审批", "按 CLI 默认权限规则逐步确认", Color(0xFF94A3B8))
+}
+
 fun slashCommandsForAgent(agentKind: String): List<SlashCommandSpec> {
     val kind = agentKind.lowercase()
     return when {
         kind.contains("agy") || kind.contains("antigravity") -> listOf(
-            SlashCommandSpec("/compact", "压缩上下文", "总结当前会话以释放上下文窗口", "上下文", immediate = true),
-            SlashCommandSpec("/plan", "规划模式", "复杂任务先制定分步计划再执行", "协作", immediate = false),
-            SlashCommandSpec("/boost", "深度思考", "开启多视角深度分析与严格验证", "协作", immediate = false),
-            SlashCommandSpec("/goal", "目标模式", "持续推进直到目标完全达成", "协作", immediate = false),
-            SlashCommandSpec("/grill-me", "方案对齐", "通过问答澄清关键设计决策", "协作", immediate = false),
-            SlashCommandSpec("/teamwork", "多 Agent 团队", "启用多智能体协同处理大型任务", "协作", immediate = false),
-            SlashCommandSpec("/learn", "持久化经验", "记住当前纠正或复杂配置偏好", "偏好", immediate = false),
-            SlashCommandSpec("/schedule", "定时任务", "设置周期任务或一次性提醒", "工具", immediate = false),
-            SlashCommandSpec("/browser", "浏览器模式", "网页检索与页面交互", "工具", immediate = false),
-            SlashCommandSpec("/model", "切换模型", "打开模型选择或指定模型名", "模型", immediate = true),
-            SlashCommandSpec("/clear", "清空对话", "清空当前会话上下文重新开始", "上下文", immediate = true),
+            SlashCommandSpec("/compact", "压缩上下文", "总结当前会话以释放上下文窗口", "内置", immediate = true),
+            SlashCommandSpec("/plan", "规划模式", "复杂任务先制定分步计划再执行", "内置", immediate = false),
+            SlashCommandSpec("/boost", "深度思考", "开启多视角深度分析与严格验证", "内置", immediate = false),
+            SlashCommandSpec("/goal", "目标模式", "持续推进直到目标完全达成", "内置", immediate = false),
+            SlashCommandSpec("/grill-me", "方案对齐", "通过问答澄清关键设计决策", "内置", immediate = false),
+            SlashCommandSpec("/teamwork", "多 Agent 团队", "启用多智能体协同处理大型任务", "内置", immediate = false),
+            SlashCommandSpec("/learn", "持久化经验", "记住当前纠正或复杂配置偏好", "内置", immediate = false),
+            SlashCommandSpec("/schedule", "定时任务", "设置周期任务或一次性提醒", "内置", immediate = false),
+            SlashCommandSpec("/browser", "浏览器模式", "网页检索与页面交互", "内置", immediate = false),
+            SlashCommandSpec("/model", "切换模型", "打开模型选择或指定模型名", "内置", immediate = true),
+            SlashCommandSpec("/clear", "清空对话", "清空当前会话上下文重新开始", "内置", immediate = true),
         )
 
         kind.contains("claude") -> listOf(
-            SlashCommandSpec("/compact", "压缩上下文", "自动摘要历史消息，节省 Token", "上下文", immediate = true),
-            SlashCommandSpec("/clear", "清空上下文", "清除当前会话历史并重置窗口", "上下文", immediate = true),
-            SlashCommandSpec("/context", "上下文占比", "查看当前上下文各部分占用详情", "上下文", immediate = true),
-            SlashCommandSpec("/model", "切换模型", "切换 Opus / Sonnet / Haiku", "模型", immediate = true),
-            SlashCommandSpec("/cost", "费用统计", "查看本次会话 Token 与费用", "统计", immediate = true),
-            SlashCommandSpec("/review", "代码审查", "审查当前改动或 Pull Request", "开发", immediate = false),
-            SlashCommandSpec("/diff", "查看改动", "查看当前工作区代码变更", "开发", immediate = true),
-            SlashCommandSpec("/init", "初始化 CLAUDE.md", "扫描仓库并生成项目说明", "开发", immediate = true),
-            SlashCommandSpec("/memory", "记忆管理", "查看或编辑项目记忆文件", "上下文", immediate = true),
-            SlashCommandSpec("/permissions", "权限策略", "查看和调整工具审批规则", "系统", immediate = true),
-            SlashCommandSpec("/resume", "恢复会话", "切换到历史对话记录", "上下文", immediate = true),
-            SlashCommandSpec("/status", "会话状态", "查看版本、模型和连接状态", "系统", immediate = true),
+            SlashCommandSpec("/compact", "压缩上下文", "自动摘要历史消息，节省 Token", "内置", immediate = true),
+            SlashCommandSpec("/clear", "清空上下文", "清除当前会话历史并重置窗口", "内置", immediate = true),
+            SlashCommandSpec("/context", "上下文占比", "查看当前上下文各部分占用详情", "内置", immediate = true),
+            SlashCommandSpec("/model", "切换模型", "切换 Opus / Sonnet / Haiku", "内置", immediate = true),
+            SlashCommandSpec("/permissions", "权限策略", "查看和调整工具审批规则", "内置", immediate = true),
+            SlashCommandSpec("/cost", "费用统计", "查看本次会话 Token 与费用", "内置", immediate = true),
+            SlashCommandSpec("/review", "代码审查", "审查当前改动或 Pull Request", "内置", immediate = false),
+            SlashCommandSpec("/diff", "查看改动", "查看当前工作区代码变更", "内置", immediate = true),
+            SlashCommandSpec("/init", "初始化 CLAUDE.md", "扫描仓库并生成项目说明", "内置", immediate = true),
+            SlashCommandSpec("/memory", "记忆管理", "查看或编辑项目记忆文件", "内置", immediate = true),
+            SlashCommandSpec("/resume", "恢复会话", "切换到历史对话记录", "内置", immediate = true),
+            SlashCommandSpec("/status", "会话状态", "查看版本、模型和连接状态", "内置", immediate = true),
         )
 
         kind.contains("codex") -> listOf(
-            SlashCommandSpec("/model", "切换模型", "切换当前 Codex 模型与推理强度", "模型", immediate = true),
-            SlashCommandSpec("/compact", "压缩上下文", "压缩对话历史释放窗口", "上下文", immediate = true),
-            SlashCommandSpec("/new", "新建会话", "开启全新对话上下文", "上下文", immediate = true),
-            SlashCommandSpec("/status", "会话状态", "显示模型、目录和 Token 使用", "系统", immediate = true),
-            SlashCommandSpec("/diff", "Git Diff", "查看当前工作区所有改动", "开发", immediate = true),
-            SlashCommandSpec("/review", "代码审查", "对改动执行自动化 Review", "开发", immediate = false),
-            SlashCommandSpec("/approvals", "审批模式", "切换命令执行审批策略", "系统", immediate = true),
-            SlashCommandSpec("/init", "初始化 AGENTS.md", "生成项目级 Agent 指南", "开发", immediate = true),
-            SlashCommandSpec("/mention", "引用文件", "附加文件到当前对话上下文", "上下文", immediate = false),
+            SlashCommandSpec("/model", "切换模型", "切换当前 Codex 模型与推理强度", "内置", immediate = true),
+            SlashCommandSpec("/approvals", "审批模式", "切换命令执行审批策略", "内置", immediate = true),
+            SlashCommandSpec("/compact", "压缩上下文", "压缩对话历史释放窗口", "内置", immediate = true),
+            SlashCommandSpec("/new", "新建会话", "开启全新对话上下文", "内置", immediate = true),
+            SlashCommandSpec("/status", "会话状态", "显示模型、目录和 Token 使用", "内置", immediate = true),
+            SlashCommandSpec("/diff", "Git Diff", "查看当前工作区所有改动", "内置", immediate = true),
+            SlashCommandSpec("/review", "代码审查", "对改动执行自动化 Review", "内置", immediate = false),
+            SlashCommandSpec("/init", "初始化 AGENTS.md", "生成项目级 Agent 指南", "内置", immediate = true),
+            SlashCommandSpec("/mention", "引用文件", "附加文件到当前对话上下文", "内置", immediate = false),
         )
 
         else -> listOf(
-            SlashCommandSpec("/model", "切换模型", "选择或切换当前对话模型", "模型", immediate = true),
-            SlashCommandSpec("/compact", "压缩上下文", "压缩历史上下文", "上下文", immediate = true),
-            SlashCommandSpec("/clear", "清空上下文", "清空当前对话重新开始", "上下文", immediate = true),
-            SlashCommandSpec("/new", "新建对话", "开启新的会话上下文", "上下文", immediate = true),
-            SlashCommandSpec("/status", "状态信息", "查看当前助手状态", "系统", immediate = true),
-            SlashCommandSpec("/diff", "查看改动", "查看工作区 Diff", "开发", immediate = true),
-            SlashCommandSpec("/help", "命令帮助", "查看当前助手支持的所有命令", "系统", immediate = true),
+            SlashCommandSpec("/model", "切换模型", "选择或切换当前对话模型", "内置", immediate = true),
+            SlashCommandSpec("/compact", "压缩上下文", "压缩历史上下文", "内置", immediate = true),
+            SlashCommandSpec("/clear", "清空上下文", "清空当前对话重新开始", "内置", immediate = true),
+            SlashCommandSpec("/new", "新建对话", "开启新的会话上下文", "内置", immediate = true),
+            SlashCommandSpec("/status", "状态信息", "查看当前助手状态", "内置", immediate = true),
+            SlashCommandSpec("/diff", "查看改动", "查看工作区 Diff", "内置", immediate = true),
+            SlashCommandSpec("/help", "命令帮助", "查看当前助手支持的所有命令", "内置", immediate = true),
         )
     }
+}
+
+fun mergeSlashCommands(
+    agentKind: String,
+    discovered: List<DiscoveredCommandDto>,
+): List<SlashCommandSpec> {
+    val seen = LinkedHashSet<String>()
+    val result = mutableListOf<SlashCommandSpec>()
+
+    // 1. Project & user custom commands/skills first (true remote-native discovery!)
+    for (d in discovered) {
+        if (d.command.isBlank() || !seen.add(d.command.lowercase())) continue
+        val cat = when (d.source) {
+            "project_command" -> "项目命令"
+            "project_skill" -> "项目 Skill"
+            "user_command" -> "用户命令"
+            "user_skill" -> "用户 Skill"
+            "builtin_skill" -> "远端 Skill"
+            else -> "远端发现"
+        }
+        result += SlashCommandSpec(
+            command = d.command,
+            title = d.title.ifBlank { d.command.removePrefix("/") },
+            description = d.description,
+            category = cat,
+            immediate = d.immediate,
+        )
+    }
+
+    // 2. Built-in CLI slash commands
+    for (b in slashCommandsForAgent(agentKind)) {
+        if (seen.add(b.command.lowercase())) {
+            result += b
+        }
+    }
+    return result
 }
 
 fun modelOptionsForAgent(
     agentKind: String,
     activeModel: String,
-    discoveredModels: List<String>,
+    discoveredLive: List<DiscoveredModelDto>,
+    transcriptModels: List<String>,
 ): List<ModelOption> {
-    val kind = agentKind.lowercase()
-    val presets = when {
-        kind.contains("agy") || kind.contains("antigravity") -> listOf(
-            ModelOption("gemini-4-neon-high", "Gemini 4 Neon High", "旗舰深度推理 · 1M 上下文"),
-            ModelOption("gemini-4-neon-medium", "Gemini 4 Neon Medium", "均衡速度与质量 · 1M 上下文"),
-            ModelOption("gemini-3.1-pro", "Gemini 3.1 Pro", "长上下文代码与架构分析"),
-            ModelOption("claude-opus-4-6", "Claude Opus 4.6", "高难重构与复杂架构"),
-            ModelOption("claude-sonnet-4-6", "Claude Sonnet 4.6", "高效日常编码"),
-        )
-
-        kind.contains("claude") -> listOf(
-            ModelOption("opus", "Claude Opus 4.6", "最强深度推理与架构设计", "opus"),
-            ModelOption("sonnet", "Claude Sonnet 4.6", "高性价比主力编码模型", "sonnet"),
-            ModelOption("sonnet[1m]", "Claude Sonnet (1M)", "百万级超长上下文窗口", "sonnet[1m]"),
-            ModelOption("opus[1m]", "Claude Opus (1M)", "旗舰推理 + 1M 上下文", "opus[1m]"),
-            ModelOption("haiku", "Claude Haiku 4.5", "极速响应 · 轻量问答", "haiku"),
-        )
-
-        kind.contains("codex") -> listOf(
-            ModelOption("gpt-6.2-sol", "GPT-6.2 Sol", "主力推理编码模型"),
-            ModelOption("gpt-5.4", "GPT-5.4", "通用旗舰推理"),
-            ModelOption("gpt-5.3-codex", "GPT-5.3 Codex", "专注软件工程与重构"),
-            ModelOption("o3", "OpenAI o3", "深度分析与疑难排查"),
-        )
-
-        else -> listOf(
-            ModelOption("claude-sonnet-4-6", "Claude Sonnet 4.6", "主力编码模型"),
-            ModelOption("claude-opus-4-6", "Claude Opus 4.6", "深度推理模型"),
-            ModelOption("gemini-4-neon-high", "Gemini 4 Neon High", "长上下文推理"),
-            ModelOption("gpt-5.4", "GPT-5.4", "通用编码推理"),
-        )
-    }
-
     val seen = LinkedHashSet<String>()
     val result = mutableListOf<ModelOption>()
 
-    // Always put active model & remote-discovered models first so user's custom configs shine.
-    val prioritized = buildList {
-        if (activeModel.isNotBlank()) add(activeModel)
-        addAll(discoveredModels)
+    fun sourceHint(src: String): String = when (src) {
+        "agy_cli" -> "本机 agy models 实时拉取"
+        "codex_catalog" -> "本机 Codex 模型目录"
+        "claude_settings" -> "本机 ~/.claude/settings.json"
+        "proxy_api" -> "远端 API /v1/models 实时拉取"
+        else -> "远端已发现模型"
     }
-    for (m in prioritized) {
+
+    // 1. Real live remote models FIRST (zero hardcoding when remote responds!)
+    for (m in discoveredLive) {
+        if (m.id.isBlank() || !seen.add(m.id.lowercase())) continue
+        result += ModelOption(
+            id = m.id,
+            label = m.label.ifBlank { m.id },
+            hint = sourceHint(m.source),
+            commandValue = m.id,
+        )
+    }
+
+    // 2. Active model & models seen in transcript
+    for (m in buildList {
+        if (activeModel.isNotBlank()) add(activeModel)
+        addAll(transcriptModels)
+    }) {
         val norm = m.trim()
         if (norm.isBlank() || !seen.add(norm.lowercase())) continue
-        val matched = presets.find {
-            it.id.equals(norm, ignoreCase = true) || it.commandValue.equals(norm, ignoreCase = true)
-        }
-        result += matched ?: ModelOption(norm, norm, "当前主机已配置模型", norm)
+        result.add(0, ModelOption(norm, norm, "当前会话活跃模型", norm))
     }
-    for (p in presets) {
-        if (seen.add(p.id.lowercase())) {
-            result += p
+
+    // 3. Fallback presets ONLY if remote discovery returned nothing
+    if (result.isEmpty()) {
+        val kind = agentKind.lowercase()
+        val fallbacks = when {
+            kind.contains("agy") -> listOf(
+                ModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)", "默认预设"),
+                ModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)", "默认预设"),
+                ModelOption("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)", "默认预设"),
+            )
+            kind.contains("claude") -> listOf(
+                ModelOption("opus", "Claude Opus", "默认预设", "opus"),
+                ModelOption("sonnet", "Claude Sonnet", "默认预设", "sonnet"),
+                ModelOption("haiku", "Claude Haiku", "默认预设", "haiku"),
+            )
+            kind.contains("codex") -> listOf(
+                ModelOption("gpt-6.2-sol", "GPT-6.2 Sol", "默认预设"),
+                ModelOption("gpt-5.4", "GPT-5.4", "默认预设"),
+            )
+            else -> listOf(
+                ModelOption("sonnet", "Sonnet", "默认预设"),
+                ModelOption("opus", "Opus", "默认预设"),
+            )
         }
+        result.addAll(fallbacks)
     }
     return result
 }
@@ -225,6 +328,278 @@ fun formatByteSize(bytes: Long): String = when {
     bytes < 1024L -> "${bytes}B"
     bytes < 1024L * 1024L -> String.format("%.1fKB", bytes / 1024.0)
     else -> String.format("%.1fMB", bytes / (1024.0 * 1024.0))
+}
+
+@Composable
+fun NativeInteractiveMenuCard(
+    prompt: InteractivePromptDto,
+    onSelectOption: (targetIndex: Int) -> Unit,
+    onCancelEsc: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = cs.surfaceContainer,
+        border = BorderStroke(1.2.dp, cs.primary.copy(alpha = 0.65f)),
+        tonalElevation = 4.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = cs.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = prompt.title.ifBlank { "远端交互式选择" },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cs.onSurface,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(
+                    onClick = onCancelEsc,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(2.dp))
+                    Text("Esc", fontSize = 12.sp)
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                prompt.options.take(10).forEach { opt ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (opt.selected) cs.primaryContainer else cs.surfaceContainerHigh,
+                        border = if (opt.selected) BorderStroke(1.dp, cs.primary) else null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectOption(opt.index) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (opt.numberKey.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (opt.selected) cs.primary else cs.surfaceContainerHighest,
+                                ) {
+                                    Text(
+                                        text = opt.numberKey,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (opt.selected) cs.onPrimary else cs.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = opt.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (opt.selected) cs.onPrimaryContainer else cs.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (opt.selected) {
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = cs.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (prompt.hint.isNotBlank()) {
+                Text(
+                    text = prompt.hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ModeControlSheet(
+    agentName: String,
+    currentPermissionMode: String,
+    onDismiss: () -> Unit,
+    onSendKeys: (List<String>) -> Unit,
+    onSendCommand: (String) -> Unit,
+    onStartNewYoloSession: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val (badge, desc, accent) = permissionModeDisplay(currentPermissionMode)
+    val lower = agentName.lowercase()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("权限与运行模式 · $agentName", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "$badge · $desc",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            }
+
+            when {
+                lower.contains("claude") -> {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onSendKeys(listOf("shift+tab"))
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("切换模式 (Shift+Tab：常规 / 自动编辑 / Plan / 全放开)")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onSendCommand("/permissions")
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("打开 /permissions 权限菜单")
+                    }
+                }
+
+                lower.contains("codex") -> {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onSendCommand("/approvals")
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("打开 /approvals 切换审批与沙箱模式")
+                    }
+                }
+
+                lower.contains("agy") -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                onDismiss()
+                                onSendCommand("/plan")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) { Text("📋 /plan") }
+                        FilledTonalButton(
+                            onClick = {
+                                onDismiss()
+                                onSendCommand("/boost")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) { Text("⚡ /boost") }
+                        FilledTonalButton(
+                            onClick = {
+                                onDismiss()
+                                onSendCommand("/goal")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) { Text("🎯 /goal") }
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = cs.surfaceContainer,
+                border = BorderStroke(1.dp, SemanticColors.Amber.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("想直接以「权限全放开」启动新会话？", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "自动附带 --dangerously-skip-permissions / --dangerously-bypass-approvals-and-sandbox",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            onDismiss()
+                            onStartNewYoloSession()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("YOLO 新开", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -248,6 +623,7 @@ fun ChatContextSheet(
         else -> SemanticColors.Emerald
     }
     val resetCommand = if (agentName.equals("Codex", ignoreCase = true)) "/new" else "/clear"
+    val (permBadge, _, _) = permissionModeDisplay(contextInfo.permissionMode)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -300,7 +676,6 @@ fun ChatContextSheet(
                 }
             }
 
-            // Context Window Meter Card
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = cs.surfaceContainer,
@@ -358,7 +733,6 @@ fun ChatContextSheet(
                 }
             }
 
-            // Metadata rows
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = cs.surfaceContainerLow,
@@ -367,10 +741,8 @@ fun ChatContextSheet(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ContextMetaRow("当前模型", contextInfo.model.ifBlank { "默认模型" })
+                    ContextMetaRow("权限模式", permBadge)
                     ContextMetaRow("对话消息数", "${contextInfo.turnCount} 条")
-                    if (contextInfo.permissionMode.isNotBlank()) {
-                        ContextMetaRow("审批策略", contextInfo.permissionMode)
-                    }
                     if (contextInfo.cwd.isNotBlank()) {
                         ContextMetaRow("工作目录", contextInfo.cwd, monospace = true)
                     }
@@ -405,7 +777,6 @@ fun ChatContextSheet(
                 }
             }
 
-            // Quick Context Actions
             Text("上下文管理操作", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -524,18 +895,29 @@ private fun ContextMetaRow(label: String, value: String, monospace: Boolean = fa
 fun ModelPickerSheet(
     agentName: String,
     activeModel: String,
-    discoveredModels: List<String>,
+    discoveredLive: List<DiscoveredModelDto>,
+    transcriptModels: List<String>,
+    loadingCapabilities: Boolean,
+    onRefreshCapabilities: () -> Unit,
     onDismiss: () -> Unit,
     onSelectModelCommand: (String) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val options = remember(agentName, activeModel, discoveredModels) {
-        modelOptionsForAgent(agentName, activeModel, discoveredModels)
+    val options = remember(agentName, activeModel, discoveredLive, transcriptModels) {
+        modelOptionsForAgent(agentName, activeModel, discoveredLive, transcriptModels)
     }
     var customModel by remember { mutableStateOf("") }
+    var search by remember { mutableStateOf("") }
     var reasoningEffort by remember { mutableStateOf("") }
     val isCodex = agentName.equals("Codex", ignoreCase = true)
+
+    val filtered = remember(options, search) {
+        val q = search.trim().lowercase()
+        if (q.isEmpty()) options else options.filter {
+            it.id.lowercase().contains(q) || it.label.lowercase().contains(q)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -544,18 +926,19 @@ fun ModelPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .fillMaxHeight(0.8f)
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
                         .background(cs.tertiaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -563,16 +946,29 @@ fun ModelPickerSheet(
                         Icons.Rounded.AutoAwesome,
                         contentDescription = null,
                         tint = cs.onTertiaryContainer,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text("选择模型 · $agentName", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = if (activeModel.isNotBlank()) "当前使用：$activeModel" else "点击直接发送 /model 切换",
+                        text = if (discoveredLive.isNotEmpty()) {
+                            "已从远端实时发现 ${discoveredLive.size} 个可用模型"
+                        } else if (activeModel.isNotBlank()) {
+                            "当前：$activeModel"
+                        } else {
+                            "点击直接切换模型"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )
+                }
+                IconButton(onClick = onRefreshCapabilities, enabled = !loadingCapabilities) {
+                    if (loadingCapabilities) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh models")
+                    }
                 }
                 OutlinedButton(
                     onClick = {
@@ -582,8 +978,20 @@ fun ModelPickerSheet(
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Text("/model 菜单", fontSize = 12.sp)
+                    Text("原生 /model", fontSize = 11.5.sp)
                 }
+            }
+
+            if (options.size > 6) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("搜索远端模型…") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             if (isCodex) {
@@ -606,10 +1014,14 @@ fun ModelPickerSheet(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                options.forEach { opt ->
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                items(filtered, key = { it.id }) { opt ->
                     val isSelected = activeModel.equals(opt.id, ignoreCase = true) ||
-                        activeModel.equals(opt.commandValue, ignoreCase = true)
+                        activeModel.equals(opt.commandValue, ignoreCase = true) ||
+                        activeModel.equals(opt.label, ignoreCase = true)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = if (isSelected) cs.primaryContainer.copy(alpha = 0.55f) else cs.surfaceContainer,
@@ -630,7 +1042,7 @@ fun ModelPickerSheet(
                             },
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -639,11 +1051,15 @@ fun ModelPickerSheet(
                                     text = opt.label,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = opt.hint,
+                                    text = "${opt.id} · ${opt.hint}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             if (isSelected) {
@@ -667,7 +1083,7 @@ fun ModelPickerSheet(
                 OutlinedTextField(
                     value = customModel,
                     onValueChange = { customModel = it },
-                    placeholder = { Text("自定义模型名称，如 claude-opus-4-6") },
+                    placeholder = { Text("自定义模型 ID…") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f),
@@ -692,19 +1108,22 @@ fun ModelPickerSheet(
 @Composable
 fun SlashCommandSheet(
     agentName: String,
+    commands: List<SlashCommandSpec>,
+    loadingCapabilities: Boolean,
+    onRefreshCapabilities: () -> Unit,
     onDismiss: () -> Unit,
     onSelectCommand: (SlashCommandSpec) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val allCommands = remember(agentName) { slashCommandsForAgent(agentName) }
     var query by remember { mutableStateOf("") }
-    val filtered = remember(allCommands, query) {
+    val filtered = remember(commands, query) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) allCommands else allCommands.filter {
+        if (q.isEmpty()) commands else commands.filter {
             it.command.lowercase().contains(q) ||
                 it.title.lowercase().contains(q) ||
-                it.description.lowercase().contains(q)
+                it.description.lowercase().contains(q) ||
+                it.category.lowercase().contains(q)
         }
     }
 
@@ -715,7 +1134,7 @@ fun SlashCommandSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.76f)
+                .fillMaxHeight(0.78f)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -724,20 +1143,27 @@ fun SlashCommandSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(Icons.Rounded.Bolt, contentDescription = null, tint = cs.primary)
-                Column {
-                    Text("斜杠命令 · $agentName", style = MaterialTheme.typography.titleMedium)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("斜杠命令 & Skills · $agentName", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "已根据当前助手自动适配常用命令（⚡立即执行 / ✎填入补充）",
+                        "已合并远端项目自定义命令、Skills 与 CLI 原生命令（共 ${commands.size} 项）",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )
+                }
+                IconButton(onClick = onRefreshCapabilities, enabled = !loadingCapabilities) {
+                    if (loadingCapabilities) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh commands")
+                    }
                 }
             }
 
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜索命令，如 /compact /model /plan…") },
+                placeholder = { Text("搜索命令或远端 Skill…") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
@@ -768,19 +1194,29 @@ fun SlashCommandSheet(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = cs.primaryContainer,
+                                color = if (spec.category == "内置") cs.primaryContainer else cs.tertiaryContainer,
                             ) {
                                 Text(
                                     text = spec.command,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.5.sp,
-                                    color = cs.onPrimaryContainer,
+                                    fontSize = 12.sp,
+                                    color = if (spec.category == "内置") cs.onPrimaryContainer else cs.onTertiaryContainer,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(spec.title, style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(spec.title, style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
+                                    Text(
+                                        text = spec.category,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                }
                                 Text(
                                     spec.description,
                                     style = MaterialTheme.typography.bodySmall,

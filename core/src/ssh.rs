@@ -11,6 +11,7 @@ use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
+use crate::agent_meta::{self, AgentCapabilities};
 use crate::herdr::{parse_probe_output, probe_script, HerdrProbeResult};
 use crate::herdr_client::{self, HerdrDashboard, HerdrOutput};
 use crate::sftp::{self, SftpDirListing, SftpFileContent};
@@ -401,6 +402,16 @@ impl SessionRegistry {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
         transcript::fetch_chat_snapshot(&session.handle, &probe, target_id).await
+    }
+
+    pub async fn herdr_agent_capabilities(
+        &self,
+        session_id: u64,
+        agent_kind: &str,
+        cwd: &str,
+    ) -> Result<AgentCapabilities, String> {
+        let session = self.get(session_id)?;
+        agent_meta::discover_agent_capabilities(&session.handle, agent_kind, cwd).await
     }
 
     async fn get_sftp(&self, session: &ActiveSession) -> Result<Arc<SftpSession>, String> {

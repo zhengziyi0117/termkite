@@ -49,6 +49,22 @@ pub struct ChatContextInfo {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct InteractiveOption {
+    pub index: usize,
+    pub label: String,
+    pub selected: bool,
+    pub number_key: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InteractivePrompt {
+    pub title: String,
+    pub hint: String,
+    pub selected_index: usize,
+    pub options: Vec<InteractiveOption>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct HerdrChatSnapshot {
     pub target_id: String,
     /// "agy_jsonl" | "claude_jsonl" | "codex_jsonl" | "terminal_parsed"
@@ -59,6 +75,8 @@ pub struct HerdrChatSnapshot {
     pub messages: Vec<ChatMessage>,
     pub raw_tail: String,
     pub context: ChatContextInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interactive_prompt: Option<InteractivePrompt>,
 }
 
 struct ParsedTranscript {
@@ -93,6 +111,7 @@ pub async fn fetch_chat_snapshot(
         .map(|i| i.status_message.clone())
         .unwrap_or_default();
     let base_cwd = item.as_ref().map(|i| i.cwd.clone()).unwrap_or_default();
+    let base_cmd = item.as_ref().map(|i| i.command.clone()).unwrap_or_default();
     let base_session_id = item
         .as_ref()
         .and_then(|i| {
@@ -102,6 +121,7 @@ pub async fn fetch_chat_snapshot(
         })
         .cloned()
         .unwrap_or_default();
+    let interactive_prompt = parse_interactive_prompt(&raw_tail);
 
     // 1. Try reading authentic structured JSONL transcript (Agy / Claude Code / Codex) from remote host.
     if let Some(ref info) = item {
@@ -112,6 +132,11 @@ pub async fn fetch_chat_snapshot(
                 }
                 if parsed.context.session_id.is_empty() {
                     parsed.context.session_id = base_session_id;
+                }
+                if parsed.context.permission_mode.is_empty() {
+                    parsed.context.permission_mode = detect_permission_mode_from_command(&base_cmd);
+                } else {
+                    parsed.context.permission_mode = normalize_permission_mode(&parsed.context.permission_mode);
                 }
                 enrich_context_from_status_bar(&mut parsed.context, &raw_tail);
                 parsed.context.turn_count = parsed.messages.len() as u32;
@@ -124,6 +149,7 @@ pub async fn fetch_chat_snapshot(
                     messages: parsed.messages,
                     raw_tail,
                     context: parsed.context,
+                    interactive_prompt,
                 });
             }
         }
@@ -136,6 +162,7 @@ pub async fn fetch_chat_snapshot(
         session_id: base_session_id,
         context_percent: -1,
         turn_count: messages.len() as u32,
+        permission_mode: detect_permission_mode_from_command(&base_cmd),
         ..Default::default()
     };
     enrich_context_from_status_bar(&mut context, &raw_tail);
@@ -149,6 +176,7 @@ pub async fn fetch_chat_snapshot(
         messages,
         raw_tail,
         context,
+        interactive_prompt,
     })
 }
 
@@ -781,6 +809,21 @@ pub fn enrich_context_from_status_bar(ctx: &mut ChatContextInfo, raw_tail: &str)
             }
         }
 
+        // Detect active permission / collaboration mode from status bar text.
+        if lower.contains("bypass permissions")
+            || lower.contains("danger-full-access")
+            || lower.contains("full access")
+            || lower.contains("yolo")
+        {
+            ctx.permission_mode = "yolo".to_owned();
+        } else if lower.contains("plan mode") {
+            ctx.permission_mode = "plan".to_owned();
+        } else if lower.contains("accept edits") {
+            ctx.permission_mode = "accept_edits".to_owned();
+        } else if lower.contains("auto-approve") || lower.contains("full-auto") {
+            ctx.permission_mode = "auto".to_owned();
+        }
+
         // Extract model segment from `ModelName · ~/dir · Context ...` if model is still empty.
         if ctx.model.is_empty() && line.contains(" · ") {
             if let Some(first) = line.split(" · ").next() {
@@ -800,6 +843,252 @@ pub fn enrich_context_from_status_bar(ctx: &mut ChatContextInfo, raw_tail: &str)
             }
         }
     }
+}
+
+pub fn detect_permission_mode_from_command(cmd: &str) -> String {
+    let lower = cmd.to_ascii_lowercase();
+    if lower.contains("--dangerously-skip-permissions")
+        || lower.contains("--dangerously-bypass-approvals-and-sandbox")
+        || lower.contains("--yolo")
+        || lower.contains("bypasspermissions")
+        || lower.contains("danger-full-access")
+    {
+        return "yolo".to_owned();
+    }
+    if lower.contains("--full-auto") || lower.contains("--permission-mode auto") {
+        return "auto".to_owned();
+    }
+    if lower.contains("--permission-mode plan") {
+        return "plan".to_owned();
+    }
+    if lower.contains("--permission-mode acceptedits") {
+        return "accept_edits".to_owned();
+    }
+    String::new()
+}
+
+pub fn normalize_permission_mode(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "never" | "yolo" | "bypass" | "bypasspermissions" | "danger-full-access" => "yolo".to_owned(),
+        "auto" | "full-auto" | "on-request" => "auto".to_owned(),
+        "plan" => "plan".to_owned(),
+        "acceptedits" | "accept_edits" => "accept_edits".to_owned(),
+        "" => String::new(),
+        other => other.to_owned(),
+    }
+}
+
+/// Detect active interactive TUI selector menus (e.g. `/model` picker, `/resume`,
+/// `ask_question`, or tool approval dialogs) in the bottom viewport of `raw_tail`.
+pub fn parse_interactive_prompt(raw_tail: &str) -> Option<InteractivePrompt> {
+    let non_empty: Vec<&str> = raw_tail
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    if non_empty.len() < 2 {
+        return None;
+    }
+
+    let start = non_empty.len().saturating_sub(28);
+    let window = &non_empty[start..];
+
+    // Find the last line with a selector cursor marker (`❯`, `›`, `▸`, `●`, or `> ` with text)
+    let mut cursor_pos: Option<usize> = None;
+    for (idx, line) in window.iter().enumerate().rev() {
+        if is_box_border(line) {
+            continue;
+        }
+        if parse_cursor_option(line).is_some() {
+            // Skip plain prompt box line like `> ` with nothing after it, or normal chat input lines between two `───` borders.
+            let prev_border = idx > 0 && is_box_border(window[idx - 1]);
+            let next_border = idx + 1 < window.len() && is_box_border(window[idx + 1]);
+            if prev_border && next_border {
+                continue;
+            }
+            cursor_pos = Some(idx);
+            break;
+        }
+    }
+    let cursor_idx = cursor_pos?;
+
+    // Expand upwards & downwards around `cursor_idx` to gather contiguous menu options.
+    let mut top = cursor_idx;
+    while top > 0 {
+        let prev = window[top - 1];
+        if is_box_border(prev) || is_nav_hint(prev) {
+            break;
+        }
+        if parse_unselected_option(prev).is_some() {
+            top -= 1;
+        } else {
+            break;
+        }
+    }
+
+    let mut bottom = cursor_idx;
+    while bottom + 1 < window.len() {
+        let next = window[bottom + 1];
+        if is_box_border(next) || is_nav_hint(next) {
+            break;
+        }
+        if parse_unselected_option(next).is_some() {
+            bottom += 1;
+        } else {
+            break;
+        }
+    }
+
+    let count = bottom - top + 1;
+    if count < 2 || count > 18 {
+        return None;
+    }
+
+    let mut options = Vec::with_capacity(count);
+    let mut selected_index = 0usize;
+    for (offset, line) in window[top..=bottom].iter().enumerate() {
+        if let Some((label, num_key)) = parse_cursor_option(line) {
+            selected_index = offset;
+            options.push(InteractiveOption {
+                index: offset,
+                label,
+                selected: true,
+                number_key: num_key,
+            });
+        } else if let Some((label, num_key)) = parse_unselected_option(line) {
+            options.push(InteractiveOption {
+                index: offset,
+                label,
+                selected: false,
+                number_key: num_key,
+            });
+        }
+    }
+
+    if options.len() < 2 {
+        return None;
+    }
+
+    // Grab title line directly above options (skipping box borders)
+    let mut title = String::new();
+    for line in window[..top].iter().rev() {
+        let t = line.trim();
+        if t.is_empty() || is_box_border(line) {
+            continue;
+        }
+        title = truncate_chars(t, 88);
+        break;
+    }
+
+    // Grab navigation hint below options if present
+    let mut hint = String::new();
+    for line in &window[(bottom + 1)..] {
+        if is_nav_hint(line) {
+            hint = truncate_chars(line.trim(), 80);
+            break;
+        }
+    }
+
+    // Guard against false positives in regular Markdown bullet lists:
+    // require either numbered options, a navigation hint, or explicit selector symbol (`❯`/`›`/`▸`).
+    let has_strong_cursor = window[cursor_idx]
+        .trim_start()
+        .starts_with(|c| matches!(c, '❯' | '›' | '▸'));
+    let has_numbers = options.iter().filter(|o| !o.number_key.is_empty()).count() >= 2;
+    if !has_strong_cursor && !has_numbers && hint.is_empty() {
+        return None;
+    }
+
+    Some(InteractivePrompt {
+        title: if title.is_empty() {
+            "请选择一项".to_owned()
+        } else {
+            title
+        },
+        hint,
+        selected_index,
+        options,
+    })
+}
+
+fn is_box_border(line: &str) -> bool {
+    let t = line.trim();
+    !t.is_empty() && t.chars().all(|c| "─━═╭╮╰╯│┃┌┐└┘├┤┬┴┼ ".contains(c))
+}
+
+fn is_nav_hint(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("to navigate")
+        || lower.contains("enter to select")
+        || lower.contains("enter to confirm")
+        || lower.contains("esc to cancel")
+        || lower.contains("↑/↓")
+        || lower.contains("↑↓")
+        || lower.contains("use arrow")
+        || lower.contains("press enter")
+}
+
+fn parse_cursor_option(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim_start();
+    let rest = trimmed
+        .strip_prefix("❯ ")
+        .or_else(|| trimmed.strip_prefix("› "))
+        .or_else(|| trimmed.strip_prefix("▸ "))
+        .or_else(|| trimmed.strip_prefix("> "))?;
+    let body = rest.trim();
+    if body.is_empty() || body.len() > 140 {
+        return None;
+    }
+    Some(split_option_number(body))
+}
+
+fn parse_unselected_option(line: &str) -> Option<(String, String)> {
+    // Must not start with cursor marker; usually indented OR numbered (`1. `, `2. `, `[ ] `)
+    let trimmed = line.trim_start();
+    if trimmed.is_empty() || trimmed.len() > 140 {
+        return None;
+    }
+    if trimmed.starts_with("❯ ")
+        || trimmed.starts_with("› ")
+        || trimmed.starts_with("▸ ")
+        || trimmed.starts_with("● ")
+        || trimmed.starts_with("○ ")
+        || trimmed.starts_with("└ ")
+        || trimmed.starts_with("Tip:")
+        || trimmed.contains("Context ")
+    {
+        return None;
+    }
+    let leading_spaces = line.len() - trimmed.len();
+    let (label, num_key) = split_option_number(trimmed);
+    if !num_key.is_empty() {
+        return Some((label, num_key));
+    }
+    if leading_spaces >= 2 {
+        return Some((label, String::new()));
+    }
+    None
+}
+
+fn split_option_number(body: &str) -> (String, String) {
+    let bytes = body.as_bytes();
+    let mut digits = 0;
+    while digits < bytes.len() && bytes[digits].is_ascii_digit() && digits < 2 {
+        digits += 1;
+    }
+    if digits > 0
+        && digits + 1 < bytes.len()
+        && (bytes[digits] == b'.' || bytes[digits] == b')')
+        && bytes[digits + 1] == b' '
+    {
+        let key = body[..digits].to_owned();
+        let rest = body[digits + 2..].trim().to_owned();
+        if !rest.is_empty() {
+            return (rest, key);
+        }
+    }
+    (body.to_owned(), String::new())
 }
 
 fn parse_leading_percent(s: &str) -> Option<u32> {
@@ -1078,5 +1367,61 @@ mod tests {
         assert_eq!(parsed.context.context_tokens, 125_500);
         assert_eq!(parsed.context.context_percent, 12);
         assert_eq!(parsed.context.output_tokens, 1335);
+    }
+
+    #[test]
+    fn parses_tui_interactive_model_and_approval_menus() {
+        let approval = "\
+Do you want to run `cargo test`?
+❯ 1. Yes, allow once
+  2. Yes, allow for this session
+  3. No, cancel
+Use ↑/↓ to navigate, Enter to select, Esc to cancel";
+        let prompt = parse_interactive_prompt(approval).expect("should detect approval menu");
+        assert_eq!(prompt.title, "Do you want to run `cargo test`?");
+        assert_eq!(prompt.selected_index, 0);
+        assert_eq!(prompt.options.len(), 3);
+        assert_eq!(prompt.options[0].number_key, "1");
+        assert_eq!(prompt.options[1].label, "Yes, allow for this session");
+
+        let model_menu = "\
+Select model
+  gemini-4-neon-high
+❯ claude-opus-5-5-high
+  claude-sonnet-5-5-high
+Enter to confirm · Esc to cancel";
+        let m_prompt = parse_interactive_prompt(model_menu).expect("should detect model menu");
+        assert_eq!(m_prompt.selected_index, 1);
+        assert_eq!(m_prompt.options.len(), 3);
+        assert_eq!(m_prompt.options[1].label, "claude-opus-5-5-high");
+
+        // Normal idle prompt bar must NOT false-trigger!
+        let normal_idle = "\
+● Done!
+────────────────────────────────────────────────────────────
+> 
+────────────────────────────────────────────────────────────
+Gemini 4 Neon high · ~/RustProject · Context 12% used";
+        assert!(parse_interactive_prompt(normal_idle).is_none());
+    }
+
+    #[test]
+    fn detects_permission_modes_from_command() {
+        assert_eq!(
+            detect_permission_mode_from_command("agy --dangerously-skip-permissions"),
+            "yolo"
+        );
+        assert_eq!(
+            detect_permission_mode_from_command("codex --dangerously-bypass-approvals-and-sandbox"),
+            "yolo"
+        );
+        assert_eq!(
+            detect_permission_mode_from_command("claude --permission-mode plan"),
+            "plan"
+        );
+        assert_eq!(
+            detect_permission_mode_from_command("codex --full-auto"),
+            "auto"
+        );
     }
 }
