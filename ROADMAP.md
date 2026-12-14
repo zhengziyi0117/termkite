@@ -1,19 +1,19 @@
 # TermKite · 纸鸢 Roadmap
 
-本文档记录 TermKite 的演进计划与架构路线，完整工程规范见 [AGENTS.md](AGENTS.md)。
+本文档记录 TermKite 的演进计划与架构路线，开发入口见 [AGENTS.md](AGENTS.md)，现有实现与迁移顺序见[架构说明](docs/ARCHITECTURE.md)，产品基线见[功能清单](docs/FEATURES.md)。
 
 ## Phase 1 · 纯原生 v3.x 重构与核心体验（已完成）
 
 - [x] **纯原生 Android ARM64 架构**：彻底剥离 React Native / Expo / iOS / Whip / 语音 / 打赏 / 楷体等历史包袱，基于 Kotlin + Jetpack Compose Material 3 Expressive + Rust (`russh` / `russh-sftp` / `vt100` + 直接 JNI) 构建，UI 坚持系统默认字体。
-- [x] **免进终端的原生 Herdr Core AI 对话控制台**：仅对接新版 Herdr Core (`hc` / `herdr.sock`)，原生支持 `agy` / `claude` / `codex` / `gemini` / `opencode` / `deepseek` 专属品牌图标、4 种权限模式（含 YOLO 全放开）、自动发现远端真实模型/斜杠命令/Skills 与配额用量（Usage）、原生交互式菜单捕捉、图片上传与远程文件引用、文件超链接直达编辑器。
+- [x] **免进终端的原生 Herdr Core AI 对话控制台**：以新版 Herdr Core 为目标，原生支持 `agy` / `claude` / `codex` / `gemini` / `opencode` / `deepseek` 专属品牌图标、4 种权限模式（含 YOLO 全放开）、自动发现远端真实模型/斜杠命令/Skills 与配额用量（Usage）、原生交互式菜单捕捉、图片上传与远程文件引用、文件超链接直达编辑器。
 - [x] **成熟库驱动的富文本与代码编辑体验**：接入 `multiplatform-markdown-renderer`（含横向可滚动 GFM 表格）、**Rosemoe Sora Editor**（行号/缩放/换行/搜索/Undo/Redo/行号跳转 + `.md` 预览切换）、离线 `mermaid@11` 图表、原生 `JLaTeXMath` 公式、GitHub 风格 Diff 卡片、工具调用折叠时间线、官方 M3E 动效（`LoadingIndicator` / `LinearWavyProgressIndicator`）与 `compose-shimmer` 骨架屏。
-- [x] **原生 SFTP 文件管理 & 60fps 原生终端**：复用加密 SSH 通道，支持在线编辑与传输；终端支持系统默认输入法 + `ExtraKeysBar` + 可配置字体（内置 `JetBrains Mono` / 系统等宽 / 导入本地 `.ttf` `.otf`）与配色主题。
+- [x] **原生 SFTP 文件管理 & 原生终端（目标 60 fps）**：复用加密 SSH 通道，支持在线编辑与传输；终端支持系统默认输入法 + `ExtraKeysBar` + 可配置字体（内置 `JetBrains Mono` / 系统等宽 / 导入本地 `.ttf` `.otf`）与配色主题。
 - [x] **后台保活与灵动岛 / 实况通知联动**：接入 Android 16 Live Updates 与小米澎湃超级岛（`miui.focus.param` protocol v3），实时展示 AI Agent 品牌图标、执行进度与等待审批状态，并在设置页提供一键效果测试与权限诊断。
 
 ## Phase 2 · 深度体验增强（进行中 / 下一步）
 
 - [ ] **Herdr Core 实时事件流升级**
-  - 由轮询升级为订阅 `herdr.sock` 的 `events.subscribe` 实时推送，降低延迟与电量消耗。
+  - 先合并多处轮询，再核对目标版本的 `events.subscribe` 支持和断线续读能力。支持订阅时使用事件推送并在重连后补齐快照。
 - [ ] **终端文本选择与手势增强**
   - 长按拖选终端文本复制、识别 URL 一键打开、鼠标上报模式（SGR 1006）。
 - [ ] **国产 ROM 灵动岛扩展与快捷审批**
