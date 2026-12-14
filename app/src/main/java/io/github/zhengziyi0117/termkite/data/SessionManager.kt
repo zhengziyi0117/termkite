@@ -374,6 +374,19 @@ class SessionManager(private val context: Context) {
             RustBridge.sftpWriteText(sessionId, path, content)
         }
 
+    suspend fun sftpLoadImagePreview(sessionId: Long, remotePath: String): Result<Bitmap> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val temp = File.createTempFile("sftp_img_", ".tmp", context.cacheDir)
+                try {
+                    RustBridge.sftpDownloadFile(sessionId, remotePath, temp.absolutePath).getOrThrow()
+                    decodeSafeThumbnail(temp, 1440) ?: error("无法解码远端图片")
+                } finally {
+                    temp.delete()
+                }
+            }
+        }
+
     suspend fun sftpDownloadToUri(sessionId: Long, remotePath: String, destUri: Uri): Result<Long> =
         withContext(Dispatchers.IO) {
             runCatching {

@@ -116,17 +116,21 @@ import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
 import io.github.zhengziyi0117.termkite.ui.components.AttachmentActionSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatContextSheet
+import io.github.zhengziyi0117.termkite.ui.components.ChatRemoteFileViewerSheet
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
 import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.NativeInteractiveMenuCard
+import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
 import io.github.zhengziyi0117.termkite.ui.components.RemoteFilePickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSheet
 import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSpec
 import io.github.zhengziyi0117.termkite.ui.components.buildAgentLaunchCommand
 import io.github.zhengziyi0117.termkite.ui.components.formatByteSize
 import io.github.zhengziyi0117.termkite.ui.components.formatTokenCount
+import io.github.zhengziyi0117.termkite.ui.components.looksLikeFilePath
 import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
+import io.github.zhengziyi0117.termkite.ui.components.parseFileLinkTarget
 import io.github.zhengziyi0117.termkite.ui.components.permissionModeDisplay
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
@@ -691,6 +695,7 @@ private fun HerdrAiChatView(
     var showSlashSheet by remember { mutableStateOf(false) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showRemoteFileSheet by remember { mutableStateOf(false) }
+    var previewFileLink by remember { mutableStateOf<ParsedFileLink?>(null) }
 
     val codeFont = remember(preferences.terminalFontFamily, preferences.customFontPath) {
         when (preferences.terminalFontFamily) {
@@ -1136,7 +1141,9 @@ private fun HerdrAiChatView(
                             agentName = agentName,
                             message = msg,
                             codeFont = codeFont,
+                            baseCwd = effectiveCwd,
                             isDark = isDark,
+                            onOpenFileLink = { link -> previewFileLink = link },
                         )
                     }
                 }
@@ -1657,6 +1664,31 @@ private fun HerdrAiChatView(
         )
     }
 
+    // Native SFTP Remote File / Image Viewer (opened when tapping any file:// link, file path, or tool chip!)
+    previewFileLink?.let { fileLink ->
+        ChatRemoteFileViewerSheet(
+            sessionId = session.sessionId,
+            fileLink = fileLink,
+            baseCwd = effectiveCwd,
+            codeFont = codeFont,
+            sessionManager = sessionManager,
+            onDismiss = { previewFileLink = null },
+            onAttachToChat = { relPath, fullPath, size ->
+                val ref = ChatAttachment(
+                    id = "ref_${System.currentTimeMillis()}_${relPath.hashCode()}",
+                    displayName = relPath,
+                    remotePath = fullPath,
+                    sizeBytes = size,
+                    isImage = false,
+                    isRemoteRef = true,
+                )
+                if (pendingAttachments.none { it.remotePath == fullPath }) {
+                    pendingAttachments = pendingAttachments + ref
+                }
+            },
+        )
+    }
+
     // Optional Raw Output Peek Sheet (only opened if user explicitly taps the `</>` icon!)
     if (showRawPeek) {
         val termTheme = remember(preferences.terminalThemeId) { TerminalThemes.byId(preferences.terminalThemeId) }
@@ -1732,7 +1764,9 @@ private fun AssistantChatTurn(
     agentName: String,
     message: ChatMessageDto,
     codeFont: FontFamily,
+    baseCwd: String,
     isDark: Boolean,
+    onOpenFileLink: (ParsedFileLink) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     var thinkingExpanded by remember(message.id) { mutableStateOf(false) }
@@ -1813,14 +1847,25 @@ private fun AssistantChatTurn(
             }
         }
 
-        // Compact Tool Calls Strip (e.g. Bash · cargo test, Read · Theme.kt)
+        // Compact Tool Calls Strip (e.g. Bash · cargo test, Read · Theme.kt — file paths open in SFTP viewer!)
         if (message.tools.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 message.tools.forEach { tool ->
+                    val toolFileLink = remember(tool.summary, baseCwd) {
+                        if (looksLikeFilePath(tool.summary)) parseFileLinkTarget(tool.summary, baseCwd) else null
+                    }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = cs.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (toolFileLink != null) {
+                                    Modifier.clickable { onOpenFileLink(toolFileLink) }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1828,9 +1873,9 @@ private fun AssistantChatTurn(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.Build,
+                                imageVector = if (toolFileLink != null) Icons.Rounded.Description else Icons.Rounded.Build,
                                 contentDescription = null,
-                                tint = cs.primary,
+                                tint = if (toolFileLink != null) cs.tertiary else cs.primary,
                                 modifier = Modifier.size(13.dp),
                             )
                             Text(
@@ -1844,7 +1889,7 @@ private fun AssistantChatTurn(
                                     text = tool.summary,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.sp,
-                                    color = cs.onSurfaceVariant,
+                                    color = if (toolFileLink != null) cs.tertiary else cs.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
@@ -1856,11 +1901,13 @@ private fun AssistantChatTurn(
             }
         }
 
-        // Main Markdown Prose + Copyable Code Blocks
+        // Main Markdown Prose + Copyable Code Blocks + Clickable Hyperlinks & SFTP File Links
         if (message.text.isNotBlank()) {
             MarkdownMessage(
                 markdown = message.text,
                 codeFontFamily = codeFont,
+                baseCwd = baseCwd,
+                onOpenFileLink = onOpenFileLink,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
