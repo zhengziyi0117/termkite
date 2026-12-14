@@ -188,7 +188,7 @@ fun MainShell(
                     },
                     onInstallHerdr = { session ->
                         val cmd = session.herdr.attachCommand.ifBlank {
-                            "curl -fsSL https://releases.herdr.dev/core/install.sh | sh"
+                            "curl -fsSL https://herdr.dev/install.sh | sh"
                         }
                         sessionManager.selectSession(session.sessionId)
                         sessionManager.runCommandInSession(session.sessionId, cmd)

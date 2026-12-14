@@ -22,6 +22,7 @@ data class ConnectRequestDto(
 @Serializable
 data class HerdrProbeDto(
     val installed: Boolean = false,
+    val backend: String = "",
     @SerialName("binary_path") val binaryPath: String = "",
     val version: String = "",
     val running: Boolean = false,

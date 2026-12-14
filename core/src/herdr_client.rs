@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use russh::client::Handle;
@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
 use crate::herdr::{shell_quote, HerdrProbeResult};
-use crate::ssh::ClientHandler;
+use crate::ssh::{exec_on_handle, ClientHandler};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct HerdrItem {
@@ -48,6 +48,18 @@ pub struct HerdrOutput {
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
+fn is_herdr_server(probe: &HerdrProbeResult) -> bool {
+    probe.backend == "herdr" || probe.binary_path.ends_with("/herdr") || probe.binary_path == "herdr"
+}
+
+fn herdr_bin(probe: &HerdrProbeResult) -> &str {
+    if probe.binary_path.is_empty() {
+        "herdr"
+    } else {
+        &probe.binary_path
+    }
+}
+
 pub async fn fetch_dashboard(
     handle: &Handle<ClientHandler>,
     probe: &HerdrProbeResult,
@@ -58,10 +70,276 @@ pub async fn fetch_dashboard(
             running: false,
             workspaces: Vec::new(),
             items: Vec::new(),
-            note: "当前主机尚未安装 Herdr Core (hc)。".to_owned(),
+            note: "当前主机尚未安装 Herdr (herdr / hc)。".to_owned(),
         });
     }
 
+    if is_herdr_server(probe) {
+        return fetch_herdr_server_dashboard(handle, probe).await;
+    }
+
+    fetch_core_dashboard(handle, probe).await
+}
+
+async fn fetch_herdr_server_dashboard(
+    handle: &Handle<ClientHandler>,
+    probe: &HerdrProbeResult,
+) -> Result<HerdrDashboard, String> {
+    let result = match herdr_server_rpc(handle, probe, "session.snapshot", json!({})).await {
+        Ok(v) => Ok(v),
+        Err(sock_err) => {
+            // Fallback to `herdr api snapshot` CLI when streamlocal forwarding is blocked.
+            let cmd = format!("{} api snapshot", shell_quote(herdr_bin(probe)));
+            match exec_on_handle(handle, &cmd, RPC_TIMEOUT).await {
+                Ok(out) => serde_json::from_str::<Value>(out.trim())
+                    .map_err(|e| format!("Invalid herdr snapshot JSON: {e}"))
+                    .and_then(|v| {
+                        if let Some(err) = v.get("error") {
+                            Err(err
+                                .get("message")
+                                .and_then(Value::as_str)
+                                .unwrap_or("herdr snapshot error")
+                                .to_owned())
+                        } else {
+                            Ok(v.get("result").cloned().unwrap_or(v))
+                        }
+                    }),
+                Err(_) => Err(sock_err),
+            }
+        }
+    };
+
+    let value = match result {
+        Ok(v) => v,
+        Err(err) => {
+            return Ok(HerdrDashboard {
+                version: probe.version.clone(),
+                running: false,
+                workspaces: Vec::new(),
+                items: Vec::new(),
+                note: format!("Herdr 服务未运行或连接失败：{err}"),
+            });
+        }
+    };
+
+    Ok(parse_herdr_server_snapshot(&value, &probe.version))
+}
+
+pub fn parse_herdr_server_snapshot(result_val: &Value, fallback_version: &str) -> HerdrDashboard {
+    let snapshot = result_val.get("snapshot").unwrap_or(result_val);
+    let version = snapshot
+        .get("version")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(|v| format!("herdr {v}"))
+        .unwrap_or_else(|| fallback_version.to_owned());
+
+    let mut ws_labels: HashMap<String, String> = HashMap::new();
+    let mut workspaces: Vec<String> = Vec::new();
+    if let Some(ws_arr) = snapshot.get("workspaces").and_then(Value::as_array) {
+        for ws in ws_arr {
+            let ws_id = ws
+                .get("workspace_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let label = ws
+                .get("label")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(ws_id)
+                .to_owned();
+            if !ws_id.is_empty() {
+                ws_labels.insert(ws_id.to_owned(), label.clone());
+            }
+            if !label.is_empty() && !workspaces.contains(&label) {
+                workspaces.push(label);
+            }
+        }
+    }
+
+    let mut items: Vec<HerdrItem> = Vec::new();
+    let panes = snapshot
+        .get("panes")
+        .and_then(Value::as_array)
+        .or_else(|| snapshot.get("agents").and_then(Value::as_array));
+
+    if let Some(pane_arr) = panes {
+        for (idx, p) in pane_arr.iter().enumerate() {
+            if let Some(item) = parse_herdr_pane(p, &ws_labels, idx) {
+                if !workspaces.contains(&item.workspace) {
+                    workspaces.push(item.workspace.clone());
+                }
+                items.push(item);
+            }
+        }
+    }
+
+    sort_herdr_items(&mut items);
+
+    HerdrDashboard {
+        version,
+        running: true,
+        workspaces,
+        items,
+        note: String::new(),
+    }
+}
+
+fn parse_herdr_pane(
+    p: &Value,
+    ws_labels: &HashMap<String, String>,
+    idx: usize,
+) -> Option<HerdrItem> {
+    let id = p.get("pane_id").and_then(Value::as_str)?.to_owned();
+    if id.is_empty() {
+        return None;
+    }
+
+    let fg_cwd = p
+        .get("foreground_cwd")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let cwd = if !fg_cwd.is_empty() {
+        fg_cwd.to_owned()
+    } else {
+        p.get("cwd")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    let ws_id = p
+        .get("workspace_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let workspace = ws_labels
+        .get(ws_id)
+        .cloned()
+        .unwrap_or_else(|| folder_label(&cwd));
+
+    let raw_agent = p
+        .get("display_agent")
+        .or_else(|| p.get("agent"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let agent_name = p
+        .get("agent_name")
+        .or_else(|| p.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let term_title = p
+        .get("terminal_title_stripped")
+        .or_else(|| p.get("terminal_title"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+
+    let mut labels = BTreeMap::new();
+    if !ws_id.is_empty() {
+        labels.insert("herdr.workspace_id".to_owned(), ws_id.to_owned());
+    }
+    if let Some(tab_id) = p.get("tab_id").and_then(Value::as_str) {
+        labels.insert("herdr.tab_id".to_owned(), tab_id.to_owned());
+    }
+
+    let mut session_agent = String::new();
+    if let Some(sess) = p.get("agent_session").and_then(Value::as_object) {
+        if let Some(a) = sess.get("agent").and_then(Value::as_str) {
+            session_agent = a.to_owned();
+            labels.insert("herdr.transcript.agent".to_owned(), a.to_owned());
+        }
+        if let Some(k) = sess.get("kind").and_then(Value::as_str) {
+            labels.insert("herdr.transcript.kind".to_owned(), k.to_owned());
+        }
+        if let Some(v) = sess.get("value").and_then(Value::as_str) {
+            labels.insert("herdr.transcript.value".to_owned(), v.to_owned());
+        }
+        if let Some(src) = sess.get("source").and_then(Value::as_str) {
+            labels.insert("herdr.transcript.source".to_owned(), src.to_owned());
+        }
+    }
+
+    let agent_kind = detect_agent_kind(&session_agent, raw_agent, term_title, &[]);
+    let is_agent = !agent_kind.is_empty();
+
+    let raw_status = p
+        .get("agent_status")
+        .and_then(Value::as_str)
+        .unwrap_or("idle");
+    let status = normalize_status(raw_status, false);
+
+    let custom_title = p
+        .get("custom_name")
+        .or_else(|| p.get("title"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+
+    let title = if !custom_title.is_empty() {
+        custom_title.to_owned()
+    } else if !agent_name.is_empty() {
+        format!("{agent_name} · {workspace}")
+    } else if is_agent {
+        format!("{agent_kind} · {workspace}")
+    } else if !term_title.is_empty() {
+        term_title.to_owned()
+    } else {
+        format!("{workspace} ({id})")
+    };
+
+    let name = if !agent_name.is_empty() {
+        agent_name.to_owned()
+    } else {
+        id.clone()
+    };
+
+    let command = if !term_title.is_empty() {
+        term_title.to_owned()
+    } else if !raw_agent.is_empty() {
+        raw_agent.to_owned()
+    } else {
+        "shell".to_owned()
+    };
+
+    let status_message = p
+        .get("metadata")
+        .and_then(|m| m.get("status_text"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+
+    // Preserve focused pane ordering slightly via synthetic timestamp if no created_ms exists.
+    let focused_bonus = if p.get("focused").and_then(Value::as_bool) == Some(true) {
+        10_000u64
+    } else {
+        0u64
+    };
+    let seq = p
+        .get("state_change_seq")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+
+    Some(HerdrItem {
+        id,
+        name,
+        title,
+        workspace,
+        command,
+        cwd,
+        pid: p.get("pid").and_then(Value::as_u64).map(|v| v as u32),
+        is_agent,
+        agent_kind,
+        status,
+        status_message,
+        progress: None,
+        exit_code: None,
+        created_ms: focused_bonus + seq + (1000u64.saturating_sub(idx as u64)),
+        labels,
+    })
+}
+
+async fn fetch_core_dashboard(
+    handle: &Handle<ClientHandler>,
+    probe: &HerdrProbeResult,
+) -> Result<HerdrDashboard, String> {
     let result = core_rpc(handle, probe, "terminal.list", json!({ "all": true })).await;
     let value = match result {
         Ok(v) => v,
@@ -91,17 +369,7 @@ pub async fn fetch_dashboard(
         }
     }
 
-    // Sort: waiting/approval first -> working -> done -> idle -> exited; AI agents before raw shells.
-    items.sort_by_key(|item| {
-        let priority = match item.status.as_str() {
-            "waiting" => 0,
-            "working" => 1,
-            "done" => 2,
-            "idle" => 3,
-            _ => 4,
-        };
-        (priority, !item.is_agent, std::cmp::Reverse(item.created_ms))
-    });
+    sort_herdr_items(&mut items);
 
     Ok(HerdrDashboard {
         version: probe.version.clone(),
@@ -112,11 +380,28 @@ pub async fn fetch_dashboard(
     })
 }
 
+fn sort_herdr_items(items: &mut [HerdrItem]) {
+    items.sort_by_key(|item| {
+        let priority = match item.status.as_str() {
+            "waiting" => 0,
+            "working" => 1,
+            "done" => 2,
+            "idle" => 3,
+            _ => 4,
+        };
+        (priority, !item.is_agent, std::cmp::Reverse(item.created_ms))
+    });
+}
+
 pub async fn get_item(
     handle: &Handle<ClientHandler>,
     probe: &HerdrProbeResult,
     target_id: &str,
 ) -> Result<Option<HerdrItem>, String> {
+    if is_herdr_server(probe) {
+        let dash = fetch_herdr_server_dashboard(handle, probe).await?;
+        return Ok(dash.items.into_iter().find(|i| i.id == target_id));
+    }
     let val = core_rpc(handle, probe, "terminal.get", json!({ "terminal": target_id })).await?;
     Ok(parse_terminal_item(&val))
 }
@@ -128,6 +413,53 @@ pub async fn read_output(
     lines: u32,
 ) -> Result<HerdrOutput, String> {
     let lines = lines.clamp(20, 1000);
+    if is_herdr_server(probe) {
+        let rpc_res = herdr_server_rpc(
+            handle,
+            probe,
+            "pane.read",
+            json!({
+                "pane_id": target_id,
+                "source": "recent",
+                "lines": lines,
+                "format": "text",
+                "strip_ansi": true
+            }),
+        )
+        .await;
+
+        if let Ok(res) = rpc_res {
+            let read_obj = res.get("read").unwrap_or(&res);
+            let raw = read_obj
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let truncated = read_obj
+                .get("truncated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            return Ok(HerdrOutput {
+                id: target_id.to_owned(),
+                plain_text: strip_ansi(raw),
+                complete: !truncated,
+            });
+        }
+
+        // Fallback to CLI `herdr pane read`
+        let cmd = format!(
+            "{} pane read --source recent --lines {} --format text {}",
+            shell_quote(herdr_bin(probe)),
+            lines,
+            shell_quote(target_id)
+        );
+        let raw = exec_on_handle(handle, &cmd, RPC_TIMEOUT).await?;
+        return Ok(HerdrOutput {
+            id: target_id.to_owned(),
+            plain_text: strip_ansi(&raw),
+            complete: true,
+        });
+    }
+
     let res = core_rpc(
         handle,
         probe,
@@ -155,6 +487,68 @@ pub async fn send_input(
     text: &str,
     submit: bool,
 ) -> Result<(), String> {
+    if is_herdr_server(probe) {
+        if submit && !text.is_empty() {
+            // Prefer `agent.prompt` (honors bracketed-paste & ordered Enter for AI CLIs).
+            if herdr_server_rpc(
+                handle,
+                probe,
+                "agent.prompt",
+                json!({ "target": target_id, "text": text }),
+            )
+            .await
+            .is_ok()
+            {
+                return Ok(());
+            }
+            // Fallback to `pane.send_input` (works for blocked agents and plain shells).
+            if herdr_server_rpc(
+                handle,
+                probe,
+                "pane.send_input",
+                json!({ "pane_id": target_id, "text": text, "keys": ["enter"] }),
+            )
+            .await
+            .is_ok()
+            {
+                return Ok(());
+            }
+            // CLI fallback
+            let bin = shell_quote(herdr_bin(probe));
+            let tgt = shell_quote(target_id);
+            let txt = shell_quote(text);
+            let cmd = format!(
+                "{bin} agent prompt {tgt} {txt} >/dev/null 2>&1 || ({bin} pane send-text {tgt} {txt} && {bin} pane send-keys {tgt} enter)"
+            );
+            exec_on_handle(handle, &cmd, RPC_TIMEOUT).await?;
+            return Ok(());
+        }
+
+        if !text.is_empty() {
+            if herdr_server_rpc(
+                handle,
+                probe,
+                "pane.send_text",
+                json!({ "pane_id": target_id, "text": text }),
+            )
+            .await
+            .is_err()
+            {
+                let cmd = format!(
+                    "{} pane send-text {} {}",
+                    shell_quote(herdr_bin(probe)),
+                    shell_quote(target_id),
+                    shell_quote(text)
+                );
+                exec_on_handle(handle, &cmd, RPC_TIMEOUT).await?;
+            }
+        }
+        if submit {
+            send_keys(handle, probe, target_id, &["enter".to_owned()]).await?;
+        }
+        return Ok(());
+    }
+
     if !text.is_empty() {
         core_rpc(
             handle,
@@ -185,6 +579,34 @@ pub async fn send_keys(
     if keys.is_empty() {
         return Ok(());
     }
+    if is_herdr_server(probe) {
+        let mapped: Vec<String> = keys.iter().map(|k| map_herdr_key(k)).collect();
+        if herdr_server_rpc(
+            handle,
+            probe,
+            "pane.send_keys",
+            json!({ "pane_id": target_id, "keys": mapped }),
+        )
+        .await
+        .is_ok()
+        {
+            return Ok(());
+        }
+        let quoted_keys = mapped
+            .iter()
+            .map(|k| shell_quote(k))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let cmd = format!(
+            "{} pane send-keys {} {}",
+            shell_quote(herdr_bin(probe)),
+            shell_quote(target_id),
+            quoted_keys
+        );
+        exec_on_handle(handle, &cmd, RPC_TIMEOUT).await?;
+        return Ok(());
+    }
+
     if keys.len() == 1 && (keys[0] == "C-c" || keys[0].eq_ignore_ascii_case("ctrl+c")) {
         core_rpc(
             handle,
@@ -212,6 +634,54 @@ pub async fn run_item(
     command: &str,
     cwd: &str,
 ) -> Result<String, String> {
+    if is_herdr_server(probe) {
+        let mut params = serde_json::Map::new();
+        if !cwd.trim().is_empty() {
+            params.insert("cwd".to_owned(), json!(cwd.trim()));
+        }
+        if !name.trim().is_empty() {
+            params.insert("label".to_owned(), json!(name.trim()));
+        }
+        params.insert("focus".to_owned(), json!(true));
+
+        let created = match herdr_server_rpc(handle, probe, "tab.create", Value::Object(params)).await {
+            Ok(v) => v,
+            Err(_) => {
+                let mut cmd = format!("{} tab create --focus", shell_quote(herdr_bin(probe)));
+                if !cwd.trim().is_empty() {
+                    cmd.push_str(&format!(" --cwd {}", shell_quote(cwd.trim())));
+                }
+                if !name.trim().is_empty() {
+                    cmd.push_str(&format!(" --label {}", shell_quote(name.trim())));
+                }
+                let raw = exec_on_handle(handle, &cmd, RPC_TIMEOUT).await?;
+                let parsed: Value = serde_json::from_str(raw.trim())
+                    .map_err(|e| format!("Failed to parse tab create response: {e}"))?;
+                parsed.get("result").cloned().unwrap_or(parsed)
+            }
+        };
+
+        let pane_id = created
+            .get("root_pane")
+            .and_then(|p| p.get("pane_id"))
+            .and_then(Value::as_str)
+            .or_else(|| {
+                created
+                    .get("pane")
+                    .and_then(|p| p.get("pane_id"))
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or_default()
+            .to_owned();
+
+        if !pane_id.is_empty() && !command.trim().is_empty() {
+            // Brief yield so the fresh shell prompt initializes cleanly.
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let _ = send_input(handle, probe, &pane_id, command.trim(), true).await;
+        }
+        return Ok(pane_id);
+    }
+
     let mut params = serde_json::Map::new();
     if !name.trim().is_empty() {
         params.insert("name".to_owned(), json!(name.trim()));
@@ -236,6 +706,22 @@ pub async fn kill_item(
     probe: &HerdrProbeResult,
     target_id: &str,
 ) -> Result<(), String> {
+    if is_herdr_server(probe) {
+        if herdr_server_rpc(handle, probe, "pane.close", json!({ "pane_id": target_id }))
+            .await
+            .is_ok()
+        {
+            return Ok(());
+        }
+        let cmd = format!(
+            "{} pane close {}",
+            shell_quote(herdr_bin(probe)),
+            shell_quote(target_id)
+        );
+        exec_on_handle(handle, &cmd, RPC_TIMEOUT).await?;
+        return Ok(());
+    }
+
     let _ = core_rpc(
         handle,
         probe,
@@ -251,6 +737,74 @@ pub async fn kill_item(
     )
     .await;
     Ok(())
+}
+
+fn map_herdr_key(key: &str) -> String {
+    match key {
+        "C-c" | "Ctrl+C" | "ctrl+c" => "ctrl+c".to_owned(),
+        "C-d" | "Ctrl+D" | "ctrl+d" => "ctrl+d".to_owned(),
+        "C-z" | "Ctrl+Z" | "ctrl+z" => "ctrl+z".to_owned(),
+        "Enter" | "enter" | "Return" => "enter".to_owned(),
+        "Escape" | "Esc" | "esc" => "esc".to_owned(),
+        "Tab" | "tab" => "tab".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+async fn herdr_server_rpc(
+    handle: &Handle<ClientHandler>,
+    probe: &HerdrProbeResult,
+    method: &str,
+    params: Value,
+) -> Result<Value, String> {
+    if probe.socket_path.is_empty() {
+        return Err("Herdr socket path unavailable".to_owned());
+    }
+    tokio::time::timeout(RPC_TIMEOUT, async {
+        let ch = handle
+            .channel_open_direct_streamlocal(&probe.socket_path)
+            .await
+            .map_err(|e| format!("Failed to open herdr.sock: {e}"))?;
+        let mut stream = ch.into_stream();
+        let mut req = serde_json::to_vec(&json!({
+            "id": "tk1",
+            "method": method,
+            "params": params
+        }))
+        .map_err(|e| format!("Encode herdr RPC failed: {e}"))?;
+        req.push(b'\n');
+
+        stream
+            .write_all(&req)
+            .await
+            .map_err(|e| format!("herdr.sock write failed: {e}"))?;
+        stream
+            .flush()
+            .await
+            .map_err(|e| format!("herdr.sock flush failed: {e}"))?;
+
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader
+            .read_line(&mut line)
+            .await
+            .map_err(|e| format!("herdr.sock read failed: {e}"))?;
+        if line.trim().is_empty() {
+            return Err("herdr.sock returned empty response".to_owned());
+        }
+        let resp: Value = serde_json::from_str(line.trim())
+            .map_err(|e| format!("Invalid herdr.sock JSON: {e}"))?;
+        if let Some(err) = resp.get("error") {
+            let msg = err
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("herdr RPC error");
+            return Err(msg.to_owned());
+        }
+        Ok(resp.get("result").cloned().unwrap_or(Value::Null))
+    })
+    .await
+    .map_err(|_| format!("Herdr RPC `{method}` timed out"))?
 }
 
 fn parse_terminal_item(t: &Value) -> Option<HerdrItem> {
@@ -349,6 +903,7 @@ fn parse_terminal_item(t: &Value) -> Option<HerdrItem> {
 
     let label_agent = labels
         .get("whip.transcript.agent")
+        .or_else(|| labels.get("herdr.transcript.agent"))
         .map(String::as_str)
         .unwrap_or_default();
     let agent_kind = detect_agent_kind(label_agent, &app_from_record, fg_name, &argv);
@@ -544,10 +1099,16 @@ fn detect_agent_kind(label_agent: &str, app: &str, fg_name: &str, argv: &[String
         if lower.contains("opencode") {
             return "OpenCode".to_owned();
         }
-        if lower == "agy" || lower.contains("antigravity") {
+        if lower == "agy" || lower.starts_with("agy ") || lower.contains("antigravity") {
             return "Agy".to_owned();
         }
-        if lower == "pi" || lower.ends_with("/pi") {
+        if lower == "gemini" || lower.starts_with("gemini ") {
+            return "Gemini".to_owned();
+        }
+        if lower == "cursor" || lower.starts_with("cursor ") {
+            return "Cursor".to_owned();
+        }
+        if lower == "pi" || lower.ends_with("/pi") || lower.starts_with("pi ") {
             return "Pi".to_owned();
         }
     }
@@ -637,6 +1198,54 @@ mod tests {
     fn detects_agents_across_sources() {
         assert_eq!(detect_agent_kind("", "", "codex-raw", &[]), "Codex");
         assert_eq!(detect_agent_kind("claude", "", "node", &[]), "Claude");
+        assert_eq!(detect_agent_kind("", "agy", "agy --dangerously-skip-permissions", &[]), "Agy");
         assert_eq!(detect_agent_kind("", "", "zsh", &["zsh".into()]), "");
+    }
+
+    #[test]
+    fn parses_real_herdr_095_snapshot() {
+        let sample = json!({
+            "type": "session_snapshot",
+            "snapshot": {
+                "version": "0.9.5",
+                "workspaces": [
+                    { "workspace_id": "w1", "label": "RustProject", "focused": true }
+                ],
+                "panes": [
+                    {
+                        "pane_id": "w1:p1",
+                        "tab_id": "w1:t1",
+                        "workspace_id": "w1",
+                        "agent": "agy",
+                        "agent_status": "working",
+                        "cwd": "/home/zhengziyi/RustProject",
+                        "foreground_cwd": "/home/zhengziyi/RustProject",
+                        "focused": true,
+                        "terminal_title_stripped": "agy --dangerously-skip-permissions",
+                        "agent_session": {
+                            "agent": "agy",
+                            "kind": "id",
+                            "source": "herdr:antigravity_cli",
+                            "value": "337a3772-382f-40fe-b50e-3500b3d230cf"
+                        }
+                    }
+                ]
+            }
+        });
+        let dash = parse_herdr_server_snapshot(&sample, "herdr 0.9.5");
+        assert!(dash.running);
+        assert_eq!(dash.version, "herdr 0.9.5");
+        assert_eq!(dash.workspaces, vec!["RustProject"]);
+        assert_eq!(dash.items.len(), 1);
+        let item = &dash.items[0];
+        assert_eq!(item.id, "w1:p1");
+        assert!(item.is_agent);
+        assert_eq!(item.agent_kind, "Agy");
+        assert_eq!(item.status, "working");
+        assert_eq!(item.title, "Agy · RustProject");
+        assert_eq!(
+            item.labels.get("herdr.transcript.value").map(String::as_str),
+            Some("337a3772-382f-40fe-b50e-3500b3d230cf")
+        );
     }
 }
