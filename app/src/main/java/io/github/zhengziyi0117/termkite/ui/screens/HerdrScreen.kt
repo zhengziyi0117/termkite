@@ -50,7 +50,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Dns
@@ -163,6 +162,7 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveWavyProgress
 import io.github.zhengziyi0117.termkite.ui.components.GitDiffSheet
 import io.github.zhengziyi0117.termkite.ui.components.HarnessInfoSheet
+import io.github.zhengziyi0117.termkite.ui.components.LiveContextQuotaGauge
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
 import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
@@ -184,6 +184,7 @@ import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
 import io.github.zhengziyi0117.termkite.ui.components.parseFileLinkTarget
 import io.github.zhengziyi0117.termkite.ui.components.pickHeadlineQuota
 import io.github.zhengziyi0117.termkite.ui.components.resolveAgentBrand
+import io.github.zhengziyi0117.termkite.ui.components.stripLeadingHarnessPrefix
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.delay
@@ -695,7 +696,7 @@ private fun ConversationRowItem(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = item.title.ifBlank { item.id },
+                        text = stripLeadingHarnessPrefix(item.title, item.agentKind).ifBlank { item.id },
                         style = MaterialTheme.typography.titleMedium,
                         color = cs.onSurface,
                         maxLines = 1,
@@ -1113,11 +1114,6 @@ private fun HerdrAiChatView(
     }
 
     val contextPct = contextInfo.contextPercent.coerceIn(-1, 100)
-    val contextIconTint = when {
-        contextPct >= 85 || (headlineQuota != null && headlineQuota.remainingPercent <= 15) -> cs.error
-        contextPct >= 60 || (headlineQuota != null && headlineQuota.remainingPercent <= 35) -> SemanticColors.Amber
-        else -> cs.onSurfaceVariant
-    }
     val (permIcon, permTint) = when (effectivePermissionMode.lowercase()) {
         "yolo", "bypass" -> Icons.Rounded.Bolt to SemanticColors.Coral
         "plan" -> Icons.Rounded.Map to SemanticColors.Indigo
@@ -1148,6 +1144,7 @@ private fun HerdrAiChatView(
                 ExpressiveIconButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "返回",
+                    size = 36.dp,
                     onClick = onBack,
                 )
 
@@ -1160,7 +1157,7 @@ private fun HerdrAiChatView(
                     modifier = Modifier.padding(start = 2.dp),
                 )
 
-                // Tappable Title + Model/Context subtitle
+                // Tappable Title + Model/Effort subtitle
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -1174,7 +1171,8 @@ private fun HerdrAiChatView(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = item.title.ifBlank { shortPath(effectiveCwd).ifBlank { "对话" } },
+                            text = stripLeadingHarnessPrefix(item.title, agentName)
+                                .ifBlank { shortPath(effectiveCwd).ifBlank { "对话" } },
                             style = MaterialTheme.typography.titleMedium,
                             color = cs.onSurface,
                             maxLines = 1,
@@ -1200,19 +1198,11 @@ private fun HerdrAiChatView(
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
-                            text = buildString {
-                                append(
-                                    ModelCatalogGrouper.formatCompactHeaderModel(
-                                        activeModel = activeModel,
-                                        activeEffort = activeEffort,
-                                        fastMode = activeFastMode,
-                                    ),
-                                )
-                                if (contextPct >= 0) append(" · $contextPct%")
-                                if (headlineQuota != null && headlineQuota.remainingPercent >= 0) {
-                                    append(" · 剩${headlineQuota.remainingPercent}%")
-                                }
-                            },
+                            text = ModelCatalogGrouper.formatCompactHeaderModel(
+                                activeModel = activeModel,
+                                activeEffort = activeEffort,
+                                fastMode = activeFastMode,
+                            ),
                             fontSize = 11.5.sp,
                             color = cs.onSurfaceVariant,
                             maxLines = 1,
@@ -1228,23 +1218,24 @@ private fun HerdrAiChatView(
                     }
                 }
 
-                // Pure Icon Controls (Permission, Quota & Context, More)
+                // Pure Icon Controls (Permission, Live Context+Quota Ring Gauge, More)
                 ExpressiveIconButton(
                     icon = permIcon,
                     contentDescription = "权限与模式",
                     contentColor = permTint,
+                    size = 36.dp,
                     onClick = { showModeSheet = true },
                 )
-                ExpressiveIconButton(
-                    icon = Icons.Rounded.DataUsage,
-                    contentDescription = "额度与上下文",
-                    contentColor = contextIconTint,
+                LiveContextQuotaGauge(
+                    contextPercent = contextPct,
+                    quotaRemainingPercent = headlineQuota?.remainingPercent ?: -1,
                     onClick = { showContextSheet = true },
                 )
                 Box {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.MoreVert,
                         contentDescription = "更多",
+                        size = 36.dp,
                         onClick = { showMoreMenu = true },
                     )
                     DropdownMenu(

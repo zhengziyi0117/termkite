@@ -411,37 +411,27 @@ fun ModeControlSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
+        val isYoloNow = currentPermissionMode.equals("yolo", ignoreCase = true)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Clean single-aligned header (no raw emoji)
+            // Pixel-aligned header matching the exact 14dp + 36dp + 12dp grid of every card row below
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (currentPermissionMode.equals("yolo", ignoreCase = true)) {
-                            Icons.Rounded.Bolt
-                        } else {
-                            Icons.Rounded.Security
-                        },
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                SheetLeadingIconBadge(
+                    icon = if (isYoloNow) Icons.Rounded.Bolt else Icons.Rounded.Security,
+                    containerColor = accent.copy(alpha = 0.16f),
+                    contentColor = accent,
+                )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = badge,
@@ -459,7 +449,7 @@ fun ModeControlSheet(
                 }
             }
 
-            // Agent-specific mode actions (strictly single-line aligned, uniform 40dp height)
+            // Agent-specific mode actions (uniform 14dp + 36dp badge + 12dp gap alignment)
             when {
                 lower.contains("claude") -> {
                     Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
@@ -477,8 +467,12 @@ fun ModeControlSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(Icons.Rounded.Tune, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
-                                Text("切换审批模式 (Shift+Tab)", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                SheetLeadingIconBadge(
+                                    icon = Icons.Rounded.Tune,
+                                    containerColor = cs.primaryContainer,
+                                    contentColor = cs.onPrimaryContainer,
+                                )
+                                Text("切换审批模式 (Shift+Tab)", style = MaterialTheme.typography.titleSmall, maxLines = 1)
                             }
                         }
                         ExpressiveGroupedRow(
@@ -495,8 +489,12 @@ fun ModeControlSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(Icons.Rounded.Security, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                                Text("/permissions 权限菜单", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                SheetLeadingIconBadge(
+                                    icon = Icons.Rounded.Security,
+                                    containerColor = cs.surfaceContainerHighest,
+                                    contentColor = cs.onSurfaceVariant,
+                                )
+                                Text("/permissions 权限菜单", style = MaterialTheme.typography.titleSmall, maxLines = 1)
                             }
                         }
                     }
@@ -517,8 +515,12 @@ fun ModeControlSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Icon(Icons.Rounded.Security, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
-                            Text("/approvals 审批与沙箱模式", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            SheetLeadingIconBadge(
+                                icon = Icons.Rounded.Security,
+                                containerColor = cs.primaryContainer,
+                                contentColor = cs.onPrimaryContainer,
+                            )
+                            Text("/approvals 审批与沙箱模式", style = MaterialTheme.typography.titleSmall, maxLines = 1)
                         }
                     }
                 }
@@ -539,9 +541,13 @@ fun ModeControlSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(Icons.Rounded.Tune, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("循环切换审批模式 (Shift+Tab)", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                SheetLeadingIconBadge(
+                                    icon = Icons.Rounded.Tune,
+                                    containerColor = cs.primaryContainer,
+                                    contentColor = cs.onPrimaryContainer,
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("循环切换审批模式 (Shift+Tab)", style = MaterialTheme.typography.titleSmall, maxLines = 1)
                                     Text(
                                         text = "在 Auto / Accept Edits / Plan 间原地切换",
                                         style = MaterialTheme.typography.bodySmall,
@@ -555,7 +561,7 @@ fun ModeControlSheet(
                         // Workflow prompt prefills (fills composer so user can type the task!)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             ModeActionPill(
@@ -590,7 +596,7 @@ fun ModeControlSheet(
                 }
             }
 
-            // Borderless compact YOLO launch row (zero ugly CLI flag wrapping!)
+            // Borderless compact YOLO launch row (aligned to exact same 14dp + 36dp + 12dp grid!)
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = cs.surfaceContainer,
@@ -603,20 +609,11 @@ fun ModeControlSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(SemanticColors.Coral.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Bolt,
-                            contentDescription = null,
-                            tint = SemanticColors.Coral,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
+                    SheetLeadingIconBadge(
+                        icon = if (isYoloNow) Icons.Rounded.Add else Icons.Rounded.Bolt,
+                        containerColor = if (isYoloNow) cs.secondaryContainer else SemanticColors.Coral.copy(alpha = 0.16f),
+                        contentColor = if (isYoloNow) cs.onSecondaryContainer else SemanticColors.Coral,
+                    )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "YOLO 全放开新会话",
@@ -647,6 +644,28 @@ fun ModeControlSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SheetLeadingIconBadge(
+    icon: ImageVector,
+    containerColor: Color,
+    contentColor: Color,
+) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(19.dp),
+        )
     }
 }
 
@@ -1439,12 +1458,17 @@ fun ModelPickerSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                AgentBrandGlyph(
-                                    agentKind = family.brandKey,
-                                    size = 18.dp,
-                                    preferColor = !isSelected,
-                                    tintOverride = if (isSelected) cs.onPrimaryContainer else null,
-                                )
+                                Box(
+                                    modifier = Modifier.size(28.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AgentBrandGlyph(
+                                        agentKind = family.brandKey,
+                                        size = 20.dp,
+                                        preferColor = !isSelected,
+                                        tintOverride = if (isSelected) cs.onPrimaryContainer else null,
+                                    )
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1502,7 +1526,7 @@ fun ModelPickerSheet(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 28.dp)
+                                        .padding(start = 38.dp)
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically,

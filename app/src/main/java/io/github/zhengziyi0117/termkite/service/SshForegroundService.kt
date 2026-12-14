@@ -21,6 +21,7 @@ import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.TermKiteApp
 import io.github.zhengziyi0117.termkite.ui.components.renderAgentNotificationBadge
 import io.github.zhengziyi0117.termkite.ui.components.resolveAgentBrand
+import io.github.zhengziyi0117.termkite.ui.components.stripLeadingHarnessPrefix
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -327,7 +328,8 @@ class SshForegroundService : Service() {
             }
 
             val contentTitle = when {
-                hasAgent && state.agentTitle.isNotBlank() && brand.hasDistinctBrandIcon -> state.agentTitle
+                hasAgent && state.agentTitle.isNotBlank() && brand.hasDistinctBrandIcon ->
+                    stripLeadingHarnessPrefix(state.agentTitle, state.agentKind)
                 hasAgent && state.agentTitle.isNotBlank() -> "${brand.displayName} · ${state.agentTitle}"
                 hasAgent && brand.hasDistinctBrandIcon -> state.hostTitle
                 hasAgent -> "${brand.displayName} · ${state.hostTitle}"

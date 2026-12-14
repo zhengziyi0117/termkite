@@ -759,12 +759,14 @@ fun EffortPickerSheet(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
             ) {
                 AgentBrandAvatar(
                     agentKind = agentName,
-                    size = 38.dp,
+                    size = 36.dp,
                     isAgent = true,
                     status = "idle",
                 )
@@ -780,6 +782,12 @@ fun EffortPickerSheet(
 
             levels.forEachIndexed { idx, (level, title, desc) ->
                 val isSelected = activeEffort.equals(level, ignoreCase = true)
+                val levelTint = when (level) {
+                    "max", "xhigh" -> SemanticColors.Coral
+                    "high" -> SemanticColors.Indigo
+                    "medium" -> SemanticColors.Emerald
+                    else -> cs.onSurfaceVariant
+                }
                 ExpressiveGroupedRow(
                     shape = groupedItemShape(idx, levels.size),
                     containerColor = if (isSelected) cs.primaryContainer else cs.surfaceContainer,
@@ -791,23 +799,26 @@ fun EffortPickerSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = if (isSelected) {
-                                cs.onPrimaryContainer
-                            } else when (level) {
-                                "max", "xhigh" -> SemanticColors.Coral
-                                "high" -> SemanticColors.Indigo
-                                "medium" -> SemanticColors.Emerald
-                                else -> cs.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(19.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) cs.primary.copy(alpha = 0.16f) else levelTint.copy(alpha = 0.14f),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = if (isSelected) cs.onPrimaryContainer else levelTint,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 title,
