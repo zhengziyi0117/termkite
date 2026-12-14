@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Sort
@@ -267,6 +268,14 @@ fun SftpScreen(
         Box {
             ExpressiveTopBar(
                 title = currentSession?.label?.removeSuffix(" · Herdr") ?: "文件",
+                leading = {
+                    ExpressiveIconButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回主机",
+                        size = 36.dp,
+                        onClick = onOpenHosts,
+                    )
+                },
                 titleExtra = {
                     if (liveByHost.size > 1) {
                         Icon(

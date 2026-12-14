@@ -150,7 +150,9 @@ import io.github.zhengziyi0117.termkite.ui.components.ActiveBackgroundActivitySt
 import io.github.zhengziyi0117.termkite.ui.components.AgentBrandAvatar
 import io.github.zhengziyi0117.termkite.ui.components.AttachmentActionSheet
 import io.github.zhengziyi0117.termkite.ui.components.BackgroundActivitySheet
+import io.github.zhengziyi0117.termkite.ui.components.ChatAttachmentPendingStrip
 import io.github.zhengziyi0117.termkite.ui.components.ChatContextSheet
+import io.github.zhengziyi0117.termkite.ui.components.ChatControlSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatRemoteFileViewerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ConversationStickyHeader
 import io.github.zhengziyi0117.termkite.ui.components.EffortPickerSheet
@@ -164,8 +166,10 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSegmentedGroup
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveWavyProgress
+import io.github.zhengziyi0117.termkite.ui.components.FullScreenImagePreviewDialog
 import io.github.zhengziyi0117.termkite.ui.components.GitDiffSheet
 import io.github.zhengziyi0117.termkite.ui.components.HarnessInfoSheet
+import io.github.zhengziyi0117.termkite.ui.components.ImagePreviewRequest
 import io.github.zhengziyi0117.termkite.ui.components.LiveContextQuotaGauge
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
@@ -180,6 +184,7 @@ import io.github.zhengziyi0117.termkite.ui.components.ShimmerListSkeleton
 import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSheet
 import io.github.zhengziyi0117.termkite.ui.components.ToolCallDetailSheet
 import io.github.zhengziyi0117.termkite.ui.components.TurnQuickJumpSheet
+import io.github.zhengziyi0117.termkite.ui.components.UserMessageAttachmentParser
 import io.github.zhengziyi0117.termkite.ui.components.buildAgentLaunchCommand
 import io.github.zhengziyi0117.termkite.ui.components.formatByteSize
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
@@ -206,6 +211,7 @@ fun HerdrScreen(
     sessionManager: SessionManager,
     onSelectHostSession: (Long) -> Unit,
     onAttachRawTerminal: (ActiveSession, targetId: String?) -> Unit,
+    onOpenHostFiles: () -> Unit,
     onInstallHerdr: (ActiveSession) -> Unit,
     onOpenHosts: () -> Unit,
 ) {
@@ -240,6 +246,14 @@ fun HerdrScreen(
         if (persistedItemId == null) null
         else dashboards[sid]?.items?.find { it.id == persistedItemId }
             ?: cachedOpenedItem?.takeIf { it.id == persistedItemId }
+    }
+
+    // Clear stale conversation key if dashboard loaded and target item no longer exists.
+    LaunchedEffect(persistedItemId, currentSession?.sessionId, dashboards, openedItem) {
+        val sid = currentSession?.sessionId ?: return@LaunchedEffect
+        if (persistedItemId != null && dashboards[sid] != null && openedItem == null) {
+            sessionManager.setActiveHerdrConversation(null, null)
+        }
     }
 
     // Only poll the session list when the list view itself is visible (eliminates redundant list+chat overlap).
@@ -288,6 +302,7 @@ fun HerdrScreen(
                 cachedOpenedItem = null
                 sessionManager.setActiveHerdrConversation(null, null)
             },
+            onOpenHostFiles = onOpenHostFiles,
             onOpenRawTerminal = { onAttachRawTerminal(currentSession, latestItem.id) },
             onKillConversation = {
                 scope.launch {
@@ -362,10 +377,18 @@ fun HerdrScreen(
             .fillMaxSize()
             .background(cs.background),
     ) {
-        // Unified single-line 56dp M3E Top Bar (no bulky 4-tile telemetry dashboard!)
+        // Unified single-line 56dp M3E Top Bar (with leading ← back to Hosts)
         Box {
             ExpressiveTopBar(
                 title = currentSession.label.removeSuffix(" · Herdr"),
+                leading = {
+                    ExpressiveIconButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回主机",
+                        size = 36.dp,
+                        onClick = onOpenHosts,
+                    )
+                },
                 titleExtra = {
                     if (liveByHost.size > 1) {
                         Icon(
@@ -753,6 +776,7 @@ private fun HerdrAiChatView(
     preferences: AppPreferences,
     sessionManager: SessionManager,
     onBack: () -> Unit,
+    onOpenHostFiles: () -> Unit,
     onOpenRawTerminal: () -> Unit,
     onKillConversation: () -> Unit,
     onStartNewYoloSession: (agentId: String, cwd: String) -> Unit,
@@ -786,7 +810,7 @@ private fun HerdrAiChatView(
     var optimisticEffort by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
     var optimisticFastMode by remember(session.sessionId, item.id) { mutableStateOf<Boolean?>(null) }
 
-    var showMoreMenu by remember { mutableStateOf(false) }
+    var showControlSheet by remember { mutableStateOf(false) }
     var showRawPeek by remember { mutableStateOf(false) }
     var showContextSheet by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
@@ -801,6 +825,7 @@ private fun HerdrAiChatView(
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showRemoteFileSheet by remember { mutableStateOf(false) }
     var previewFileLink by remember { mutableStateOf<ParsedFileLink?>(null) }
+    var previewImageRequest by remember { mutableStateOf<ImagePreviewRequest?>(null) }
     var selectedToolDetail by remember { mutableStateOf<ChatToolCallDto?>(null) }
 
     val codeFont = remember(preferences.terminalFontFamily, preferences.customFontPath) {
@@ -1125,11 +1150,11 @@ private fun HerdrAiChatView(
     }
 
     val contextPct = contextInfo.contextPercent.coerceIn(-1, 100)
-    val (permIcon, permTint) = when (effectivePermissionMode.lowercase()) {
-        "yolo", "bypass" -> Icons.Rounded.Bolt to SemanticColors.Coral
-        "plan" -> Icons.Rounded.Map to SemanticColors.Indigo
-        "auto", "accept_edits" -> Icons.Rounded.AutoAwesome to SemanticColors.Emerald
-        else -> Icons.Rounded.Security to cs.onSurfaceVariant
+    val (permIcon, permLabel, permTint) = when (effectivePermissionMode.lowercase()) {
+        "yolo", "bypass" -> Triple(Icons.Rounded.Bolt, "YOLO", SemanticColors.Coral)
+        "plan" -> Triple(Icons.Rounded.Map, "规划", SemanticColors.Indigo)
+        "auto", "accept_edits" -> Triple(Icons.Rounded.AutoAwesome, "自动", SemanticColors.Emerald)
+        else -> Triple(Icons.Rounded.Security, "默认", cs.onSurfaceVariant)
     }
 
     Column(
@@ -1138,7 +1163,7 @@ private fun HerdrAiChatView(
             .background(cs.background)
             .imePadding(),
     ) {
-        // Ultra-clean single-row 56dp M3E Chat Top Bar (zero pill clutter!)
+        // Ultra-clean single-row 56dp Chat TopBar (only 2 uncluttered controls on right)
         Surface(
             color = cs.background,
             tonalElevation = 0.dp,
@@ -1229,98 +1254,18 @@ private fun HerdrAiChatView(
                     }
                 }
 
-                // Pure Icon Controls (Permission, Live Context+Quota Ring Gauge, More)
-                ExpressiveIconButton(
-                    icon = permIcon,
-                    contentDescription = "权限与模式",
-                    contentColor = permTint,
-                    size = 36.dp,
-                    onClick = { showModeSheet = true },
-                )
+                // Only 2 clean controls on the right: Live Context/Quota Ring + Unified Control Sheet
                 LiveContextQuotaGauge(
                     contextPercent = contextPct,
                     quotaRemainingPercent = headlineQuota?.remainingPercent ?: -1,
                     onClick = { showContextSheet = true },
                 )
-                Box {
-                    ExpressiveIconButton(
-                        icon = Icons.Rounded.MoreVert,
-                        contentDescription = "更多",
-                        size = 36.dp,
-                        onClick = { showMoreMenu = true },
-                    )
-                    DropdownMenu(
-                        expanded = showMoreMenu,
-                        onDismissRequest = { showMoreMenu = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("命令 / 技能") },
-                            leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null) },
-                            onClick = {
-                                showMoreMenu = false
-                                showSlashSheet = true
-                            },
-                        )
-                        if (activities.isNotEmpty()) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (runningActivities.isNotEmpty()) {
-                                            "Subagents / 后台 (${runningActivities.size} 运行中)"
-                                        } else {
-                                            "Subagents / 后台任务 (${activities.size})"
-                                        },
-                                    )
-                                },
-                                leadingIcon = { Icon(Icons.Rounded.Hub, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showActivitySheet = true
-                                },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("工作区改动 (Diff)") },
-                            leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null) },
-                            onClick = {
-                                showMoreMenu = false
-                                showGitDiffSheet = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("恢复历史会话") },
-                            leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null) },
-                            onClick = {
-                                showMoreMenu = false
-                                showResumeSheet = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("原始输出") },
-                            leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
-                            onClick = {
-                                showMoreMenu = false
-                                showRawPeek = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("打开终端") },
-                            leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
-                            onClick = {
-                                showMoreMenu = false
-                                onOpenRawTerminal()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("结束对话", color = cs.error) },
-                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = cs.error) },
-                            onClick = {
-                                showMoreMenu = false
-                                onKillConversation()
-                            },
-                        )
-                    }
-                }
+                ExpressiveIconButton(
+                    icon = Icons.Rounded.MoreVert,
+                    contentDescription = "会话配置与工具",
+                    size = 36.dp,
+                    onClick = { showControlSheet = true },
+                )
             }
         }
 
@@ -1454,6 +1399,7 @@ private fun HerdrAiChatView(
                                 message = msg,
                                 sessionId = session.sessionId,
                                 sessionManager = sessionManager,
+                                onOpenImagePreview = { req -> previewImageRequest = req },
                                 onOpenFileLink = { link -> previewFileLink = link },
                             )
                         } else {
@@ -1472,6 +1418,7 @@ private fun HerdrAiChatView(
                             pending = pending,
                             sessionId = session.sessionId,
                             sessionManager = sessionManager,
+                            onOpenImagePreview = { req -> previewImageRequest = req },
                             onOpenFileLink = { link -> previewFileLink = link },
                             onRetry = { sessionManager.retryOutgoingMessage(session.sessionId, session.hostId, item.id, pending.id) },
                             onRestoreDraft = { sessionManager.restoreOutgoingToDraft(session.sessionId, session.hostId, item.id, pending.id) },
@@ -1729,129 +1676,69 @@ private fun HerdrAiChatView(
             }
         }
 
-        // Pending Attachments Preview Strip
+        // Pending Attachments Preview Strip (tappable full-screen image zoom & remote file viewer)
         AnimatedVisibility(visible = uploadingAttachment || pendingAttachments.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (uploadingAttachment) {
-                    item(key = "uploading_spinner") {
-                        Surface(shape = CircleShape, color = cs.primaryContainer) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = cs.onPrimaryContainer)
-                                Text("上传中…", style = MaterialTheme.typography.labelSmall, color = cs.onPrimaryContainer)
-                            }
-                        }
+            ChatAttachmentPendingStrip(
+                uploading = uploadingAttachment,
+                attachments = pendingAttachments,
+                onPreviewImage = { att ->
+                    previewImageRequest = ImagePreviewRequest(
+                        title = att.displayName,
+                        remotePath = att.remotePath,
+                        localPreviewPath = att.localPreviewPath,
+                        fallbackThumbnail = att.thumbnail,
+                        sizeBytes = att.sizeBytes,
+                        pendingAttachmentId = att.id,
+                    )
+                },
+                onPreviewFile = { att ->
+                    if (UserMessageAttachmentParser.isImagePath(att.remotePath)) {
+                        previewImageRequest = ImagePreviewRequest(
+                            title = att.displayName,
+                            remotePath = att.remotePath,
+                            localPreviewPath = att.localPreviewPath,
+                            fallbackThumbnail = att.thumbnail,
+                            sizeBytes = att.sizeBytes,
+                            pendingAttachmentId = att.id,
+                        )
+                    } else {
+                        previewFileLink = ParsedFileLink(path = att.remotePath)
                     }
-                }
-                items(pendingAttachments, key = { it.id }) { att ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainerHigh,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            val thumb = att.thumbnail
-                            if (att.isImage && thumb != null) {
-                                Image(
-                                    bitmap = thumb.asImageBitmap(),
-                                    contentDescription = att.displayName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(8.dp)),
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(if (att.isRemoteRef) cs.tertiaryContainer else cs.secondaryContainer),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = if (att.isRemoteRef) Icons.Rounded.Code else Icons.Rounded.Description,
-                                        contentDescription = null,
-                                        tint = if (att.isRemoteRef) cs.onTertiaryContainer else cs.onSecondaryContainer,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.widthIn(max = 130.dp)) {
-                                Text(
-                                    text = if (att.isRemoteRef) "@${att.displayName}" else att.displayName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = cs.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (!att.isRemoteRef) {
-                                    Text(
-                                        text = formatByteSize(att.sizeBytes),
-                                        fontSize = 10.sp,
-                                        color = cs.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { sessionManager.removeChatAttachment(session.sessionId, item.id, att.id) },
-                                modifier = Modifier.size(22.dp),
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "移除", modifier = Modifier.size(14.dp), tint = cs.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
+                },
+                onRemove = { att ->
+                    sessionManager.removeChatAttachment(session.sessionId, item.id, att.id)
+                },
+            )
         }
 
-        // Floating M3E Pill Composer — pixel-aligned 40dp controls, borderless pill container
+        // ChatGPT-style Grounded 2-Row Composer Dock:
+        // Input sits spaciously on top; bottom toolbar NEVER disappears while typing
+        // and smoothly rides down with the keyboard to stay anchored at the bottom.
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(26.dp),
             color = cs.surfaceContainerHigh,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ExpressiveIconButton(
-                    icon = Icons.Rounded.Add,
-                    contentDescription = "附件",
-                    containerColor = cs.surfaceContainerHighest,
-                    contentColor = cs.onSurface,
-                    size = 40.dp,
-                    iconSize = 20.dp,
-                    onClick = { showAttachmentSheet = true },
-                )
-
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 40.dp, max = 132.dp)
-                        .padding(horizontal = 6.dp, vertical = 9.dp),
+                        .fillMaxWidth()
+                        .heightIn(min = 26.dp, max = 148.dp)
+                        .padding(end = 4.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (composerText.isEmpty()) {
                         Text(
                             text = "输入消息或 / 命令…",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = cs.onSurfaceVariant.copy(alpha = 0.75f),
+                            color = cs.onSurfaceVariant.copy(alpha = 0.72f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1861,96 +1748,199 @@ private fun HerdrAiChatView(
                         onValueChange = { sessionManager.updateChatDraft(session.hostId, item.id, it) },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
                         cursorBrush = SolidColor(cs.primary),
-                        maxLines = 5,
+                        maxLines = 6,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
-                // Hide secondary icons while typing so text area stays spacious
-                if (composerText.isEmpty()) {
+                // Persistent bottom action row inside the composer dock
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     ExpressiveIconButton(
-                        icon = Icons.Rounded.Bolt,
-                        contentDescription = "斜杠命令",
-                        size = 40.dp,
-                        iconSize = 20.dp,
-                        onClick = { showSlashSheet = true },
+                        icon = Icons.Rounded.Add,
+                        contentDescription = "附件与引用",
+                        containerColor = cs.surfaceContainerHighest,
+                        contentColor = cs.onSurface,
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        onClick = { showAttachmentSheet = true },
                     )
                     ExpressiveIconButton(
                         icon = Icons.Rounded.PhotoLibrary,
-                        contentDescription = "图片",
-                        size = 40.dp,
-                        iconSize = 20.dp,
+                        contentDescription = "相册图片",
+                        containerColor = Color.Transparent,
+                        contentColor = cs.onSurfaceVariant,
+                        size = 34.dp,
+                        iconSize = 19.dp,
                         onClick = { imagePickerLauncher.launch("image/*") },
                     )
-                }
+                    // Clean '/' pill for slash commands (no duplicate lightning bolt icon)
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.surfaceContainerHighest,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .clickable { showSlashSheet = true },
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "/",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    // Compact Permission Mode pill right in the composer dock
+                    Surface(
+                        shape = CircleShape,
+                        color = permTint.copy(alpha = if (isDark) 0.18f else 0.12f),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .clickable { showModeSheet = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = permIcon,
+                                contentDescription = "权限模式",
+                                tint = permTint,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = permLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = permTint,
+                                maxLines = 1,
+                            )
+                        }
+                    }
 
-                val canSend = !sending && !uploadingAttachment && (composerText.isNotBlank() || pendingAttachments.isNotEmpty())
-                if (liveStatus == "working" && composerText.isBlank() && pendingAttachments.isEmpty()) {
-                    ExpressiveIconButton(
-                        icon = Icons.Rounded.Stop,
-                        contentDescription = "停止",
-                        containerColor = cs.errorContainer,
-                        contentColor = cs.onErrorContainer,
-                        size = 40.dp,
-                        iconSize = 20.dp,
-                        onClick = {
-                            scope.launch {
-                                sessionManager.sendHerdrKeys(session.sessionId, item.id, listOf("C-c"))
-                                delay(300)
-                                pollChat()
-                            }
-                        },
-                    )
-                } else {
-                    ExpressiveIconButton(
-                        icon = Icons.Rounded.ArrowUpward,
-                        contentDescription = "发送",
-                        enabled = canSend,
-                        containerColor = if (canSend) cs.primary else cs.surfaceContainerHighest,
-                        contentColor = if (canSend) cs.onPrimary else cs.onSurfaceVariant,
-                        size = 40.dp,
-                        iconSize = 20.dp,
-                        onClick = {
-                            val rawText = composerText.trim()
-                            val atts = pendingAttachments
-                            // Route pure slash commands through the by-harness native adapter
-                            // so query/config/lifecycle commands never leak as dead terminal turns.
-                            if (atts.isEmpty() && rawText.startsWith("/")) {
-                                executeHarnessInput(rawText, fromMenuClick = false)
-                                return@ExpressiveIconButton
-                            }
-                            val composed = buildString {
-                                val remoteRefs = atts.filter { it.isRemoteRef }
-                                val uploaded = atts.filterNot { it.isRemoteRef }
-                                if (remoteRefs.isNotEmpty()) {
-                                    append(remoteRefs.joinToString(" ") { "@${it.displayName}" })
-                                    append("\n")
+                    Spacer(Modifier.weight(1f))
+
+                    val canSend = !sending && !uploadingAttachment && (composerText.isNotBlank() || pendingAttachments.isNotEmpty())
+                    if (liveStatus == "working" && composerText.isBlank() && pendingAttachments.isEmpty()) {
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.Stop,
+                            contentDescription = "停止",
+                            containerColor = cs.errorContainer,
+                            contentColor = cs.onErrorContainer,
+                            size = 36.dp,
+                            iconSize = 18.dp,
+                            onClick = {
+                                scope.launch {
+                                    sessionManager.sendHerdrKeys(session.sessionId, item.id, listOf("C-c"))
+                                    delay(300)
+                                    pollChat()
                                 }
-                                if (rawText.isNotEmpty()) {
-                                    append(rawText)
-                                } else if (uploaded.any { it.isImage }) {
-                                    append("请查看以下图片并分析：")
-                                } else if (uploaded.isNotEmpty()) {
-                                    append("请查看以下附件文件：")
+                            },
+                        )
+                    } else {
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.ArrowUpward,
+                            contentDescription = "发送",
+                            enabled = canSend,
+                            containerColor = if (canSend) cs.primary else cs.surfaceContainerHighest,
+                            contentColor = if (canSend) cs.onPrimary else cs.onSurfaceVariant,
+                            size = 36.dp,
+                            iconSize = 18.dp,
+                            onClick = {
+                                val rawText = composerText.trim()
+                                val atts = pendingAttachments
+                                // Route pure slash commands through the by-harness native adapter
+                                // so query/config/lifecycle commands never leak as dead terminal turns.
+                                if (atts.isEmpty() && rawText.startsWith("/")) {
+                                    executeHarnessInput(rawText, fromMenuClick = false)
+                                    return@ExpressiveIconButton
                                 }
-                                if (uploaded.isNotEmpty()) {
-                                    append("\n")
-                                    uploaded.forEach { u ->
-                                        val tag = if (u.isImage) "[图片]" else "[附件]"
-                                        append("$tag ${u.remotePath}\n")
+                                val composed = buildString {
+                                    val remoteRefs = atts.filter { it.isRemoteRef }
+                                    val uploaded = atts.filterNot { it.isRemoteRef }
+                                    if (remoteRefs.isNotEmpty()) {
+                                        append(remoteRefs.joinToString(" ") { "@${it.displayName}" })
+                                        append("\n")
                                     }
-                                }
-                            }.trim()
+                                    if (rawText.isNotEmpty()) {
+                                        append(rawText)
+                                    } else if (uploaded.any { it.isImage }) {
+                                        append("请查看以下图片并分析：")
+                                    } else if (uploaded.isNotEmpty()) {
+                                        append("请查看以下附件文件：")
+                                    }
+                                    if (uploaded.isNotEmpty()) {
+                                        append("\n")
+                                        uploaded.forEach { u ->
+                                            val tag = if (u.isImage) "[图片]" else "[附件]"
+                                            append("$tag ${u.remotePath}\n")
+                                        }
+                                    }
+                                }.trim()
 
-                            if (composed.isEmpty()) return@ExpressiveIconButton
-                            sessionManager.updateChatDraft(session.hostId, item.id, "")
-                            sessionManager.clearChatAttachments(session.sessionId, item.id)
-                            dispatchPrompt(composed, showOptimistic = true)
-                        },
-                    )
+                                if (composed.isEmpty()) return@ExpressiveIconButton
+                                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                                sessionManager.clearChatAttachments(session.sessionId, item.id)
+                                dispatchPrompt(composed, showOptimistic = true)
+                            },
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (showControlSheet) {
+        ChatControlSheet(
+            agentName = agentName,
+            sessionTitle = item.title.ifBlank { shortPath(effectiveCwd).ifBlank { "对话" } },
+            cwd = effectiveCwd,
+            modelSummary = ModelCatalogGrouper.formatCompactHeaderModel(
+                activeModel = activeModel,
+                activeEffort = activeEffort,
+                fastMode = activeFastMode,
+            ),
+            permissionMode = effectivePermissionMode,
+            contextPercent = contextPct,
+            quotaRemainingPercent = headlineQuota?.remainingPercent ?: -1,
+            totalActivities = activities.size,
+            runningActivities = runningActivities.size,
+            onDismiss = { showControlSheet = false },
+            onOpenModelPicker = { showModelSheet = true },
+            onOpenModeControl = { showModeSheet = true },
+            onOpenContextUsage = { showContextSheet = true },
+            onOpenSlashCommands = { showSlashSheet = true },
+            onOpenBackgroundActivities = { showActivitySheet = true },
+            onOpenGitDiff = { showGitDiffSheet = true },
+            onOpenResumeHistory = { showResumeSheet = true },
+            onOpenHostFiles = onOpenHostFiles,
+            onOpenRawTerminal = onOpenRawTerminal,
+            onOpenRawOutput = { showRawPeek = true },
+            onKillConversation = onKillConversation,
+        )
+    }
+
+    previewImageRequest?.let { req ->
+        FullScreenImagePreviewDialog(
+            request = req,
+            sessionId = session.sessionId,
+            sessionManager = sessionManager,
+            onDismiss = { previewImageRequest = null },
+            onRemovePending = req.pendingAttachmentId?.let { attId ->
+                { sessionManager.removeChatAttachment(session.sessionId, item.id, attId) }
+            },
+        )
     }
 
     if (showContextSheet) {
@@ -2238,23 +2228,21 @@ private fun HerdrAiChatView(
     }
 }
 
-private val USER_IMAGE_TAG_REGEX = Regex("""(?m)^\[图片]\s+(\S+)\s*$""")
-
 @Composable
 private fun UserChatBubble(
     message: ChatMessageDto,
     sessionId: Long,
     sessionManager: SessionManager,
+    onOpenImagePreview: (ImagePreviewRequest) -> Unit,
     onOpenFileLink: (ParsedFileLink) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val parsed = remember(message.text) {
-        val imagePaths = USER_IMAGE_TAG_REGEX.findAll(message.text).map { it.groupValues[1].trim() }.toList()
-        val cleanText = USER_IMAGE_TAG_REGEX.replace(message.text, "").trim()
-        cleanText to imagePaths
+        UserMessageAttachmentParser.parse(message.text)
     }
-    val cleanText = parsed.first
-    val imagePaths = parsed.second
+    val cleanText = parsed.cleanText
+    val imagePaths = parsed.imagePaths
+    val filePaths = parsed.filePaths
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -2262,17 +2250,96 @@ private fun UserChatBubble(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (imagePaths.isNotEmpty()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                imagePaths.take(4).forEach { remotePath ->
+                items(imagePaths, key = { it }) { remotePath ->
                     RemoteChatImageThumb(
                         sessionId = sessionId,
                         remotePath = remotePath,
                         sessionManager = sessionManager,
-                        onClick = { onOpenFileLink(ParsedFileLink(path = remotePath)) },
+                        onClick = { loadedBmp ->
+                            onOpenImagePreview(
+                                ImagePreviewRequest(
+                                    title = UserMessageAttachmentParser.displayFileName(remotePath),
+                                    remotePath = remotePath,
+                                    fallbackThumbnail = loadedBmp,
+                                ),
+                            )
+                        },
                     )
+                }
+            }
+        }
+        if (filePaths.isNotEmpty()) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                filePaths.forEach { remotePath ->
+                    val displayName = UserMessageAttachmentParser.displayFileName(remotePath)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.surfaceContainerHigh,
+                        modifier = Modifier
+                            .widthIn(max = 280.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                if (UserMessageAttachmentParser.isImagePath(remotePath)) {
+                                    onOpenImagePreview(
+                                        ImagePreviewRequest(
+                                            title = displayName,
+                                            remotePath = remotePath,
+                                        ),
+                                    )
+                                } else {
+                                    onOpenFileLink(ParsedFileLink(path = remotePath))
+                                }
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(cs.secondaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    tint = cs.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "点击预览文件",
+                                    fontSize = 10.5.sp,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2306,7 +2373,7 @@ private fun RemoteChatImageThumb(
     sessionId: Long,
     remotePath: String,
     sessionManager: SessionManager,
-    onClick: () -> Unit,
+    onClick: (Bitmap?) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     var bmp by remember(sessionId, remotePath) { mutableStateOf<Bitmap?>(null) }
@@ -2322,15 +2389,15 @@ private fun RemoteChatImageThumb(
         shape = RoundedCornerShape(16.dp),
         color = cs.surfaceContainerHigh,
         modifier = Modifier
-            .size(width = 132.dp, height = 96.dp)
+            .size(width = 140.dp, height = 104.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .clickable { onClick(bmp) },
     ) {
         val loaded = bmp
         when {
             loaded != null -> Image(
                 bitmap = loaded.asImageBitmap(),
-                contentDescription = remotePath.substringAfterLast('/'),
+                contentDescription = UserMessageAttachmentParser.displayFileName(remotePath),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -2346,7 +2413,7 @@ private fun RemoteChatImageThumb(
                 ) {
                     Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
                     Text(
-                        text = remotePath.substringAfterLast('/'),
+                        text = UserMessageAttachmentParser.displayFileName(remotePath),
                         fontSize = 10.sp,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
@@ -2369,6 +2436,7 @@ private fun PendingUserOutgoingBubble(
     pending: PendingOutgoingMessage,
     sessionId: Long,
     sessionManager: SessionManager,
+    onOpenImagePreview: (ImagePreviewRequest) -> Unit,
     onOpenFileLink: (ParsedFileLink) -> Unit,
     onRetry: () -> Unit,
     onRestoreDraft: () -> Unit,
@@ -2384,6 +2452,7 @@ private fun PendingUserOutgoingBubble(
             message = ChatMessageDto(id = pending.id, role = "user", text = pending.text),
             sessionId = sessionId,
             sessionManager = sessionManager,
+            onOpenImagePreview = onOpenImagePreview,
             onOpenFileLink = onOpenFileLink,
         )
         when (pending.state) {

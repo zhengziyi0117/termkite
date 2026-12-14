@@ -1,0 +1,441 @@
+package io.github.zhengziyi0117.termkite.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
+
+/**
+ * Clean, well-organized M3E bottom sheet replacing the cluttered top-right DropdownMenu
+ * inside an AI chat conversation. All rows align strictly on the unified
+ * 14dp horizontal padding + 36dp circular badge + 12dp gap grid.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatControlSheet(
+    agentName: String,
+    sessionTitle: String,
+    cwd: String,
+    modelSummary: String,
+    permissionMode: String,
+    contextPercent: Int,
+    quotaRemainingPercent: Int,
+    totalActivities: Int,
+    runningActivities: Int,
+    onDismiss: () -> Unit,
+    onOpenModelPicker: () -> Unit,
+    onOpenModeControl: () -> Unit,
+    onOpenContextUsage: () -> Unit,
+    onOpenSlashCommands: () -> Unit,
+    onOpenBackgroundActivities: () -> Unit,
+    onOpenGitDiff: () -> Unit,
+    onOpenResumeHistory: () -> Unit,
+    onOpenHostFiles: () -> Unit,
+    onOpenRawTerminal: () -> Unit,
+    onOpenRawOutput: () -> Unit,
+    onKillConversation: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val isDark = cs.background.luminance() < 0.5f
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    val (permIcon, permLabel, permTint) = when (permissionMode.lowercase()) {
+        "yolo", "bypass" -> Triple(Icons.Rounded.Bolt, "YOLO", SemanticColors.Coral)
+        "plan" -> Triple(Icons.Rounded.Map, "规划", SemanticColors.Indigo)
+        "auto", "accept_edits" -> Triple(Icons.Rounded.AutoAwesome, "自动", SemanticColors.Emerald)
+        else -> Triple(Icons.Rounded.Security, "默认", cs.onSurfaceVariant)
+    }
+
+    val usageSummary = buildString {
+        if (contextPercent >= 0) append("${contextPercent}%")
+        if (quotaRemainingPercent >= 0) {
+            if (isNotEmpty()) append(" · ")
+            append("剩${quotaRemainingPercent}%")
+        }
+        if (isEmpty()) append("查看详情")
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Header aligned to the same 14dp + 36dp + 12dp grid
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AgentBrandAvatar(
+                    agentKind = agentName,
+                    size = 36.dp,
+                    isAgent = true,
+                    isDark = isDark,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stripLeadingHarnessPrefix(sessionTitle, agentName).ifBlank { "当前会话" },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (cwd.isNotBlank()) {
+                        Text(
+                            text = cwd,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            // 3 compact quick-status cards (Model / Mode / Usage)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                QuickStatusTile(
+                    icon = Icons.Rounded.Tune,
+                    iconTint = cs.primary,
+                    label = "模型",
+                    value = modelSummary.ifBlank { "默认" },
+                    onClick = {
+                        onDismiss()
+                        onOpenModelPicker()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                QuickStatusTile(
+                    icon = permIcon,
+                    iconTint = permTint,
+                    label = "权限",
+                    value = permLabel,
+                    onClick = {
+                        onDismiss()
+                        onOpenModeControl()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                QuickStatusTile(
+                    icon = Icons.Rounded.DataUsage,
+                    iconTint = SemanticColors.Emerald,
+                    label = "额度",
+                    value = usageSummary,
+                    onClick = {
+                        onDismiss()
+                        onOpenContextUsage()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // Section 1: Session tools
+            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+                Text(
+                    text = "会话工具",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 14.dp, bottom = 4.dp),
+                )
+                val showActivitiesRow = totalActivities > 0
+                val toolCount = if (showActivitiesRow) 4 else 3
+                var idx = 0
+                ControlSheetRow(
+                    icon = Icons.Rounded.Code,
+                    badgeBg = cs.primaryContainer,
+                    badgeTint = cs.onPrimaryContainer,
+                    title = "命令与技能",
+                    subtitle = "浏览斜杠命令与快捷技能",
+                    shape = groupedItemShape(idx++, toolCount),
+                    onClick = {
+                        onDismiss()
+                        onOpenSlashCommands()
+                    },
+                )
+                if (showActivitiesRow) {
+                    ControlSheetRow(
+                        icon = Icons.Rounded.Hub,
+                        badgeBg = if (runningActivities > 0) cs.tertiaryContainer else cs.surfaceContainerHighest,
+                        badgeTint = if (runningActivities > 0) cs.onTertiaryContainer else cs.onSurfaceVariant,
+                        title = "Subagents / 后台任务",
+                        subtitle = if (runningActivities > 0) {
+                            "$runningActivities 运行中 · 共 $totalActivities 项"
+                        } else {
+                            "共 $totalActivities 项记录"
+                        },
+                        shape = groupedItemShape(idx++, toolCount),
+                        onClick = {
+                            onDismiss()
+                            onOpenBackgroundActivities()
+                        },
+                    )
+                }
+                ControlSheetRow(
+                    icon = Icons.Rounded.Description,
+                    badgeBg = cs.secondaryContainer,
+                    badgeTint = cs.onSecondaryContainer,
+                    title = "工作区改动 (Diff)",
+                    subtitle = "查看当前目录的 Git 变更",
+                    shape = groupedItemShape(idx++, toolCount),
+                    onClick = {
+                        onDismiss()
+                        onOpenGitDiff()
+                    },
+                )
+                ControlSheetRow(
+                    icon = Icons.Rounded.History,
+                    badgeBg = cs.surfaceContainerHighest,
+                    badgeTint = cs.onSurfaceVariant,
+                    title = "恢复历史会话",
+                    subtitle = "切换或续接该项目的过往对话",
+                    shape = groupedItemShape(idx, toolCount),
+                    onClick = {
+                        onDismiss()
+                        onOpenResumeHistory()
+                    },
+                )
+            }
+
+            // Section 2: Host & Debug shortcuts
+            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+                Text(
+                    text = "主机与终端",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 14.dp, bottom = 4.dp),
+                )
+                ControlSheetRow(
+                    icon = Icons.Rounded.FolderOpen,
+                    badgeBg = cs.surfaceContainerHighest,
+                    badgeTint = cs.onSurfaceVariant,
+                    title = "浏览主机文件",
+                    subtitle = "打开当前主机的 SFTP 文件管理器",
+                    shape = groupedItemShape(0, 3),
+                    onClick = {
+                        onDismiss()
+                        onOpenHostFiles()
+                    },
+                )
+                ControlSheetRow(
+                    icon = Icons.Rounded.Terminal,
+                    badgeBg = cs.surfaceContainerHighest,
+                    badgeTint = cs.onSurfaceVariant,
+                    title = "打开原始终端",
+                    subtitle = "以 TTY 终端附着当前会话",
+                    shape = groupedItemShape(1, 3),
+                    onClick = {
+                        onDismiss()
+                        onOpenRawTerminal()
+                    },
+                )
+                ControlSheetRow(
+                    icon = Icons.Rounded.Description,
+                    badgeBg = cs.surfaceContainerHighest,
+                    badgeTint = cs.onSurfaceVariant,
+                    title = "查看原始输出",
+                    subtitle = "检查底层终端尾部输出日志",
+                    shape = groupedItemShape(2, 3),
+                    onClick = {
+                        onDismiss()
+                        onOpenRawOutput()
+                    },
+                )
+            }
+
+            Spacer(Modifier.height(2.dp))
+
+            // Danger action
+            ControlSheetRow(
+                icon = Icons.Rounded.DeleteOutline,
+                badgeBg = cs.errorContainer,
+                badgeTint = cs.onErrorContainer,
+                title = "结束对话",
+                titleColor = cs.error,
+                subtitle = "终止该 Herdr AI 会话进程",
+                shape = RoundedCornerShape(ExpressiveTokens.GroupOuterRadius),
+                containerColor = cs.errorContainer.copy(alpha = 0.22f),
+                onClick = {
+                    onDismiss()
+                    onKillConversation()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickStatusTile(
+    icon: ImageVector,
+    iconTint: Color,
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = cs.surfaceContainerHigh,
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ControlSheetRow(
+    icon: ImageVector,
+    badgeBg: Color,
+    badgeTint: Color,
+    title: String,
+    subtitle: String,
+    shape: Shape,
+    onClick: () -> Unit,
+    titleColor: Color = MaterialTheme.colorScheme.onSurface,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+) {
+    val cs = MaterialTheme.colorScheme
+    ExpressiveGroupedRow(
+        shape = shape,
+        containerColor = containerColor,
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = badgeTint,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
