@@ -21,7 +21,7 @@
 
 ## 核心特性
 
-- **原生 Material 3 & Material You**：支持深色、浅色与 Android 12+ 壁纸动态取色，UI 全部采用系统原生默认字体，清爽利落。
+- **原生 Material 3 & Material You**：支持深色、浅色与 Android 12+ 壁纸动态取色，界面采用系统默认字体。v3.12.1 起，普通桌面图标的箭头跟随 Android 12+ 系统配色，光标保持白色。启用主题图标后，桌面会统一为箭头和光标着色。
 - **Rust 原生 SSH2 + VT100 引擎**：基于 `russh`（纯 Rust + `ring`）与 `vt100`，通过直接 JNI 零胶水层通信，支持密码与 Ed25519 / PEM 私钥认证、Android Keystore AES-256-GCM 加密存储、内置一键生成 Ed25519 密钥对。
 - **原生 Canvas 终端**：支持 TrueColor / 256 色 / ANSI 样式、CJK 宽字符对齐、2000 行滚动历史、双指捏合缩放字号、Android 输入法完整支持与快捷功能键栏（`ESC` / `TAB` / `CTRL` / `ALT` / 方向键 / `Ctrl+C` / 剪贴板粘贴）。
 - **终端字体完全可定制**：内置 `JetBrains Mono`，可随时切换系统等宽或导入手机本地任意 `.ttf` / `.otf` 字体，并实时预览字号、行高倍率与光标样式（竖线 / 方块 / 下划线）。

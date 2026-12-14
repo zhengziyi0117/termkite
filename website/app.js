@@ -29,7 +29,7 @@
         '自动同时识别远端 Herdr Core (hc) 与 Legacy (herdr)，覆盖 ~/.local/bin、~/.cargo/bin、Homebrew 与 Nix 等常见路径，一键直连活跃会话。',
       f4Title: 'Material You + 终端字体自定义',
       f4Desc:
-        'UI 采用系统原生默认字体与 Android 12+ 动态配色；终端内置 JetBrains Mono，并支持切换系统等宽或导入手机本地 .ttf / .otf 字体与实时预览。',
+        'Android 12+ 支持动态配色，普通桌面图标的箭头跟随系统配色，光标保持白色。终端可选 JetBrains Mono、系统等宽字体或导入本地 .ttf / .otf 字体。',
       f5Title: '后台保活与灵动岛 / 实况通知',
       f5Desc:
         '内置前台保活服务，适配 Android 16 Live Updates 与澎湃焦点通知元数据，状态栏/锁屏实时展示当前主机、延迟与一键断开按钮。',
@@ -84,7 +84,7 @@
         'Automatically probes both Herdr Core (hc) and Legacy (herdr) across ~/.local/bin, ~/.cargo/bin, Homebrew, and Nix paths for one-tap session attach.',
       f4Title: 'Material You + Custom Terminal Fonts',
       f4Desc:
-        'Uses crisp native system UI fonts and Android 12+ Material You colors; switch terminal fonts between JetBrains Mono, System Mono, or imported local .ttf/.otf files.',
+        'On Android 12+, the standard app icon uses the system accent for its arrow and keeps the cursor white. Choose JetBrains Mono, the system monospace font, or a local .ttf or .otf file for the terminal.',
       f5Title: 'Keep-Alive & Live Updates / Island',
       f5Desc:
         'Foreground service with Android 16 Live Updates and HyperIsland metadata displays host status, latency, and one-tap disconnect on status bar and lock screen.',
