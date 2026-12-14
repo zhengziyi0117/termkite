@@ -47,6 +47,7 @@ data class ChatAttachment(
     val isImage: Boolean = false,
     val isRemoteRef: Boolean = false,
     val thumbnail: Bitmap? = null,
+    val localPreviewPath: String? = null,
 )
 
 data class PendingHostKeyPrompt(
@@ -584,11 +585,19 @@ class SessionManager(private val context: Context) {
     }
 
     fun removeChatAttachment(sessionId: Long, targetId: String, attachmentId: String) {
+        val memKey = ConversationKeys.memoryKey(sessionId, targetId)
+        val removed = chatPendingAttachments.value[memKey].orEmpty().find { it.id == attachmentId }
         conversationStore.removeAttachment(sessionId, targetId, attachmentId)
+        removed?.localPreviewPath?.let { path -> runCatching { File(path).delete() } }
     }
 
     fun clearChatAttachments(sessionId: Long, targetId: String) {
+        val memKey = ConversationKeys.memoryKey(sessionId, targetId)
+        val cleared = chatPendingAttachments.value[memKey].orEmpty()
         conversationStore.clearAttachments(sessionId, targetId)
+        cleared.forEach { att ->
+            att.localPreviewPath?.let { path -> runCatching { File(path).delete() } }
+        }
     }
 
     /**
@@ -820,14 +829,29 @@ class SessionManager(private val context: Context) {
             val remoteName = "${if (isImage) "img" else "att"}_${stamp}_$finalName"
             val remotePath = "$remoteDir/$remoteName"
 
+            val previewDir = File(context.cacheDir, "chat_previews").apply { mkdirs() }
+            // Keep preview cache tidy (evict oldest files beyond 20 entries)
+            runCatching {
+                val existing = previewDir.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
+                existing.drop(20).forEach { it.delete() }
+            }
+
             val temp = File.createTempFile("chat_att_", "_$finalName", context.cacheDir)
+            var keepPreviewFile: File? = null
             try {
                 context.contentResolver.openInputStream(srcUri)?.use { inp ->
                     temp.outputStream().use { out -> inp.copyTo(out) }
                 } ?: error("无法读取所选本地文件")
 
                 val bytes = RustBridge.sftpUploadFile(sessionId, temp.absolutePath, remotePath).getOrThrow()
-                val thumb = if (isImage) decodeSafeThumbnail(temp, 160) else null
+                val thumb = if (isImage) decodeSafeThumbnail(temp, 512) else null
+                if (isImage) {
+                    val dest = File(previewDir, "prev_${stamp}_$finalName")
+                    runCatching {
+                        temp.copyTo(dest, overwrite = true)
+                        keepPreviewFile = dest
+                    }
+                }
                 ChatAttachment(
                     id = "att_$stamp",
                     displayName = rawName ?: finalName,
@@ -836,6 +860,7 @@ class SessionManager(private val context: Context) {
                     isImage = isImage,
                     isRemoteRef = false,
                     thumbnail = thumb,
+                    localPreviewPath = keepPreviewFile?.absolutePath,
                 )
             } finally {
                 temp.delete()

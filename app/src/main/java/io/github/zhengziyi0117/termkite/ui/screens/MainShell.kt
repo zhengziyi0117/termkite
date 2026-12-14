@@ -1,5 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.isImeVisible
@@ -56,12 +58,20 @@ import io.github.zhengziyi0117.termkite.data.HostProfile
 import io.github.zhengziyi0117.termkite.data.PendingHostKeyPrompt
 import io.github.zhengziyi0117.termkite.data.SessionManager
 
-enum class MainTab(val label: String) {
+enum class RootTab(val label: String) {
     HOSTS("主机"),
-    HERDR("AI"),
+    SETTINGS("设置"),
+}
+
+enum class HostWorkspaceTab(val label: String) {
+    AI("AI"),
     FILES("文件"),
     TERMINAL("终端"),
-    SETTINGS("设置"),
+}
+
+private sealed interface ShellRoute {
+    data class Root(val tab: RootTab) : ShellRoute
+    data class HostWorkspace(val hostId: String, val tab: HostWorkspaceTab) : ShellRoute
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -81,36 +91,101 @@ fun MainShell(
     val pendingHostKeyPrompt by sessionManager.pendingHostKeyPrompt.collectAsStateWithLifecycle()
     val pendingNotificationNav by sessionManager.pendingNotificationNav.collectAsStateWithLifecycle()
     val herdrDashboards by sessionManager.herdrDashboards.collectAsStateWithLifecycle()
+    val activeConversationKey by sessionManager.activeHerdrConversationKey.collectAsStateWithLifecycle()
 
-    var currentTab by remember { mutableStateOf(MainTab.HOSTS) }
+    var rootTab by remember { mutableStateOf(RootTab.HOSTS) }
+    var workspaceHostId by remember { mutableStateOf<String?>(null) }
+    var hostTab by remember { mutableStateOf(HostWorkspaceTab.AI) }
     var editingHost by remember { mutableStateOf<HostProfile?>(null) }
     var showKeychain by remember { mutableStateOf(false) }
+
+    fun enterHostWorkspace(sessionId: Long, targetTab: HostWorkspaceTab) {
+        val targetSession = sessions.find { it.sessionId == sessionId }
+        sessionManager.selectSession(sessionId)
+        if (targetSession != null) {
+            workspaceHostId = targetSession.hostId
+            hostTab = targetTab
+        }
+    }
+
+    fun exitHostWorkspace() {
+        sessionManager.setActiveHerdrConversation(null, null)
+        workspaceHostId = null
+        rootTab = RootTab.HOSTS
+    }
+
+    // Automatically return to Hosts if all sessions for the currently open host were closed.
+    LaunchedEffect(workspaceHostId, sessions) {
+        val hid = workspaceHostId ?: return@LaunchedEffect
+        if (sessions.none { it.hostId == hid }) {
+            sessionManager.setActiveHerdrConversation(null, null)
+            workspaceHostId = null
+        }
+    }
 
     LaunchedEffect(pendingNotificationNav, sessions, herdrDashboards) {
         val nav = pendingNotificationNav ?: return@LaunchedEffect
         val resolved = sessionManager.resolveValidNotificationTarget(nav)
         if (resolved != null) {
             val (targetSessionId, targetItemId) = resolved
+            val targetSession = sessions.find { it.sessionId == targetSessionId }
             sessionManager.selectSession(targetSessionId)
-            if (nav.openAi) {
-                currentTab = MainTab.HERDR
-                if (!targetItemId.isNullOrBlank()) {
-                    sessionManager.setActiveHerdrConversation(targetSessionId, targetItemId)
+            if (targetSession != null) {
+                workspaceHostId = targetSession.hostId
+                if (nav.openAi) {
+                    hostTab = HostWorkspaceTab.AI
+                    if (!targetItemId.isNullOrBlank()) {
+                        sessionManager.setActiveHerdrConversation(targetSessionId, targetItemId)
+                    }
+                } else {
+                    hostTab = HostWorkspaceTab.TERMINAL
                 }
-            } else {
-                currentTab = MainTab.TERMINAL
             }
         }
         sessionManager.consumeNotificationNav()
     }
 
-    val liveSessionsCount = remember(sessions) { sessions.count { it.connected } }
-    val herdrBadgeCount = remember(sessions, herdrDashboards) {
-        val itemSum = sessions.filter { it.connected }.distinctBy { it.hostId }
-            .sumOf { s -> herdrDashboards[s.sessionId]?.items?.size ?: 0 }
-        if (itemSum > 0) itemSum else sessions.filter { it.connected && it.herdr.installed }.distinctBy { it.hostId }.size
+    val onlineHostsCount = remember(sessions) {
+        sessions.filter { it.connected }.distinctBy { it.hostId }.size
     }
-    val hideBottomBar = (currentTab == MainTab.TERMINAL || currentTab == MainTab.HERDR) && WindowInsets.isImeVisible
+
+    val workspaceSessions = remember(sessions, workspaceHostId) {
+        val hid = workspaceHostId
+        if (hid == null) emptyList() else sessions.filter { it.hostId == hid }
+    }
+    val workspaceLiveSession = remember(workspaceSessions, activeSessionId) {
+        workspaceSessions.find { it.sessionId == activeSessionId && it.connected }
+            ?: workspaceSessions.firstOrNull { it.connected }
+    }
+    val workspaceActiveSessionId = remember(workspaceSessions, activeSessionId) {
+        workspaceSessions.find { it.sessionId == activeSessionId }?.sessionId
+            ?: workspaceLiveSession?.sessionId
+            ?: workspaceSessions.firstOrNull()?.sessionId
+    }
+    val workspaceHerdrBadge = remember(workspaceLiveSession, herdrDashboards) {
+        val s = workspaceLiveSession ?: return@remember 0
+        val count = herdrDashboards[s.sessionId]?.items?.size ?: 0
+        if (count > 0) count else if (s.herdr.installed) 1 else 0
+    }
+    val workspaceTerminalBadge = remember(workspaceSessions) {
+        workspaceSessions.count { it.connected }
+    }
+
+    // Inside a specific AI chat conversation: never show any bottom navigation bar
+    // (ChatGPT Android pattern — only the grounded composer dock sits at the bottom).
+    val inAiChat = workspaceHostId != null &&
+        hostTab == HostWorkspaceTab.AI &&
+        workspaceLiveSession != null &&
+        activeConversationKey?.startsWith("${workspaceLiveSession.sessionId}|") == true
+
+    // System back from a host workspace hub returns cleanly to the Hosts root screen.
+    BackHandler(enabled = workspaceHostId != null && !inAiChat) {
+        exitHostWorkspace()
+    }
+
+    val hideBottomBar = inAiChat ||
+        (workspaceHostId != null && hostTab == HostWorkspaceTab.TERMINAL && WindowInsets.isImeVisible)
+
     val cs = MaterialTheme.colorScheme
     val navItemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = cs.onSecondaryContainer,
@@ -120,6 +195,11 @@ fun MainShell(
         unselectedTextColor = cs.onSurfaceVariant,
     )
 
+    val currentRoute: ShellRoute = remember(workspaceHostId, hostTab, rootTab) {
+        val hid = workspaceHostId
+        if (hid != null) ShellRoute.HostWorkspace(hid, hostTab) else ShellRoute.Root(rootTab)
+    }
+
     Scaffold(
         containerColor = cs.background,
         bottomBar = {
@@ -128,86 +208,101 @@ fun MainShell(
                     containerColor = cs.surfaceContainerLow,
                     tonalElevation = 0.dp,
                 ) {
-                    NavigationBarItem(
-                        selected = currentTab == MainTab.HOSTS,
-                        onClick = { currentTab = MainTab.HOSTS },
-                        colors = navItemColors,
-                        icon = { Icon(Icons.Rounded.Dns, contentDescription = MainTab.HOSTS.label) },
-                        label = {
-                            Text(
-                                MainTab.HOSTS.label,
-                                fontWeight = if (currentTab == MainTab.HOSTS) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                        },
-                    )
-                    NavigationBarItem(
-                        selected = currentTab == MainTab.HERDR,
-                        onClick = { currentTab = MainTab.HERDR },
-                        colors = navItemColors,
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (herdrBadgeCount > 0) {
-                                        Badge { Text("$herdrBadgeCount") }
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = MainTab.HERDR.label)
-                            }
-                        },
-                        label = {
-                            Text(
-                                MainTab.HERDR.label,
-                                fontWeight = if (currentTab == MainTab.HERDR) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                        },
-                    )
-                    NavigationBarItem(
-                        selected = currentTab == MainTab.FILES,
-                        onClick = { currentTab = MainTab.FILES },
-                        colors = navItemColors,
-                        icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = MainTab.FILES.label) },
-                        label = {
-                            Text(
-                                MainTab.FILES.label,
-                                fontWeight = if (currentTab == MainTab.FILES) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                        },
-                    )
-                    NavigationBarItem(
-                        selected = currentTab == MainTab.TERMINAL,
-                        onClick = { currentTab = MainTab.TERMINAL },
-                        colors = navItemColors,
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (liveSessionsCount > 0) {
-                                        Badge { Text("$liveSessionsCount") }
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Rounded.Terminal, contentDescription = MainTab.TERMINAL.label)
-                            }
-                        },
-                        label = {
-                            Text(
-                                MainTab.TERMINAL.label,
-                                fontWeight = if (currentTab == MainTab.TERMINAL) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                        },
-                    )
-                    NavigationBarItem(
-                        selected = currentTab == MainTab.SETTINGS,
-                        onClick = { currentTab = MainTab.SETTINGS },
-                        colors = navItemColors,
-                        icon = { Icon(Icons.Rounded.Settings, contentDescription = MainTab.SETTINGS.label) },
-                        label = {
-                            Text(
-                                MainTab.SETTINGS.label,
-                                fontWeight = if (currentTab == MainTab.SETTINGS) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                        },
-                    )
+                    if (workspaceHostId == null) {
+                        // Layer 1 (Root): Clean 2-tab bar — Hosts first, Settings second
+                        NavigationBarItem(
+                            selected = rootTab == RootTab.HOSTS,
+                            onClick = { rootTab = RootTab.HOSTS },
+                            colors = navItemColors,
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (onlineHostsCount > 0) {
+                                            Badge { Text("$onlineHostsCount") }
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.Dns, contentDescription = RootTab.HOSTS.label)
+                                }
+                            },
+                            label = {
+                                Text(
+                                    RootTab.HOSTS.label,
+                                    fontWeight = if (rootTab == RootTab.HOSTS) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                        )
+                        NavigationBarItem(
+                            selected = rootTab == RootTab.SETTINGS,
+                            onClick = { rootTab = RootTab.SETTINGS },
+                            colors = navItemColors,
+                            icon = { Icon(Icons.Rounded.Settings, contentDescription = RootTab.SETTINGS.label) },
+                            label = {
+                                Text(
+                                    RootTab.SETTINGS.label,
+                                    fontWeight = if (rootTab == RootTab.SETTINGS) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                        )
+                    } else {
+                        // Layer 2 (Inside a connected machine): Clean 3-tab per-host workspace bar
+                        NavigationBarItem(
+                            selected = hostTab == HostWorkspaceTab.AI,
+                            onClick = { hostTab = HostWorkspaceTab.AI },
+                            colors = navItemColors,
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (workspaceHerdrBadge > 0) {
+                                            Badge { Text("$workspaceHerdrBadge") }
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = HostWorkspaceTab.AI.label)
+                                }
+                            },
+                            label = {
+                                Text(
+                                    HostWorkspaceTab.AI.label,
+                                    fontWeight = if (hostTab == HostWorkspaceTab.AI) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                        )
+                        NavigationBarItem(
+                            selected = hostTab == HostWorkspaceTab.FILES,
+                            onClick = { hostTab = HostWorkspaceTab.FILES },
+                            colors = navItemColors,
+                            icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = HostWorkspaceTab.FILES.label) },
+                            label = {
+                                Text(
+                                    HostWorkspaceTab.FILES.label,
+                                    fontWeight = if (hostTab == HostWorkspaceTab.FILES) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                        )
+                        NavigationBarItem(
+                            selected = hostTab == HostWorkspaceTab.TERMINAL,
+                            onClick = { hostTab = HostWorkspaceTab.TERMINAL },
+                            colors = navItemColors,
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (workspaceTerminalBadge > 0) {
+                                            Badge { Text("$workspaceTerminalBadge") }
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.Terminal, contentDescription = HostWorkspaceTab.TERMINAL.label)
+                                }
+                            },
+                            label = {
+                                Text(
+                                    HostWorkspaceTab.TERMINAL.label,
+                                    fontWeight = if (hostTab == HostWorkspaceTab.TERMINAL) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                        )
+                    }
                 }
             }
         },
@@ -215,7 +310,8 @@ fun MainShell(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
         ) {
             if (!encryptionWarning.isNullOrBlank()) {
                 Surface(
@@ -284,110 +380,129 @@ fun MainShell(
                     .weight(1f),
             ) {
                 Crossfade(
-                targetState = currentTab,
-                animationSpec = tween(durationMillis = 160),
-                label = "main_tab_fade",
-            ) { tab ->
-                when (tab) {
-                    MainTab.HOSTS -> HostsScreen(
-                        hosts = hosts,
-                        sessions = sessions,
-                        herdrDashboards = herdrDashboards,
-                        connectingHostIds = connectingHostIds,
-                        bannerError = bannerError,
-                        onClearError = sessionManager::clearError,
-                        onAddHost = { prefillHost, tailscale ->
-                            editingHost = HostProfile(
-                                host = prefillHost.orEmpty(),
-                                isTailscale = tailscale,
+                    targetState = currentRoute,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "shell_route_fade",
+                ) { route ->
+                    when (route) {
+                        is ShellRoute.Root -> when (route.tab) {
+                            RootTab.HOSTS -> HostsScreen(
+                                hosts = hosts,
+                                sessions = sessions,
+                                herdrDashboards = herdrDashboards,
+                                connectingHostIds = connectingHostIds,
+                                bannerError = bannerError,
+                                onClearError = sessionManager::clearError,
+                                onAddHost = { prefillHost, tailscale ->
+                                    editingHost = HostProfile(
+                                        host = prefillHost.orEmpty(),
+                                        isTailscale = tailscale,
+                                    )
+                                },
+                                onEditHost = { editingHost = it },
+                                onDeleteHost = { sessionManager.deleteHost(it.id) },
+                                onConnectHost = { host ->
+                                    sessionManager.connect(host) { connected ->
+                                        workspaceHostId = connected.hostId
+                                        hostTab = if (connected.herdr.installed) HostWorkspaceTab.AI else HostWorkspaceTab.TERMINAL
+                                    }
+                                },
+                                onDisconnectHost = { hostId ->
+                                    sessions.filter { it.hostId == hostId }.forEach {
+                                        sessionManager.disconnect(it.sessionId)
+                                    }
+                                },
+                                onOpenHerdr = { sessionId ->
+                                    enterHostWorkspace(sessionId, HostWorkspaceTab.AI)
+                                },
+                                onOpenSftp = { sessionId ->
+                                    enterHostWorkspace(sessionId, HostWorkspaceTab.FILES)
+                                },
+                                onOpenTerminal = { sessionId ->
+                                    enterHostWorkspace(sessionId, HostWorkspaceTab.TERMINAL)
+                                },
+                                onOpenKeychain = { showKeychain = true },
                             )
-                        },
-                        onEditHost = { editingHost = it },
-                        onDeleteHost = { sessionManager.deleteHost(it.id) },
-                        onConnectHost = { host ->
-                            sessionManager.connect(host) { connected ->
-                                currentTab = if (connected.herdr.installed) MainTab.HERDR else MainTab.TERMINAL
-                            }
-                        },
-                        onDisconnectHost = { hostId ->
-                            sessions.filter { it.hostId == hostId }.forEach {
-                                sessionManager.disconnect(it.sessionId)
-                            }
-                        },
-                        onOpenHerdr = { sessionId ->
-                            sessionManager.selectSession(sessionId)
-                            currentTab = MainTab.HERDR
-                        },
-                        onOpenSftp = { sessionId ->
-                            sessionManager.selectSession(sessionId)
-                            currentTab = MainTab.FILES
-                        },
-                        onOpenTerminal = { sessionId ->
-                            sessionManager.selectSession(sessionId)
-                            currentTab = MainTab.TERMINAL
-                        },
-                        onOpenKeychain = { showKeychain = true },
-                    )
 
-                    MainTab.HERDR -> HerdrScreen(
-                        sessions = sessions,
-                        selectedSessionId = activeSessionId,
-                        dashboards = herdrDashboards,
-                        preferences = preferences,
-                        sessionManager = sessionManager,
-                        onSelectHostSession = sessionManager::selectSession,
-                        onAttachRawTerminal = { session, targetId ->
-                            sessionManager.attachHerdrInNewTab(session, targetId) {
-                                currentTab = MainTab.TERMINAL
-                            }
-                        },
-                        onInstallHerdr = { session ->
-                            val cmd = session.herdr.attachCommand.ifBlank {
-                                "curl -fsSL https://herdr.dev/install.sh | sh"
-                            }
-                            sessionManager.selectSession(session.sessionId)
-                            sessionManager.runCommandInSession(session.sessionId, cmd)
-                            currentTab = MainTab.TERMINAL
-                        },
-                        onOpenHosts = { currentTab = MainTab.HOSTS },
-                    )
+                            RootTab.SETTINGS -> SettingsScreen(
+                                preferences = preferences,
+                                onUpdatePreferences = sessionManager::updatePreferences,
+                                onImportCustomFont = sessionManager::importCustomTerminalFont,
+                            )
+                        }
 
-                    MainTab.FILES -> SftpScreen(
-                        sessions = sessions,
-                        selectedSessionId = activeSessionId,
-                        preferences = preferences,
-                        sessionManager = sessionManager,
-                        onSelectHostSession = sessionManager::selectSession,
-                        onOpenHosts = { currentTab = MainTab.HOSTS },
-                    )
+                        is ShellRoute.HostWorkspace -> when (route.tab) {
+                            HostWorkspaceTab.AI -> HerdrScreen(
+                                sessions = sessions,
+                                selectedSessionId = workspaceActiveSessionId,
+                                dashboards = herdrDashboards,
+                                preferences = preferences,
+                                sessionManager = sessionManager,
+                                onSelectHostSession = { sid ->
+                                    sessionManager.selectSession(sid)
+                                    sessions.find { it.sessionId == sid }?.let { workspaceHostId = it.hostId }
+                                },
+                                onAttachRawTerminal = { session, targetId ->
+                                    sessionManager.setActiveHerdrConversation(null, null)
+                                    sessionManager.attachHerdrInNewTab(session, targetId) {
+                                        workspaceHostId = session.hostId
+                                        hostTab = HostWorkspaceTab.TERMINAL
+                                    }
+                                },
+                                onOpenHostFiles = {
+                                    sessionManager.setActiveHerdrConversation(null, null)
+                                    hostTab = HostWorkspaceTab.FILES
+                                },
+                                onInstallHerdr = { session ->
+                                    val cmd = session.herdr.attachCommand.ifBlank {
+                                        "curl -fsSL https://herdr.dev/install.sh | sh"
+                                    }
+                                    sessionManager.selectSession(session.sessionId)
+                                    sessionManager.runCommandInSession(session.sessionId, cmd)
+                                    hostTab = HostWorkspaceTab.TERMINAL
+                                },
+                                onOpenHosts = ::exitHostWorkspace,
+                            )
 
-                    MainTab.TERMINAL -> TerminalScreen(
-                        sessions = sessions,
-                        activeSessionId = activeSessionId,
-                        preferences = preferences,
-                        onSelectSession = sessionManager::selectSession,
-                        onCloseSession = sessionManager::disconnect,
-                        onReconnectSession = { deadSession ->
-                            val host = hosts.find { it.id == deadSession.hostId }
-                            if (host != null) {
-                                sessionManager.disconnect(deadSession.sessionId)
-                                sessionManager.connect(host)
-                            }
-                        },
-                        onOpenHosts = { currentTab = MainTab.HOSTS },
-                        onOpenHerdr = { currentTab = MainTab.HERDR },
-                        onUpdateFontSize = { nextSize ->
-                            sessionManager.updatePreferences { it.copy(terminalFontSizeSp = nextSize) }
-                        },
-                    )
+                            HostWorkspaceTab.FILES -> SftpScreen(
+                                sessions = sessions,
+                                selectedSessionId = workspaceActiveSessionId,
+                                preferences = preferences,
+                                sessionManager = sessionManager,
+                                onSelectHostSession = { sid ->
+                                    sessionManager.selectSession(sid)
+                                    sessions.find { it.sessionId == sid }?.let { workspaceHostId = it.hostId }
+                                },
+                                onOpenHosts = ::exitHostWorkspace,
+                            )
 
-                    MainTab.SETTINGS -> SettingsScreen(
-                        preferences = preferences,
-                        onUpdatePreferences = sessionManager::updatePreferences,
-                        onImportCustomFont = sessionManager::importCustomTerminalFont,
-                    )
+                            HostWorkspaceTab.TERMINAL -> TerminalScreen(
+                                sessions = workspaceSessions.ifEmpty { sessions },
+                                activeSessionId = workspaceActiveSessionId,
+                                preferences = preferences,
+                                onSelectSession = { sid ->
+                                    sessionManager.selectSession(sid)
+                                    sessions.find { it.sessionId == sid }?.let { workspaceHostId = it.hostId }
+                                },
+                                onCloseSession = sessionManager::disconnect,
+                                onReconnectSession = { deadSession ->
+                                    val host = hosts.find { it.id == deadSession.hostId }
+                                    if (host != null) {
+                                        sessionManager.disconnect(deadSession.sessionId)
+                                        sessionManager.connect(host) { connected ->
+                                            workspaceHostId = connected.hostId
+                                        }
+                                    }
+                                },
+                                onOpenHosts = ::exitHostWorkspace,
+                                onOpenHerdr = { hostTab = HostWorkspaceTab.AI },
+                                onUpdateFontSize = { nextSize ->
+                                    sessionManager.updatePreferences { it.copy(terminalFontSizeSp = nextSize) }
+                                },
+                            )
+                        }
+                    }
                 }
-            }
             }
         }
     }
@@ -410,7 +525,8 @@ fun MainShell(
                 editingHost = null
                 if (connectNow) {
                     sessionManager.connect(saved) { connected ->
-                        currentTab = if (connected.herdr.installed) MainTab.HERDR else MainTab.TERMINAL
+                        workspaceHostId = connected.hostId
+                        hostTab = if (connected.herdr.installed) HostWorkspaceTab.AI else HostWorkspaceTab.TERMINAL
                     }
                 }
             },
