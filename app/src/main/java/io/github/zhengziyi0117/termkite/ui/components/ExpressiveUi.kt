@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -22,10 +23,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import com.valentinilk.shimmer.shimmer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -456,6 +465,214 @@ fun ExpressiveEmptyState(
                 }
                 Text(actionLabel)
             }
+        }
+    }
+}
+
+/**
+ * Official Material 3 Expressive morphing polygon LoadingIndicator wrapper.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ExpressiveLoadingIndicator(
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    color: Color = MaterialTheme.colorScheme.primary,
+) {
+    LoadingIndicator(
+        modifier = modifier.size(size),
+        color = color,
+    )
+}
+
+/**
+ * Official Material 3 Expressive wavy progress indicator (determinate or indeterminate).
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ExpressiveWavyProgress(
+    progress: Float? = null,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+) {
+    if (progress != null) {
+        val clamped = progress.coerceIn(0f, 1f)
+        LinearWavyProgressIndicator(
+            progress = { clamped },
+            modifier = modifier.fillMaxWidth(),
+            color = color,
+            trackColor = trackColor,
+        )
+    } else {
+        LinearWavyProgressIndicator(
+            modifier = modifier.fillMaxWidth(),
+            color = color,
+            trackColor = trackColor,
+        )
+    }
+}
+
+/**
+ * Material 3 Expressive PullToRefreshBox with morphing polygon LoadingIndicator.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ExpressivePullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val state = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        state = state,
+        modifier = modifier,
+        indicator = {
+            PullToRefreshDefaults.LoadingIndicator(
+                state = state,
+                isRefreshing = isRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
+        content = content,
+    )
+}
+
+/**
+ * Shimmering grouped-row skeleton loader for lists (Herdr conversations, SFTP directories, quotas).
+ */
+@Composable
+fun ShimmerListSkeleton(
+    rowCount: Int = 6,
+    showAvatar: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .shimmer()
+            .padding(horizontal = ExpressiveTokens.ScreenPadding, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
+    ) {
+        repeat(rowCount) { idx ->
+            Surface(
+                shape = groupedItemShape(idx, rowCount),
+                color = cs.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (showAvatar) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHighest),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(if (idx % 2 == 0) 0.56f else 0.72f)
+                                .height(13.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHighest),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(if (idx % 2 == 0) 0.38f else 0.48f)
+                                .height(10.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Shimmering chat message skeleton displayed while initial transcript snapshot is loading.
+ */
+@Composable
+fun ShimmerChatSkeleton(
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .shimmer()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // User bubble skeleton
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.58f)
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(cs.primaryContainer.copy(alpha = 0.55f)),
+            )
+        }
+        // Assistant message skeleton
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(cs.surfaceContainerHighest),
+                )
+                Box(
+                    modifier = Modifier
+                        .width(64.dp)
+                        .height(12.dp)
+                        .clip(CircleShape)
+                        .background(cs.surfaceContainerHighest),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .height(13.dp)
+                    .clip(CircleShape)
+                    .background(cs.surfaceContainerHighest),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.78f)
+                    .height(13.dp)
+                    .clip(CircleShape)
+                    .background(cs.surfaceContainerHighest),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(74.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(cs.surfaceContainerHigh),
+            )
         }
     }
 }

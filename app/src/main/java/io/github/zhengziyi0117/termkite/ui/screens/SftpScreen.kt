@@ -11,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,11 +28,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -60,13 +60,13 @@ import androidx.compose.material.icons.rounded.SubdirectoryArrowLeft
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,7 +76,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -111,11 +110,15 @@ import io.github.zhengziyi0117.termkite.nativecore.SftpFileContentDto
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveLoadingIndicator
+import io.github.zhengziyi0117.termkite.ui.components.ExpressivePullToRefreshBox
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
+import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
+import io.github.zhengziyi0117.termkite.ui.components.ShimmerListSkeleton
+import io.github.zhengziyi0117.termkite.ui.components.SoraCodeViewerEditor
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
-import io.github.zhengziyi0117.termkite.ui.components.highlightCodeLines
-import io.github.zhengziyi0117.termkite.ui.components.maxWeightedColumns
+import io.github.zhengziyi0117.termkite.ui.components.rememberSoraEditorController
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.launch
@@ -473,13 +476,16 @@ fun SftpScreen(
         val hasParent = currentPath != "/" && currentPath != "~"
         val totalRows = visibleEntries.size + if (hasParent) 1 else 0
 
-        PullToRefreshBox(
+        ExpressivePullToRefreshBox(
             isRefreshing = loading,
             onRefresh = { loadDirectory(currentPath) },
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
+            if (loading && entries.isEmpty()) {
+                ShimmerListSkeleton(rowCount = 8, showAvatar = true)
+            } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
@@ -558,6 +564,7 @@ fun SftpScreen(
             }
 
             item { Spacer(Modifier.height(16.dp)) }
+            }
             }
         }
 
@@ -814,10 +821,16 @@ private fun SftpFileViewerSheet(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val editorController = rememberSoraEditorController()
 
-    val isImageExt = remember(entry.name) {
-        val ext = entry.name.substringAfterLast('.', "").lowercase()
-        ext in setOf("png", "jpg", "jpeg", "webp", "gif")
+    val fileExt = remember(entry.name) {
+        entry.name.substringAfterLast('.', "").lowercase()
+    }
+    val isImageExt = remember(fileExt) {
+        fileExt in setOf("png", "jpg", "jpeg", "webp", "gif")
+    }
+    val isMarkdownExt = remember(fileExt) {
+        fileExt in setOf("md", "markdown", "mdx")
     }
 
     var loading by remember { mutableStateOf(true) }
@@ -825,12 +838,13 @@ private fun SftpFileViewerSheet(
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var editMode by remember { mutableStateOf(false) }
-    var draftText by remember { mutableStateOf("") }
+    var markdownPreview by remember(entry.path) { mutableStateOf(isMarkdownExt) }
+    var searchOpen by remember(entry.path) { mutableStateOf(false) }
+    var wordWrap by remember(entry.path) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
     val termTheme = remember(preferences.terminalThemeId) { TerminalThemes.byId(preferences.terminalThemeId) }
     val termBg = Color(termTheme.background)
-    val isTermDark = termBg.luminance() < 0.5f
     val monoFont = remember(preferences.terminalFontFamily, preferences.customFontPath) {
         when (preferences.terminalFontFamily) {
             TerminalFontFamily.JETBRAINS_MONO -> runCatching {
@@ -855,22 +869,13 @@ private fun SftpFileViewerSheet(
                 .onFailure { err -> error = err.message ?: "无法加载图片" }
         } else {
             sessionManager.sftpReadText(sessionId, entry.path)
-                .onSuccess { res ->
-                    fileContent = res
-                    draftText = res.content
-                }
-                .onFailure { err ->
-                    error = err.message ?: "读取失败"
-                }
+                .onSuccess { res -> fileContent = res }
+                .onFailure { err -> error = err.message ?: "读取失败" }
         }
         loading = false
     }
 
     val rawText = fileContent?.content.orEmpty()
-    val highlightedLines = remember(rawText, entry.name, isTermDark) {
-        highlightCodeLines(rawText, entry.name, isTermDark)
-    }
-    val maxWeightedCols = remember(rawText) { maxWeightedColumns(rawText) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -882,12 +887,12 @@ private fun SftpFileViewerSheet(
                 .fillMaxHeight(0.88f)
                 .imePadding()
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -906,16 +911,72 @@ private fun SftpFileViewerSheet(
                     )
                 }
                 val content = fileContent
+                if (content != null && !content.isBinary) {
+                    if (isMarkdownExt && !editMode) {
+                        ExpressiveIconButton(
+                            icon = if (markdownPreview) Icons.Rounded.Code else Icons.Rounded.Visibility,
+                            contentDescription = if (markdownPreview) "查看源码" else "Markdown 预览",
+                            containerColor = if (markdownPreview) cs.secondaryContainer else Color.Transparent,
+                            contentColor = if (markdownPreview) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { markdownPreview = !markdownPreview },
+                        )
+                    }
+                    if (!markdownPreview) {
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.Search,
+                            contentDescription = "查找",
+                            containerColor = if (searchOpen) cs.secondaryContainer else Color.Transparent,
+                            contentColor = if (searchOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { searchOpen = !searchOpen },
+                        )
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.WrapText,
+                            contentDescription = "换行",
+                            containerColor = if (wordWrap) cs.secondaryContainer else Color.Transparent,
+                            contentColor = if (wordWrap) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { wordWrap = !wordWrap },
+                        )
+                    }
+                    if (editMode) {
+                        ExpressiveIconButton(
+                            icon = Icons.AutoMirrored.Rounded.Undo,
+                            contentDescription = "撤销",
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { editorController.undo() },
+                        )
+                        ExpressiveIconButton(
+                            icon = Icons.AutoMirrored.Rounded.Redo,
+                            contentDescription = "重做",
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { editorController.redo() },
+                        )
+                    }
+                }
                 if (content != null && !content.isBinary && !content.truncated) {
                     if (editMode) {
-                        FilledTonalIconButton(
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.Save,
+                            contentDescription = "保存",
                             enabled = !saving,
+                            containerColor = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer,
+                            size = 34.dp,
+                            iconSize = 18.dp,
                             onClick = {
+                                val updated = editorController.currentText()
                                 scope.launch {
                                     saving = true
-                                    sessionManager.sftpWriteText(sessionId, entry.path, draftText)
+                                    sessionManager.sftpWriteText(sessionId, entry.path, updated)
                                         .onSuccess {
-                                            fileContent = content.copy(content = draftText)
+                                            fileContent = content.copy(content = updated)
                                             editMode = false
                                             onSaved()
                                         }
@@ -923,23 +984,39 @@ private fun SftpFileViewerSheet(
                                     saving = false
                                 }
                             },
-                        ) {
-                            Icon(Icons.Rounded.Save, contentDescription = "保存")
-                        }
+                        )
                     } else {
-                        IconButton(onClick = { editMode = true }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "编辑")
-                        }
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.Edit,
+                            contentDescription = "编辑",
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = {
+                                markdownPreview = false
+                                editMode = true
+                            },
+                        )
                     }
                 }
                 if (content != null && !content.isBinary) {
-                    IconButton(onClick = { clipboard.setText(AnnotatedString(content.content)) }) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = "复制")
-                    }
+                    ExpressiveIconButton(
+                        icon = Icons.Rounded.ContentCopy,
+                        contentDescription = "复制",
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        onClick = {
+                            val latest = if (editMode) editorController.currentText() else content.content
+                            clipboard.setText(AnnotatedString(latest))
+                        },
+                    )
                 }
-                IconButton(onClick = onDownload) {
-                    Icon(Icons.Rounded.Download, contentDescription = "下载")
-                }
+                ExpressiveIconButton(
+                    icon = Icons.Rounded.Download,
+                    contentDescription = "下载",
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                    onClick = onDownload,
+                )
             }
 
             HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
@@ -947,7 +1024,7 @@ private fun SftpFileViewerSheet(
             when {
                 loading -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                        ExpressiveLoadingIndicator(size = 42.dp)
                     }
                 }
                 error != null -> {
@@ -986,21 +1063,29 @@ private fun SftpFileViewerSheet(
                         onAction = onDownload,
                     )
                 }
-                editMode -> {
-                    OutlinedTextField(
-                        value = draftText,
-                        onValueChange = { draftText = it },
-                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = monoFont,
-                            fontSize = 12.5.sp,
-                            lineHeight = 18.sp,
-                        ),
+                markdownPreview && !editMode -> {
+                    Surface(
                         shape = RoundedCornerShape(16.dp),
+                        color = cs.surfaceContainerLow,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .padding(bottom = 14.dp),
-                    )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(14.dp),
+                        ) {
+                            MarkdownMessage(
+                                markdown = rawText,
+                                codeFontFamily = monoFont,
+                                baseCwd = entry.path.substringBeforeLast('/', ""),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
                 else -> {
                     if (fileContent?.truncated == true) {
@@ -1010,60 +1095,22 @@ private fun SftpFileViewerSheet(
                             color = SemanticColors.Amber,
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = termBg,
+                    SoraCodeViewerEditor(
+                        text = rawText,
+                        fileNameOrLang = entry.name,
+                        editable = editMode,
+                        wordWrap = wordWrap,
+                        searchVisible = searchOpen,
+                        onCloseSearch = { searchOpen = false },
+                        controller = editorController,
+                        terminalFontFamily = preferences.terminalFontFamily,
+                        customFontPath = preferences.customFontPath,
+                        backgroundColor = termBg,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .padding(bottom = 14.dp),
-                    ) {
-                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                            val estimatedWidth = (maxWeightedCols * 7.6f + 78f).dp
-                            val contentWidth = if (estimatedWidth > maxWidth) estimatedWidth else maxWidth
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .horizontalScroll(rememberScrollState()),
-                            ) {
-                                SelectionContainer {
-                                    LazyColumn(
-                                        contentPadding = PaddingValues(vertical = 8.dp),
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .width(contentWidth),
-                                    ) {
-                                        itemsIndexed(highlightedLines) { idx, annotatedLine ->
-                                            val lineNo = idx + 1
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 10.dp, vertical = 1.5.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            ) {
-                                                Text(
-                                                    text = lineNo.toString().padStart(4, ' '),
-                                                    fontFamily = monoFont,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 17.5.sp,
-                                                    color = Color(termTheme.foreground).copy(alpha = 0.45f),
-                                                )
-                                                Text(
-                                                    text = annotatedLine,
-                                                    fontFamily = monoFont,
-                                                    fontSize = 12.sp,
-                                                    lineHeight = 17.5.sp,
-                                                    color = Color(termTheme.foreground),
-                                                    softWrap = false,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    )
                 }
             }
         }

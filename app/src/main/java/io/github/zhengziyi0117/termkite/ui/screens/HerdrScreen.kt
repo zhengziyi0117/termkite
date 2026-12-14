@@ -1,5 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,15 +48,18 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Memory
@@ -63,6 +67,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
@@ -82,7 +87,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -100,8 +104,11 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,6 +123,7 @@ import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
+import io.github.zhengziyi0117.termkite.nativecore.ChatToolCallDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
@@ -125,10 +133,13 @@ import io.github.zhengziyi0117.termkite.ui.components.ChatRemoteFileViewerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveLoadingIndicator
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveMiniStat
+import io.github.zhengziyi0117.termkite.ui.components.ExpressivePullToRefreshBox
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSegmentedGroup
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveWavyProgress
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
 import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
@@ -136,6 +147,8 @@ import io.github.zhengziyi0117.termkite.ui.components.NativeInteractiveMenuCard
 import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
 import io.github.zhengziyi0117.termkite.ui.components.RemoteFilePickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
+import io.github.zhengziyi0117.termkite.ui.components.ShimmerChatSkeleton
+import io.github.zhengziyi0117.termkite.ui.components.ShimmerListSkeleton
 import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSheet
 import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSpec
 import io.github.zhengziyi0117.termkite.ui.components.buildAgentLaunchCommand
@@ -411,7 +424,7 @@ fun HerdrScreen(
             }
         }
 
-        PullToRefreshBox(
+        ExpressivePullToRefreshBox(
             isRefreshing = loading,
             onRefresh = {
                 scope.launch {
@@ -425,7 +438,9 @@ fun HerdrScreen(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            if (visibleItems.isEmpty()) {
+            if (loading && allItems.isEmpty()) {
+                ShimmerListSkeleton(rowCount = 6, showAvatar = true)
+            } else if (visibleItems.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
@@ -1038,40 +1053,27 @@ private fun HerdrAiChatView(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 if (messages.isEmpty()) {
-                    item(key = "chat_welcome") {
-                        ExpressiveEmptyState(
-                            icon = Icons.Rounded.AutoAwesome,
-                            title = agentName,
-                        )
+                    if (chatSnapshot == null) {
+                        item(key = "chat_shimmer") {
+                            ShimmerChatSkeleton()
+                        }
+                    } else {
+                        item(key = "chat_welcome") {
+                            ExpressiveEmptyState(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = agentName,
+                            )
+                        }
                     }
                 } else {
                     items(messages, key = { it.id }) { msg ->
                         if (msg.role == "user") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(
-                                        topStart = 22.dp,
-                                        topEnd = 22.dp,
-                                        bottomStart = 22.dp,
-                                        bottomEnd = 6.dp,
-                                    ),
-                                    color = cs.primaryContainer,
-                                    modifier = Modifier.widthIn(max = 310.dp),
-                                ) {
-                                    SelectionContainer {
-                                        Text(
-                                            text = msg.text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = cs.onPrimaryContainer,
-                                            lineHeight = 21.sp,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        )
-                                    }
-                                }
-                            }
+                            UserChatBubble(
+                                message = msg,
+                                sessionId = session.sessionId,
+                                sessionManager = sessionManager,
+                                onOpenFileLink = { link -> previewFileLink = link },
+                            )
                         } else {
                             AssistantChatTurn(
                                 agentName = agentName,
@@ -1086,20 +1088,31 @@ private fun HerdrAiChatView(
 
                 if (liveStatus == "working") {
                     item(key = "thinking_indicator") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(vertical = 4.dp),
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(15.dp),
-                                strokeWidth = 2.dp,
-                                color = cs.primary,
-                            )
-                            Text(
-                                text = chatSnapshot?.statusMessage?.ifBlank { null } ?: "思考中…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ExpressiveLoadingIndicator(
+                                    size = 24.dp,
+                                    color = cs.primary,
+                                )
+                                Text(
+                                    text = chatSnapshot?.statusMessage?.ifBlank { null } ?: "思考中…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            ExpressiveWavyProgress(
+                                color = cs.primary.copy(alpha = 0.75f),
+                                trackColor = cs.surfaceContainerHighest,
                             )
                         }
                     }
@@ -1608,6 +1621,7 @@ private fun HerdrAiChatView(
             fileLink = fileLink,
             baseCwd = effectiveCwd,
             codeFont = codeFont,
+            preferences = preferences,
             sessionManager = sessionManager,
             onDismiss = { previewFileLink = null },
             onAttachToChat = { relPath, fullPath, size ->
@@ -1688,6 +1702,132 @@ private fun HerdrAiChatView(
     }
 }
 
+private val USER_IMAGE_TAG_REGEX = Regex("""(?m)^\[图片]\s+(\S+)\s*$""")
+
+@Composable
+private fun UserChatBubble(
+    message: ChatMessageDto,
+    sessionId: Long,
+    sessionManager: SessionManager,
+    onOpenFileLink: (ParsedFileLink) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val parsed = remember(message.text) {
+        val imagePaths = USER_IMAGE_TAG_REGEX.findAll(message.text).map { it.groupValues[1].trim() }.toList()
+        val cleanText = USER_IMAGE_TAG_REGEX.replace(message.text, "").trim()
+        cleanText to imagePaths
+    }
+    val cleanText = parsed.first
+    val imagePaths = parsed.second
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (imagePaths.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                imagePaths.take(4).forEach { remotePath ->
+                    RemoteChatImageThumb(
+                        sessionId = sessionId,
+                        remotePath = remotePath,
+                        sessionManager = sessionManager,
+                        onClick = { onOpenFileLink(ParsedFileLink(path = remotePath)) },
+                    )
+                }
+            }
+        }
+        if (cleanText.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(
+                    topStart = 22.dp,
+                    topEnd = 22.dp,
+                    bottomStart = 22.dp,
+                    bottomEnd = 6.dp,
+                ),
+                color = cs.primaryContainer,
+                modifier = Modifier.widthIn(max = 310.dp),
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = cleanText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onPrimaryContainer,
+                        lineHeight = 21.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteChatImageThumb(
+    sessionId: Long,
+    remotePath: String,
+    sessionManager: SessionManager,
+    onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    var bmp by remember(sessionId, remotePath) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(sessionId, remotePath) { mutableStateOf(false) }
+
+    LaunchedEffect(sessionId, remotePath) {
+        sessionManager.sftpLoadImagePreview(sessionId, remotePath)
+            .onSuccess { bmp = it }
+            .onFailure { failed = true }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = cs.surfaceContainerHigh,
+        modifier = Modifier
+            .size(width = 132.dp, height = 96.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+    ) {
+        val loaded = bmp
+        when {
+            loaded != null -> Image(
+                bitmap = loaded.asImageBitmap(),
+                contentDescription = remotePath.substringAfterLast('/'),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            failed -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                    Text(
+                        text = remotePath.substringAfterLast('/'),
+                        fontSize = 10.sp,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            else -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+        }
+    }
+}
+
 @Composable
 private fun AssistantChatTurn(
     agentName: String,
@@ -1697,7 +1837,9 @@ private fun AssistantChatTurn(
     onOpenFileLink: (ParsedFileLink) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
     var thinkingExpanded by remember(message.id) { mutableStateOf(false) }
+    var copiedReply by remember(message.id) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1729,6 +1871,7 @@ private fun AssistantChatTurn(
         }
 
         if (message.thinking.isNotBlank()) {
+            val charCount = message.thinking.length
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = cs.surfaceContainerLow,
@@ -1745,11 +1888,11 @@ private fun AssistantChatTurn(
                         Icon(
                             Icons.Rounded.Psychology,
                             contentDescription = null,
-                            tint = cs.onSurfaceVariant,
+                            tint = cs.tertiary,
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            text = "思考过程",
+                            text = "思考过程 · $charCount 字",
                             style = MaterialTheme.typography.labelMedium,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
@@ -1762,67 +1905,39 @@ private fun AssistantChatTurn(
                         )
                     }
                     AnimatedVisibility(visible = thinkingExpanded) {
-                        Text(
-                            text = message.thinking,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .heightIn(min = 24.dp)
+                                    .clip(CircleShape)
+                                    .background(cs.tertiary.copy(alpha = 0.5f)),
+                            )
+                            Text(
+                                text = message.thinking,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
         }
 
         if (message.tools.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
-                message.tools.forEachIndexed { idx, tool ->
-                    val toolFileLink = remember(tool.summary, baseCwd) {
-                        if (looksLikeFilePath(tool.summary)) parseFileLinkTarget(tool.summary, baseCwd) else null
-                    }
-                    val shape = groupedItemShape(idx, message.tools.size)
-                    Surface(
-                        shape = shape,
-                        color = cs.surfaceContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(shape)
-                            .then(
-                                if (toolFileLink != null) Modifier.clickable { onOpenFileLink(toolFileLink) }
-                                else Modifier,
-                            ),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (toolFileLink != null) Icons.Rounded.Description else Icons.Rounded.Build,
-                                contentDescription = null,
-                                tint = if (toolFileLink != null) cs.primary else cs.onSurfaceVariant,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = tool.name,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = cs.onSurface,
-                            )
-                            if (tool.summary.isNotBlank()) {
-                                Text(
-                                    text = tool.summary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    color = if (toolFileLink != null) cs.primary else cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            ToolCallsTimeline(
+                messageId = message.id,
+                tools = message.tools,
+                baseCwd = baseCwd,
+                onOpenFileLink = onOpenFileLink,
+            )
         }
 
         if (message.text.isNotBlank()) {
@@ -1833,7 +1948,206 @@ private fun AssistantChatTurn(
                 onOpenFileLink = onOpenFileLink,
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            // Lightweight borderless reply action bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (copiedReply) cs.secondaryContainer else Color.Transparent,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            clipboard.setText(AnnotatedString(message.text))
+                            copiedReply = true
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (copiedReply) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            contentDescription = "复制回复",
+                            tint = if (copiedReply) SemanticColors.Emerald else cs.onSurfaceVariant,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = if (copiedReply) "已复制" else "复制",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (copiedReply) SemanticColors.Emerald else cs.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun ToolCallsTimeline(
+    messageId: String,
+    tools: List<ChatToolCallDto>,
+    baseCwd: String,
+    onOpenFileLink: (ParsedFileLink) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    // Single tool displays directly; >=2 tools collapse into a compact expandable timeline summary
+    var expanded by remember(messageId, tools.size) { mutableStateOf(tools.size <= 1) }
+
+    if (tools.size == 1) {
+        SingleToolRow(
+            tool = tools[0],
+            shape = RoundedCornerShape(14.dp),
+            baseCwd = baseCwd,
+            onOpenFileLink = onOpenFileLink,
+        )
+        return
+    }
+
+    val distinctNames = remember(tools) {
+        tools.map { it.name.ifBlank { "Tool" } }.distinct().take(3).joinToString(" · ")
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+        Surface(
+            shape = if (expanded) groupedItemShape(0, tools.size + 1) else RoundedCornerShape(14.dp),
+            color = cs.surfaceContainerHigh,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(if (expanded) groupedItemShape(0, tools.size + 1) else RoundedCornerShape(14.dp))
+                .clickable { expanded = !expanded },
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Build,
+                    contentDescription = null,
+                    tint = cs.primary,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "已执行 ${tools.size} 步",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurface,
+                )
+                Text(
+                    text = distinctNames,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+                tools.forEachIndexed { idx, tool ->
+                    SingleToolRow(
+                        tool = tool,
+                        shape = groupedItemShape(idx + 1, tools.size + 1),
+                        baseCwd = baseCwd,
+                        onOpenFileLink = onOpenFileLink,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SingleToolRow(
+    tool: ChatToolCallDto,
+    shape: Shape,
+    baseCwd: String,
+    onOpenFileLink: (ParsedFileLink) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val toolFileLink = remember(tool.summary, baseCwd) {
+        if (looksLikeFilePath(tool.summary)) parseFileLinkTarget(tool.summary, baseCwd) else null
+    }
+    val (icon, tint) = toolVisualMeta(tool.name, toolFileLink != null, cs.primary, cs.onSurfaceVariant)
+
+    Surface(
+        shape = shape,
+        color = cs.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(
+                if (toolFileLink != null) Modifier.clickable { onOpenFileLink(toolFileLink) }
+                else Modifier,
+            ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = tool.name,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.onSurface,
+            )
+            if (tool.summary.isNotBlank()) {
+                Text(
+                    text = tool.summary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = if (toolFileLink != null) cs.primary else cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+private fun toolVisualMeta(
+    name: String,
+    hasFileLink: Boolean,
+    primary: Color,
+    muted: Color,
+): Pair<ImageVector, Color> {
+    val n = name.lowercase()
+    return when {
+        n.contains("bash") || n.contains("shell") || n.contains("command") || n.contains("exec") || n.contains("term") ->
+            Icons.Rounded.Terminal to SemanticColors.Indigo
+        n.contains("edit") || n.contains("write") || n.contains("patch") || n.contains("replace") ->
+            Icons.Rounded.Edit to SemanticColors.Emerald
+        n.contains("search") || n.contains("grep") || n.contains("glob") || n.contains("find") ->
+            Icons.Rounded.Search to SemanticColors.Amber
+        n.contains("web") || n.contains("http") || n.contains("browser") || n.contains("fetch") ->
+            Icons.Rounded.Language to SemanticColors.Violet
+        hasFileLink || n.contains("read") || n.contains("file") || n.contains("view") ->
+            Icons.Rounded.Description to primary
+        else -> Icons.Rounded.Build to muted
     }
 }
 

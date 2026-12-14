@@ -1,39 +1,19 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
 import android.net.Uri
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
@@ -171,7 +151,6 @@ private fun preprocessMarkdownFileLinks(raw: String, enableFileLinks: Boolean): 
         } else if (inFence) {
             sb.append(line)
         } else {
-            // 1. Replace bare file://... links not already inside ](...)
             var transformed = bareFileRegex.replace(line) { m ->
                 val start = m.range.first
                 val isAlreadyLinked = (start >= 2 && line.substring(start - 2, start) == "](") ||
@@ -191,7 +170,6 @@ private fun preprocessMarkdownFileLinks(raw: String, enableFileLinks: Boolean): 
                 }
             }
 
-            // 2. Make standalone inline code file paths clickable: `path/to/File.kt` -> [`path/to/File.kt`](file://path/to/File.kt)
             transformed = inlineCodeFileRegex.replace(transformed) { m ->
                 val inner = m.groupValues[1]
                 val start = m.range.first
@@ -213,6 +191,80 @@ private fun preprocessMarkdownFileLinks(raw: String, enableFileLinks: Boolean): 
     return sb.toString()
 }
 
+private sealed interface MarkdownSegment {
+    data class Text(val markdown: String) : MarkdownSegment
+    data class Math(val latex: String) : MarkdownSegment
+}
+
+/**
+ * Splits standalone `$$...$$` display math blocks (outside fenced code blocks) so they render
+ * via native JLaTeXMath while all surrounding Markdown goes through JetBrains GFM AST.
+ */
+private fun splitDisplayMathSegments(raw: String): List<MarkdownSegment> {
+    if (!raw.contains("$$")) return listOf(MarkdownSegment.Text(raw))
+    val segments = mutableListOf<MarkdownSegment>()
+    val mdBuf = StringBuilder()
+    val mathBuf = StringBuilder()
+    var inFence = false
+    var inMath = false
+
+    fun flushMd() {
+        val text = mdBuf.toString()
+        if (text.isNotBlank()) {
+            segments += MarkdownSegment.Text(text.trimEnd('\n'))
+        }
+        mdBuf.setLength(0)
+    }
+
+    for (line in raw.split('\n')) {
+        val trimmed = line.trim()
+        if (!inMath && (trimmed.startsWith("```") || trimmed.startsWith("~~~"))) {
+            inFence = !inFence
+            mdBuf.append(line).append('\n')
+            continue
+        }
+        if (inFence) {
+            mdBuf.append(line).append('\n')
+            continue
+        }
+        if (!inMath && trimmed.startsWith("$$") && trimmed.endsWith("$$") && trimmed.length > 4) {
+            flushMd()
+            val formula = trimmed.removePrefix("$$").removeSuffix("$$").trim()
+            if (formula.isNotEmpty()) {
+                segments += MarkdownSegment.Math(formula)
+            }
+            continue
+        }
+        if (trimmed == "$$") {
+            if (!inMath) {
+                flushMd()
+                mathBuf.setLength(0)
+                inMath = true
+            } else {
+                val formula = mathBuf.toString().trim()
+                if (formula.isNotEmpty()) {
+                    segments += MarkdownSegment.Math(formula)
+                }
+                mathBuf.setLength(0)
+                inMath = false
+            }
+            continue
+        }
+        if (inMath) {
+            mathBuf.append(line).append('\n')
+        } else {
+            mdBuf.append(line).append('\n')
+        }
+    }
+
+    if (inMath && mathBuf.isNotEmpty()) {
+        // Unclosed $$ block — fall back to regular text
+        mdBuf.append("$$\n").append(mathBuf)
+    }
+    flushMd()
+    return if (segments.isEmpty()) listOf(MarkdownSegment.Text(raw)) else segments
+}
+
 @Composable
 fun MarkdownMessage(
     markdown: String,
@@ -229,12 +281,9 @@ fun MarkdownMessage(
     val processed = remember(markdown, enableFileLinks) {
         preprocessMarkdownFileLinks(markdown, enableFileLinks)
     }
-
-    // immediate = true ensures frame-1 height accuracy for LazyColumn auto-scroll
-    val markdownState = rememberMarkdownState(
-        content = processed,
-        immediate = true,
-    )
+    val segments = remember(processed) {
+        splitDisplayMathSegments(processed)
+    }
 
     val customUriHandler = remember(systemUriHandler, baseCwd, onOpenFileLink) {
         object : UriHandler {
@@ -321,9 +370,16 @@ fun MarkdownMessage(
 
     val components = markdownComponents(
         checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) },
+        table = { model ->
+            ScrollableMarkdownTable(
+                content = model.content,
+                tableNode = model.node,
+                style = model.typography.table,
+            )
+        },
         codeFence = { model ->
             MarkdownCodeFence(model.content, model.node, model.typography.code) { code, lang, _ ->
-                HighlightedCopyableCodeBox(
+                RenderRichFenceBlock(
                     code = code,
                     language = lang,
                     codeFontFamily = codeFontFamily,
@@ -333,7 +389,7 @@ fun MarkdownMessage(
         },
         codeBlock = { model ->
             MarkdownCodeBlock(model.content, model.node, model.typography.code) { code, lang, _ ->
-                HighlightedCopyableCodeBox(
+                RenderRichFenceBlock(
                     code = code,
                     language = lang,
                     codeFontFamily = codeFontFamily,
@@ -345,83 +401,75 @@ fun MarkdownMessage(
 
     CompositionLocalProvider(LocalUriHandler provides customUriHandler) {
         SelectionContainer(modifier = modifier) {
-            Markdown(
-                markdownState = markdownState,
-                colors = colors,
-                typography = typography,
-                padding = padding,
-                imageTransformer = Coil3ImageTransformerImpl,
-                components = components,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (segments.size == 1 && segments[0] is MarkdownSegment.Text) {
+                val markdownState = rememberMarkdownState(
+                    content = (segments[0] as MarkdownSegment.Text).markdown,
+                    immediate = true,
+                )
+                Markdown(
+                    markdownState = markdownState,
+                    colors = colors,
+                    typography = typography,
+                    padding = padding,
+                    imageTransformer = Coil3ImageTransformerImpl,
+                    components = components,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    segments.forEach { seg ->
+                        when (seg) {
+                            is MarkdownSegment.Math -> LatexMathCard(latex = seg.latex)
+                            is MarkdownSegment.Text -> {
+                                val markdownState = rememberMarkdownState(
+                                    content = seg.markdown,
+                                    immediate = true,
+                                )
+                                Markdown(
+                                    markdownState = markdownState,
+                                    colors = colors,
+                                    typography = typography,
+                                    padding = padding,
+                                    imageTransformer = Coil3ImageTransformerImpl,
+                                    components = components,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun HighlightedCopyableCodeBox(
+private fun RenderRichFenceBlock(
     code: String,
     language: String?,
     codeFontFamily: FontFamily,
     isDark: Boolean,
 ) {
-    val cs = MaterialTheme.colorScheme
-    val clipboard = LocalClipboardManager.current
-    var copied by remember(code) { mutableStateOf(false) }
-    val highlighted = remember(code, language, isDark) {
-        highlightCodeToAnnotatedString(code, language, isDark)
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = cs.surfaceContainerLowest,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-    ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = language?.takeIf { it.isNotBlank() } ?: "code",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = cs.onSurfaceVariant,
-                )
-                IconButton(
-                    onClick = {
-                        clipboard.setText(AnnotatedString(code))
-                        copied = true
-                    },
-                    modifier = Modifier.size(28.dp),
-                ) {
-                    Icon(
-                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "复制代码",
-                        tint = if (copied) cs.secondary else cs.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-            ) {
-                Text(
-                    text = highlighted,
-                    fontFamily = codeFontFamily,
-                    fontSize = 12.sp,
-                    lineHeight = 17.5.sp,
-                    color = cs.onSurface,
-                )
-            }
-        }
+    when (language?.trim()?.lowercase()) {
+        "mermaid" -> MermaidDiagramCard(
+            diagramSource = code,
+            codeFontFamily = codeFontFamily,
+            isDark = isDark,
+        )
+        "diff", "patch" -> DiffCodeCard(
+            code = code,
+            codeFontFamily = codeFontFamily,
+            isDark = isDark,
+        )
+        "latex", "math", "tex" -> LatexMathCard(latex = code)
+        else -> RichCodeBlockCard(
+            code = code,
+            language = language,
+            codeFontFamily = codeFontFamily,
+            isDark = isDark,
+        )
     }
 }

@@ -25,7 +25,7 @@ fun detectSyntaxLanguage(hintOrPath: String?): SyntaxLanguage {
         "rs", "rust" -> SyntaxLanguage.RUST
         "py", "python" -> SyntaxLanguage.PYTHON
         "ts", "tsx", "typescript" -> SyntaxLanguage.TYPESCRIPT
-        "js", "jsx", "mjs", "cjs", "javascript", "json", "jsonl" -> SyntaxLanguage.JAVASCRIPT
+        "js", "jsx", "mjs", "cjs", "javascript" -> SyntaxLanguage.JAVASCRIPT
         "go", "golang" -> SyntaxLanguage.GO
         "java" -> SyntaxLanguage.JAVA
         "c", "h" -> SyntaxLanguage.C
@@ -41,8 +41,165 @@ fun detectSyntaxLanguage(hintOrPath: String?): SyntaxLanguage {
     }
 }
 
+private fun normalizedLangToken(hintOrPath: String?): String {
+    val raw = hintOrPath?.trim()?.lowercase().orEmpty()
+    if (raw.isEmpty()) return ""
+    val name = raw.substringAfterLast('/')
+    if (name == "dockerfile" || name.startsWith("dockerfile.")) return "dockerfile"
+    if (name == "makefile") return "makefile"
+    return if (name.contains('.')) name.substringAfterLast('.') else name
+}
+
+private val CONFIG_DATA_TOKENS = setOf(
+    "json", "jsonl", "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "properties",
+    "xml", "html", "htm", "svg", "css", "scss", "sql", "dockerfile", "md", "markdown", "mdx",
+)
+
+private val JSON_KEY_REGEX = Regex(""""(?:\\.|[^"\\])*"(?=\s*:)""")
+private val STRING_REGEX = Regex(""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""")
+private val NUMBER_REGEX = Regex("""\b-?(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b""")
+private val BOOL_NULL_REGEX = Regex("""\b(?:true|false|null|none|yes|no)\b""", RegexOption.IGNORE_CASE)
+private val YAML_KEY_REGEX = Regex("""(?m)^(\s*-?\s*)([A-Za-z0-9_.-]+)(\s*:)""")
+private val TOML_SECTION_REGEX = Regex("""(?m)^\s*\[+[^\]]+\]+""")
+private val HASH_COMMENT_REGEX = Regex("""(?m)(?:^|\s)#[^\n]*""")
+private val SQL_KEYWORD_REGEX = Regex(
+    """\b(?:SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|TABLE|ALTER|DROP|INDEX|JOIN|LEFT|RIGHT|INNER|OUTER|ON|GROUP|BY|ORDER|ASC|DESC|LIMIT|OFFSET|HAVING|UNION|ALL|AS|AND|OR|NOT|IN|IS|NULL|PRIMARY|KEY|FOREIGN|REFERENCES|DEFAULT|UNIQUE|DISTINCT|CASE|WHEN|THEN|ELSE|END|COUNT|SUM|AVG|MIN|MAX)\b""",
+    RegexOption.IGNORE_CASE,
+)
+private val SQL_COMMENT_REGEX = Regex("""(?m)--[^\n]*""")
+private val XML_TAG_REGEX = Regex("""</?[A-Za-z_][\w:.-]*|/?>""")
+private val XML_ATTR_REGEX = Regex("""\b[A-Za-z_:][\w:.-]*(?=\s*=)""")
+private val XML_COMMENT_REGEX = Regex("""<!--[\s\S]*?-->""")
+private val DOCKER_KW_REGEX = Regex(
+    """(?m)^\s*(?:FROM|RUN|CMD|LABEL|EXPOSE|ENV|ADD|COPY|ENTRYPOINT|VOLUME|USER|WORKDIR|ARG|ONBUILD|STOPSIGNAL|HEALTHCHECK|SHELL)\b""",
+    RegexOption.IGNORE_CASE,
+)
+private val MD_HEADING_REGEX = Regex("""(?m)^#{1,6}\s+[^\n]*""")
+private val MD_CODE_REGEX = Regex("""`[^`\n]+`""")
+
+private fun highlightStructuredFormat(
+    code: String,
+    token: String,
+    isDark: Boolean,
+): AnnotatedString {
+    val keyColor = if (isDark) Color(0xFF79C0FF) else Color(0xFF0550AE)
+    val stringColor = if (isDark) Color(0xFFA5D6FF) else Color(0xFF0A3069)
+    val numberColor = if (isDark) Color(0xFFF2CC60) else Color(0xFF953800)
+    val keywordColor = if (isDark) Color(0xFFFF7B72) else Color(0xFFCF222E)
+    val commentColor = if (isDark) Color(0xFF8B949E) else Color(0xFF6E7781)
+    val tagColor = if (isDark) Color(0xFF7EE787) else Color(0xFF116329)
+    val sectionColor = if (isDark) Color(0xFFD2A8FF) else Color(0xFF8250DF)
+
+    return buildAnnotatedString {
+        append(code)
+        when (token) {
+            "json", "jsonl" -> {
+                STRING_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = stringColor), it.range.first, it.range.last + 1)
+                }
+                JSON_KEY_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = keyColor, fontWeight = FontWeight.Medium), it.range.first, it.range.last + 1)
+                }
+                NUMBER_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = numberColor), it.range.first, it.range.last + 1)
+                }
+                BOOL_NULL_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = keywordColor, fontWeight = FontWeight.SemiBold), it.range.first, it.range.last + 1)
+                }
+            }
+
+            "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "properties" -> {
+                STRING_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = stringColor), it.range.first, it.range.last + 1)
+                }
+                NUMBER_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = numberColor), it.range.first, it.range.last + 1)
+                }
+                BOOL_NULL_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = keywordColor), it.range.first, it.range.last + 1)
+                }
+                YAML_KEY_REGEX.findAll(code).forEach { m ->
+                    val g = m.groups[2] ?: return@forEach
+                    addStyle(SpanStyle(color = keyColor, fontWeight = FontWeight.Medium), g.range.first, g.range.last + 1)
+                }
+                TOML_SECTION_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = sectionColor, fontWeight = FontWeight.SemiBold), it.range.first, it.range.last + 1)
+                }
+                HASH_COMMENT_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = commentColor), it.range.first, it.range.last + 1)
+                }
+            }
+
+            "sql" -> {
+                NUMBER_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = numberColor), it.range.first, it.range.last + 1)
+                }
+                SQL_KEYWORD_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = keywordColor, fontWeight = FontWeight.SemiBold), it.range.first, it.range.last + 1)
+                }
+                STRING_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = stringColor), it.range.first, it.range.last + 1)
+                }
+                SQL_COMMENT_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = commentColor), it.range.first, it.range.last + 1)
+                }
+            }
+
+            "xml", "html", "htm", "svg" -> {
+                XML_TAG_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = tagColor, fontWeight = FontWeight.Medium), it.range.first, it.range.last + 1)
+                }
+                XML_ATTR_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = keyColor), it.range.first, it.range.last + 1)
+                }
+                STRING_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = stringColor), it.range.first, it.range.last + 1)
+                }
+                XML_COMMENT_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = commentColor), it.range.first, it.range.last + 1)
+                }
+            }
+
+            "css", "scss" -> {
+                NUMBER_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = numberColor), it.range.first, it.range.last + 1)
+                }
+                YAML_KEY_REGEX.findAll(code).forEach { m ->
+                    val g = m.groups[2] ?: return@forEach
+                    addStyle(SpanStyle(color = keyColor), g.range.first, g.range.last + 1)
+                }
+                STRING_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = stringColor), it.range.first, it.range.last + 1)
+                }
+            }
+
+            "dockerfile" -> {
+                DOCKER_KW_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = keywordColor, fontWeight = FontWeight.Bold), it.range.first, it.range.last + 1)
+                }
+                STRING_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = stringColor), it.range.first, it.range.last + 1)
+                }
+                HASH_COMMENT_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = commentColor), it.range.first, it.range.last + 1)
+                }
+            }
+
+            "md", "markdown", "mdx" -> {
+                MD_HEADING_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = keyColor, fontWeight = FontWeight.Bold), it.range.first, it.range.last + 1)
+                }
+                MD_CODE_REGEX.findAll(code).forEach {
+                    addStyle(SpanStyle(color = sectionColor), it.range.first, it.range.last + 1)
+                }
+            }
+        }
+    }
+}
+
 /**
- * Highlights a code snippet into an [AnnotatedString] using `dev.snipme:highlights`.
+ * Highlights a code snippet into an [AnnotatedString] using `dev.snipme:highlights` for programming
+ * languages and dedicated structured highlighters for JSON, YAML, TOML, SQL, HTML/XML, CSS, Dockerfile, and Markdown.
  */
 fun highlightCodeToAnnotatedString(
     code: String,
@@ -51,6 +208,11 @@ fun highlightCodeToAnnotatedString(
 ): AnnotatedString {
     if (code.isEmpty() || code.length > MAX_HIGHLIGHT_CHARS) {
         return AnnotatedString(code)
+    }
+    val token = normalizedLangToken(languageHint)
+    if (token in CONFIG_DATA_TOKENS) {
+        return runCatching { highlightStructuredFormat(code, token, isDark) }
+            .getOrElse { AnnotatedString(code) }
     }
     return runCatching {
         val result = Highlights.Builder()
@@ -86,7 +248,7 @@ fun highlightCodeToAnnotatedString(
 
 /**
  * Splits a full-file highlighted [AnnotatedString] into per-line [AnnotatedString] slices
- * so line-numbered LazyColumn code viewers preserve multi-line block comments and strings.
+ * so line-numbered viewers preserve multi-line block comments and strings.
  */
 fun highlightCodeLines(
     code: String,

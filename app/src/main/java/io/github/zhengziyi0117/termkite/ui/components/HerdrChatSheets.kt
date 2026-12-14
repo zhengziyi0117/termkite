@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,13 +20,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -51,13 +50,14 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
+import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredCommandDto
@@ -829,7 +830,7 @@ fun ChatContextSheet(
                     ) {
                         Text("剩余额度 (Usage)", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
                         if (loadingQuotas) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            ExpressiveLoadingIndicator(size = 20.dp, color = cs.primary)
                         } else if (quotas.isEmpty()) {
                             Text(
                                 text = "点击 /usage 查询",
@@ -884,15 +885,10 @@ fun ChatContextSheet(
                             color = if (pct >= 0) meterColor else cs.onSurfaceVariant,
                         )
                     }
-                    LinearProgressIndicator(
-                        progress = { if (pct >= 0) pct / 100f else 0f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(CircleShape),
+                    ExpressiveWavyProgress(
+                        progress = if (pct >= 0) pct / 100f else 0f,
                         color = meterColor,
                         trackColor = cs.surfaceContainerHighest,
-                        strokeCap = StrokeCap.Round,
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1053,15 +1049,10 @@ private fun QuotaProgressRow(quota: QuotaBucketDto) {
                 maxLines = 1,
             )
         }
-        LinearProgressIndicator(
-            progress = { rem / 100f },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(CircleShape),
+        ExpressiveWavyProgress(
+            progress = rem / 100f,
             color = barColor,
             trackColor = cs.surfaceContainerHighest,
-            strokeCap = StrokeCap.Round,
         )
     }
 }
@@ -1714,20 +1705,25 @@ fun ChatRemoteFileViewerSheet(
     fileLink: ParsedFileLink,
     baseCwd: String,
     codeFont: FontFamily,
+    preferences: AppPreferences,
     sessionManager: SessionManager,
     onDismiss: () -> Unit,
     onAttachToChat: (relPath: String, fullPath: String, sizeBytes: Long) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val isDark = cs.background.luminance() < 0.5f
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val listState = rememberLazyListState()
+    val editorController = rememberSoraEditorController()
 
-    val isImageExt = remember(fileLink.path) {
-        val ext = fileLink.path.substringAfterLast('.', "").lowercase()
-        ext in setOf("png", "jpg", "jpeg", "webp", "gif")
+    val fileExt = remember(fileLink.path) {
+        fileLink.path.substringAfterLast('.', "").lowercase()
+    }
+    val isImageExt = remember(fileExt) {
+        fileExt in setOf("png", "jpg", "jpeg", "webp", "gif")
+    }
+    val isMarkdownExt = remember(fileExt) {
+        fileExt in setOf("md", "markdown", "mdx")
     }
 
     var loading by remember(fileLink.path) { mutableStateOf(true) }
@@ -1739,7 +1735,9 @@ fun ChatRemoteFileViewerSheet(
     var previewBitmap by remember(fileLink.path) { mutableStateOf<Bitmap?>(null) }
 
     var editMode by remember(fileLink.path) { mutableStateOf(false) }
-    var editDraft by remember(fileLink.path) { mutableStateOf("") }
+    var markdownPreview by remember(fileLink.path) { mutableStateOf(isMarkdownExt && fileLink.startLine == null) }
+    var searchOpen by remember(fileLink.path) { mutableStateOf(false) }
+    var wordWrap by remember(fileLink.path) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var statusToast by remember { mutableStateOf<String?>(null) }
 
@@ -1758,7 +1756,6 @@ fun ChatRemoteFileViewerSheet(
             sessionManager.sftpReadText(sessionId, fileLink.path)
                 .onSuccess { res ->
                     textContent = res.content
-                    editDraft = res.content
                     fileSize = res.size
                     truncated = res.truncated
                     isBinary = res.isBinary
@@ -1768,20 +1765,6 @@ fun ChatRemoteFileViewerSheet(
         loading = false
     }
 
-    val highlightedLines = remember(textContent, fileLink.fileName, isDark) {
-        highlightCodeLines(textContent, fileLink.fileName, isDark)
-    }
-    val maxWeightedCols = remember(textContent) { maxWeightedColumns(textContent) }
-    val targetStart = fileLink.startLine
-    val targetEnd = fileLink.endLine ?: fileLink.startLine
-
-    LaunchedEffect(highlightedLines.size, targetStart, editMode) {
-        if (!editMode && targetStart != null && highlightedLines.isNotEmpty()) {
-            val scrollIdx = (targetStart - 4).coerceIn(0, highlightedLines.lastIndex)
-            listState.scrollToItem(scrollIdx)
-        }
-    }
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1789,16 +1772,16 @@ fun ChatRemoteFileViewerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.86f)
+                .fillMaxHeight(0.88f)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Single-row Header + Icon Actions (zero overflow / wrap)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
@@ -1839,10 +1822,61 @@ fun ChatRemoteFileViewerSheet(
                     )
                 }
 
+                if (!isImageExt && !isBinary && textContent.isNotEmpty()) {
+                    if (isMarkdownExt && !editMode) {
+                        ExpressiveIconButton(
+                            icon = if (markdownPreview) Icons.Rounded.Code else Icons.Rounded.Visibility,
+                            contentDescription = if (markdownPreview) "查看源码" else "Markdown 预览",
+                            containerColor = if (markdownPreview) cs.secondaryContainer else Color.Transparent,
+                            contentColor = if (markdownPreview) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { markdownPreview = !markdownPreview },
+                        )
+                    }
+                    if (!markdownPreview) {
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.Search,
+                            contentDescription = "查找",
+                            containerColor = if (searchOpen) cs.secondaryContainer else Color.Transparent,
+                            contentColor = if (searchOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { searchOpen = !searchOpen },
+                        )
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.WrapText,
+                            contentDescription = "换行",
+                            containerColor = if (wordWrap) cs.secondaryContainer else Color.Transparent,
+                            contentColor = if (wordWrap) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { wordWrap = !wordWrap },
+                        )
+                    }
+                    if (editMode) {
+                        ExpressiveIconButton(
+                            icon = Icons.AutoMirrored.Rounded.Undo,
+                            contentDescription = "撤销",
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { editorController.undo() },
+                        )
+                        ExpressiveIconButton(
+                            icon = Icons.AutoMirrored.Rounded.Redo,
+                            contentDescription = "重做",
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { editorController.redo() },
+                        )
+                    }
+                }
+
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Code,
                     contentDescription = "引用 @",
-                    size = 36.dp,
+                    size = 34.dp,
+                    iconSize = 18.dp,
                     onClick = {
                         val cleanBase = baseCwd.trimEnd('/')
                         val rel = if (cleanBase.isNotEmpty() && fileLink.path.startsWith("$cleanBase/")) {
@@ -1858,9 +1892,11 @@ fun ChatRemoteFileViewerSheet(
                     ExpressiveIconButton(
                         icon = Icons.Rounded.ContentCopy,
                         contentDescription = "复制",
-                        size = 36.dp,
+                        size = 34.dp,
+                        iconSize = 18.dp,
                         onClick = {
-                            clipboard.setText(AnnotatedString(textContent))
+                            val latest = if (editMode) editorController.currentText() else textContent
+                            clipboard.setText(AnnotatedString(latest))
                             statusToast = "已复制"
                         },
                     )
@@ -1872,13 +1908,15 @@ fun ChatRemoteFileViewerSheet(
                                 enabled = !saving,
                                 containerColor = cs.primaryContainer,
                                 contentColor = cs.onPrimaryContainer,
-                                size = 36.dp,
+                                size = 34.dp,
+                                iconSize = 18.dp,
                                 onClick = {
+                                    val updated = editorController.currentText()
                                     scope.launch {
                                         saving = true
-                                        sessionManager.sftpWriteText(sessionId, fileLink.path, editDraft)
+                                        sessionManager.sftpWriteText(sessionId, fileLink.path, updated)
                                             .onSuccess {
-                                                textContent = editDraft
+                                                textContent = updated
                                                 editMode = false
                                                 statusToast = "已保存"
                                             }
@@ -1891,9 +1929,10 @@ fun ChatRemoteFileViewerSheet(
                             ExpressiveIconButton(
                                 icon = Icons.Rounded.Edit,
                                 contentDescription = "编辑",
-                                size = 36.dp,
+                                size = 34.dp,
+                                iconSize = 18.dp,
                                 onClick = {
-                                    editDraft = textContent
+                                    markdownPreview = false
                                     editMode = true
                                 },
                             )
@@ -1918,7 +1957,7 @@ fun ChatRemoteFileViewerSheet(
                             .weight(1f),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator()
+                        ExpressiveLoadingIndicator(size = 42.dp)
                     }
                 }
 
@@ -1976,81 +2015,48 @@ fun ChatRemoteFileViewerSheet(
                     }
                 }
 
-                editMode -> {
-                    OutlinedTextField(
-                        value = editDraft,
-                        onValueChange = { editDraft = it },
-                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = codeFont,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                        ),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                    )
-                }
-
-                else -> {
+                markdownPreview && !editMode -> {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = cs.surfaceContainerLowest,
+                        color = cs.surfaceContainerLow,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
                     ) {
-                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                            val estimatedWidth = (maxWeightedCols * 7.5f + 76f).dp
-                            val contentWidth = if (estimatedWidth > maxWidth) estimatedWidth else maxWidth
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .horizontalScroll(rememberScrollState()),
-                            ) {
-                                SelectionContainer {
-                                    LazyColumn(
-                                        state = listState,
-                                        contentPadding = PaddingValues(vertical = 8.dp),
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .width(contentWidth),
-                                    ) {
-                                        itemsIndexed(highlightedLines) { idx, annotatedLine ->
-                                            val lineNo = idx + 1
-                                            val highlighted = targetStart != null && targetEnd != null && lineNo in targetStart..targetEnd
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .background(
-                                                        if (highlighted) cs.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
-                                                    )
-                                                    .padding(horizontal = 10.dp, vertical = 1.5.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                            ) {
-                                                Text(
-                                                    text = lineNo.toString().padStart(4, ' '),
-                                                    fontFamily = codeFont,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 17.sp,
-                                                    color = if (highlighted) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.65f),
-                                                )
-                                                Text(
-                                                    text = annotatedLine,
-                                                    fontFamily = codeFont,
-                                                    fontSize = 11.5.sp,
-                                                    lineHeight = 17.sp,
-                                                    color = cs.onSurface,
-                                                    softWrap = false,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(14.dp),
+                        ) {
+                            MarkdownMessage(
+                                markdown = textContent,
+                                codeFontFamily = codeFont,
+                                baseCwd = baseCwd,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
+                }
+
+                else -> {
+                    SoraCodeViewerEditor(
+                        text = textContent,
+                        fileNameOrLang = fileLink.fileName,
+                        editable = editMode,
+                        wordWrap = wordWrap,
+                        searchVisible = searchOpen,
+                        onCloseSearch = { searchOpen = false },
+                        controller = editorController,
+                        targetStartLine = fileLink.startLine,
+                        targetEndLine = fileLink.endLine,
+                        terminalFontFamily = preferences.terminalFontFamily,
+                        customFontPath = preferences.customFontPath,
+                        backgroundColor = cs.surfaceContainerLowest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    )
                 }
             }
         }

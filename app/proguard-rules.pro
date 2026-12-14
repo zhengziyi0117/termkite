@@ -32,3 +32,11 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -dontwarn java.lang.invoke.**
+
+# Rosemoe Sora Editor & JLaTeXMath
+-keep class io.github.rosemoe.sora.** { *; }
+-dontwarn io.github.rosemoe.sora.**
+-keep class ru.noties.jlatexmath.** { *; }
+-keep class org.scilab.forge.jlatexmath.** { *; }
+-dontwarn ru.noties.jlatexmath.**
+-dontwarn org.scilab.forge.jlatexmath.**
