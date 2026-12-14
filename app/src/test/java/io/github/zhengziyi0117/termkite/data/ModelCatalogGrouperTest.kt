@@ -1,6 +1,7 @@
 package io.github.zhengziyi0117.termkite.data
 
 import io.github.zhengziyi0117.termkite.ui.components.ModelOption
+import io.github.zhengziyi0117.termkite.ui.components.stripLeadingHarnessPrefix
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,5 +52,14 @@ class ModelCatalogGrouperTest {
         assertTrue(ModelCatalogGrouper.isFastStyleModel("claude-haiku-4-5", "Claude Haiku"))
         assertTrue(ModelCatalogGrouper.isFastStyleModel("gemini-flash-2.5", "Gemini Flash"))
         assertFalse(ModelCatalogGrouper.isFastStyleModel("claude-opus-5-5-high", "Claude Opus 5.5 (High)"))
+    }
+
+    @Test
+    fun stripsRedundantHarnessPrefixFromTitleWhenBrandIconExists() {
+        assertEquals("RustProject", stripLeadingHarnessPrefix("Agy · RustProject", "agy"))
+        assertEquals("TermKite", stripLeadingHarnessPrefix("Antigravity · TermKite", "agy"))
+        assertEquals("api-server", stripLeadingHarnessPrefix("Claude Code - api-server", "claude"))
+        assertEquals("Codex", stripLeadingHarnessPrefix("Codex", "codex"))
+        assertEquals("Custom · app", stripLeadingHarnessPrefix("Custom · app", "custom-tool"))
     }
 }

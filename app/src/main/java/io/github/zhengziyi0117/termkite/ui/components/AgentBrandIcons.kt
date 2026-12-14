@@ -130,6 +130,24 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
     }
 }
 
+private val LEADING_HARNESS_PREFIX_RE = Regex(
+    """^(?:agy|antigravity|claude(?:\s+code)?|codex|opencode|gemini|deepseek)\s*[·•:\-|/]\s*""",
+    RegexOption.IGNORE_CASE,
+)
+
+/**
+ * Strips redundant harness prefix such as `"Agy · RustProject"` -> `"RustProject"`
+ * when a distinctive brand avatar is already rendered alongside the title.
+ */
+fun stripLeadingHarnessPrefix(title: String, agentKind: String?): String {
+    val trimmed = title.trim()
+    if (trimmed.isEmpty()) return ""
+    val brand = resolveAgentBrand(agentKind)
+    if (!brand.hasDistinctBrandIcon) return trimmed
+    val stripped = LEADING_HARNESS_PREFIX_RE.replaceFirst(trimmed, "").trim()
+    return stripped.ifEmpty { trimmed }
+}
+
 @Composable
 fun AgentBrandGlyph(
     agentKind: String?,
