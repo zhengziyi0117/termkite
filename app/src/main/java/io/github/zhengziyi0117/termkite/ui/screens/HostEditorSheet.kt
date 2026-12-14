@@ -1,5 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,15 +17,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -32,10 +35,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.zhengziyi0117.termkite.data.AuthMode
 import io.github.zhengziyi0117.termkite.data.HostProfile
@@ -51,7 +54,6 @@ fun HostEditorSheet(
     onDismiss: () -> Unit,
     onSave: (HostProfile, connectNow: Boolean) -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember { mutableStateOf(initial.name) }
     var host by remember { mutableStateOf(initial.host) }
@@ -59,13 +61,24 @@ fun HostEditorSheet(
     var username by remember { mutableStateOf(initial.username) }
     var authMode by remember { mutableStateOf(initial.authMode) }
     var password by remember { mutableStateOf(initial.password) }
+    var showPassword by remember { mutableStateOf(false) }
     var selectedKeyId by remember { mutableStateOf(initial.keyId) }
     var inlineKey by remember { mutableStateOf(initial.privateKeyInline) }
     var passphrase by remember { mutableStateOf(initial.passphrase) }
-    var isTailscale by remember { mutableStateOf(initial.isTailscale) }
-    var startupCommand by remember { mutableStateOf(initial.startupCommand) }
 
     val canSave = host.isNotBlank() && username.isNotBlank()
+
+    fun detectTailscaleHost(address: String): Boolean {
+        val h = address.trim().lowercase()
+        if (h.endsWith(".ts.net")) return true
+        val parts = h.split('.')
+        if (parts.size == 4) {
+            val a = parts[0].toIntOrNull()
+            val b = parts[1].toIntOrNull()
+            if (a == 100 && b != null && b in 64..127) return true
+        }
+        return false
+    }
 
     fun buildProfile(): HostProfile = initial.copy(
         name = name.trim(),
@@ -77,8 +90,7 @@ fun HostEditorSheet(
         keyId = if (authMode == AuthMode.KEY) selectedKeyId else null,
         privateKeyInline = if (authMode == AuthMode.KEY && selectedKeyId == null) inlineKey.trim() else "",
         passphrase = passphrase,
-        isTailscale = isTailscale || host.trim().endsWith(".ts.net"),
-        startupCommand = startupCommand.trim(),
+        isTailscale = initial.isTailscale || detectTailscaleHost(host),
     )
 
     ModalBottomSheet(
@@ -102,7 +114,7 @@ fun HostEditorSheet(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("备注（可选）") },
-                placeholder = { Text("Prod Tokyo / Home Lab") },
+                placeholder = { Text("如 mini / dev-box") },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
@@ -142,23 +154,6 @@ fun HostEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = cs.surfaceContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("Tailscale 内网节点", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = isTailscale, onCheckedChange = { isTailscale = it })
-                }
-            }
-
             ExpressiveSegmentedGroup(
                 options = listOf(
                     SegmentedOption(AuthMode.PASSWORD, "密码", Icons.Rounded.Lock),
@@ -174,13 +169,26 @@ fun HostEditorSheet(
                     onValueChange = { password = it },
                     label = { Text("SSH 密码") },
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassword) "隐藏密码" else "显示密码",
+                            )
+                        }
+                    },
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
                 if (keys.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         keys.forEach { key ->
                             FilterChip(
                                 selected = selectedKeyId == key.id,
@@ -213,16 +221,6 @@ fun HostEditorSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-
-            OutlinedTextField(
-                value = startupCommand,
-                onValueChange = { startupCommand = it },
-                label = { Text("登录后命令（可选）") },
-                placeholder = { Text("tmux attach || tmux") },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
 
             Row(
                 modifier = Modifier
