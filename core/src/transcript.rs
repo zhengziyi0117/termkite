@@ -314,7 +314,8 @@ pub async fn fetch_chat_snapshot_cached(
                         parsed.context.context_percent = pct;
                     }
                 }
-                let tail_compacting = tail_indicates_compacting(&raw_tail);
+                let tail_compacting =
+                    !parsed.compacted_freshly && tail_indicates_compacting(&raw_tail);
                 if parsed.compacting || tail_compacting {
                     status = "working".to_owned();
                     status_message = "正在压缩上下文…".to_owned();
@@ -1719,7 +1720,15 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                         if step_is_running {
                             if let Some((task_id, desc, log_path)) = extract_agy_bg_task_info(raw_out) {
                                 tc.status = "running".to_owned();
-                                let title = if !tc.summary.is_empty() {
+                                let rebound = if let Some(ref aid) = linked_act_id {
+                                    activities.rebind_id(aid, task_id.clone());
+                                    true
+                                } else {
+                                    false
+                                };
+                                let title = if rebound {
+                                    String::new()
+                                } else if !tc.summary.is_empty() {
                                     tc.summary.clone()
                                 } else if !desc.is_empty() {
                                     desc.clone()
@@ -1732,12 +1741,14 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                                         "schedule".to_owned()
                                     } else if linked_act_id.as_deref().map(|s| s.starts_with("workflow-")).unwrap_or(false) {
                                         "workflow".to_owned()
+                                    } else if linked_act_id.as_deref().map(|s| s.starts_with("subagent-")).unwrap_or(false) {
+                                        "subagent".to_owned()
                                     } else {
                                         "task".to_owned()
                                     },
                                     title,
                                     status: "running".to_owned(),
-                                    subtitle: desc,
+                                    subtitle: if rebound { String::new() } else { desc },
                                     log_path,
                                     output_preview: String::new(),
                                     updated_at: ts.clone(),
@@ -1749,15 +1760,27 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                             tc.status = infer_tool_output_status(&tc.output_detail, step_is_err);
                             if let Some(aid) = linked_act_id {
                                 if tc.name.eq_ignore_ascii_case("invoke_subagent") {
-                                    if let Some(conv_id) = extract_conversation_id_from_output(raw_out) {
-                                        activities.rebind_id(&aid, conv_id);
-                                    }
+                                    let effective_id = if let Some(conv_id) = extract_conversation_id_from_output(raw_out) {
+                                        activities.rebind_id(&aid, conv_id.clone());
+                                        conv_id
+                                    } else {
+                                        aid
+                                    };
                                     if step_is_err {
-                                        activities.update_status(&aid, "error", Some(truncate_detail(raw_out, 400)), &ts);
+                                        activities.update_status(&effective_id, "error", Some(truncate_detail(raw_out, 400)), &ts);
                                     }
-                                } else if tc.name.eq_ignore_ascii_case("run_workflow") {
-                                    let st = if step_is_err { "error" } else { "done" };
-                                    activities.update_status(&aid, st, Some(truncate_detail(raw_out, 400)), &ts);
+                                } else if tc.name.eq_ignore_ascii_case("run_workflow")
+                                    || tc.name.eq_ignore_ascii_case("schedule")
+                                {
+                                    if let Some((task_id, _, _)) = extract_agy_bg_task_info(raw_out) {
+                                        activities.rebind_id(&aid, task_id.clone());
+                                        if step_is_err {
+                                            activities.update_status(&task_id, "error", Some(truncate_detail(raw_out, 400)), &ts);
+                                        }
+                                    } else {
+                                        let st = if step_is_err { "error" } else { "done" };
+                                        activities.update_status(&aid, st, Some(truncate_detail(raw_out, 400)), &ts);
+                                    }
                                 }
                             }
                         }
@@ -1888,6 +1911,14 @@ fn format_compact_tokens(tokens: u64) -> String {
 fn tail_indicates_compacting(raw_tail: &str) -> bool {
     raw_tail.lines().rev().take(12).any(|line| {
         let lower = line.to_ascii_lowercase();
+        if lower.contains("complete")
+            || lower.contains("done")
+            || lower.contains("finished")
+            || lower.contains("已压缩")
+            || lower.contains("压缩完成")
+        {
+            return false;
+        }
         lower.contains("compacting")
             || lower.contains("summarizing conversation")
             || lower.contains("正在压缩上下文")
@@ -3046,5 +3077,55 @@ Do you trust the contents of this project?
         assert_eq!(msg.text, "✦ 上下文已压缩（329.9K → 5.2K）");
         assert_eq!(parsed.context.context_tokens, 5220);
         assert_eq!(parsed.context.context_percent, 1);
+    }
+
+    #[test]
+    fn tail_compacting_detects_active_and_ignores_completed_lines() {
+        assert!(tail_indicates_compacting("line 1\nCompacting conversation...\n"));
+        assert!(tail_indicates_compacting("正在压缩上下文…\n"));
+        assert!(!tail_indicates_compacting("Compacting complete.\n> "));
+        assert!(!tail_indicates_compacting("✦ 上下文已压缩（329.9K → 5.2K）\n"));
+        assert!(!tail_indicates_compacting("上下文压缩完成\n"));
+    }
+
+    #[test]
+    fn rebinds_schedule_and_workflow_placeholder_ids_when_backgrounded() {
+        let raw = r#"
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-14T11:53:30Z","tool_calls":[{"name":"schedule","arguments":{"DurationSeconds":10,"Prompt":"Check CI runs"}},{"name":"run_workflow","arguments":{"Description":"Batch audit"}}]}
+{"type":"GENERIC","status":"RUNNING","created_at":"2026-12-14T11:53:30Z","content":"Tool is running as a background task with task id: conv-1/task-207\nTask Description: Timer: 10s, Prompt: Check CI runs\nTask logs are available at: file:///tmp/task-207.log"}
+{"type":"GENERIC","status":"RUNNING","created_at":"2026-12-14T11:53:31Z","content":"Tool is running as a background task with task id: conv-1/task-208\nTask Description: Batch audit\nTask logs are available at: file:///tmp/task-208.log"}
+{"type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-14T11:53:40Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-14T11:53:40Z sender=conv-1/task-207 priority=HIGH content=Check CI runs\n</SYSTEM_MESSAGE>"}
+{"type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-14T11:53:45Z","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-14T11:53:45Z sender=conv-1/task-208 priority=NORMAL content=Task id \"conv-1/task-208\" finished with result:\nAudit complete\n</SYSTEM_MESSAGE>"}
+"#;
+        let parsed = parse_agy_jsonl_full(raw);
+        assert_eq!(parsed.activities.len(), 2);
+        assert!(parsed.activities.iter().all(|a| a.status == "done"));
+        let sched = parsed
+            .activities
+            .iter()
+            .find(|a| a.id == "conv-1/task-207")
+            .expect("schedule rebound to task-207");
+        assert_eq!(sched.kind, "schedule");
+        assert_eq!(sched.title, "定时 10s");
+        assert_eq!(sched.log_path, "/tmp/task-207.log");
+
+        let wf = parsed
+            .activities
+            .iter()
+            .find(|a| a.id == "conv-1/task-208")
+            .expect("workflow rebound to task-208");
+        assert_eq!(wf.kind, "workflow");
+        assert_eq!(wf.title, "Batch audit");
+    }
+
+    #[test]
+    fn marks_failed_schedule_call_as_error_without_orphan_running_entry() {
+        let raw = r#"
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-14T11:55:00Z","tool_calls":[{"name":"schedule","arguments":{"DurationSeconds":10,"Prompt":"Bad timer"}}]}
+{"type":"GENERIC","status":"ERROR","created_at":"2026-12-14T11:55:00Z","content":"Invalid schedule arguments"}
+"#;
+        let parsed = parse_agy_jsonl_full(raw);
+        assert_eq!(parsed.activities.len(), 1);
+        assert_eq!(parsed.activities[0].status, "error");
     }
 }
