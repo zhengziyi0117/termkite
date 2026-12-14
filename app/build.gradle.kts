@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.zhengziyi0117.termkite"
         minSdk = 26
         targetSdk = 35
-        versionCode = 309
-        versionName = "3.6.0"
+        versionCode = 310
+        versionName = "3.7.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -72,7 +72,9 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.material3:material3")
+    // Pin Material 3 1.5.0-alpha08 (Kotlin 2.0/2.1 compatible) for official M3 Expressive
+    // LoadingIndicator, LinearWavyProgressIndicator, and PullToRefreshDefaults.LoadingIndicator
+    implementation("androidx.compose.material3:material3:1.5.0-alpha08")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
@@ -84,4 +86,9 @@ dependencies {
     implementation("com.mikepenz:multiplatform-markdown-renderer-coil3:0.35.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.1.0")
     implementation("net.engawapg.lib:zoomable:2.8.0")
+
+    // Rosemoe Sora Editor (VS Code-grade mobile code viewer & editor), Compose Shimmer, and native JLaTeXMath
+    implementation("io.github.rosemoe:editor:0.23.7")
+    implementation("com.valentinilk.shimmer:compose-shimmer:1.3.3")
+    implementation("ru.noties:jlatexmath-android:0.2.0")
 }
