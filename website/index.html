@@ -43,7 +43,7 @@
             <span class="accent-text" data-i18n="heroTitleLine2">掌上掌控每一台主机</span>
           </h1>
           <p class="hero-lead" data-i18n="heroLead">
-            TermKite（纸鸢）是纯原生 Kotlin Jetpack Compose + Rust 打造的超轻量 Android SSH 终端。60fps 原生 Canvas 渲染、多路径自动探测 Herdr、支持自定义终端字体与实况通知 / 灵动岛保活。
+            TermKite（纸鸢）是纯原生 Kotlin Jetpack Compose + ConnectBot termlib + Rust 打造的轻量 Android SSH 终端。支持原生拖选与链接直达、多路径自动探测 Herdr、自定义终端字体与实况通知 / 灵动岛保活。
           </p>
           <div class="hero-cta">
             <a id="primary-download" class="btn btn-primary" href="https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk">
@@ -144,7 +144,7 @@
           <article class="card">
             <div class="card-icon">⚡</div>
             <h3 data-i18n="f1Title">极简 Rust 核心 + 原生 Compose</h3>
-            <p data-i18n="f1Desc">彻底告别 WebView 与 JS 运行时。基于 Rust (russh + vt100) 与直接 JNI 驱动 60fps 原生 Canvas 终端，安装包极度轻巧、冷启动毫秒级响应。</p>
+            <p data-i18n="f1Desc">彻底告别 WebView 与 JS 运行时。基于 ConnectBot termlib (libvterm) + Rust (russh) 直接 JNI 流式传输，支持原生水滴选区、URL/文件直达与 Compose 流畅渲染。</p>
           </article>
 
           <article class="card">

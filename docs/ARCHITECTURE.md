@@ -10,10 +10,11 @@
 TermKiteApp 创建 SessionManager
 MainShell / 页面 ⇄ SessionManager ──┬── SecureStore
                                    ├── SshForegroundService → 系统通知
+                                   ├── TerminalSessionHost ⇄ termlib (libvterm)
                                    └── RustBridge.kt
-终端 Canvas ⇄ RustBridge.kt（输入、尺寸、快照）
+TerminalSessionHost ⇄ RustBridge.kt（原始 PTY 字节流 drainOutput、输入、防抖尺寸）
 
-RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY / vt100
+RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有界原始字节缓冲）
                                               ├── SFTP
                                               └── Herdr RPC / JSONL
 ```
@@ -23,10 +24,10 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY / vt1
 | 连接、主机与密钥 | [SessionManager](../app/src/main/java/io/github/zhengziyi0117/termkite/data/SessionManager.kt)、[SecureStore](../app/src/main/java/io/github/zhengziyi0117/termkite/data/SecureStore.kt) | [ssh.rs](../core/src/ssh.rs)、[keygen.rs](../core/src/keygen.rs) |
 | 聊天、工具详情、模型与额度 | [HerdrScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/HerdrScreen.kt)、[HerdrChatSheets](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/HerdrChatSheets.kt) | [探测](../core/src/herdr.rs)、[RPC](../core/src/herdr_client.rs)、[记录解析](../core/src/transcript.rs)、[能力发现](../core/src/agent_meta.rs) |
 | 文件浏览、聊天中的文件链接 | [SftpScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SftpScreen.kt)、[Sora 编辑器](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/SoraCodeEditorView.kt) | [sftp.rs](../core/src/sftp.rs) |
-| 键盘、历史回滚、绘制 | [NativeTerminalView](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/NativeTerminalView.kt) | [terminal.rs](../core/src/terminal.rs)、[ssh.rs](../core/src/ssh.rs) |
+| 终端、快捷键栏、修饰键与链接识别 | [TermlibTerminalSurface](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/NativeTerminalView.kt)、[TerminalSessionHost](../app/src/main/java/io/github/zhengziyi0117/termkite/data/TerminalSessionHost.kt)、[ExtraKeysBar](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ExtraKeysBar.kt) | [ssh.rs](../core/src/ssh.rs) |
 | 通知和预览 | [SshForegroundService](../app/src/main/java/io/github/zhengziyi0117/termkite/service/SshForegroundService.kt)、[SettingsScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SettingsScreen.kt) | 复用会话状态和面板快照 |
 
-**跨语言变更** 同时核对 [RustBridge.kt](../app/src/main/java/io/github/zhengziyi0117/termkite/nativecore/RustBridge.kt) 的方法签名、DTO、序列化字段名和 [lib.rs](../core/src/lib.rs) 的 JNI 导出、返回值与错误封装。多数操作使用 JSON 响应，终端输入走字节数组，终端快照没有变化时可返回空值。新增字段需测试缺失、空值和未知字段。用同一份脱敏样例覆盖两端。
+**跨语言变更** 同时核对 [RustBridge.kt](../app/src/main/java/io/github/zhengziyi0117/termkite/nativecore/RustBridge.kt) 的方法签名、DTO、序列化字段名和 [lib.rs](../core/src/lib.rs) 的 JNI 导出、返回值与错误封装。多数操作使用 JSON 响应，终端输入与 PTY 原始输出走字节数组（`drainOutput` 无输出时返回空值）。新增字段需测试缺失、空值和未知字段。用同一份脱敏样例覆盖两端。
 
 **协议边界** 先看探测结果的 backend。`herdr_server_rpc` 对 herdr 服务使用逐行 JSON，`core_rpc` 与 `run_hc_framed_rpc` 对 hc 使用握手和分帧，后者还存在 `hc connect` 通道。维护新版 Core 时先用实际报文确认能力，不能只根据可执行文件名或 socket 路径判断。新增事件订阅前先验证服务版本、断线后的续读能力与快照补偿。
 

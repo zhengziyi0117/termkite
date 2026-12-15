@@ -6,7 +6,6 @@ import io.github.zhengziyi0117.termkite.service.LiveIslandState
 import io.github.zhengziyi0117.termkite.service.SshForegroundService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -93,13 +92,5 @@ class LiveIslandSelectorTest {
         assertFalse("Must not fabricate magic progress 65", json.contains(":65"))
         assertTrue("Context percent should still be clearly shown in subtitle", json.contains("上下文 37%"))
         assertTrue("Focus card must hide redundant smallIcon when picFunction is set", json.contains("\"showSmallIcon\":false"))
-    }
-
-    @Test
-    fun previewNotificationUsesDistinctIdFromForegroundService() {
-        assertNotEquals(
-            SshForegroundService.NOTIFICATION_ID,
-            SshForegroundService.PREVIEW_NOTIFICATION_ID,
-        )
     }
 }

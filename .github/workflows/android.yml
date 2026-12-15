@@ -36,7 +36,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 21
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
 
@@ -45,12 +45,13 @@ jobs:
           ndk="$ANDROID_HOME/ndk/27.1.12297006"
           bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
           for attempt in 1 2 3; do
-            if [ -x "$bin/aarch64-linux-android26-clang" ] && [ -d "$ANDROID_HOME/platforms/android-35" ]; then
+            if [ -x "$bin/aarch64-linux-android26-clang" ] && [ -d "$ANDROID_HOME/platforms/android-37.1" ] && [ -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
               break
             fi
             [ -x "$bin/aarch64-linux-android26-clang" ] || rm -rf "$ndk"
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-              "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006" && break
+              "platforms;android-37.1" "build-tools;36.0.0" "ndk;27.1.12297006" && break
             sleep 5
           done
           rustup target add aarch64-linux-android
@@ -109,7 +110,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s' "$PREVIEW_KEYSTORE" | base64 --decode > "$key"
           unset PREVIEW_KEYSTORE
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" \
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$key" \
             --ks-pass env:PREVIEW_PASSWORD --ks-key-alias termkite \
             --out TermKite-arm64.apk app/build/outputs/apk/release/app-release.apk
 
@@ -117,10 +118,10 @@ jobs:
         run: |
           apk=TermKite-arm64.apk
           ls -lh "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           test "$(apkanalyzer manifest application-id "$apk")" = io.github.zhengziyi0117.termkite
-          unzip -tq "$apk" lib/arm64-v8a/libtermkite_core.so assets/fonts/JetBrainsMono-Regular.ttf
+          unzip -tq "$apk" lib/arm64-v8a/libtermkite_core.so lib/arm64-v8a/libjni_cb_term.so assets/fonts/JetBrainsMono-Regular.ttf
           sha256sum "$apk" | tee "$apk.sha256"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -145,7 +146,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             tag="$GITHUB_REF_NAME"
             notes="$(cat <<EOF
-          TermKite **${tag}** — Pure Native Android ARM64 APK (Kotlin Jetpack Compose + Rust \`russh\` + \`vt100\`).
+          TermKite **${tag}** — Pure Native Android ARM64 APK (Kotlin Jetpack Compose + ConnectBot \`termlib\` + Rust \`russh\`).
 
           - **APK Size**: \`${apk_size}\`
           - **Application ID**: \`io.github.zhengziyi0117.termkite\`
@@ -167,7 +168,7 @@ jobs:
             notes="$(cat <<EOF
           Rolling native Android ARM64 preview built from \`main\` (v${app_version}, commit \`${short_sha}\`, build #${GITHUB_RUN_NUMBER}).
 
-          - **Architecture**: Pure Kotlin + Jetpack Compose Material 3 + Rust (\`russh\` + \`vt100\`)
+          - **Architecture**: Pure Kotlin + Jetpack Compose Material 3 + ConnectBot \`termlib\` + Rust (\`russh\`)
           - **APK Size**: \`${apk_size}\`
           - **Application ID**: \`io.github.zhengziyi0117.termkite\`
           - **APK SHA-256**: \`${sha256}\`

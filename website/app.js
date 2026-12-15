@@ -12,7 +12,7 @@
       heroTitleLine1: '轻盈如鸢，',
       heroTitleLine2: '掌上掌控每一台主机',
       heroLead:
-        'TermKite（纸鸢）是纯原生 Kotlin Jetpack Compose + Rust 打造的超轻量 Android SSH 终端。60fps 原生 Canvas 渲染、多路径自动探测 Herdr、支持自定义终端字体与实况通知 / 灵动岛保活。',
+        'TermKite（纸鸢）是纯原生 Kotlin Jetpack Compose + ConnectBot termlib + Rust 打造的轻量 Android SSH 终端。支持原生拖选与链接直达、多路径自动探测 Herdr、自定义终端字体与实况通知 / 灵动岛保活。',
       downloadApk: '下载 Android ARM64 APK',
       allReleases: '查看全部 Releases',
       heroMetaFallback: '纯原生 Kotlin Compose + Rust · 超轻量单包 · 独立签名',
@@ -20,7 +20,7 @@
       featuresSub: '极简 Rust 引擎配纯原生 Jetpack Compose，快、轻、顺手。',
       f1Title: '极简 Rust 核心 + 原生 Compose',
       f1Desc:
-        '彻底告别 WebView 与 JS 运行时。基于 Rust (russh + vt100) 与直接 JNI 驱动 60fps 原生 Canvas 终端，安装包极度轻巧、冷启动毫秒级响应。',
+        '彻底告别 WebView 与 JS 运行时。基于 ConnectBot termlib (libvterm) + Rust (russh) 直接 JNI 流式传输，支持原生水滴选区、URL/文件直达与 Compose 流畅渲染。',
       f2Title: 'Tailscale & MagicDNS 直连',
       f2Desc:
         '复用本机已连接的 Tailscale 网络，直接输入 MagicDNS 主机名或 100.x 私网 IP 秒连内网服务器，内置 Ed25519 密钥生成与 Keystore 加密存储。',
@@ -67,7 +67,7 @@
       heroTitleLine1: 'Light as a kite,',
       heroTitleLine2: 'command every host in hand',
       heroLead:
-        'TermKite is an ultra-lightweight pure native Android SSH terminal built with Kotlin Jetpack Compose and Rust (russh + vt100). Enjoy 60fps Canvas rendering, reliable Herdr auto-detection, custom terminal fonts, and Live Updates.',
+        'TermKite is a lightweight pure native Android SSH terminal built with Kotlin Jetpack Compose, ConnectBot termlib, and Rust (russh). Enjoy native text selection, clickable links & remote files, reliable Herdr auto-detection, custom terminal fonts, and Live Updates.',
       downloadApk: 'Download Android ARM64 APK',
       allReleases: 'View All Releases',
       heroMetaFallback: 'Pure Native Kotlin Compose + Rust · Ultra-lightweight APK · Signed',
@@ -75,7 +75,7 @@
       featuresSub: 'Minimal Rust core paired with pure Jetpack Compose Material 3 — fast, tiny, and focused.',
       f1Title: 'Minimal Rust Core + Jetpack Compose',
       f1Desc:
-        'Zero WebView or JS runtime overhead. Powered by Rust (russh + vt100) over direct JNI with a 60fps native Canvas terminal for tiny APKs and instant cold starts.',
+        'Zero WebView or JS runtime overhead. Powered by ConnectBot termlib (libvterm) + Rust (russh) over direct JNI streaming, with native selection handles, URL/file opening, and Compose rendering.',
       f2Title: 'Tailscale & MagicDNS Ready',
       f2Desc:
         'Uses your device’s active Tailscale network directly—connect by MagicDNS hostname or 100.x IP, with built-in Ed25519 keygen and Android Keystore encryption.',

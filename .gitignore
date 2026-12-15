@@ -2,6 +2,7 @@
 /build/
 /app/build/
 /.gradle/
+/.kotlin/
 /core/target/
 /app/src/main/jniLibs/
 

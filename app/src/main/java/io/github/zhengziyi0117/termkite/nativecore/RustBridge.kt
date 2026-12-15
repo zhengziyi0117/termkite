@@ -292,29 +292,6 @@ data class SessionStatusDto(
 )
 
 @Serializable
-data class TerminalSpanDto(
-    val col: Int,
-    val text: String,
-    val fg: Long,
-    val bg: Long,
-    val flags: Int,
-)
-
-@Serializable
-data class TerminalSnapshotDto(
-    val generation: Long,
-    val rows: Int,
-    val cols: Int,
-    @SerialName("cursor_row") val cursorRow: Int,
-    @SerialName("cursor_col") val cursorCol: Int,
-    @SerialName("cursor_visible") val cursorVisible: Boolean,
-    @SerialName("alternate_screen") val alternateScreen: Boolean,
-    @SerialName("scrollback_offset") val scrollbackOffset: Int,
-    val title: String,
-    val lines: List<List<TerminalSpanDto>>,
-)
-
-@Serializable
 data class GeneratedKeypairDto(
     @SerialName("private_key_pem") val privateKeyPem: String,
     @SerialName("public_key_openssh") val publicKeyOpenssh: String,
@@ -348,10 +325,7 @@ object RustBridge {
     private external fun nativeResize(sessionId: Long, rows: Int, cols: Int)
 
     @JvmStatic
-    private external fun nativeSetScrollback(sessionId: Long, offset: Int)
-
-    @JvmStatic
-    private external fun nativePollSnapshot(sessionId: Long, lastGeneration: Long): String?
+    private external fun nativeDrainOutput(sessionId: Long, maxBytes: Int): ByteArray?
 
     @JvmStatic
     private external fun nativeGetStatus(sessionId: Long): String
@@ -463,14 +437,8 @@ object RustBridge {
         nativeResize(sessionId, rows, cols)
     }
 
-    fun setScrollback(sessionId: Long, offset: Int) {
-        nativeSetScrollback(sessionId, offset)
-    }
-
-    fun pollSnapshot(sessionId: Long, lastGeneration: Long): TerminalSnapshotDto? {
-        val raw = nativePollSnapshot(sessionId, lastGeneration) ?: return null
-        return runCatching { json.decodeFromString<TerminalSnapshotDto>(raw) }.getOrNull()
-    }
+    fun drainOutput(sessionId: Long, maxBytes: Int = 65536): ByteArray? =
+        nativeDrainOutput(sessionId, maxBytes)
 
     fun getStatus(sessionId: Long): SessionStatusDto? = runCatching {
         val raw = nativeGetStatus(sessionId)
