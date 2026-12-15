@@ -9,6 +9,7 @@
 ```text
 TermKiteApp 创建 SessionManager
 MainShell / 页面 ⇄ SessionManager ──┬── SecureStore
+                                   ├── AppUpdateManager → GitHub Releases / 系统安装器
                                    ├── SshForegroundService → 系统通知
                                    ├── TerminalSessionHost ⇄ termlib (libvterm)
                                    └── RustBridge.kt
@@ -16,6 +17,7 @@ TerminalSessionHost ⇄ RustBridge.kt（原始 PTY 字节流 drainOutput、输�
 
 RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有界原始字节缓冲）
                                               ├── SFTP
+                                              ├── Hook 审批桥接
                                               └── Herdr RPC / JSONL
 ```
 
@@ -25,7 +27,9 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 | 聊天、工具详情、模型与额度 | [HerdrScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/HerdrScreen.kt)、[HerdrChatSheets](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/HerdrChatSheets.kt) | [探测](../core/src/herdr.rs)、[RPC](../core/src/herdr_client.rs)、[记录解析](../core/src/transcript.rs)、[能力发现](../core/src/agent_meta.rs) |
 | 文件浏览、聊天中的文件链接 | [SftpScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SftpScreen.kt)、[Sora 编辑器](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/SoraCodeEditorView.kt) | [sftp.rs](../core/src/sftp.rs) |
 | 终端、快捷键栏、修饰键与链接识别 | [TermlibTerminalSurface](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/NativeTerminalView.kt)、[TerminalSessionHost](../app/src/main/java/io/github/zhengziyi0117/termkite/data/TerminalSessionHost.kt)、[ExtraKeysBar](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ExtraKeysBar.kt) | [ssh.rs](../core/src/ssh.rs) |
-| 通知和预览 | [SshForegroundService](../app/src/main/java/io/github/zhengziyi0117/termkite/service/SshForegroundService.kt)、[SettingsScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SettingsScreen.kt) | 复用会话状态和面板快照 |
+| Hook 审批桥接 | [审批卡片和配置](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/HerdrChatSheets.kt) | [approval_bridge.rs](../core/src/approval_bridge.rs) |
+| 应用更新 | [AppUpdateManager](../app/src/main/java/io/github/zhengziyi0117/termkite/data/AppUpdateManager.kt)、[AppUpdateSheet](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AppUpdateSheet.kt) | 仅 Android 端 |
+| 实况通知 | [SshForegroundService](../app/src/main/java/io/github/zhengziyi0117/termkite/service/SshForegroundService.kt)、[SettingsScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SettingsScreen.kt) | 复用会话状态和面板快照 |
 
 **跨语言变更** 同时核对 [RustBridge.kt](../app/src/main/java/io/github/zhengziyi0117/termkite/nativecore/RustBridge.kt) 的方法签名、DTO、序列化字段名和 [lib.rs](../core/src/lib.rs) 的 JNI 导出、返回值与错误封装。多数操作使用 JSON 响应，终端输入与 PTY 原始输出走字节数组（`drainOutput` 无输出时返回空值）。新增字段需测试缺失、空值和未知字段。用同一份脱敏样例覆盖两端。
 

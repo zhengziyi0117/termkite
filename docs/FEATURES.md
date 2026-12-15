@@ -2,9 +2,9 @@
 
 从 [AGENTS.md](../AGENTS.md) 拆出的产品基线。勾选表示已有相关入口或实现，真机兼容性、故障恢复和性能仍需按场景验证。改动一个功能时同步维护对应条目。规划优先级见 [ROADMAP.md](../ROADMAP.md)。
 
-## 1 信息架构与五 Tab 导航（`MainShell`）
+## 1 信息架构与两级导航（`MainShell`）
 
-- [x] **底部 5 Tab 导航** `主机`、`AI`（带活跃 AI 会话数量角标）、`文件`（SFTP）、`终端`（带活跃连接角标）、`设置`。在 AI 对话流中隐藏底栏；终端内输入法弹起与关闭时底栏稳定停留在键盘后方，`ExtraKeysBar` 随 `imePadding` 顺滑贴合键盘上沿而不闪跳。
+- [x] **两级底部导航** 首页为 `主机` 和 `设置`。进入主机后为 `AI`、`文件`、`终端`，数量角标只统计当前主机。在 AI 对话流中隐藏底栏；终端内输入法弹起与关闭时底栏稳定停留在键盘后方，`ExtraKeysBar` 随 `imePadding` 顺滑贴合键盘上沿而不闪跳。
 - [x] **多主机多会话管理** 支持同时保持多个 SSH 会话在线、主机卡片一键直达 AI / 文件 / 终端（界面精简，不堆砌无意义的延迟 ms 数值）。
 
 ## 2 原生 Herdr Core AI 对话控制台（核心主场景，`HerdrScreen` + `HerdrChatSheets`）
@@ -32,6 +32,7 @@
   - **回复操作栏 & 智能贴底** 每条 AI 回复支持一键复制。新消息到达时处于底部自动跟随，上滑翻阅历史时不抢滚动。
 - [x] **交互菜单、附件与远程文件联动**
   - **原生交互式菜单捕捉（`NativeInteractiveMenuCard`）** 自动识别远端 CLI 弹出的交互选择/审批菜单，转化为原生卡片点选交互（替代进终端按上下键）。
+  - **Hook 审批桥接（主分支）** 远端需有 Python 3。按工具启用 Claude、Codex 或 Antigravity，核对请求与会话绑定、过期、断连、终端已处理、禁用与卸载路径。
   - **运行模式实时切换（`ModeControlSheet`）** 对话中随时切换审批模式、中断运行（`Ctrl+C`）或发送快捷控制键。
   - **会话上下文与额度面板（`ChatContextSheet`）** 以官方 M3E `LinearWavyProgressIndicator` 展示上下文 Token 占比、模型/工作目录元信息、各配额池剩余额度。
   - **多类型附件（`AttachmentActionSheet`）** 支持从手机相册选图经 SFTP 上传并自动附加路径（对话气泡中内联加载可点击全屏缩放的缩略图），也支持直接浏览远端目录选取远程文件（`RemoteFilePickerSheet`）引用到对话中。
@@ -64,10 +65,10 @@
 
 ## 6 主机、密钥、设置与网络能力（`HostsScreen` / `HostEditorSheet` / `KeychainSheet` / `SettingsScreen`）
 
-- [x] 主机配置支持增删改查，可使用密码认证 / SSH 私钥认证（密钥库关联或内联私钥 + 口令）、自定义端口、启动命令、Tailscale 标记与最近连接记录。
+- [x] 主机配置支持增删改查，可使用密码认证 / SSH 私钥认证（密钥库关联或内联私钥 + 口令）、自定义端口、Tailscale 地址识别与最近连接记录。
 - [x] SSH 主机密钥首次连接（TOFU）SHA-256 指纹核验与密钥变更前高危拦截，使用 `EncryptedSharedPreferences` + Android Keystore 加密存储凭据（Keystore 不可用时仅内存临时态且严禁明文回退，恢复后自动迁移遗留降级数据并读回校验后清理），支持客户端本地生成 Ed25519 密钥对、一键复制公钥、指纹展示与密钥管理。
 - [x] v3.12.1 桌面图标采用命令行提示符。普通模式保留深色背景和白色光标，箭头在 Android 12+ 跟随系统强调色，旧版本显示荧光绿。Android 13+ 支持主题图标的桌面可对整个单色图层统一着色。
 - [x] 外观与偏好设置支持跟随系统 / 深色 / 浅色主题、Android 12+ Material You 动态取色、终端字体与配色预览、AI 默认 Agent / 默认权限模式 / 默认续接会话配置。
-- [x] **应用内自动更新**：支持启动按间隔静默检查与设置页手动检查 GitHub Releases 最新正式版、支持忽略指定版本、流式下载并严格校验 `.sha256`（含包名校验），经 `FileProvider` 与 `REQUEST_INSTALL_PACKAGES` 唤起系统安装器完成原地升级。
+- [x] **应用内自动更新**：支持启动时自动检查（最短间隔 6 小时）与设置页手动检查 GitHub Releases 最新正式版、支持忽略指定版本、流式下载并核对包名，有预期 SHA-256 时比对文件摘要，经 `FileProvider` 与 `REQUEST_INSTALL_PACKAGES` 唤起系统安装器完成原地升级。
 - [ ] SSH 本地/远程端口转发（`-L` / `-R`）与跳板机（ProxyJump）（规划）。
 - [ ] Tailscale 设备自动发现 & 导入 `~/.ssh/config` 一键同步多台主机（规划）。
