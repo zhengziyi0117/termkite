@@ -228,6 +228,7 @@ fun modelOptionsForAgent(
     fun sourceHint(src: String): String = when (src) {
         "agy_cli" -> "agy models"
         "cursor_cli" -> "Cursor CLI"
+        "cursor_acp" -> "Cursor 账号"
         "codex_catalog" -> "Codex 目录"
         "claude_settings" -> "Claude 配置"
         "proxy_api" -> "远端 API"
@@ -573,7 +574,7 @@ fun HostApprovalBridgeSheet(
             val detected = status?.harnesses.orEmpty()
                 .filter { it.cliDetected && !it.installed }
                 .map { it.harness }
-                .ifEmpty { listOf("claude", "codex", "agy") }
+                .ifEmpty { listOf("claude", "codex", "agy", "cursor") }
             if (mutatingHarness != null) return@ApprovalBridgeSheet
             mutatingHarness = "all"
             errorMessage = null
@@ -589,7 +590,12 @@ fun HostApprovalBridgeSheet(
             mutatingHarness = "all"
             errorMessage = null
             scope.launch {
-                sessionManager.uninstallHerdrApprovalBridge(sessionId, listOf("claude", "codex", "agy"))
+                val targets = status?.harnesses
+                    ?.map { it.harness }
+                    ?.filter { it.isNotBlank() }
+                    ?.ifEmpty { null }
+                    ?: listOf("claude", "codex", "agy", "cursor")
+                sessionManager.uninstallHerdrApprovalBridge(sessionId, targets)
                     .onSuccess { status = it }
                     .onFailure { errorMessage = it.message ?: "卸载审批桥接失败" }
                 mutatingHarness = null
@@ -785,6 +791,15 @@ fun ApprovalBridgeSheet(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
+                                        if (item.harness == "cursor") {
+                                            Text(
+                                                text = "命令与 MCP 审批（--yolo 自动放行，写文件仍走终端）",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = cs.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                         if (item.note.isNotBlank()) {
                                             Text(
                                                 text = item.note,
@@ -858,7 +873,7 @@ fun ApprovalBridgeSheet(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Antigravity 通过 PreToolUse 拦截命令与写文件（YOLO 启动自动放行）；Cursor 暂继续使用终端等待态兜底。",
+                            text = "手机在线时转到这里批准或拒绝。没有租约、超时或交回终端时，仍由各自 CLI 确认。Cursor 的写文件继续用终端菜单。",
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant,
                         )
@@ -1677,6 +1692,7 @@ private fun QuotaProgressRow(quota: QuotaBucketDto) {
         "5h" -> "5小时"
         "weekly" -> "周额度"
         "daily" -> "日额度"
+        "cycle" -> "本周期"
         else -> quota.window
     }
     val resetText = if (quota.resetAt.isBlank()) "满额" else "${quota.resetAt} 重置"

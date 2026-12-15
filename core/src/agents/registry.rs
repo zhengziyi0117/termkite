@@ -63,7 +63,7 @@ impl Agent {
 
     pub(crate) fn hook(self) -> Option<&'static str> {
         match self {
-            Self::Claude | Self::Codex | Self::Agy => self.transcript_id(),
+            Self::Claude | Self::Codex | Self::Agy | Self::Cursor => self.transcript_id(),
             _ => None,
         }
     }
@@ -106,7 +106,7 @@ mod tests {
                 );
             }
         }
-        assert!(Agent::Cursor.hook().is_none());
+        assert_eq!(Agent::Cursor.hook(), Some("cursor"));
         assert!(Agent::Gemini.adapter().is_none());
         assert!(Agent::identify("not-codex").is_none());
     }

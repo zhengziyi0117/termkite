@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use russh::client::Handle;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::herdr::shell_quote;
@@ -189,8 +189,12 @@ pub fn parse_agy_settings_json(raw: &str, caps: &mut AgentCapabilities) {
 pub fn parse_agy_version_output(raw: &str) -> String {
     let cleaned = crate::herdr_client::strip_ansi(raw);
     for token in cleaned.split_whitespace() {
-        let trimmed = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-');
-        let cand = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')).unwrap_or(trimmed);
+        let trimmed =
+            token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-');
+        let cand = trimmed
+            .strip_prefix('v')
+            .or_else(|| trimmed.strip_prefix('V'))
+            .unwrap_or(trimmed);
         if parse_semver_triplet(cand).is_some() {
             return cand.to_owned();
         }
@@ -222,7 +226,10 @@ fn sanitize_orchestrator_model_arg(raw: &str) -> Result<String, String> {
     Ok(trimmed.to_owned())
 }
 
-pub fn build_update_agy_orchestrator_script(planner: &str, executor: &str) -> Result<String, String> {
+pub fn build_update_agy_orchestrator_script(
+    planner: &str,
+    executor: &str,
+) -> Result<String, String> {
     let p = sanitize_orchestrator_model_arg(planner)?;
     let e = sanitize_orchestrator_model_arg(executor)?;
     let q_planner = shell_quote(&p);
@@ -303,7 +310,9 @@ pub fn parse_update_agy_orchestrator_output(raw: &str) -> Result<OrchestratorCon
     if detail.is_empty() {
         Err("Failed to update ~/.gemini/antigravity-cli/settings.json".to_owned())
     } else {
-        Err(format!("Failed to update Agy orchestrator settings: {detail}"))
+        Err(format!(
+            "Failed to update Agy orchestrator settings: {detail}"
+        ))
     }
 }
 
@@ -744,18 +753,38 @@ async fn discover_cursor_models(handle: &Handle<ClientHandler>, caps: &mut Agent
     let config_cmd = r#"cat "$HOME/.cursor/cli-config.json" 2>/dev/null"#;
     let models_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; if command -v cursor-agent >/dev/null 2>&1; then cursor-agent models 2>/dev/null; elif command -v agent >/dev/null 2>&1; then agent models 2>/dev/null; fi'"#;
     let version_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; if command -v cursor-agent >/dev/null 2>&1; then cursor-agent --version 2>/dev/null; elif command -v agent >/dev/null 2>&1; then agent --version 2>/dev/null; fi'"#;
+    let acp_cmd = cursor_acp_catalog_cmd();
+    let usage_cmd = cursor_usage_cmd();
 
-    let (config_res, models_res, version_res) = tokio::join!(
+    let (config_res, models_res, version_res, acp_res, usage_res) = tokio::join!(
         exec_on_handle(handle, config_cmd, Duration::from_secs(3)),
         exec_on_handle(handle, models_cmd, Duration::from_secs(5)),
         exec_on_handle(handle, version_cmd, Duration::from_secs(3)),
+        exec_on_handle(handle, &acp_cmd, Duration::from_secs(12)),
+        exec_on_handle(handle, &usage_cmd, Duration::from_secs(8)),
     );
 
     if let Ok(raw) = config_res {
         parse_cursor_cli_config_json(&raw, caps);
     }
-    if let Ok(raw) = models_res {
-        caps.models = parse_cursor_models_output(&raw);
+    let text_models = models_res
+        .as_deref()
+        .map(parse_cursor_models_output)
+        .unwrap_or_default();
+    let acp_models = acp_res
+        .as_deref()
+        .map(parse_cursor_acp_models)
+        .unwrap_or_default();
+    // `cursor-agent models` often prints only `auto`. The account catalog comes from ACP.
+    caps.models = if acp_models.len() > 1 || (acp_models.len() == 1 && text_models.is_empty()) {
+        acp_models
+    } else if !acp_models.is_empty() && text_models.iter().all(|m| is_cursor_auto_id(&m.id)) {
+        acp_models
+    } else {
+        text_models
+    };
+    if let Ok(raw) = usage_res {
+        caps.quotas = parse_cursor_usage_summary(&raw);
     }
     if let Ok(raw) = version_res {
         let ver = crate::herdr_client::strip_ansi(&raw)
@@ -789,15 +818,22 @@ pub fn parse_cursor_cli_config_json(raw: &str, caps: &mut AgentCapabilities) {
     };
     let model_id = val
         .get("model")
-        .and_then(|m| {
-            m.get("modelId")
-                .or_else(|| m.get("displayModelId"))
-                .and_then(Value::as_str)
+        .and_then(Value::as_str)
+        .or_else(|| {
+            val.get("model").and_then(|m| {
+                m.get("modelId")
+                    .or_else(|| m.get("displayModelId"))
+                    .and_then(Value::as_str)
+            })
         })
         .or_else(|| {
-            val.get("selectedModel")
-                .and_then(|s| s.get("modelId").or_else(|| s.get("id")).or(Some(s)))
-                .and_then(Value::as_str)
+            val.get("selectedModel").and_then(|s| {
+                s.as_str().or_else(|| {
+                    s.get("modelId")
+                        .or_else(|| s.get("id"))
+                        .and_then(Value::as_str)
+                })
+            })
         })
         .map(str::trim)
         .filter(|s| !s.is_empty());
@@ -839,16 +875,333 @@ pub fn parse_cursor_models_output(raw: &str) -> Vec<DiscoveredModel> {
             };
             (first, first)
         };
-        if id.len() < 2
-            || !id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == ':')
-        {
+        if !is_cursor_model_id(id) {
             continue;
         }
         push_model(&mut models, id, label, "cursor_cli");
     }
     models
+}
+
+fn is_cursor_auto_id(id: &str) -> bool {
+    let lower = id.trim().to_ascii_lowercase();
+    lower == "auto" || lower == "default"
+}
+
+fn is_cursor_model_id(id: &str) -> bool {
+    let id = id.trim();
+    if id.len() < 2 || id.len() > 180 {
+        return false;
+    }
+    if !id.chars().all(|c| {
+        c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '[' | ']' | '=' | ',')
+    }) {
+        return false;
+    }
+    if is_cursor_auto_id(id) {
+        return true;
+    }
+    id.contains(|c: char| c.is_ascii_digit() || c == '-' || c == '.')
+}
+
+fn parse_cursor_acp_models(raw: &str) -> Vec<DiscoveredModel> {
+    let mut models = Vec::new();
+    let Some(val) = first_json_value(raw) else {
+        return models;
+    };
+    collect_cursor_acp_models(&val, &mut models);
+    models
+}
+
+fn first_json_value(raw: &str) -> Option<Value> {
+    let start = raw.find(['{', '['])?;
+    let mut de = serde_json::Deserializer::from_str(&raw[start..]);
+    Value::deserialize(&mut de).ok()
+}
+
+fn collect_cursor_acp_models(val: &Value, out: &mut Vec<DiscoveredModel>) {
+    match val {
+        Value::Array(items) => {
+            for item in items {
+                collect_cursor_acp_models(item, out);
+            }
+        }
+        Value::Object(map) => {
+            let id = map
+                .get("modelId")
+                .and_then(Value::as_str)
+                .or_else(|| {
+                    map.get("id").and_then(Value::as_str).filter(|_| {
+                        map.contains_key("name")
+                            || map.contains_key("displayName")
+                            || map.contains_key("label")
+                    })
+                })
+                .map(str::trim)
+                .filter(|s| is_cursor_model_id(s));
+            if let Some(id) = id {
+                let label = map
+                    .get("name")
+                    .or_else(|| map.get("displayName"))
+                    .or_else(|| map.get("label"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(id);
+                push_model(out, id, label, "cursor_acp");
+            }
+            for (key, child) in map {
+                if key == "modelId"
+                    || key == "id"
+                    || key == "name"
+                    || key == "displayName"
+                    || key == "label"
+                {
+                    continue;
+                }
+                collect_cursor_acp_models(child, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn parse_cursor_usage_summary(raw: &str) -> Vec<QuotaBucket> {
+    let Some(val) = first_json_value(raw) else {
+        return Vec::new();
+    };
+    let plan = val
+        .get("plan")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Included");
+    let reset_at = val
+        .get("reset_at")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_owned();
+    let mut quotas = Vec::new();
+    for (key, group) in [
+        ("included_used", plan),
+        ("auto_used", "Auto"),
+        ("api_used", "API"),
+    ] {
+        let Some(used) = val.get(key).and_then(json_number_f64) else {
+            continue;
+        };
+        let remaining = (100.0 - used).round().clamp(0.0, 100.0) as i32;
+        quotas.push(QuotaBucket {
+            group: group.to_owned(),
+            window: "cycle".to_owned(),
+            remaining_percent: remaining,
+            reset_at: reset_at.clone(),
+        });
+    }
+    quotas
+}
+
+fn json_number_f64(val: &Value) -> Option<f64> {
+    val.as_f64()
+        .or_else(|| val.as_str().and_then(|s| s.parse().ok()))
+}
+
+fn cursor_acp_catalog_cmd() -> String {
+    r##"/bin/sh -c 'PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; if command -v cursor-agent >/dev/null 2>&1; then BIN=cursor-agent; elif command -v agent >/dev/null 2>&1; then BIN=agent; else exit 0; fi; python3 - "$BIN" <<'"'"'PY'"'"'
+import json, os, select, signal, subprocess, sys, time
+bin_name = sys.argv[1]
+proc = subprocess.Popen([bin_name, "acp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+def stop():
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+def send(obj):
+    proc.stdin.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    proc.stdin.flush()
+def read_line(timeout):
+    buf = []
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        ready, _, _ = select.select([proc.stdout], [], [], 0.2)
+        if not ready:
+            if proc.poll() is not None:
+                return None
+            continue
+        ch = proc.stdout.read(1)
+        if not ch:
+            return None
+        if ch == "\n":
+            return "".join(buf)
+        buf.append(ch)
+        if len(buf) > 2000000:
+            return "".join(buf)
+    return None
+def rpc(method, params, req_id, timeout):
+    send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        line = read_line(max(0.2, deadline - time.time()))
+        if not line:
+            return None
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        if msg.get("id") == req_id:
+            return msg
+        if "method" in msg and "id" in msg:
+            send({"jsonrpc": "2.0", "id": msg["id"], "result": {"outcome": {"outcome": "cancelled"}}})
+    return None
+try:
+    rpc("initialize", {
+        "protocolVersion": 1,
+        "clientInfo": {"name": "termkite", "version": "1"},
+        "clientCapabilities": {
+            "fs": {"readTextFile": False, "writeTextFile": False},
+            "terminal": False,
+            "_meta": {"parameterizedModelPicker": True},
+        },
+    }, 1, 5)
+    rpc("authenticate", {"methodId": "cursor_login"}, 2, 4)
+    listed = rpc("cursor/list_available_models", {}, 3, 6)
+    result = listed.get("result") if isinstance(listed, dict) else None
+    if result is None:
+        result = {}
+    sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
+finally:
+    stop()
+PY'"##
+        .to_owned()
+}
+
+fn cursor_usage_cmd() -> String {
+    r##"/bin/sh -c 'python3 - <<'"'"'PY'"'"'
+import json, os, sys, time, urllib.request
+def dig_token(obj, depth=0):
+    if depth > 5 or not isinstance(obj, dict):
+        return ""
+    for key in ("accessToken", "access_token", "token"):
+        val = obj.get(key)
+        if isinstance(val, str) and len(val) > 20:
+            return val
+    for val in obj.values():
+        if isinstance(val, dict):
+            found = dig_token(val, depth + 1)
+            if found:
+                return found
+    return ""
+def load_token():
+    for key in ("CURSOR_ACCESS_TOKEN", "CURSOR_AUTH_TOKEN"):
+        val = os.environ.get(key, "").strip()
+        if len(val) > 20:
+            return val
+    for path in (os.path.expanduser("~/.cursor/auth.json"), os.path.expanduser("~/.config/cursor/auth.json")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                found = dig_token(json.load(f))
+            if found:
+                return found
+        except Exception:
+            continue
+    return ""
+def post(token, method):
+    req = urllib.request.Request(
+        "https://api2.cursor.sh/aiserver.v1.DashboardService/" + method,
+        data=b"{}",
+        headers={
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+            "connect-protocol-version": "1",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=6) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+def used(obj, *keys):
+    if not isinstance(obj, dict):
+        return None
+    for key in keys:
+        val = obj.get(key)
+        if isinstance(val, bool) or val is None:
+            continue
+        if isinstance(val, (int, float)):
+            num = float(val)
+        elif isinstance(val, str):
+            try:
+                num = float(val)
+            except Exception:
+                continue
+        else:
+            continue
+        if 0 < num <= 1:
+            num *= 100.0
+        if 0 <= num <= 100:
+            return num
+    return None
+def reset_ms(obj):
+    if not isinstance(obj, dict):
+        return None
+    for key in ("billingCycleEnd", "resetAt", "cycleEnd"):
+        val = obj.get(key)
+        if isinstance(val, (int, float)) and val > 1000000000000:
+            return int(val)
+        if isinstance(val, str) and val.isdigit() and len(val) >= 13:
+            return int(val)
+    return None
+token = load_token()
+summary = {}
+if token:
+    try:
+        usage = post(token, "GetCurrentPeriodUsage")
+        plan_usage = usage.get("planUsage") if isinstance(usage, dict) else None
+        sources = [usage]
+        if isinstance(plan_usage, dict):
+            sources.append(plan_usage)
+        for src in sources:
+            if summary.get("included_used") is None:
+                summary["included_used"] = used(src, "totalPercentUsed", "includedPercentUsed", "percentUsed")
+            if summary.get("auto_used") is None:
+                summary["auto_used"] = used(src, "autoPercentUsed")
+            if summary.get("api_used") is None:
+                summary["api_used"] = used(src, "apiPercentUsed")
+            if summary.get("reset_ms") is None:
+                summary["reset_ms"] = reset_ms(src)
+    except Exception:
+        pass
+    try:
+        info = post(token, "GetPlanInfo")
+        name = ""
+        if isinstance(info, dict):
+            for key in ("planName", "displayName", "name", "plan"):
+                val = info.get(key)
+                if isinstance(val, str) and val.strip():
+                    name = val.strip()
+                    break
+                if isinstance(val, dict):
+                    nested = val.get("name") or val.get("displayName")
+                    if isinstance(nested, str) and nested.strip():
+                        name = nested.strip()
+                        break
+        if name:
+            summary["plan"] = name[:48]
+    except Exception:
+        pass
+ms = summary.get("reset_ms")
+if isinstance(ms, int) and ms > 0:
+    summary["reset_at"] = time.strftime("%m-%d %H:%M UTC", time.gmtime(ms / 1000))
+summary.pop("reset_ms", None)
+clean = {k: v for k, v in summary.items() if v is not None and v != ""}
+sys.stdout.write(json.dumps(clean, ensure_ascii=False) + "\n")
+PY'"##
+        .to_owned()
 }
 
 async fn discover_remote_commands_and_skills(
@@ -939,9 +1292,7 @@ pub fn parse_discovered_commands(raw: &str, lower_agent: &str) -> Vec<Discovered
             continue;
         }
         // Only show agy builtin skills for Agy sessions to avoid cluttering Claude/Codex lists.
-        if source == "builtin_skill"
-            && lower_agent != "agy"
-        {
+        if source == "builtin_skill" && lower_agent != "agy" {
             continue;
         }
         if out.iter().any(|c: &DiscoveredCommand| c.command == cmd) {
@@ -1129,36 +1480,37 @@ pub fn parse_git_diff_output(raw: &str) -> GitDiffSnapshot {
     // Split unified diff into per-file chunks on `diff --git a/... b/...`.
     let mut current_path: Option<String> = None;
     let mut current_buf = String::new();
-    let flush_chunk = |path_opt: &mut Option<String>, buf: &mut String, list: &mut Vec<GitDiffFile>| {
-        if let Some(p) = path_opt.take() {
-            let chunk = std::mem::take(buf);
-            let mut adds = 0u32;
-            let mut dels = 0u32;
-            for l in chunk.lines() {
-                if l.starts_with('+') && !l.starts_with("+++") {
-                    adds += 1;
-                } else if l.starts_with('-') && !l.starts_with("---") {
-                    dels += 1;
+    let flush_chunk =
+        |path_opt: &mut Option<String>, buf: &mut String, list: &mut Vec<GitDiffFile>| {
+            if let Some(p) = path_opt.take() {
+                let chunk = std::mem::take(buf);
+                let mut adds = 0u32;
+                let mut dels = 0u32;
+                for l in chunk.lines() {
+                    if l.starts_with('+') && !l.starts_with("+++") {
+                        adds += 1;
+                    } else if l.starts_with('-') && !l.starts_with("---") {
+                        dels += 1;
+                    }
                 }
-            }
-            let bounded = truncate_bytes_utf8(&chunk, 24_000);
-            if let Some(existing) = list.iter_mut().find(|f| f.path == p) {
-                existing.additions = adds;
-                existing.deletions = dels;
-                existing.diff = bounded;
+                let bounded = truncate_bytes_utf8(&chunk, 24_000);
+                if let Some(existing) = list.iter_mut().find(|f| f.path == p) {
+                    existing.additions = adds;
+                    existing.deletions = dels;
+                    existing.diff = bounded;
+                } else {
+                    list.push(GitDiffFile {
+                        path: p,
+                        status: "M".to_owned(),
+                        additions: adds,
+                        deletions: dels,
+                        diff: bounded,
+                    });
+                }
             } else {
-                list.push(GitDiffFile {
-                    path: p,
-                    status: "M".to_owned(),
-                    additions: adds,
-                    deletions: dels,
-                    diff: bounded,
-                });
+                buf.clear();
             }
-        } else {
-            buf.clear();
-        }
-    };
+        };
 
     for line in diff_section.lines() {
         if let Some(rest) = line.strip_prefix("diff --git ") {
@@ -1185,7 +1537,12 @@ pub fn parse_git_diff_output(raw: &str) -> GitDiffSnapshot {
     let summary = if clean {
         "工作区干净，无未提交改动".to_owned()
     } else {
-        format!("{} 个文件变动 · +{} / -{}", files.len(), total_adds, total_dels)
+        format!(
+            "{} 个文件变动 · +{} / -{}",
+            files.len(),
+            total_adds,
+            total_dels
+        )
     };
 
     GitDiffSnapshot {
@@ -1421,10 +1778,7 @@ pub fn parse_history_sessions_json(raw: &str) -> Vec<HistorySessionItem> {
                     .unwrap_or_default()
                     .trim()
                     .to_owned(),
-                step_count: item
-                    .get("step_count")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as u32,
+                step_count: item.get("step_count").and_then(Value::as_u64).unwrap_or(0) as u32,
                 status: item
                     .get("status")
                     .and_then(Value::as_str)
@@ -1651,10 +2005,7 @@ mod tests {
             parse_agy_credits_output("Remaining credits\t42\nUpgrade\thttps://example.com\n"),
             "42"
         );
-        assert_eq!(
-            parse_agy_effort_output("Reasoning effort\nhigh\n"),
-            "high"
-        );
+        assert_eq!(parse_agy_effort_output("Reasoning effort\nhigh\n"), "high");
         assert_eq!(
             parse_agy_effort_output("Reasoning effort\txhigh\n"),
             "xhigh"
@@ -1701,7 +2052,10 @@ diff --git a/src/main.rs b/src/main.rs
     #[test]
     fn parses_agy_version_and_orchestrator_settings() {
         assert_eq!(parse_agy_version_output("1.5.13\n"), "1.5.13");
-        assert_eq!(parse_agy_version_output("agy v1.5.30-rc.1\n"), "1.5.30-rc.1");
+        assert_eq!(
+            parse_agy_version_output("agy v1.5.30-rc.1\n"),
+            "1.5.30-rc.1"
+        );
         assert!(!agy_version_supports_orchestrator_roles("1.5.13"));
         assert!(agy_version_supports_orchestrator_roles("1.5.14"));
         assert!(agy_version_supports_orchestrator_roles("1.5.30"));
@@ -1739,8 +2093,14 @@ diff --git a/src/main.rs b/src/main.rs
 
     #[test]
     fn validates_and_parses_agy_orchestrator_update() {
-        assert!(build_update_agy_orchestrator_script("claude-opus-5-5-high", "gemini-4-hydrogen-high").is_ok());
-        assert!(build_update_agy_orchestrator_script("bad\nmodel", "gemini-4-hydrogen-high").is_err());
+        assert!(build_update_agy_orchestrator_script(
+            "claude-opus-5-5-high",
+            "gemini-4-hydrogen-high"
+        )
+        .is_ok());
+        assert!(
+            build_update_agy_orchestrator_script("bad\nmodel", "gemini-4-hydrogen-high").is_err()
+        );
 
         let parsed = parse_update_agy_orchestrator_output(
             "TK_OK\tclaude-opus-5-5-high\tgemini-4-hydrogen-medium\n",
@@ -1750,7 +2110,10 @@ diff --git a/src/main.rs b/src/main.rs
         assert_eq!(parsed.executor, "gemini-4-hydrogen-medium");
         assert!(parsed.supports_role_config);
 
-        assert!(parse_update_agy_orchestrator_output("settings.json root is not a JSON object").is_err());
+        assert!(
+            parse_update_agy_orchestrator_output("settings.json root is not a JSON object")
+                .is_err()
+        );
     }
 
     #[test]
@@ -1781,5 +2144,49 @@ diff --git a/src/main.rs b/src/main.rs
         );
         assert_eq!(caps.default_model, "grok-4.7");
         assert_eq!(caps.default_permission_mode, "auto-review");
+
+        let mut string_caps = AgentCapabilities::default();
+        parse_cursor_cli_config_json(r#"{"model":"composer-2.5"}"#, &mut string_caps);
+        assert_eq!(string_caps.default_model, "composer-2.5");
+    }
+
+    #[test]
+    fn parses_cursor_acp_catalog_and_usage_without_parameter_noise() {
+        let raw = r#"noise
+{"models":[
+  {"modelId":"grok-4.6","name":"Cursor Grok 4.6","parameters":[{"id":"effort","name":"Effort","values":["low","high"]}]},
+  {"modelId":"composer-2.5","displayName":"Composer 2.5"},
+  {"id":"auto","name":"Auto"}
+]}"#;
+        let models = parse_cursor_acp_models(raw);
+        assert_eq!(models.len(), 3);
+        assert_eq!(models[0].id, "grok-4.6");
+        assert_eq!(models[0].label, "Cursor Grok 4.6");
+        assert_eq!(models[0].source, "cursor_acp");
+        assert_eq!(models[2].id, "auto");
+        assert!(models
+            .iter()
+            .all(|m| m.id != "effort" && m.id != "low" && m.id != "high"));
+
+        let quotas = parse_cursor_usage_summary(
+            r#"{"plan":"Pro","included_used":16,"auto_used":17.2,"api_used":0,"reset_at":"12-19 00:00 UTC"}"#,
+        );
+        assert_eq!(quotas.len(), 3);
+        assert_eq!(quotas[0].group, "Pro");
+        assert_eq!(quotas[0].remaining_percent, 84);
+        assert_eq!(quotas[0].reset_at, "12-19 00:00 UTC");
+        assert_eq!(quotas[1].group, "Auto");
+        assert_eq!(quotas[1].remaining_percent, 83);
+        assert_eq!(quotas[2].remaining_percent, 100);
+    }
+
+    #[test]
+    fn parses_parameterized_cursor_model_lines() {
+        let models = parse_cursor_models_output(
+            "grok-4.7[effort=high,fast=true] - Grok 4.7\nTip: use /model\n",
+        );
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "grok-4.7[effort=high,fast=true]");
+        assert_eq!(models[0].label, "Grok 4.7");
     }
 }

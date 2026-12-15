@@ -174,5 +174,36 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
             _ => continue,
         }
     }
+    if ctx.context_tokens > 0 {
+        if ctx.context_window == 0 {
+            ctx.context_window = cursor_context_window(&ctx.model);
+        }
+        ctx.context_percent =
+            ((ctx.context_tokens.saturating_mul(100)) / ctx.context_window.max(1)).min(100) as i32;
+    }
     r.finish(ctx, false, false)
+}
+
+fn cursor_context_window(model: &str) -> u64 {
+    let lower = model.to_ascii_lowercase();
+    if let Some(rest) = lower.split("context=").nth(1) {
+        let token: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
+        if let Some(win) = parse_context_size_token(&token) {
+            return win;
+        }
+    }
+    infer_context_window(model, 200_000)
+}
+
+fn parse_context_size_token(token: &str) -> Option<u64> {
+    if let Some(n) = token.strip_suffix('m') {
+        return n.parse::<u64>().ok().map(|v| v.saturating_mul(1_000_000));
+    }
+    if let Some(n) = token.strip_suffix('k') {
+        return n.parse::<u64>().ok().map(|v| v.saturating_mul(1_000));
+    }
+    token.parse().ok()
 }

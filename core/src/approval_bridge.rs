@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::herdr::shell_quote;
 use crate::ssh::{exec_on_handle, exec_on_handle_status, ClientHandler};
 
-pub const HOOK_SCRIPT_VERSION: u32 = 2;
+pub const HOOK_SCRIPT_VERSION: u32 = 3;
 const LEASE_TTL_SECS: u64 = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -78,9 +78,11 @@ pub struct ApprovalDecisionResult {
 }
 
 pub const APPROVAL_BRIDGE_SCRIPT: &str = r#"#!/bin/sh
-# TERMKITE_APPROVAL_BRIDGE_VERSION=2
-# TermKite Hook Approval Bridge (Claude Code / Codex CLI PermissionRequest & Antigravity PreToolUse)
-# Installed by TermKite; zero-latency desktop fallback when no active mobile lease exists.
+# TERMKITE_APPROVAL_BRIDGE_VERSION=3
+# TermKite Hook Approval Bridge
+# Claude Code / Codex CLI PermissionRequest, Antigravity PreToolUse,
+# Cursor beforeShellExecution / beforeMCPExecution.
+# Installed by TermKite; zero-latency CLI fallback when no active mobile lease exists.
 
 set -eu
 
@@ -88,12 +90,15 @@ HARNESS="${1:-}"
 emit_empty_and_exit() {
   if [ "$HARNESS" = "agy" ]; then
     printf '{}\n'
+  elif [ "$HARNESS" = "cursor" ]; then
+    # Empty stdout on a Cursor permission hook is treated as deny.
+    printf '%s\n' '{"permission":"ask"}'
   fi
   exit 0
 }
 
 case "$HARNESS" in
-  claude|codex|agy) ;;
+  claude|codex|agy|cursor) ;;
   *) exit 0 ;;
 esac
 
@@ -118,6 +123,10 @@ approval_dir = sys.argv[2]
 lease_file = sys.argv[3]
 
 def emit_fallback(ask_for_agy=False):
+    if harness == "cursor":
+        sys.stdout.write('{"permission":"ask"}\n')
+        sys.stdout.flush()
+        return
     if harness == "agy":
         if ask_for_agy:
             sys.stdout.write('{"decision":"ask"}\n')
@@ -140,15 +149,22 @@ lease_exp = read_lease_expiry(lease_file)
 if lease_exp is None or int(time.time()) > lease_exp:
     exit_fallback(False)
 
-def is_agy_yolo_ancestor():
+def is_yolo_ancestor(kind):
     def has_yolo_flag(tokens):
+        if kind == "cursor":
+            return "--yolo" in tokens
         return "--dangerously-skip-permissions" in tokens or "--yolo" in tokens
+
+    def matches_harness(exe):
+        if kind == "cursor":
+            return exe in ("cursor-agent", "agent") or exe.startswith("cursor-agent")
+        return exe in ("agy", "antigravity") or exe.startswith("agy-") or exe.startswith("antigravity-")
 
     def inspect_proc(tokens):
         if not tokens:
             return "stop"
         exe = os.path.basename(tokens[0]).lower()
-        if exe in ("agy", "antigravity") or exe.startswith("agy-") or exe.startswith("antigravity-"):
+        if matches_harness(exe):
             return "yolo" if has_yolo_flag(tokens[1:]) else "stop"
         if exe in ("sh", "bash", "zsh", "dash", "ash"):
             if has_yolo_flag(tokens[1:]):
@@ -201,8 +217,12 @@ def is_agy_yolo_ancestor():
             break
     return False
 
-if harness == "agy" and is_agy_yolo_ancestor():
+if harness == "agy" and is_yolo_ancestor("agy"):
     exit_fallback(False)
+if harness == "cursor" and is_yolo_ancestor("cursor"):
+    sys.stdout.write('{"permission":"allow"}\n')
+    sys.stdout.flush()
+    sys.exit(0)
 
 try:
     with os.fdopen(3, "r", encoding="utf-8", errors="replace") as stdin_f:
@@ -225,6 +245,13 @@ if harness == "agy":
     hook_event = payload.get("hookEventName")
     if isinstance(hook_event, str) and hook_event and hook_event != "PreToolUse":
         exit_fallback(False)
+elif harness == "cursor":
+    hook_event = payload.get("hook_event_name")
+    if isinstance(hook_event, str) and hook_event and hook_event not in (
+        "beforeShellExecution",
+        "beforeMCPExecution",
+    ):
+        sys.exit(0)
 else:
     hook_event = payload.get("hook_event_name")
     if isinstance(hook_event, str) and hook_event and hook_event != "PermissionRequest":
@@ -248,12 +275,42 @@ session_id = first_non_empty_str(
     payload.get("conversation_id"),
     os.environ.get("CODEX_THREAD_ID"),
 )
+if harness == "cursor" and not session_id:
+    transcript = os.environ.get("CURSOR_TRANSCRIPT_PATH") or ""
+    base = os.path.basename(transcript)
+    if base.endswith(".jsonl"):
+        base = base[: -len(".jsonl")]
+    session_id = base
 cwd = first_non_empty_str(payload.get("cwd"), os.getcwd())
 
 tool_call = payload.get("toolCall") if harness == "agy" else None
 if isinstance(tool_call, dict):
     tool_name = first_non_empty_str(tool_call.get("name"), "Tool")
     tool_input = tool_call.get("args")
+elif harness == "cursor" and payload.get("hook_event_name") == "beforeMCPExecution":
+    tool_name = first_non_empty_str(payload.get("tool_name"), "MCP")
+    raw_in = payload.get("tool_input")
+    tool_input = raw_in
+    if isinstance(raw_in, str) and raw_in.strip().startswith("{"):
+        try:
+            parsed_in = json.loads(raw_in)
+            if isinstance(parsed_in, dict):
+                tool_input = parsed_in
+        except Exception:
+            tool_input = {"input": raw_in}
+    elif isinstance(raw_in, str):
+        tool_input = {"input": raw_in}
+    server = payload.get("mcp_server_name")
+    if isinstance(server, str) and server.strip():
+        if not isinstance(tool_input, dict):
+            tool_input = {"input": tool_input}
+        else:
+            tool_input = dict(tool_input)
+        tool_input.setdefault("server", server.strip())
+elif harness == "cursor":
+    tool_name = "Shell"
+    command = first_non_empty_str(payload.get("command"))
+    tool_input = {"command": command} if command else {}
 else:
     tool_name = first_non_empty_str(
         payload.get("tool_name"),
@@ -388,6 +445,8 @@ try:
             if decision == "allow":
                 if harness == "agy":
                     sys.stdout.write(json.dumps({"decision": "allow"}))
+                elif harness == "cursor":
+                    sys.stdout.write(json.dumps({"permission": "allow"}))
                 else:
                     sys.stdout.write(json.dumps({
                         "hookSpecificOutput": {
@@ -400,6 +459,12 @@ try:
                 msg = str(resp.get("message") or "").strip() or "Denied from TermKite"
                 if harness == "agy":
                     sys.stdout.write(json.dumps({"decision": "deny", "reason": msg}))
+                elif harness == "cursor":
+                    sys.stdout.write(json.dumps({
+                        "permission": "deny",
+                        "user_message": msg,
+                        "agent_message": msg,
+                    }))
                 else:
                     sys.stdout.write(json.dumps({
                         "hookSpecificOutput": {
@@ -447,7 +512,7 @@ pub fn normalize_decision(raw: &str) -> Option<&'static str> {
 
 pub fn normalize_harnesses(harnesses: &[String]) -> Vec<&'static str> {
     if harnesses.is_empty() {
-        return vec!["claude", "codex", "agy"];
+        return vec!["claude", "codex", "agy", "cursor"];
     }
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -535,6 +600,14 @@ if os.path.isfile(script_path):
 
 marker = "termkite/hooks/approval-bridge.sh"
 
+def command_has_marker(entry):
+    if not isinstance(entry, dict):
+        return False
+    cmd = entry.get("command")
+    if isinstance(cmd, str) and marker in cmd:
+        return True
+    return has_marker_entry(entry)
+
 def has_marker_entry(entry):
     if not isinstance(entry, dict):
         return False
@@ -614,6 +687,42 @@ def inspect_agy():
         "note": note,
     }
 
+def inspect_cursor():
+    config_path = os.path.join(home, ".cursor", "hooks.json")
+    cli_detected = bool(shutil.which("cursor-agent")) or os.path.isdir(os.path.join(home, ".cursor"))
+    hook_present = False
+    note = ""
+    if os.path.isfile(config_path):
+        try:
+            with open(config_path, "r", encoding="utf-8") as f:
+                raw = f.read().strip()
+            if raw:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    hooks_obj = data.get("hooks")
+                    if isinstance(hooks_obj, dict):
+                        for event in ("beforeShellExecution", "beforeMCPExecution"):
+                            lst = hooks_obj.get(event)
+                            if isinstance(lst, list) and any(command_has_marker(item) for item in lst):
+                                hook_present = True
+                                break
+                else:
+                    note = "配置根节点不是 JSON 对象"
+        except Exception as e:
+            note = f"配置 JSON 解析失败: {e}"
+    installed = bool(hook_present and script_installed and script_version >= 3)
+    if hook_present and script_installed and script_version < 3 and not note:
+        note = "桥接脚本版本过旧，请重新启用更新"
+    return {
+        "harness": "cursor",
+        "display_name": "Cursor",
+        "cli_detected": cli_detected,
+        "installed": installed,
+        "config_path": config_path,
+        "hook_version": script_version if hook_present else 0,
+        "note": note,
+    }
+
 def build_status():
     return {
         "script_installed": script_installed,
@@ -624,6 +733,7 @@ def build_status():
             inspect_harness("claude", "Claude Code", "claude", os.path.join(".claude", "settings.json")),
             inspect_harness("codex", "Codex CLI", "codex", os.path.join(".codex", "hooks.json")),
             inspect_agy(),
+            inspect_cursor(),
         ],
     }
 "#
@@ -637,8 +747,8 @@ if ! command -v python3 >/dev/null 2>&1; then
   script_path="$HOME/.local/share/termkite/hooks/approval-bridge.sh"
   script_installed=false
   [ -x "$script_path" ] && script_installed=true
-  printf '{{"script_installed":%s,"script_path":"%s","script_version":0,"python3_available":false,"harnesses":[{{"harness":"claude","display_name":"Claude Code","cli_detected":false,"installed":false,"config_path":"%s","hook_version":0,"note":"远端缺少 python3"}},{{"harness":"codex","display_name":"Codex CLI","cli_detected":false,"installed":false,"config_path":"%s","hook_version":0,"note":"远端缺少 python3"}},{{"harness":"agy","display_name":"Antigravity","cli_detected":false,"installed":false,"config_path":"%s","hook_version":0,"note":"远端缺少 python3"}}]}}\n' \
-    "$script_installed" "$script_path" "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json" "$HOME/.gemini/config/hooks.json"
+  printf '{{"script_installed":%s,"script_path":"%s","script_version":0,"python3_available":false,"harnesses":[{{"harness":"claude","display_name":"Claude Code","cli_detected":false,"installed":false,"config_path":"%s","hook_version":0,"note":"远端缺少 python3"}},{{"harness":"codex","display_name":"Codex CLI","cli_detected":false,"installed":false,"config_path":"%s","hook_version":0,"note":"远端缺少 python3"}},{{"harness":"agy","display_name":"Antigravity","cli_detected":false,"installed":false,"config_path":"%s","hook_version":0,"note":"远端缺少 python3"}},{{"harness":"cursor","display_name":"Cursor","cli_detected":false,"installed":false,"config_path":"%s","hook_version":0,"note":"远端缺少 python3"}}]}}\n' \
+    "$script_installed" "$script_path" "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json" "$HOME/.gemini/config/hooks.json" "$HOME/.cursor/hooks.json"
   exit 0
 fi
 python3 - <<'PY'
@@ -794,6 +904,48 @@ def merge_agy_config():
     }}
     atomic_write_text(cfg_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", 0o600)
 
+def merge_cursor_config():
+    cfg_path = os.path.join(home, ".cursor", "hooks.json")
+    data = {{}}
+    if os.path.isfile(cfg_path):
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            raw = f.read()
+        if raw.strip():
+            try:
+                data = json.loads(raw)
+            except Exception as e:
+                sys.stderr.write(f"Invalid JSON in {{cfg_path}}: {{e}}\n")
+                sys.exit(2)
+            if not isinstance(data, dict):
+                sys.stderr.write(f"Root value in {{cfg_path}} must be a JSON object\n")
+                sys.exit(2)
+        backup_once(cfg_path)
+
+    if "version" not in data:
+        data["version"] = 1
+    hooks_obj = data.get("hooks")
+    if hooks_obj is None:
+        hooks_obj = {{}}
+        data["hooks"] = hooks_obj
+    elif not isinstance(hooks_obj, dict):
+        sys.stderr.write(f"`hooks` in {{cfg_path}} must be a JSON object\n")
+        sys.exit(2)
+
+    cmd_str = f"bash '{{script_path}}' cursor"
+    hook_obj = {{"command": cmd_str, "timeout": 75}}
+    for event in ("beforeShellExecution", "beforeMCPExecution"):
+        lst = hooks_obj.get(event)
+        if lst is None:
+            lst = []
+        elif not isinstance(lst, list):
+            sys.stderr.write(f"`hooks.{{event}}` in {{cfg_path}} must be a JSON array\n")
+            sys.exit(2)
+        lst = [entry for entry in lst if not command_has_marker(entry)]
+        lst.append(dict(hook_obj))
+        hooks_obj[event] = lst
+
+    atomic_write_text(cfg_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", 0o600)
+
 for h in targets:
     if h == "claude":
         merge_config("claude", os.path.join(".claude", "settings.json"))
@@ -801,6 +953,8 @@ for h in targets:
         merge_config("codex", os.path.join(".codex", "hooks.json"))
     elif h == "agy":
         merge_agy_config()
+    elif h == "cursor":
+        merge_cursor_config()
 
 print(json.dumps(build_status(), ensure_ascii=False))
 PY"#,
@@ -902,6 +1056,40 @@ def remove_agy_config():
     if changed:
         atomic_write_text(cfg_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
+def remove_cursor_config():
+    cfg_path = os.path.join(home, ".cursor", "hooks.json")
+    if not os.path.isfile(cfg_path):
+        return
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        raw = f.read()
+    if not raw.strip():
+        return
+    try:
+        data = json.loads(raw)
+    except Exception as e:
+        sys.stderr.write(f"Invalid JSON in {{cfg_path}}: {{e}}\n")
+        sys.exit(2)
+    if not isinstance(data, dict):
+        return
+    hooks_obj = data.get("hooks")
+    if not isinstance(hooks_obj, dict):
+        return
+    changed = False
+    for event in ("beforeShellExecution", "beforeMCPExecution"):
+        lst = hooks_obj.get(event)
+        if not isinstance(lst, list):
+            continue
+        filtered = [entry for entry in lst if not command_has_marker(entry)]
+        if len(filtered) == len(lst):
+            continue
+        changed = True
+        if filtered:
+            hooks_obj[event] = filtered
+        else:
+            hooks_obj.pop(event, None)
+    if changed:
+        atomic_write_text(cfg_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
 for h in targets:
     if h == "claude":
         remove_from_config(os.path.join(".claude", "settings.json"))
@@ -909,6 +1097,8 @@ for h in targets:
         remove_from_config(os.path.join(".codex", "hooks.json"))
     elif h == "agy":
         remove_agy_config()
+    elif h == "cursor":
+        remove_cursor_config()
 
 st = build_status()
 still_used = any(
@@ -1079,9 +1269,17 @@ async fn run_checked_sh(
     }
 }
 
-pub async fn get_bridge_status(handle: &Handle<ClientHandler>) -> Result<ApprovalBridgeStatus, String> {
+pub async fn get_bridge_status(
+    handle: &Handle<ClientHandler>,
+) -> Result<ApprovalBridgeStatus, String> {
     let script = build_status_script();
-    let stdout = run_checked_sh(handle, &script, Duration::from_secs(6), "approval bridge status").await?;
+    let stdout = run_checked_sh(
+        handle,
+        &script,
+        Duration::from_secs(6),
+        "approval bridge status",
+    )
+    .await?;
     serde_json::from_str::<ApprovalBridgeStatus>(stdout.trim())
         .map_err(|e| format!("Invalid approval bridge status JSON: {e}"))
 }
@@ -1092,10 +1290,16 @@ pub async fn install_bridge(
 ) -> Result<ApprovalBridgeStatus, String> {
     let norm = normalize_harnesses(harnesses);
     if norm.is_empty() {
-        return Err("No supported harnesses selected (claude, codex)".to_owned());
+        return Err("No supported harnesses selected (claude, codex, agy, cursor)".to_owned());
     }
     let script = build_install_script(&norm);
-    let stdout = run_checked_sh(handle, &script, Duration::from_secs(8), "install approval bridge").await?;
+    let stdout = run_checked_sh(
+        handle,
+        &script,
+        Duration::from_secs(8),
+        "install approval bridge",
+    )
+    .await?;
     serde_json::from_str::<ApprovalBridgeStatus>(stdout.trim())
         .map_err(|e| format!("Invalid approval bridge install JSON: {e}"))
 }
@@ -1106,10 +1310,16 @@ pub async fn uninstall_bridge(
 ) -> Result<ApprovalBridgeStatus, String> {
     let norm = normalize_harnesses(harnesses);
     if norm.is_empty() {
-        return Err("No supported harnesses selected (claude, codex)".to_owned());
+        return Err("No supported harnesses selected (claude, codex, agy, cursor)".to_owned());
     }
     let script = build_uninstall_script(&norm);
-    let stdout = run_checked_sh(handle, &script, Duration::from_secs(8), "uninstall approval bridge").await?;
+    let stdout = run_checked_sh(
+        handle,
+        &script,
+        Duration::from_secs(8),
+        "uninstall approval bridge",
+    )
+    .await?;
     serde_json::from_str::<ApprovalBridgeStatus>(stdout.trim())
         .map_err(|e| format!("Invalid approval bridge uninstall JSON: {e}"))
 }
@@ -1140,7 +1350,8 @@ pub async fn respond_approval(
     message: &str,
 ) -> Result<ApprovalDecisionResult, String> {
     let script = build_respond_script(request_id, decision, message)?;
-    let stdout = run_checked_sh(handle, &script, Duration::from_secs(5), "respond approval").await?;
+    let stdout =
+        run_checked_sh(handle, &script, Duration::from_secs(5), "respond approval").await?;
     serde_json::from_str::<ApprovalDecisionResult>(stdout.trim())
         .map_err(|e| format!("Invalid approval decision JSON: {e}"))
 }
@@ -1218,16 +1429,20 @@ mod tests {
         assert_eq!(normalize_decision("passthrough"), Some("passthrough"));
         assert_eq!(normalize_decision("other"), None);
 
-        assert_eq!(normalize_harnesses(&[]), vec!["claude", "codex", "agy"]);
+        assert_eq!(
+            normalize_harnesses(&[]),
+            vec!["claude", "codex", "agy", "cursor"]
+        );
         assert_eq!(
             normalize_harnesses(&[
                 "codex".into(),
                 "claude".into(),
                 "antigravity".into(),
                 "agy".into(),
+                "cursor-agent".into(),
                 "codex".into(),
             ]),
-            vec!["codex", "claude", "agy"]
+            vec!["codex", "claude", "agy", "cursor"]
         );
         assert!(normalize_harnesses(&["unknown".into()]).is_empty());
 
@@ -1268,8 +1483,7 @@ mod tests {
 
         // Exact pane match picks earliest created_at_ms
         assert_eq!(
-            match_pending_approval_for_target(&pending, "w1:p1", "sess-a")
-                .map(|p| p.request_id),
+            match_pending_approval_for_target(&pending, "w1:p1", "sess-a").map(|p| p.request_id),
             Some("r_pane_a_first".into())
         );
         // Never cross-matches another pane even when session_id matches
@@ -1316,7 +1530,11 @@ mod tests {
                 ]
             }
         });
-        fs::write(&claude_cfg, serde_json::to_string_pretty(&original_claude).unwrap()).unwrap();
+        fs::write(
+            &claude_cfg,
+            serde_json::to_string_pretty(&original_claude).unwrap(),
+        )
+        .unwrap();
 
         let codex_cfg = codex_dir.join("hooks.json");
         let original_codex = serde_json::json!({
@@ -1328,39 +1546,93 @@ mod tests {
                 ]
             }
         });
-        fs::write(&codex_cfg, serde_json::to_string_pretty(&original_codex).unwrap()).unwrap();
+        fs::write(
+            &codex_cfg,
+            serde_json::to_string_pretty(&original_codex).unwrap(),
+        )
+        .unwrap();
 
         // Install both
         let out1 = env.run_sh(&build_install_script(&["claude", "codex"]));
-        assert!(out1.status.success(), "stderr: {}", String::from_utf8_lossy(&out1.stderr));
+        assert!(
+            out1.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out1.stderr)
+        );
         let st1: ApprovalBridgeStatus = serde_json::from_slice(&out1.stdout).unwrap();
         assert!(st1.script_installed);
         assert!(st1.python3_available);
         assert_eq!(st1.script_version, HOOK_SCRIPT_VERSION);
-        assert!(st1.harnesses.iter().find(|h| h.harness == "claude").unwrap().installed);
-        assert!(st1.harnesses.iter().find(|h| h.harness == "codex").unwrap().installed);
-        assert!(!st1.harnesses.iter().find(|h| h.harness == "agy").unwrap().installed);
+        assert!(
+            st1.harnesses
+                .iter()
+                .find(|h| h.harness == "claude")
+                .unwrap()
+                .installed
+        );
+        assert!(
+            st1.harnesses
+                .iter()
+                .find(|h| h.harness == "codex")
+                .unwrap()
+                .installed
+        );
+        assert!(
+            !st1.harnesses
+                .iter()
+                .find(|h| h.harness == "agy")
+                .unwrap()
+                .installed
+        );
         assert!(claude_dir.join("settings.json.termkite.bak").is_file());
         assert!(codex_dir.join("hooks.json.termkite.bak").is_file());
 
         // Re-install is idempotent (no duplicate TermKite entries)
         let out2 = env.run_sh(&build_install_script(&["claude", "codex"]));
         assert!(out2.status.success());
-        let parsed_claude: Value = serde_json::from_str(&fs::read_to_string(&claude_cfg).unwrap()).unwrap();
+        let parsed_claude: Value =
+            serde_json::from_str(&fs::read_to_string(&claude_cfg).unwrap()).unwrap();
         assert_eq!(parsed_claude["theme"], "dark");
-        assert_eq!(parsed_claude["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
-        assert_eq!(parsed_claude["hooks"]["PermissionRequest"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            parsed_claude["hooks"]["SessionStart"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            parsed_claude["hooks"]["PermissionRequest"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
 
         // Uninstall claude only -> script stays for codex
         let out3 = env.run_sh(&build_uninstall_script(&["claude"]));
         assert!(out3.status.success());
         let st3: ApprovalBridgeStatus = serde_json::from_slice(&out3.stdout).unwrap();
         assert!(st3.script_installed);
-        assert!(!st3.harnesses.iter().find(|h| h.harness == "claude").unwrap().installed);
-        assert!(st3.harnesses.iter().find(|h| h.harness == "codex").unwrap().installed);
+        assert!(
+            !st3.harnesses
+                .iter()
+                .find(|h| h.harness == "claude")
+                .unwrap()
+                .installed
+        );
+        assert!(
+            st3.harnesses
+                .iter()
+                .find(|h| h.harness == "codex")
+                .unwrap()
+                .installed
+        );
 
-        let parsed_claude_after: Value = serde_json::from_str(&fs::read_to_string(&claude_cfg).unwrap()).unwrap();
-        let pr_after = parsed_claude_after["hooks"]["PermissionRequest"].as_array().unwrap();
+        let parsed_claude_after: Value =
+            serde_json::from_str(&fs::read_to_string(&claude_cfg).unwrap()).unwrap();
+        let pr_after = parsed_claude_after["hooks"]["PermissionRequest"]
+            .as_array()
+            .unwrap();
         assert_eq!(pr_after.len(), 1);
         assert_eq!(pr_after[0]["matcher"], "Read");
 
@@ -1370,9 +1642,18 @@ mod tests {
         let st4: ApprovalBridgeStatus = serde_json::from_slice(&out4.stdout).unwrap();
         assert!(!st4.script_installed);
         assert!(!PathBuf::from(&st4.script_path).exists());
-        let parsed_codex_after: Value = serde_json::from_str(&fs::read_to_string(&codex_cfg).unwrap()).unwrap();
-        assert_eq!(parsed_codex_after["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
-        assert!(parsed_codex_after["hooks"].get("PermissionRequest").is_none());
+        let parsed_codex_after: Value =
+            serde_json::from_str(&fs::read_to_string(&codex_cfg).unwrap()).unwrap();
+        assert_eq!(
+            parsed_codex_after["hooks"]["SessionStart"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(parsed_codex_after["hooks"]
+            .get("PermissionRequest")
+            .is_none());
     }
 
     #[test]
@@ -1385,7 +1666,10 @@ mod tests {
 
         let out = env.run_sh(&build_install_script(&["claude"]));
         assert!(!out.status.success());
-        assert_eq!(fs::read_to_string(&claude_cfg).unwrap(), "{ invalid json !!!");
+        assert_eq!(
+            fs::read_to_string(&claude_cfg).unwrap(),
+            "{ invalid json !!!"
+        );
         assert!(!claude_dir.join("settings.json.termkite.bak").exists());
     }
 
@@ -1517,10 +1801,16 @@ mod tests {
             assert!(hook_output.status.success());
             let stdout_str = String::from_utf8_lossy(&hook_output.stdout);
             if decision == "passthrough" {
-                assert!(stdout_str.trim().is_empty(), "passthrough must emit empty stdout");
+                assert!(
+                    stdout_str.trim().is_empty(),
+                    "passthrough must emit empty stdout"
+                );
             } else {
                 let val: Value = serde_json::from_str(stdout_str.trim()).unwrap();
-                assert_eq!(val["hookSpecificOutput"]["hookEventName"], "PermissionRequest");
+                assert_eq!(
+                    val["hookSpecificOutput"]["hookEventName"],
+                    "PermissionRequest"
+                );
                 if decision == "allow" {
                     assert_eq!(val["hookSpecificOutput"]["decision"]["behavior"], "allow");
                 } else {
@@ -1560,19 +1850,34 @@ mod tests {
         fs::write(&hooks_cfg, serde_json::to_string_pretty(&original).unwrap()).unwrap();
 
         let out1 = env.run_sh(&build_install_script(&["agy"]));
-        assert!(out1.status.success(), "stderr: {}", String::from_utf8_lossy(&out1.stderr));
+        assert!(
+            out1.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out1.stderr)
+        );
         let st1: ApprovalBridgeStatus = serde_json::from_slice(&out1.stdout).unwrap();
         assert!(st1.script_installed);
-        assert_eq!(st1.script_version, 2);
-        assert!(st1.harnesses.iter().find(|h| h.harness == "agy").unwrap().installed);
+        assert_eq!(st1.script_version, HOOK_SCRIPT_VERSION);
+        assert!(
+            st1.harnesses
+                .iter()
+                .find(|h| h.harness == "agy")
+                .unwrap()
+                .installed
+        );
         assert!(gemini_dir.join("hooks.json.termkite.bak").is_file());
 
         // Idempotent reinstall + herdr untouched
         let out2 = env.run_sh(&build_install_script(&["agy"]));
         assert!(out2.status.success());
         let parsed: Value = serde_json::from_str(&fs::read_to_string(&hooks_cfg).unwrap()).unwrap();
-        assert_eq!(parsed["herdr"]["PreInvocation"].as_array().unwrap().len(), 1);
-        let ptu = parsed["termkite-approval-bridge"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(
+            parsed["herdr"]["PreInvocation"].as_array().unwrap().len(),
+            1
+        );
+        let ptu = parsed["termkite-approval-bridge"]["PreToolUse"]
+            .as_array()
+            .unwrap();
         assert_eq!(ptu.len(), 1);
         assert!(ptu[0]["matcher"].as_str().unwrap().contains("run_command"));
 
@@ -1581,10 +1886,23 @@ mod tests {
         assert!(out3.status.success());
         let st3: ApprovalBridgeStatus = serde_json::from_slice(&out3.stdout).unwrap();
         assert!(!st3.script_installed);
-        assert!(!st3.harnesses.iter().find(|h| h.harness == "agy").unwrap().installed);
-        let parsed_after: Value = serde_json::from_str(&fs::read_to_string(&hooks_cfg).unwrap()).unwrap();
+        assert!(
+            !st3.harnesses
+                .iter()
+                .find(|h| h.harness == "agy")
+                .unwrap()
+                .installed
+        );
+        let parsed_after: Value =
+            serde_json::from_str(&fs::read_to_string(&hooks_cfg).unwrap()).unwrap();
         assert!(parsed_after.get("termkite-approval-bridge").is_none());
-        assert_eq!(parsed_after["herdr"]["PreInvocation"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            parsed_after["herdr"]["PreInvocation"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -1635,7 +1953,13 @@ mod tests {
         let lease_out = env.run_sh(&build_lease_and_list_script(20));
         assert!(lease_out.status.success());
         let mut child_yolo = Command::new("/bin/sh")
-            .args(["-c", r#""$1" agy; :"#, "agy", &script_path, "--dangerously-skip-permissions"])
+            .args([
+                "-c",
+                r#""$1" agy; :"#,
+                "agy",
+                &script_path,
+                "--dangerously-skip-permissions",
+            ])
             .env("HOME", &env.home)
             .env("XDG_CACHE_HOME", &env.cache)
             .stdin(Stdio::piped())
@@ -1724,5 +2048,260 @@ mod tests {
                 _ => assert_eq!(val, serde_json::json!({"decision": "ask"})),
             }
         }
+    }
+
+    #[test]
+    fn cursor_install_preserves_other_hooks_and_roundtrips_permission() {
+        let env = TempEnv::new("cursor_install");
+        let cursor_dir = env.home.join(".cursor");
+        fs::create_dir_all(&cursor_dir).unwrap();
+        let hooks_cfg = cursor_dir.join("hooks.json");
+        let original = serde_json::json!({
+            "version": 1,
+            "hooks": {
+                "afterFileEdit": [{ "command": "./hooks/format.sh" }],
+                "beforeShellExecution": [{ "command": "./hooks/audit.sh", "timeout": 5 }]
+            }
+        });
+        fs::write(&hooks_cfg, serde_json::to_string_pretty(&original).unwrap()).unwrap();
+
+        let out1 = env.run_sh(&build_install_script(&["cursor"]));
+        assert!(
+            out1.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out1.stderr)
+        );
+        let st1: ApprovalBridgeStatus = serde_json::from_slice(&out1.stdout).unwrap();
+        assert!(st1.script_installed);
+        assert_eq!(st1.script_version, HOOK_SCRIPT_VERSION);
+        let cursor_status = st1
+            .harnesses
+            .iter()
+            .find(|h| h.harness == "cursor")
+            .unwrap();
+        assert!(cursor_status.installed);
+        assert!(cursor_status.cli_detected);
+        assert!(cursor_dir.join("hooks.json.termkite.bak").is_file());
+
+        let out2 = env.run_sh(&build_install_script(&["cursor"]));
+        assert!(out2.status.success());
+        let parsed: Value = serde_json::from_str(&fs::read_to_string(&hooks_cfg).unwrap()).unwrap();
+        assert_eq!(
+            parsed["hooks"]["afterFileEdit"].as_array().unwrap().len(),
+            1
+        );
+        let shell_hooks = parsed["hooks"]["beforeShellExecution"].as_array().unwrap();
+        assert_eq!(shell_hooks.len(), 2);
+        assert_eq!(shell_hooks[0]["command"], "./hooks/audit.sh");
+        assert!(shell_hooks[1]["command"]
+            .as_str()
+            .unwrap()
+            .contains("approval-bridge.sh"));
+        assert_eq!(
+            parsed["hooks"]["beforeMCPExecution"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let script_path = st1.script_path.clone();
+        let shell_payload = serde_json::json!({
+            "hook_event_name": "beforeShellExecution",
+            "conversation_id": "cur-sess-9",
+            "command": "cargo test --locked",
+            "cwd": "/repo/termkite",
+            "sandbox": false
+        })
+        .to_string();
+
+        let mut child_no_lease = Command::new(&script_path)
+            .arg("cursor")
+            .env("HOME", &env.home)
+            .env("XDG_CACHE_HOME", &env.cache)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child_no_lease
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(shell_payload.as_bytes())
+            .unwrap();
+        let out_no_lease = child_no_lease.wait_with_output().unwrap();
+        assert!(out_no_lease.status.success());
+        let v_no_lease: Value = serde_json::from_slice(&out_no_lease.stdout).unwrap();
+        assert_eq!(v_no_lease, serde_json::json!({"permission": "ask"}));
+
+        let lease_out = env.run_sh(&build_lease_and_list_script(20));
+        assert!(lease_out.status.success());
+        let mut child_yolo = Command::new("/bin/sh")
+            .args(["-c", r#""$1" cursor; :"#, "cursor", &script_path, "--yolo"])
+            .env("HOME", &env.home)
+            .env("XDG_CACHE_HOME", &env.cache)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child_yolo
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(shell_payload.as_bytes())
+            .unwrap();
+        let out_yolo = child_yolo.wait_with_output().unwrap();
+        assert!(out_yolo.status.success());
+        let v_yolo: Value = serde_json::from_slice(&out_yolo.stdout).unwrap();
+        assert_eq!(v_yolo, serde_json::json!({"permission": "allow"}));
+        let after_yolo: LeaseListOutput =
+            serde_json::from_slice(&env.run_sh(&build_lease_and_list_script(20)).stdout).unwrap();
+        assert!(after_yolo.pending.is_empty());
+
+        let mcp_payload = serde_json::json!({
+            "hook_event_name": "beforeMCPExecution",
+            "conversation_id": "cur-sess-9",
+            "tool_name": "create_issue",
+            "mcp_server_name": "linear",
+            "tool_input": "{\"title\":\"ship cursor\"}",
+            "cwd": "/repo/termkite"
+        })
+        .to_string();
+        for (decision, msg, payload) in [
+            ("allow", "", shell_payload.as_str()),
+            ("deny", "Blocked on mobile", shell_payload.as_str()),
+            ("passthrough", "", mcp_payload.as_str()),
+        ] {
+            let _ = env.run_sh(&build_lease_and_list_script(20));
+            let mut hook_child = Command::new(&script_path)
+                .arg("cursor")
+                .env("HOME", &env.home)
+                .env("XDG_CACHE_HOME", &env.cache)
+                .env("HERDR_PANE_ID", "w1:p4")
+                .env(
+                    "CURSOR_TRANSCRIPT_PATH",
+                    "/home/u/.cursor/projects/p/agent-transcripts/cur-from-env/cur-from-env.jsonl",
+                )
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            {
+                let mut stdin = hook_child.stdin.take().unwrap();
+                stdin.write_all(payload.as_bytes()).unwrap();
+            }
+            let mut found_req: Option<PendingApproval> = None;
+            for _ in 0..40 {
+                let list_out = env.run_sh(&build_lease_and_list_script(20));
+                if list_out.status.success() {
+                    let parsed: LeaseListOutput = serde_json::from_slice(&list_out.stdout).unwrap();
+                    if let Some(first) = parsed.pending.into_iter().next() {
+                        found_req = Some(first);
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if found_req.is_none() {
+                let _ = hook_child.kill();
+                let dbg = hook_child.wait_with_output().unwrap();
+                panic!(
+                    "cursor hook did not create .req.json; stdout={:?} stderr={:?}",
+                    String::from_utf8_lossy(&dbg.stdout),
+                    String::from_utf8_lossy(&dbg.stderr)
+                );
+            }
+            let req = found_req.unwrap();
+            assert_eq!(req.harness, "cursor");
+            assert_eq!(req.pane_id, "w1:p4");
+            assert_eq!(req.session_id, "cur-sess-9");
+            if decision == "passthrough" {
+                assert_eq!(req.tool_name, "create_issue");
+                assert!(req.summary.contains("ship cursor") || req.input_detail.contains("linear"));
+            } else {
+                assert_eq!(req.tool_name, "Shell");
+                assert!(req.summary.contains("cargo test --locked"));
+            }
+
+            let respond_script = build_respond_script(&req.request_id, decision, msg).unwrap();
+            let resp_out = env.run_sh(&respond_script);
+            assert!(
+                resp_out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&resp_out.stderr)
+            );
+            let hook_output = hook_child.wait_with_output().unwrap();
+            assert!(hook_output.status.success());
+            let val: Value = serde_json::from_slice(&hook_output.stdout)
+                .expect("cursor hook stdout must be valid JSON");
+            match decision {
+                "allow" => assert_eq!(val, serde_json::json!({"permission": "allow"})),
+                "deny" => assert_eq!(
+                    val,
+                    serde_json::json!({
+                        "permission": "deny",
+                        "user_message": "Blocked on mobile",
+                        "agent_message": "Blocked on mobile"
+                    })
+                ),
+                _ => assert_eq!(val, serde_json::json!({"permission": "ask"})),
+            }
+        }
+
+        let mut child_other = Command::new(&script_path)
+            .arg("cursor")
+            .env("HOME", &env.home)
+            .env("XDG_CACHE_HOME", &env.cache)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child_other
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(br#"{"hook_event_name":"sessionStart","conversation_id":"cur-sess-9"}"#)
+            .unwrap();
+        let out_other = child_other.wait_with_output().unwrap();
+        assert!(out_other.status.success());
+        assert!(out_other.stdout.is_empty());
+
+        let out3 = env.run_sh(&build_uninstall_script(&["cursor"]));
+        assert!(
+            out3.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out3.stderr)
+        );
+        let st3: ApprovalBridgeStatus = serde_json::from_slice(&out3.stdout).unwrap();
+        assert!(!st3.script_installed);
+        assert!(
+            !st3.harnesses
+                .iter()
+                .find(|h| h.harness == "cursor")
+                .unwrap()
+                .installed
+        );
+        let parsed_after: Value =
+            serde_json::from_str(&fs::read_to_string(&hooks_cfg).unwrap()).unwrap();
+        assert_eq!(
+            parsed_after["hooks"]["afterFileEdit"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            parsed_after["hooks"]["beforeShellExecution"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            parsed_after["hooks"]["beforeShellExecution"][0]["command"],
+            "./hooks/audit.sh"
+        );
+        assert!(parsed_after["hooks"].get("beforeMCPExecution").is_none());
     }
 }

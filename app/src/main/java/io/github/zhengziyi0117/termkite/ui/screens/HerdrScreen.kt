@@ -995,9 +995,11 @@ private fun HerdrAiChatView(
         sessionManager.fetchHerdrChatSnapshot(session.sessionId, item.id)
             .onSuccess { snap ->
                 chatSnapshot = snap
-                if (snap.context.model.isNotBlank() &&
-                    (snap.context.model != prevModel || snap.messages.size > prevMsgCount)
-                ) {
+                val nextModel = snap.context.model
+                val lastRole = snap.messages.lastOrNull()?.role.orEmpty()
+                val assistantArrived = snap.messages.size > prevMsgCount &&
+                    lastRole.equals("assistant", ignoreCase = true)
+                if (nextModel.isNotBlank() && (nextModel != prevModel || assistantArrived)) {
                     optimisticModelLabel = null
                 }
                 sessionManager.reconcileOutgoingMessages(session.sessionId, item.id, snap.messages)

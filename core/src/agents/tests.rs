@@ -514,6 +514,17 @@ fn parses_cursor_jsonl_turns_and_tools() {
 }
 
 #[test]
+fn cursor_transcript_reports_context_percent_from_usage() {
+    let raw = r#"
+{"role":"assistant","message":{"model":"grok-4.7[context=256k,effort=high]","usage":{"input_tokens":25600,"cache_read_input_tokens":0,"output_tokens":100},"content":[{"type":"text","text":"done"}]}}
+"#;
+    let parsed = parse_cursor_jsonl_full(raw);
+    assert_eq!(parsed.context.context_tokens, 25600);
+    assert_eq!(parsed.context.context_window, 256_000);
+    assert_eq!(parsed.context.context_percent, 10);
+}
+
+#[test]
 fn resolves_cursor_transcript_locator_strictly() {
     let mut cursor_item = HerdrItem {
         id: "p9".into(),

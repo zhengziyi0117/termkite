@@ -145,8 +145,9 @@ object ModelCatalogGrouper {
                 continue
             }
 
-            val idMatch = if (isCodex) null else ID_EFFORT_SUFFIX_RE.matchEntire(opt.id.trim())
-            val labelMatch = if (isCodex) null else LABEL_EFFORT_PAREN_RE.matchEntire(opt.label.trim())
+            // Cursor ids are account catalog entries (`grok-4.6`, `composer-2.5-fast`), not Agy effort aliases.
+            val idMatch = if (isCodex || isCursor) null else ID_EFFORT_SUFFIX_RE.matchEntire(opt.id.trim())
+            val labelMatch = if (isCodex || isCursor) null else LABEL_EFFORT_PAREN_RE.matchEntire(opt.label.trim())
 
             val effortKey = idMatch?.groupValues?.get(2)?.let(::normalizeEffortKey)
                 ?: labelMatch?.groupValues?.get(2)?.let(::normalizeEffortKey)

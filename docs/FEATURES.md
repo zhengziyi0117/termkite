@@ -17,7 +17,7 @@
   - **4 种权限/运行模式** `标准安全审批 (DEFAULT)`、`自动放行安全操作 (AUTO)`、`规划模式 (PLAN)`、`权限全放开 (YOLO)`（自动拼装 `--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox` / `--yolo` / `--auto-review` / `--permission-mode` / `-s read-only` 等原生参数）。
   - 支持开启「续接上次会话（`--continue` / `resume --last`）」、自定义默认 Agent / 默认权限模式 / 默认模型（持久化在设置页）。
 - [x] **远端真实能力自动发现（`core/src/agent_meta.rs`）**
-  - 自动探测远端真实可用模型列表、CLI 版本与默认配置（`agy` / `claude` / `codex` / `cursor`），自动过滤内部执行 Worker 模型（`*-worker*`）避免覆盖活跃模型或误占列表行；在 `agy >= 1.5.14` 上原生支持 Orchestrator 双模型调度（按账号真实可用模型动态选配 Planner / Executor 及其 Effort 并原子写回远端 `settings.json`，旧版自动回退预设别名），Agy 移除顶部冗余 `/effort` 栏（直接点击模型卡片内联强度胶囊），`Fast` 卡片徽章仅用于 Cursor 显式 `-fast` 模型变体。
+  - 自动探测远端真实可用模型列表、CLI 版本与默认配置（`agy` / `claude` / `codex` / `cursor`）。Cursor 在 `cursor-agent models` 只返回 `auto` 时改读账号目录（ACP `cursor/list_available_models`），并用本机登录态查询套餐剩余额度；上下文占用按记录里的 token 计算。自动过滤内部执行 Worker 模型（`*-worker*`）避免覆盖活跃模型或误占列表行；在 `agy >= 1.5.14` 上原生支持 Orchestrator 双模型调度（按账号真实可用模型动态选配 Planner / Executor 及其 Effort 并原子写回远端 `settings.json`，旧版自动回退预设别名），Agy 移除顶部冗余 `/effort` 栏（直接点击模型卡片内联强度胶囊），`Fast` 卡片徽章仅用于 Cursor 显式 `-fast` 模型变体。
   - Codex 的模型、推理强度和速度优先读取当前窗口状态栏，再用已绑定会话的记录和主机默认配置补全。顶栏与模型面板共用会话状态，按模型 ID 高亮。切换使用新版 `/model --reasoning=…` 和 `/model --speed=…`，未确认时提示查看终端，不自动重发。
   - 自动扫描远端项目级与用户级自定义斜杠命令及 Skills，与内置斜杠命令智能合并（`SlashCommandSheet`）。
   - 自动拉取并展示模型配额/用量额度（`QuotaBucket`，含剩余百分比、5h/weekly 窗口与重置时间，支持按当前模型高亮展示）。
@@ -32,7 +32,7 @@
   - **回复操作栏 & 智能贴底** 每条 AI 回复支持一键复制。新消息到达时处于底部自动跟随，上滑翻阅历史时不抢滚动。
 - [x] **交互菜单、附件与远程文件联动**
   - **原生交互式菜单捕捉（`NativeInteractiveMenuCard`）** 识别远端 CLI 的选择菜单，点选或取消前重新核对会话、菜单和光标。菜单已变化时不发送按键。只有等待提示而没有明确选项或 Hook 请求时，点「在终端确认」查看原文。
-  - **Hook 审批桥接（主分支）** 远端需有 Python 3。按工具启用 Claude、Codex 或 Antigravity，核对请求与会话绑定、过期、断连、终端已处理、禁用与卸载路径。
+  - **Hook 审批桥接（主分支）** 远端需有 Python 3。按工具启用 Claude、Codex、Antigravity 或 Cursor。Claude / Codex 走 `PermissionRequest`，Antigravity 走 `PreToolUse`，Cursor 走 `beforeShellExecution` / `beforeMCPExecution`。没有租约、超时或交回终端时，各自 CLI 继续自己的确认；`--yolo` 不拦截。Cursor 写文件仍由终端菜单承接。核对请求与会话绑定、过期、断连、终端已处理、禁用与卸载路径。
   - **运行模式实时切换（`ModeControlSheet`）** 对话中随时切换审批模式、中断运行（`Ctrl+C`）或发送快捷控制键。
   - **会话上下文与额度面板（`ChatContextSheet`）** 以官方 M3E `LinearWavyProgressIndicator` 展示上下文 Token 占比、模型/工作目录元信息、各配额池剩余额度。
   - **多类型附件（`AttachmentActionSheet`）** 支持从手机相册选图经 SFTP 上传并自动附加路径（对话气泡中内联加载可点击全屏缩放的缩略图），也支持直接浏览远端目录选取远程文件（`RemoteFilePickerSheet`）引用到对话中。
