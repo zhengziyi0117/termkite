@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" viewBox="0 0 1440 760" fill="none">
+  <defs>
+    <path id="pine" d="M0 0l-4 16 2-1-5 9 3-1-6 12 4-1-7 13 4-1-7 13 14-3v10h4V56l14 3-7-13 4 1-7-13 4 1-6-12 3 1-5-9 2 1Z"/>
+    <g id="wood">
+      <use href="#pine" transform="translate(0 19) scale(.8)"/>
+      <use href="#pine" x="17"/>
+      <use href="#pine" transform="translate(34 26) scale(.7)"/>
+      <use href="#pine" transform="translate(45 20) scale(.88)"/>
+      <use href="#pine" transform="translate(66 11) scale(1.1)"/>
+      <use href="#pine" transform="translate(80 34) scale(.65)"/>
+    </g>
+    <pattern id="lines" patternUnits="userSpaceOnUse" width="5" height="7" patternTransform="rotate(34)">
+      <path d="M0 0V7" stroke="#38543c" stroke-width="1" opacity=".45"/>
+    </pattern>
+    <linearGradient id="glow" x2=".62" y2=".8">
+      <stop stop-color="#ffef9b"/><stop offset="1" stop-color="#ffbf68"/>
+    </linearGradient>
+    <filter id="paper">
+      <feTurbulence type="fractalNoise" baseFrequency=".63" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <clipPath id="land">
+      <path d="M0 682Q180 528 466 647L684 539L787 395L970 500L1250 390L1440 265V760H0Z"/>
+    </clipPath>
+  </defs>
+  <!-- Sun, high clouds and birds -->
+  <circle cx="849" cy="290" r="121" fill="url(#glow)"/>
+  <g fill="#fff">
+    <path d="M600 267q11-9 49-9c19-28 63-33 94-2q36-7 50 7l56 5Z"/>
+    <path d="M1200 268q35-8 78-9 20-20 50-11 42-47 88 0l24 2v19Z"/>
+    <path d="M639 316q18-6 58-7 37-22 74 1l31 6Z"/>
+  </g>
+  <g stroke="#344331" stroke-width="2.1" stroke-linecap="round">
+    <path d="M660 180q9-1 15 7 2-7 13-11m-2 29q6 0 10 4 2-4 9-7m-4-48q9-2 15 3 2-5 10-8"/>
+  </g>
+  <!-- The tail passes behind the phone -->
+  <path d="M1305 164C1293 246 1180 173 1210 127S1332 259 1150 339 730 302 722 425q-2 54 43 36c57-26-31-147-151-22" stroke="#425437" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="5 7"/>
+  <g transform="translate(1305 164) rotate(27)" stroke="#20291e" stroke-width="2.3" stroke-linejoin="round">
+    <path d="M0 0-50-73 0-110 50-73Z" fill="#caff79"/>
+    <path d="M0 0 50-73H0Z" fill="#314137"/>
+    <path d="M0-110-50-73H0Z" fill="#f6ffe2"/>
+    <path d="M0-110V0M-50-73H50"/>
+    <path d="m-15 9 27 11-2-14-22 15Z" fill="#ffc16d"/>
+  </g>
+  <!-- Distant ridges -->
+  <path fill="#d6e5d7" d="M350 684l184-101 58-19 101-82 24-4 54-49 22 6 74-66 181 134 119-40 51-44 24-6 83-70 28 8 87-67v476H350Z"/>
+  <path fill="#fcfdf2" d="m771 429 22 6 74-66-32 57-10-2-16 19-16-2-21 10 9-14-36 16Zm505-45 49-41 28 8 87-67v31l-36 8-41 47-11-8-20 20-4-17Z"/>
+  <path fill="#97b99e" d="m412 682 142-77 70-19 56-47 74-25 68-53 22 5 44-26 109 121 131-64 94-30 123-47 95-63v403H412Z"/>
+  <path fill="url(#lines)" d="m567 609 113-70 74-25 68-53-69 81-58 17-72 43Zm660-121 118-68 95-63v48l-82 30Z"/>
+  <path fill="#bad786" d="M0 663c190-128 351 57 577-45 130-54 196-70 277-63 226 16 405-7 586-111v316H0Z"/>
+  <path fill="#dcec9a" d="M0 655c224-98 362 41 529 6S782 556 945 596l-15 164H0Z"/>
+  <path fill="#85ae72" d="M0 689c160-64 344-7 500 22 186 38 268-56 430-83 116-19 226-3 368-55l142-49v236H0Z"/>
+  <path fill="#eff5c3" d="M796 592c-236 69-355 35-295 69 17 10 76 33 90 48l-52-1c-42-34-112-61-58-65 71-5 142-3 315-51"/>
+  <g fill="#47775a">
+    <use href="#wood" transform="translate(711 567) scale(.7)"/>
+    <use href="#wood" transform="translate(1205 527) scale(.7)"/>
+    <use href="#wood" transform="translate(1254 485) scale(1.05)"/>
+    <use href="#wood" transform="translate(1333 409) scale(1.65)"/>
+    <path d="M260 760c257-31 438-198 612-144s457-59 568-136v280Z"/>
+  </g>
+  <path fill="url(#lines)" d="M363 760q360-165 539-89l451-64 87-66v219Z"/>
+  <g fill="#203f36">
+    <use href="#wood" transform="translate(-30 612) scale(1.45)"/>
+    <use href="#wood" transform="translate(95 654) scale(.9)"/>
+    <use href="#wood" transform="translate(167 681) scale(.72)"/>
+    <use href="#wood" transform="translate(549 670) scale(.87)"/>
+    <use href="#wood" transform="translate(624 616) scale(1.32)"/>
+    <use href="#wood" transform="translate(730 533) scale(2.05)"/>
+    <use href="#wood" transform="translate(1240 579) scale(1.08)"/>
+    <use href="#wood" transform="translate(1310 479) scale(2)"/>
+    <path d="M0 673q172 42 322 77c159 31 338-74 466-113s312 116 652-83v206H0Z"/>
+  </g>
+  <path d="M0 0H1440V760H0Z" filter="url(#paper)" opacity=".19" clip-path="url(#land)" style="mix-blend-mode:multiply"/>
+</svg>

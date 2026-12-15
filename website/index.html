@@ -3,294 +3,211 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TermKite · 纸鸢 — 面向手机的现代 SSH 终端</title>
-  <meta name="description" content="TermKite（纸鸢）是一款面向 Android 的高性能开源 SSH 终端，支持主机快速恢复、Tailscale MagicDNS 直连、Herdr 多会话工作区与 Material 动态配色。">
-  <meta name="theme-color" content="#2257D6">
+  <title>TermKite 纸鸢 · Android SSH 终端与远程 AI 工作区</title>
+  <meta name="description" content="通过 SSH 连接你的开发机，在 Android 上继续 Codex、Claude Code 等 Herdr 会话，用 SFTP 编辑远程文件，在原生终端运行命令。开源，支持 Android 8.0+ ARM64。">
+  <meta name="theme-color" content="#f9faf2">
+  <meta property="og:title" content="TermKite 纸鸢 · 把开发机装进口袋">
+  <meta property="og:description" content="Android SSH 终端、Herdr AI 对话和 SFTP 文件编辑。">
+  <meta property="og:image" content="https://zhengziyi0117.github.io/termkite/assets/workspace.png">
+  <meta property="og:image:alt" content="TermKite 工作区示意图，包含 AI 对话、远程文件和终端">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
   <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
 </head>
 <body>
-  <header class="site-header">
-    <div class="container header-inner">
-      <a class="brand" href="#top" aria-label="TermKite Home">
-        <img src="./assets/logo.svg" alt="" width="34" height="34" class="brand-icon">
-        <span class="brand-title">TermKite</span>
-        <span class="brand-sub" data-i18n="brandSub">纸鸢</span>
-      </a>
-      <nav class="nav-links" aria-label="Primary">
-        <a href="#features" data-i18n="navFeatures">特性</a>
-        <a href="#download" data-i18n="navDownload">下载</a>
-        <a href="#verify" data-i18n="navVerify">签名校验</a>
-        <a href="https://github.com/zhengziyi0117/termkite" target="_blank" rel="noopener">GitHub</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="download-icon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .8a11.4 11.4 0 0 0-3.6 22.3c.6.1.8-.3.8-.6v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.8 2.7 1.2 3.4.9.1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.7 0-1.2.4-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.2 5.7.4.4.8 1.1.8 2.2v3.1c0 .3.2.7.8.6A11.4 11.4 0 0 0 12 .8Z"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14a9.3 9.3 0 0 1-11-11A9.3 9.3 0 1 0 21 14Z"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="spark" viewBox="0 0 24 24"><path d="M10 4q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM19 2v6m-3-3h6"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7q0-2 2-2h5l2 3h7q2 0 2 2v8q0 2-2 2H5q-2 0-2-2Z"/></symbol>
+    <symbol id="shell" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M14 5a2 2 0 0 0-2-2H5q-2 0-2 2v7q0 2 2 2"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#top"><img src="./assets/logo.svg" width="40" height="40" alt="">TermKite <span>纸鸢</span></a>
+      <nav id="navigation">
+        <a href="#features" data-en="Features">功能</a>
+        <a href="#start" data-en="Get started">快速上手</a>
+        <a href="#download" data-en="Download">下载</a>
+        <a href="#faq" data-en="FAQ">常见问题</a>
       </nav>
-      <div class="header-actions">
-        <button id="lang-toggle" class="icon-btn" type="button" aria-label="Switch language">EN</button>
-        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle theme" title="切换主题">◐</button>
+      <div class="tools">
+        <button id="lang-toggle" aria-label="Switch to English">EN</button>
+        <button id="theme-toggle" aria-label="切换主题"><svg><use href="#moon"/></svg></button>
+        <a href="https://github.com/zhengziyi0117/termkite" aria-label="GitHub"><svg><use href="#github"/></svg></a>
+        <button id="menu" aria-label="菜单" aria-controls="navigation" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       </div>
     </div>
   </header>
-
   <main id="top">
     <section class="hero">
-      <div class="container hero-grid">
-        <div class="hero-copy">
-          <div class="pill-badge">
-            <span class="status-dot"></span>
-            <span id="release-pill" data-i18n="heroBadge">Android ARM64 · 开源预览版</span>
+      <div class="wrap hero-layout">
+        <div class="intro">
+          <a class="release" href="https://github.com/zhengziyi0117/termkite/releases/latest"><i></i><span data-version data-en="Stable release">最新正式版</span><span>·</span> Android 8.0+ &nbsp;ARM64 <span>↗</span></a>
+          <h1><span data-en="Your dev box,">把开发机</span><br><em data-en="in your pocket.">装进口袋。</em></h1>
+          <p data-en="An open-source SSH client for Android. Pick up a Codex session, edit files over SFTP and run tests on your own machine.">TermKite 是一款开源的 Android SSH 客户端。连上你的开发机，继续和 Codex 对话、修改远程文件，在终端跑完测试。</p>
+          <div class="actions">
+            <a class="btn primary" href="https://github.com/zhengziyi0117/termkite/releases/latest/download/TermKite-arm64.apk"><svg><use href="#download-icon"/></svg><span data-en="Download APK">下载正式版 APK</span></a>
+            <a class="btn" href="#start"><span data-en="Get started">快速上手</span> ↓</a>
           </div>
-          <h1>
-            <span data-i18n="heroTitleLine1">轻盈如鸢，</span><br>
-            <span class="accent-text" data-i18n="heroTitleLine2">掌上掌控每一台主机</span>
-          </h1>
-          <p class="hero-lead" data-i18n="heroLead">
-            TermKite（纸鸢）是纯原生 Kotlin Jetpack Compose + ConnectBot termlib + Rust 打造的轻量 Android SSH 终端。支持原生拖选与链接直达、多路径自动探测 Herdr、自定义终端字体与实况通知 / 灵动岛保活。
-          </p>
-          <div class="hero-cta">
-            <a id="primary-download" class="btn btn-primary" href="https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="7 10 12 15 17 10"/>
-                <line x1="12" y1="15" x2="12" y2="3"/>
-              </svg>
-              <span id="primary-download-label" data-i18n="downloadApk">下载 Android ARM64 APK</span>
-            </a>
-            <a class="btn btn-secondary" href="https://github.com/zhengziyi0117/termkite/releases" target="_blank" rel="noopener" data-i18n="allReleases">
-              查看全部 Releases
-            </a>
-          </div>
-          <p class="hero-meta" id="release-meta" data-i18n="heroMetaFallback">
-            纯原生 Kotlin Compose + Rust · 超轻量单包 · 独立签名
-          </p>
+          <div class="meta"><span data-size></span>AGPL-3.0+ <span>·</span> Kotlin + Rust <span>·</span> <a href="#verify" data-en="Verify APK">安装包校验</a></div>
         </div>
-
-        <div class="hero-visual" aria-hidden="true">
-          <div class="phone-frame">
-            <div class="phone-notch"></div>
-            <div class="phone-screen">
-              <div class="app-topbar">
-                <div class="app-logo-mini">
-                  <img src="./assets/logo.svg" alt="" width="24" height="24">
-                  <span>TermKite</span>
-                </div>
-                <span class="app-pill">ARM64</span>
+        <figure>
+          <div class="phone">
+            <div class="system" aria-hidden="true">09:41 <b>▴ ▰</b></div>
+            <div class="host">‹ &nbsp; <i></i> dev-box <small>via SSH</small><b>⋮</b></div>
+            <div class="display">
+              <div id="terminal" class="panel">
+                <div class="path">~/kite-api &nbsp;<span>git:(main)</span></div>
+                <div class="cmd">git diff --stat</div>
+                <div> src/config.ts | 2 <s>+</s><del>-</del><br> 1 file changed, <s>1 insertion(+)</s>,<br> <del>1 deletion(-)</del></div>
+                <div class="cmd">npm test</div>
+                <div class="muted">&gt; kite-api@1.0.0 test<br>&gt; vitest run</div>
+                <div><s>✓</s> tests/api.test.ts <span>(8)</span><br><s>✓</s> tests/config.test.ts <span>(4)</span><br><s>✓</s> tests/retry.test.ts <span>(6)</span></div>
+                <div>Tests &nbsp; <s>18 passed</s> (18)<br>Time &nbsp; &nbsp;0.84s</div>
+                <div class="cmd"><b class="cursor"></b></div>
+                <div class="keys"><b>ESC</b><b>TAB</b><b>CTRL</b><b>ALT</b><b>←</b><b>↑</b><b>↓</b><b>→</b></div>
               </div>
-
-              <div class="app-hero-card">
-                <svg class="server-art" viewBox="0 0 170 174" fill="none">
-                  <path d="M8 112l72 39q6 3 12 0l70-38M12 82l68-37q6-3 12 0l64 35" stroke="var(--middle)" stroke-dasharray="3 4" opacity="0.75"/>
-                  <path d="M17 87v18l26 14m105-48v34l-26 14M85 26V11" stroke="var(--middle)" stroke-width="1.5"/>
-                  <path d="M25 119l54 29q6 3 12 0l54-29q7-4 0-8l-54-28q-6-3-12 0l-54 28q-7 4 0 8" fill="var(--middle)" opacity="0.22"/>
-                  <g transform="translate(0 49)">
-                    <path d="M31 48v12q0 4 5 7l42 22q7 4 14 0l42-22q5-3 5-7V48Z" fill="var(--deep)"/>
-                    <path d="M31 48v12q0 4 5 7l42 22q3 2 7 2V62Z" fill="var(--middle)"/>
-                    <path d="M35 43l43-22q7-4 14 0l43 22q8 5 0 10L92 75q-7 4-14 0L35 53q-8-5 0-10" fill="var(--light)" stroke="#FFF" stroke-opacity="0.72" stroke-width="1.4"/>
-                    <path d="M43 63l12 6" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
-                    <circle cx="126" cy="64" r="2.4" fill="#8CFFCD"/>
-                    <circle cx="118" cy="68" r="2.4" fill="var(--light)"/>
-                  </g>
-                  <g transform="translate(0 25)">
-                    <path d="M31 48v12q0 4 5 7l42 22q7 4 14 0l42-22q5-3 5-7V48Z" fill="var(--deep)"/>
-                    <path d="M31 48v12q0 4 5 7l42 22q3 2 7 2V62Z" fill="var(--middle)"/>
-                    <path d="M35 43l43-22q7-4 14 0l43 22q8 5 0 10L92 75q-7 4-14 0L35 53q-8-5 0-10" fill="var(--light)" stroke="#FFF" stroke-opacity="0.72" stroke-width="1.4"/>
-                    <path d="M43 63l12 6" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
-                    <circle cx="126" cy="64" r="2.4" fill="#8CFFCD"/>
-                    <circle cx="118" cy="68" r="2.4" fill="var(--light)"/>
-                  </g>
-                  <g transform="translate(0 1)">
-                    <path d="M31 48v12q0 4 5 7l42 22q7 4 14 0l42-22q5-3 5-7V48Z" fill="var(--deep)"/>
-                    <path d="M31 48v12q0 4 5 7l42 22q3 2 7 2V62Z" fill="var(--middle)"/>
-                    <path d="M35 43l43-22q7-4 14 0l43 22q8 5 0 10L92 75q-7 4-14 0L35 53q-8-5 0-10" fill="#F7F6FF" stroke="#FFF" stroke-opacity="0.72" stroke-width="1.4"/>
-                    <path d="M43 63l12 6" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
-                    <circle cx="126" cy="64" r="2.4" fill="#8CFFCD"/>
-                    <circle cx="118" cy="68" r="2.4" fill="var(--light)"/>
-                  </g>
-                  <path d="M64 46l14 7 14-7m-5 12 13-7" stroke="var(--deep)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-                  <path d="M139 13q1 11 11 12-10 1-11 12-1-11-11-12 10-1 11-12M28 126q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8" fill="var(--primary)"/>
-                  <circle cx="17" cy="85" r="4" fill="var(--primary)" stroke="var(--container)" stroke-width="1.5"/>
-                  <circle cx="148" cy="70" r="4" fill="var(--primary)" stroke="var(--container)" stroke-width="1.5"/>
-                  <circle cx="85" cy="10" r="4" fill="var(--primary)" stroke="var(--container)" stroke-width="1.5"/>
-                  <circle cx="85" cy="153" r="4" fill="var(--primary)" stroke="var(--container)" stroke-width="1.5"/>
-                </svg>
-                <div class="app-hero-status">
-                  <span class="status-dot"></span>
-                  <span>Connected · 18ms</span>
-                </div>
-                <div class="app-hero-name">prod-tokyo-01</div>
-                <div class="app-hero-addr">dev@tokyo.tailnet.ts.net</div>
-                <div class="app-hero-btn">Resume Terminal</div>
+              <div id="ai" class="panel" hidden>
+                <div class="chatname"><svg><use href="#spark"/></svg> Codex <small>~/kite-api</small></div>
+                <p class="bubble" data-en="Double the request timeout.">把请求超时改成原来的两倍。</p>
+                <small data-en="✓ Read and edited src/config.ts">✓ 已读取并编辑 src/config.ts</small>
+                <p data-en="I increased the timeout from 5 to 10 seconds. The retry limit is unchanged.">已把请求超时从 5 秒改成 10 秒，重试次数保持不变。</p>
+                <div class="diff">src/config.ts &nbsp; <s>+1</s> <del>−1</del><del>− timeout: 5000,</del><s>+ timeout: 10000,</s></div>
+                <div class="composer" data-en="＋　Message Codex …">＋　发消息给 Codex …</div>
               </div>
+              <div id="files" class="panel" hidden>
+                <div class="path">~　/　kite-api　/　src</div>
+                <div class="file">api.ts <small>2.1 KB</small></div>
+                <div class="file selected">config.ts <small>286 B</small></div>
+                <div class="file">retry.ts <small>1.4 KB</small></div>
+                <pre><span>config.ts</span>
 
-              <div class="mini-terminal">
-                <div class="term-line"><span class="term-prompt">dev@tokyo</span>:<span class="term-dir">~/app</span>$ git status -sb</div>
-                <div class="term-line term-muted">## main...origin/main</div>
-                <div class="term-line"><span class="term-prompt">dev@tokyo</span>:<span class="term-dir">~/app</span>$ uptime</div>
-                <div class="term-line term-ok">up 42 days, load avg: 0.14, 0.18, 0.12</div>
-                <div class="term-line"><span class="term-prompt">dev@tokyo</span>:<span class="term-dir">~/app</span>$ <span class="cursor"></span></div>
+1　<b>export const</b> config = {
+2　　timeout: <s>10000</s>,
+3　　retries: <s>3</s>,
+4　}</pre>
               </div>
             </div>
+            <div class="switcher" role="group" aria-label="界面示例">
+              <button aria-controls="ai" aria-pressed="false"><svg><use href="#spark"/></svg>AI</button>
+              <button aria-controls="files" aria-pressed="false"><svg><use href="#folder"/></svg><span data-en="Files">文件</span></button>
+              <button aria-controls="terminal" aria-pressed="true"><svg><use href="#shell"/></svg><span data-en="Terminal">终端</span></button>
+            </div>
           </div>
-        </div>
+          <figcaption data-en="Tap a tab to explore the demo">点击底栏，切换界面示例</figcaption>
+        </figure>
       </div>
     </section>
-
-    <section id="features" class="section">
-      <div class="container">
-        <div class="section-head">
-          <h2 data-i18n="featuresTitle">为移动端重塑的 SSH 体验</h2>
-          <p data-i18n="featuresSub">保留原生 Rust 引擎的高性能，精简交互路径，打开即用。</p>
-        </div>
-
-        <div class="bento-grid">
-          <article class="card">
-            <div class="card-icon">⚡</div>
-            <h3 data-i18n="f1Title">极简 Rust 核心 + 原生 Compose</h3>
-            <p data-i18n="f1Desc">彻底告别 WebView 与 JS 运行时。基于 ConnectBot termlib (libvterm) + Rust (russh) 直接 JNI 流式传输，支持触摸点击与滑动鼠标上报、可自定义快捷键栏、原生水滴选区与 URL/文件直达。</p>
-          </article>
-
-          <article class="card">
-            <div class="card-icon">🌐</div>
-            <h3 data-i18n="f2Title">Tailscale &amp; MagicDNS 直连</h3>
-            <p data-i18n="f2Desc">复用本机已连接的 Tailscale 网络，直接输入 MagicDNS 主机名或 100.x 私网 IP 秒连内网服务器，内置 Ed25519 密钥生成与 Keystore 加密存储。</p>
-          </article>
-
-          <article class="card">
-            <div class="card-icon">🧭</div>
-            <h3 data-i18n="f3Title">原生 Herdr AI 控制台与多路径探测</h3>
-            <p data-i18n="f3Desc">免进终端即可操控 agy / claude / codex / cursor 等远端 AI 会话，自动过滤分屏伴随终端、发现真实模型与配额，并覆盖常见路径一键直连。</p>
-          </article>
-
-          <article class="card">
-            <div class="card-icon">🎨</div>
-            <h3 data-i18n="f4Title">Material You + 终端字体自定义</h3>
-            <p data-i18n="f4Desc">Android 12+ 支持动态配色，普通桌面图标的箭头跟随系统配色，光标保持白色。终端可选 JetBrains Mono、系统等宽字体或导入本地 .ttf / .otf 字体。</p>
-          </article>
-
-          <article class="card">
-            <div class="card-icon">🏝️</div>
-            <h3 data-i18n="f5Title">后台保活与灵动岛 / 实况通知</h3>
-            <p data-i18n="f5Desc">内置前台保活服务，适配 Android 16 Live Updates 与澎湃焦点通知元数据，状态栏/锁屏实时展示当前主机、延迟与一键断开按钮。</p>
-          </article>
-
-          <article class="card">
-            <div class="card-icon">🔓</div>
-            <h3 data-i18n="f6Title">纯粹开源 · 零商业冗余</h3>
-            <p data-i18n="f6Desc">基于 AGPL-3.0 开源协议，无内购、无语音冗余、无第三方追踪，专注于把移动端 SSH 终端做到轻快、顺手、好看。</p>
-          </article>
-        </div>
+    <section id="features" class="wrap block">
+      <div class="eyebrow">01 / WORKSPACE</div>
+      <h2 data-en="One host, three ways to work.">从对话到验证，都在同一台主机上。</h2>
+      <div class="features">
+        <article>
+          <svg><use href="#spark"/></svg>
+          <h3 data-en="Resume an AI session">接着聊，再看它改了什么</h3>
+          <p data-en="Open a Herdr session or start Codex, Claude Code, Cursor or Antigravity. Expand a tool call to inspect its output, review a diff or respond to an approval request.">打开已有的 Herdr 会话，或在远端启动 Codex、Claude Code、Cursor 或 Antigravity。展开工具调用看输出，对照红绿差异检查改动，在对话里处理审批。</p>
+          <small>Herdr · Markdown · Git diff</small>
+        </article>
+        <article>
+          <svg><use href="#folder"/></svg>
+          <h3 data-en="Jump to the line">点一下，跳到那行代码</h3>
+          <p data-en="Follow a file link in a reply or browse over SFTP. Search and edit text, preview Markdown and images, or move files between your phone and the host.">点开回复里带行号的文件路径，直接定位到源码。也可以在「文件」里通过 SFTP 搜索、编辑、上传和下载，或预览 Markdown 和图片。</p>
+          <small>SFTP · UTF-8 · Sora Editor</small>
+        </article>
+        <article>
+          <svg><use href="#shell"/></svg>
+          <h3 data-en="Run the tests yourself">切到终端，亲手跑一遍</h3>
+          <p data-en="Run a test suite in one terminal and watch logs in another. Customize the shortcut bar, select text with a long press, or open a file path from command output.">一个终端跑测试，另一个看日志。把常用命令放进快捷键栏，长按拖选文本，直接打开输出里的文件路径。用 Vim 或 tmux 时，还能开启触摸鼠标上报。</p>
+          <small>SSH · ConnectBot termlib · TrueColor</small>
+        </article>
       </div>
     </section>
-
-    <section id="download" class="section section-alt">
-      <div class="container">
-        <div class="section-head">
-          <h2 data-i18n="downloadTitle">下载与自动发布</h2>
-          <p data-i18n="downloadSub">每次推送 <code>main</code> 自动构建签名并更新预览版 Release；打 <code>v*</code> 标签自动发布正式版。</p>
+    <section id="start" class="band">
+      <div class="wrap block split">
+        <div>
+          <div class="eyebrow">02 / QUICK START</div>
+          <h2 data-en="Connect your first host.">连上第一台主机</h2>
+          <p data-en="All you need for the terminal is an SSH account and a host reachable from your phone. Herdr is optional.">手机能访问主机，并且有可登录的 SSH 账号，就能用终端。只在使用 AI 工作区时需要 Herdr。</p>
+          <a class="more" href="https://github.com/zhengziyi0117/termkite#readme" data-en="Read the project guide ↗">阅读项目指南 ↗</a>
         </div>
-
-        <div class="release-grid">
-          <article class="release-card" id="preview-card">
-            <div class="release-top">
-              <span class="tag tag-preview" data-i18n="tagPreview">滚动预览版 · preview</span>
-              <span class="release-date" id="preview-date">—</span>
-            </div>
-            <h3 id="preview-title">TermKite ARM64 Preview</h3>
-            <p class="release-desc" data-i18n="previewDesc">
-              跟随 <code>main</code> 分支自动构建并签名，包含最新功能与性能优化，适合尝鲜与持续覆盖升级。
-            </p>
-            <div class="release-stats" id="preview-stats">
-              <span>APK (arm64-v8a)</span>
-              <span id="preview-size"></span>
-            </div>
-            <div class="release-actions">
-              <a id="preview-apk-link" class="btn btn-primary" href="https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk" data-i18n="downloadPreview">
-                下载预览版 APK
-              </a>
-              <a id="preview-sha-link" class="btn btn-ghost" href="https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk.sha256">
-                SHA-256
-              </a>
-            </div>
-          </article>
-
-          <article class="release-card" id="stable-card">
-            <div class="release-top">
-              <span class="tag tag-stable" data-i18n="tagStable">正式发行版 · stable</span>
-              <span class="release-date" id="stable-date">—</span>
-            </div>
-            <h3 id="stable-title" data-i18n="stablePendingTitle">等待首个正式标签发布</h3>
-            <p class="release-desc" id="stable-desc" data-i18n="stablePendingDesc">
-              推送 <code>v*</code> 标签（如 <code>v2.9.0</code>）后会自动编译、签名并发布正式版 Release 到此处。
-            </p>
-            <div class="release-stats" id="stable-stats">
-              <span>GitHub Releases</span>
-              <span id="stable-size"></span>
-            </div>
-            <div class="release-actions">
-              <a id="stable-apk-link" class="btn btn-secondary" href="https://github.com/zhengziyi0117/termkite/releases" target="_blank" rel="noopener" data-i18n="openReleases">
-                前往 Releases 页面
-              </a>
-              <a id="stable-sha-link" class="btn btn-ghost hidden" href="#">
-                SHA-256
-              </a>
-            </div>
-          </article>
-        </div>
+        <ol>
+          <li><h3 data-en="Add the SSH connection">在「主机」点 ＋</h3><p data-en="Enter the host address, port (usually 22) and user. Select a password or SSH key, then save and connect.">填写 IP 或域名、端口（通常为 22）和用户名，选择密码或 SSH 私钥，点「保存并连接」。</p></li>
+          <li><h3 data-en="Verify the host fingerprint">核对主机指纹</h3><p data-en="Compare the SHA-256 fingerprint with one from a trusted console or your administrator. Once connected, open Terminal and run pwd to see your working directory.">通过可信控制台或管理员核对 SSH 主机密钥的 SHA-256 指纹。确认一致后进入「终端」，输入 pwd 查看当前目录。</p></li>
+          <li><h3 data-en="Optional · Connect an AI tool">可选 · 接入 AI 会话</h3><p data-en="Install Herdr on the host and sign in to the CLI you use there. Open AI, refresh the session list and choose a session or start a conversation in your project folder.">在远端准备好 Herdr，并登录要用的 AI 命令行工具。打开「AI」刷新会话，选一个已有对话，或指定项目目录后新建对话。</p></li>
+        </ol>
       </div>
     </section>
-
-    <section id="verify" class="section">
-      <div class="container">
-        <div class="section-head">
-          <h2 data-i18n="verifyTitle">安装与签名校验</h2>
-          <p data-i18n="verifySub">确认安装包来源可信，后续覆盖安装需沿用同一签名证书。</p>
-        </div>
-
-        <div class="verify-box">
-          <div class="verify-row">
-            <div>
-              <div class="verify-label" data-i18n="pkgLabel">Android 包名（Application ID）</div>
-              <code class="mono-block">io.github.zhengziyi0117.termkite</code>
-            </div>
-            <button class="btn btn-ghost btn-sm copy-btn" type="button" data-copy="io.github.zhengziyi0117.termkite" data-i18n="copy">复制</button>
+    <section id="download" class="wrap block">
+      <div class="eyebrow">03 / DOWNLOAD</div>
+      <h2 data-en="Get TermKite for Android.">下载 TermKite</h2>
+      <p data-en="For ARM64 devices running Android 8.0 or later. Both channels use the same package ID and signing certificate.">适用于 Android 8.0 及以上的 ARM64 设备。两个渠道共用包名和签名，无法并排安装。</p>
+      <div class="builds">
+        <article>
+          <h3 data-en="Stable">正式版</h3>
+          <p data-en="Recommended for daily use.">日常使用推荐，跟随正式版本发布。</p>
+          <small><span data-version data-en="Latest release">最新正式版</span> <span data-info></span></small>
+          <div class="actions">
+            <a class="btn primary" href="https://github.com/zhengziyi0117/termkite/releases/latest/download/TermKite-arm64.apk"><svg><use href="#download-icon"/></svg><span data-en="Download APK">下载正式版</span></a>
+            <a href="https://github.com/zhengziyi0117/termkite/releases/latest" data-en="Release notes ↗">发布记录 ↗</a>
+            <a href="https://github.com/zhengziyi0117/termkite/releases/latest/download/TermKite-arm64.apk.sha256">SHA-256</a>
           </div>
-
-          <div class="verify-row">
-            <div>
-              <div class="verify-label" data-i18n="fpLabel">签名证书 SHA-256 指纹</div>
-              <code class="mono-block">1C:76:32:AD:DF:C9:ED:96:E6:0A:0E:5F:94:65:81:0C:19:38:5A:04:64:E4:3B:68:4C:B1:2D:4B:09:37:06:86</code>
-            </div>
-            <button class="btn btn-ghost btn-sm copy-btn" type="button" data-copy="1C:76:32:AD:DF:C9:ED:96:E6:0A:0E:5F:94:65:81:0C:19:38:5A:04:64:E4:3B:68:4C:B1:2D:4B:09:37:06:86" data-i18n="copy">复制</button>
+        </article>
+        <article>
+          <h3 data-en="Preview">预览版</h3>
+          <p data-en="Try changes from main. New builds replace older previews.">提前体验主分支的改动，每次构建都会替换上一份预览包。</p>
+          <small>main <span data-preview></span></small>
+          <div class="actions">
+            <a class="btn" href="https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk"><svg><use href="#download-icon"/></svg><span data-en="Get Preview">下载预览版</span></a>
+            <a href="https://github.com/zhengziyi0117/termkite/releases/tag/preview" data-en="Build details ↗">构建详情 ↗</a>
+            <a href="https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk.sha256">SHA-256</a>
           </div>
-
-          <div class="verify-row">
-            <div>
-              <div class="verify-label" data-i18n="cmdLabel">本地校验命令</div>
-              <code class="mono-block">sha256sum -c TermKite-arm64.apk.sha256</code>
-            </div>
-            <button class="btn btn-ghost btn-sm copy-btn" type="button" data-copy="sha256sum -c TermKite-arm64.apk.sha256" data-i18n="copy">复制</button>
-          </div>
-        </div>
+        </article>
+      </div>
+      <details id="verify">
+        <summary data-en="Verify the APK and signing certificate">如何校验安装包和签名？</summary>
+        <p data-en="Save the APK and its matching SHA-256 file in the same folder. On Linux run the first command for integrity. Use Android SDK Build Tools for the second command and compare the certificate fingerprint below, ignoring case and colons.">把同一版本的 APK 和 SHA-256 文件放在同一目录。Linux 下用第一条命令检查文件完整性。第二条命令需要 Android SDK Build Tools，输出的证书 SHA-256 应与下方指纹一致，比较时忽略冒号和大小写。</p>
+        <div class="value"><code>sha256sum -c TermKite-arm64.apk.sha256</code></div>
+        <div class="value"><code>apksigner verify --print-certs TermKite-arm64.apk</code></div>
+        <small data-en="Package ID">应用包名</small>
+        <div class="value"><code>io.github.zhengziyi0117.termkite</code></div>
+        <small data-en="Signing certificate SHA-256">签名证书 SHA-256</small>
+        <div class="value"><code>1C:76:32:AD:DF:C9:ED:96:E6:0A:0E:5F:94:65:81:0C:19:38:5A:04:64:E4:3B:68:4C:B1:2D:4B:09:37:06:86</code></div>
+      </details>
+    </section>
+    <section id="faq" class="wrap split block">
+      <div><div class="eyebrow">04 / FAQ</div><h2 data-en="Common questions">常见问题</h2></div>
+      <div>
+        <details>
+          <summary data-en="Can I use SSH without Herdr?">没有 Herdr 也能用吗？</summary>
+          <p data-en="Yes. The terminal works over SSH, and file access requires the SFTP subsystem on your server. Herdr manages remote AI sessions. If none appear, check that the same SSH user can run Herdr and the AI CLI, then retry detection.">可以。终端只需 SSH，文件管理还需服务端启用 SFTP。Herdr 用来管理远端 AI 会话。找不到会话时，确认当前 SSH 用户能运行 Herdr 和对应的 AI 工具，再回到「AI」点「重测」。</p>
+        </details>
+        <details>
+          <summary data-en="Where do my credentials and code go?">凭据和代码存放在哪里？</summary>
+          <p data-en="Saved SSH credentials use Android Keystore-backed encryption. Commands and AI tools run on the host. Chat drafts may be saved on the phone. What a CLI sends to a model provider depends on its configuration.">保存的 SSH 凭据由 Android Keystore 保护。命令和 AI 工具运行在远端，手机会在本地保存对话草稿。AI 工具向模型服务商发送哪些内容，取决于远端工具和账号配置。</p>
+        </details>
+        <details>
+          <summary data-en="Why did the connection drop in the background?">为什么切到后台后仍会断线？</summary>
+          <p data-en="A foreground service helps keep SSH connected, but system restrictions and network changes can still interrupt it. Review notification and battery settings. Use a remote session manager for long-running tasks.">前台服务能帮助维持 SSH 连接，系统后台限制和网络切换仍可能让它中断。检查通知与电池设置，耗时任务建议放在远端的 tmux 等持久会话中运行。</p>
+        </details>
+        <details>
+          <summary data-en="How do I update?">如何更新？</summary>
+          <p data-en="Save your work first. Install a newer signed release over your current version. In Settings → App updates, check manually or let the app check stable releases at startup, at least six hours apart. You can skip a version or download it and confirm installation in Android. Preview builds are manual.">先保存工作，再用同签名的较新正式版覆盖安装。在「设置 → 应用更新」手动检查，或让应用在启动时检查正式版，两次自动检查至少间隔 6 小时。可以跳过某个版本，或点「下载并安装」后按系统提示确认。预览版请手动下载。</p>
+        </details>
       </div>
     </section>
   </main>
-
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <div class="footer-brand">
-        <img src="./assets/logo.svg" alt="" width="24" height="24">
-        <span>TermKite · 纸鸢</span>
-      </div>
-      <p class="footer-note" data-i18n="footerNote">
-        TermKite v3 原生架构（Kotlin Compose + Rust）· 采用 AGPL-3.0-or-later 开源许可。
-      </p>
-      <div class="footer-links">
-        <a href="https://github.com/zhengziyi0117/termkite" target="_blank" rel="noopener" data-i18n="footerSource">源码</a>
-        <a href="https://github.com/zhengziyi0117/termkite/releases" target="_blank" rel="noopener">Releases</a>
-        <a href="https://github.com/zhengziyi0117/termkite/actions/workflows/android.yml" target="_blank" rel="noopener">Actions</a>
-        <a href="https://github.com/zhengziyi0117/termkite/blob/main/LICENSE" target="_blank" rel="noopener">License</a>
-      </div>
+  <footer>
+    <div class="wrap bar">
+      <a class="brand" href="#top"><img src="./assets/logo.svg" width="32" height="32" alt="">TermKite</a>
+      <a href="https://github.com/zhengziyi0117/termkite">GitHub</a>
+      <a href="https://github.com/zhengziyi0117/termkite/issues" data-en="Issues">反馈问题</a>
+      <a href="https://github.com/zhengziyi0117/termkite/blob/main/LICENSE">AGPL-3.0-or-later</a>
     </div>
   </footer>
-
-  <script src="./app.js" defer></script>
 </body>
 </html>
