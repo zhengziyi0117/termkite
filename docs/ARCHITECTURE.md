@@ -35,6 +35,8 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 
 **协议边界** 先看探测结果的 backend。`herdr_server_rpc` 对 herdr 服务使用逐行 JSON，`core_rpc` 与 `run_hc_framed_rpc` 对 hc 使用握手和分帧，后者还存在 `hc connect` 通道。维护新版 Core 时先用实际报文确认能力，不能只根据可执行文件名或 socket 路径判断。新增事件订阅前先验证服务版本、断线后的续读能力与快照补偿。
 
+**后续规划** [Herdr 跨端会话与审批试验](HERDR_PLAN.md) 说明如何分离面板刷新与审批接管，以及如何在保留原生 CLI 的前提下引入事件订阅。以下各节描述当前实现。
+
 ## 接入一个新的 AI CLI
 
 1. 在 [registry.rs](../core/src/agents/registry.rs) 登记可执行文件名、别名和能力。日志读取与 Hook 审批分别启用。Android 的 [HarnessCommandAdapter](../app/src/main/java/io/github/zhengziyi0117/termkite/data/HarnessCommandAdapter.kt) 负责启动命令和界面入口，两端用相同的正反例验证别名。
