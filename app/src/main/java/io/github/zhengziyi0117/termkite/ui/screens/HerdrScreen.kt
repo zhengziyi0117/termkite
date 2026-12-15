@@ -183,11 +183,13 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveWavyProgress
 import io.github.zhengziyi0117.termkite.ui.components.FullScreenImagePreviewDialog
 import io.github.zhengziyi0117.termkite.ui.components.GitDiffSheet
 import io.github.zhengziyi0117.termkite.ui.components.HarnessInfoSheet
+import io.github.zhengziyi0117.termkite.ui.components.HostApprovalBridgeSheet
 import io.github.zhengziyi0117.termkite.ui.components.ImagePreviewRequest
 import io.github.zhengziyi0117.termkite.ui.components.LiveContextQuotaGauge
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
 import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
+import io.github.zhengziyi0117.termkite.ui.components.NativeHookApprovalCard
 import io.github.zhengziyi0117.termkite.ui.components.NativeInteractiveMenuCard
 import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
 import io.github.zhengziyi0117.termkite.ui.components.RemoteDirectoryPickerSheet
@@ -255,6 +257,7 @@ fun HerdrScreen(
     var filterMode by remember { mutableStateOf("agents") }
     var hostMenuOpen by remember { mutableStateOf(false) }
     var showNewChatSheet by remember { mutableStateOf(false) }
+    var showApprovalBridgeSheet by remember { mutableStateOf(false) }
     var prefillNewChatCwd by remember { mutableStateOf("") }
     var prefillNewChatAgent by remember { mutableStateOf<String?>(null) }
     var prefillNewChatPerm by remember { mutableStateOf<AiPermissionMode?>(null) }
@@ -447,6 +450,13 @@ fun HerdrScreen(
                 },
                 onTitleClick = if (sessionsByHost.size > 1) ({ hostMenuOpen = true }) else null,
                 actions = {
+                    if (currentSession.connected) {
+                        ExpressiveIconButton(
+                            icon = Icons.Rounded.Security,
+                            contentDescription = "审批桥接",
+                            onClick = { showApprovalBridgeSheet = true },
+                        )
+                    }
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Refresh,
                         contentDescription = if (currentSession.connected) "刷新" else "重连",
@@ -713,6 +723,14 @@ fun HerdrScreen(
                 },
             )
         }
+
+        if (showApprovalBridgeSheet && currentSession.connected) {
+            HostApprovalBridgeSheet(
+                sessionId = currentSession.sessionId,
+                sessionManager = sessionManager,
+                onDismiss = { showApprovalBridgeSheet = false },
+            )
+        }
     }
 }
 
@@ -906,6 +924,9 @@ private fun HerdrAiChatView(
     var showModelSheet by remember { mutableStateOf(false) }
     var showEffortSheet by remember { mutableStateOf(false) }
     var showModeSheet by remember { mutableStateOf(false) }
+    var showApprovalBridgeSheet by remember { mutableStateOf(false) }
+    var submittingApprovalId by remember(item.id) { mutableStateOf<String?>(null) }
+    var submittingApprovalDecision by remember(item.id) { mutableStateOf<String?>(null) }
     var showSlashSheet by remember { mutableStateOf(false) }
     var showGitDiffSheet by remember { mutableStateOf(false) }
     var showResumeSheet by remember { mutableStateOf(false) }
@@ -1711,8 +1732,72 @@ private fun HerdrAiChatView(
             }
         }
 
+        // Native Hook Approval Bridge Card (takes priority over terminal-scraped menus/strips)
+        val activeHookApproval = chatSnapshot?.pendingApproval
+        fun submitHookApproval(
+            requestId: String,
+            decision: String,
+            message: String = "",
+            successFeedback: String,
+        ) {
+            if (submittingApprovalId != null) return
+            submittingApprovalId = requestId
+            submittingApprovalDecision = decision
+            scope.launch {
+                sessionManager.respondHerdrApproval(
+                    session.sessionId,
+                    requestId,
+                    decision,
+                    message,
+                ).onSuccess { res ->
+                    commandFeedback = if (res.delivered) {
+                        successFeedback
+                    } else {
+                        res.message.ifBlank { "审批请求已过期或已在终端处理" }
+                    }
+                }.onFailure { err ->
+                    commandFeedback = err.message ?: "发送审批失败"
+                }
+                submittingApprovalId = null
+                submittingApprovalDecision = null
+                delay(300)
+                pollChat()
+            }
+        }
+        AnimatedVisibility(visible = activeHookApproval != null) {
+            if (activeHookApproval != null) {
+                val isSubmittingThis = submittingApprovalId == activeHookApproval.requestId
+                NativeHookApprovalCard(
+                    approval = activeHookApproval,
+                    submittingDecision = if (isSubmittingThis) submittingApprovalDecision else null,
+                    onAllow = {
+                        submitHookApproval(
+                            requestId = activeHookApproval.requestId,
+                            decision = "allow",
+                            successFeedback = "已允许 ${activeHookApproval.toolName}",
+                        )
+                    },
+                    onDeny = {
+                        submitHookApproval(
+                            requestId = activeHookApproval.requestId,
+                            decision = "deny",
+                            message = "Denied from TermKite",
+                            successFeedback = "已拒绝 ${activeHookApproval.toolName}",
+                        )
+                    },
+                    onPassthrough = {
+                        submitHookApproval(
+                            requestId = activeHookApproval.requestId,
+                            decision = "passthrough",
+                            successFeedback = "已转交电脑终端处理",
+                        )
+                    },
+                )
+            }
+        }
+
         // Native Interactive TUI Menu Card
-        val activeInteractive = chatSnapshot?.interactivePrompt
+        val activeInteractive = if (activeHookApproval == null) chatSnapshot?.interactivePrompt else null
         AnimatedVisibility(visible = activeInteractive != null) {
             if (activeInteractive != null) {
                 NativeInteractiveMenuCard(
@@ -1742,7 +1827,7 @@ private fun HerdrAiChatView(
         }
 
         // Compact One-Tap Approval Strip when waiting
-        AnimatedVisibility(visible = liveStatus == "waiting" && activeInteractive == null) {
+        AnimatedVisibility(visible = liveStatus == "waiting" && activeHookApproval == null && activeInteractive == null) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg,
@@ -2463,6 +2548,15 @@ private fun HerdrAiChatView(
                 }
                 onStartNewYoloSession(normalized, effectiveCwd)
             },
+            onOpenApprovalBridge = { showApprovalBridgeSheet = true },
+        )
+    }
+
+    if (showApprovalBridgeSheet) {
+        HostApprovalBridgeSheet(
+            sessionId = session.sessionId,
+            sessionManager = sessionManager,
+            onDismiss = { showApprovalBridgeSheet = false },
         )
     }
 

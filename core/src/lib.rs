@@ -1,4 +1,5 @@
 mod agent_meta;
+mod approval_bridge;
 mod herdr;
 mod herdr_client;
 mod keygen;
@@ -454,6 +455,89 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
                 &agent,
                 &q,
                 &c,
+            )) {
+                Ok(res) => ok_json(res),
+                Err(e) => err_json(e),
+            }
+        }
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrApprovalBridgeStatus(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+) -> jstring {
+    let json = match runtime().block_on(registry().herdr_approval_bridge_status(session_id as u64)) {
+        Ok(st) => ok_json(st),
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrInstallApprovalBridge(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    harnesses_json: JString,
+) -> jstring {
+    let json = match get_string(&mut env, &harnesses_json) {
+        Ok(raw) => {
+            let harnesses = approval_bridge::parse_harnesses_json(&raw);
+            match runtime().block_on(registry().herdr_install_approval_bridge(session_id as u64, &harnesses)) {
+                Ok(st) => ok_json(st),
+                Err(e) => err_json(e),
+            }
+        }
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrUninstallApprovalBridge(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    harnesses_json: JString,
+) -> jstring {
+    let json = match get_string(&mut env, &harnesses_json) {
+        Ok(raw) => {
+            let harnesses = approval_bridge::parse_harnesses_json(&raw);
+            match runtime().block_on(registry().herdr_uninstall_approval_bridge(session_id as u64, &harnesses)) {
+                Ok(st) => ok_json(st),
+                Err(e) => err_json(e),
+            }
+        }
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrRespondApproval(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    request_id: JString,
+    decision: JString,
+    message: JString,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &request_id),
+        get_string(&mut env, &decision),
+        get_string(&mut env, &message),
+    ) {
+        (Ok(req_id), Ok(dec), Ok(msg)) => {
+            match runtime().block_on(registry().herdr_respond_approval(
+                session_id as u64,
+                &req_id,
+                &dec,
+                &msg,
             )) {
                 Ok(res) => ok_json(res),
                 Err(e) => err_json(e),

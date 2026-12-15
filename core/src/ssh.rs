@@ -15,6 +15,9 @@ use crate::agent_meta::{
     self, AgentCapabilities, GitDiffSnapshot, HarnessQueryResult, HistorySessionItem,
     OrchestratorConfig,
 };
+use crate::approval_bridge::{
+    self, ApprovalBridgeStatus, ApprovalDecisionResult, PendingApproval,
+};
 use crate::herdr::{parse_probe_output, probe_script, HerdrProbeResult};
 use crate::herdr_client::{self, HerdrDashboard, HerdrOutput};
 use crate::sftp::{self, SftpDirListing, SftpFileContent, SftpWriteResult};
@@ -216,6 +219,7 @@ struct ActiveSession {
     herdr_dashboard_cache: Mutex<Option<(Instant, HerdrDashboard)>>,
     session_title_cache: Mutex<HashMap<String, (Instant, herdr_client::SessionTitleMeta)>>,
     transcript_cache: Mutex<HashMap<String, TranscriptCacheEntry>>,
+    approval_bridge_installed: Mutex<Option<(Instant, bool)>>,
     sftp: tokio::sync::Mutex<Option<Arc<SftpSession>>>,
 }
 
@@ -428,6 +432,7 @@ impl SessionRegistry {
             herdr_dashboard_cache: Mutex::new(None),
             session_title_cache: Mutex::new(HashMap::new()),
             transcript_cache: Mutex::new(HashMap::new()),
+            approval_bridge_installed: Mutex::new(None),
             sftp: tokio::sync::Mutex::new(None),
         });
         self.sessions.lock().insert(session_id, session);
@@ -540,6 +545,25 @@ impl SessionRegistry {
         }
     }
 
+    async fn poll_pending_approvals_if_installed(
+        &self,
+        session: &ActiveSession,
+    ) -> Vec<PendingApproval> {
+        const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(30);
+        if let Some((ts, false)) = *session.approval_bridge_installed.lock() {
+            if ts.elapsed() < NEGATIVE_CACHE_TTL {
+                return Vec::new();
+            }
+        }
+        match approval_bridge::refresh_lease_and_list_pending(&session.handle).await {
+            Ok((installed, list)) => {
+                *session.approval_bridge_installed.lock() = Some((Instant::now(), installed));
+                list
+            }
+            Err(_) => Vec::new(),
+        }
+    }
+
     pub async fn herdr_dashboard(&self, session_id: u64) -> Result<HerdrDashboard, String> {
         let session = self.get(session_id)?;
         let mut probe = session.herdr_probe.lock().clone();
@@ -553,6 +577,23 @@ impl SessionRegistry {
         }
         let mut dash = herdr_client::fetch_dashboard(&session.handle, &probe).await?;
         self.enrich_session_titles(&session, &mut dash.items).await;
+        let pending = self.poll_pending_approvals_if_installed(&session).await;
+        if !pending.is_empty() {
+            for item in &mut dash.items {
+                let bound_sid = item
+                    .labels
+                    .get("herdr.transcript.value")
+                    .or_else(|| item.labels.get("whip.transcript.value"))
+                    .map(String::as_str)
+                    .unwrap_or_default();
+                if let Some(req) =
+                    approval_bridge::match_pending_approval_for_target(&pending, &item.id, bound_sid)
+                {
+                    item.status = "waiting".to_owned();
+                    item.status_message = format!("等待审批 · {}", req.tool_name);
+                }
+            }
+        }
         *session.herdr_dashboard_cache.lock() = Some((Instant::now(), dash.clone()));
         Ok(dash)
     }
@@ -743,6 +784,18 @@ impl SessionRegistry {
             }
         }
 
+        let pending = self.poll_pending_approvals_if_installed(&session).await;
+        if let Some(req) = approval_bridge::match_pending_approval_for_target(
+            &pending,
+            target_id,
+            &snapshot.context.session_id,
+        ) {
+            snapshot.status = "waiting".to_owned();
+            snapshot.status_message = format!("等待审批 · {}", req.tool_name);
+            snapshot.interactive_prompt = None;
+            snapshot.pending_approval = Some(req);
+        }
+
         Ok(snapshot)
     }
 
@@ -794,6 +847,49 @@ impl SessionRegistry {
     ) -> Result<HarnessQueryResult, String> {
         let session = self.get(session_id)?;
         agent_meta::run_harness_query(&session.handle, agent_kind, query_kind, cwd).await
+    }
+
+    pub async fn herdr_approval_bridge_status(
+        &self,
+        session_id: u64,
+    ) -> Result<ApprovalBridgeStatus, String> {
+        let session = self.get(session_id)?;
+        let st = approval_bridge::get_bridge_status(&session.handle).await?;
+        *session.approval_bridge_installed.lock() = Some((Instant::now(), st.script_installed));
+        Ok(st)
+    }
+
+    pub async fn herdr_install_approval_bridge(
+        &self,
+        session_id: u64,
+        harnesses: &[String],
+    ) -> Result<ApprovalBridgeStatus, String> {
+        let session = self.get(session_id)?;
+        let st = approval_bridge::install_bridge(&session.handle, harnesses).await?;
+        *session.approval_bridge_installed.lock() = Some((Instant::now(), st.script_installed));
+        Ok(st)
+    }
+
+    pub async fn herdr_uninstall_approval_bridge(
+        &self,
+        session_id: u64,
+        harnesses: &[String],
+    ) -> Result<ApprovalBridgeStatus, String> {
+        let session = self.get(session_id)?;
+        let st = approval_bridge::uninstall_bridge(&session.handle, harnesses).await?;
+        *session.approval_bridge_installed.lock() = Some((Instant::now(), st.script_installed));
+        Ok(st)
+    }
+
+    pub async fn herdr_respond_approval(
+        &self,
+        session_id: u64,
+        request_id: &str,
+        decision: &str,
+        message: &str,
+    ) -> Result<ApprovalDecisionResult, String> {
+        let session = self.get(session_id)?;
+        approval_bridge::respond_approval(&session.handle, request_id, decision, message).await
     }
 
     async fn get_sftp(&self, session: &ActiveSession) -> Result<Arc<SftpSession>, String> {

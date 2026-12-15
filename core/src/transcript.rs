@@ -111,6 +111,8 @@ pub struct HerdrChatSnapshot {
     pub context: ChatContextInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interactive_prompt: Option<InteractivePrompt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_approval: Option<crate::approval_bridge::PendingApproval>,
     #[serde(default)]
     pub activities: Vec<BackgroundActivity>,
 }
@@ -300,7 +302,12 @@ pub async fn fetch_chat_snapshot_cached(
         })
         .cloned()
         .unwrap_or_default();
-    let interactive_prompt = parse_interactive_prompt_for_status(&raw_tail, &status);
+    let is_agent_pane = item.as_ref().map(|i| i.is_agent).unwrap_or(true);
+    let interactive_prompt = if is_agent_pane {
+        parse_interactive_prompt_for_status(&raw_tail, &status)
+    } else {
+        None
+    };
 
     // 1. Try reading strictly bound structured JSONL transcript (incrementally cached by path+offset).
     if let Some(ref info) = item {
@@ -355,6 +362,7 @@ pub async fn fetch_chat_snapshot_cached(
                         raw_tail,
                         context: parsed.context,
                         interactive_prompt,
+                        pending_approval: None,
                         activities: parsed.activities,
                     },
                     Some(next_cache),
@@ -400,6 +408,7 @@ pub async fn fetch_chat_snapshot_cached(
             raw_tail,
             context,
             interactive_prompt,
+            pending_approval: None,
             activities: Vec::new(),
         },
         None,
@@ -2501,9 +2510,15 @@ fn looks_like_shell_prompt_header(line: &str) -> bool {
     if t.is_empty() {
         return false;
     }
-    // Starship / Powerlevel10k / standard shell headers: `user in 🌐 host in ~/dir`, `user@host:~/dir`
+    // Starship / Powerlevel10k / standard bash/zsh/fish shell headers:
+    // `user in 🌐 host in ~/dir`, `user@host:~/dir`, `[user@host dir]$`, or unindented prompt ending with `$ ` / `% ` / `# `
     (t.contains(" in ") && (t.contains("~/") || t.contains(" /") || t.contains('🌐')))
-        || (t.contains('@') && (t.contains(":~") || t.contains(":/")))
+        || (t.contains('@') && (t.contains(":~") || t.contains(":/") || (t.starts_with('[') && t.contains(']'))))
+        || t.ends_with('$')
+        || t.ends_with('%')
+        || (t.ends_with('#') && !t.starts_with('#'))
+        || t.contains("$ ")
+        || t.contains("% ")
 }
 
 fn looks_like_shell_launch_command(body: &str) -> bool {
@@ -3183,6 +3198,10 @@ Do you trust the contents of this project?
         assert_eq!(trust.options.len(), 2);
         assert_eq!(trust.selected_index, 0);
         assert_eq!(trust.options[0].label, "Yes, I trust this folder");
+
+        assert!(looks_like_shell_prompt_header("user@host:~/project$ "));
+        assert!(looks_like_shell_prompt_header("[user@host project]$ "));
+        assert!(looks_like_shell_prompt_header("zhengziyi@mini % "));
     }
 
     #[test]

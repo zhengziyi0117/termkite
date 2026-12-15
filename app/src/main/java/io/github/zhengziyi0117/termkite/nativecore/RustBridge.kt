@@ -225,6 +225,47 @@ data class BackgroundActivityDto(
 )
 
 @Serializable
+data class PendingApprovalDto(
+    @SerialName("request_id") val requestId: String = "",
+    val harness: String = "",
+    @SerialName("pane_id") val paneId: String = "",
+    @SerialName("session_id") val sessionId: String = "",
+    val cwd: String = "",
+    @SerialName("tool_name") val toolName: String = "",
+    val summary: String = "",
+    @SerialName("input_detail") val inputDetail: String = "",
+    @SerialName("created_at_ms") val createdAtMs: Long = 0L,
+    @SerialName("expires_at_ms") val expiresAtMs: Long = 0L,
+)
+
+@Serializable
+data class ApprovalHookHarnessStatusDto(
+    val harness: String = "",
+    @SerialName("display_name") val displayName: String = "",
+    @SerialName("cli_detected") val cliDetected: Boolean = false,
+    val installed: Boolean = false,
+    @SerialName("config_path") val configPath: String = "",
+    @SerialName("hook_version") val hookVersion: Int = 0,
+    val note: String = "",
+)
+
+@Serializable
+data class ApprovalBridgeStatusDto(
+    @SerialName("script_installed") val scriptInstalled: Boolean = false,
+    @SerialName("script_path") val scriptPath: String = "",
+    @SerialName("script_version") val scriptVersion: Int = 0,
+    @SerialName("python3_available") val python3Available: Boolean = true,
+    val harnesses: List<ApprovalHookHarnessStatusDto> = emptyList(),
+)
+
+@Serializable
+data class ApprovalDecisionResultDto(
+    val delivered: Boolean = false,
+    val status: String = "",
+    val message: String = "",
+)
+
+@Serializable
 data class HerdrChatSnapshotDto(
     @SerialName("target_id") val targetId: String = "",
     val source: String = "terminal_parsed",
@@ -237,6 +278,7 @@ data class HerdrChatSnapshotDto(
     @SerialName("raw_tail") val rawTail: String = "",
     val context: ChatContextInfoDto = ChatContextInfoDto(),
     @SerialName("interactive_prompt") val interactivePrompt: InteractivePromptDto? = null,
+    @SerialName("pending_approval") val pendingApproval: PendingApprovalDto? = null,
     val activities: List<BackgroundActivityDto> = emptyList(),
 )
 
@@ -386,6 +428,23 @@ object RustBridge {
     ): String
 
     @JvmStatic
+    private external fun nativeHerdrApprovalBridgeStatus(sessionId: Long): String
+
+    @JvmStatic
+    private external fun nativeHerdrInstallApprovalBridge(sessionId: Long, harnessesJson: String): String
+
+    @JvmStatic
+    private external fun nativeHerdrUninstallApprovalBridge(sessionId: Long, harnessesJson: String): String
+
+    @JvmStatic
+    private external fun nativeHerdrRespondApproval(
+        sessionId: Long,
+        requestId: String,
+        decision: String,
+        message: String,
+    ): String
+
+    @JvmStatic
     private external fun nativeSftpListDir(sessionId: Long, path: String): String
 
     @JvmStatic
@@ -506,6 +565,32 @@ object RustBridge {
         cwd: String,
     ): Result<HarnessQueryResultDto> =
         decodeResult(nativeHerdrHarnessQuery(sessionId, agentKind, queryKind, cwd), "Failed to run harness query")
+
+    fun herdrApprovalBridgeStatus(sessionId: Long): Result<ApprovalBridgeStatusDto> =
+        decodeResult(nativeHerdrApprovalBridgeStatus(sessionId), "Failed to inspect approval bridge status")
+
+    fun herdrInstallApprovalBridge(sessionId: Long, harnesses: List<String>): Result<ApprovalBridgeStatusDto> =
+        decodeResult(
+            nativeHerdrInstallApprovalBridge(sessionId, json.encodeToString(harnesses)),
+            "Failed to install approval bridge",
+        )
+
+    fun herdrUninstallApprovalBridge(sessionId: Long, harnesses: List<String>): Result<ApprovalBridgeStatusDto> =
+        decodeResult(
+            nativeHerdrUninstallApprovalBridge(sessionId, json.encodeToString(harnesses)),
+            "Failed to uninstall approval bridge",
+        )
+
+    fun herdrRespondApproval(
+        sessionId: Long,
+        requestId: String,
+        decision: String,
+        message: String = "",
+    ): Result<ApprovalDecisionResultDto> =
+        decodeResult(
+            nativeHerdrRespondApproval(sessionId, requestId, decision, message),
+            "Failed to send approval decision",
+        )
 
     // --- Native SFTP Operations ---
 

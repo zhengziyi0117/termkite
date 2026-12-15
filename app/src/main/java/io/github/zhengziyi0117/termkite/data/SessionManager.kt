@@ -10,6 +10,8 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import org.connectbot.terminal.TerminalEmulator
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
+import io.github.zhengziyi0117.termkite.nativecore.ApprovalBridgeStatusDto
+import io.github.zhengziyi0117.termkite.nativecore.ApprovalDecisionResultDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import io.github.zhengziyi0117.termkite.nativecore.ConnectRequestDto
 import io.github.zhengziyi0117.termkite.nativecore.GitDiffSnapshotDto
@@ -1097,6 +1099,42 @@ class SessionManager(private val context: Context) {
         cwd: String,
     ): Result<HarnessQueryResultDto> = withContext(Dispatchers.IO) {
         RustBridge.herdrHarnessQuery(sessionId, agentKind, queryKind, cwd)
+    }
+
+    suspend fun fetchHerdrApprovalBridgeStatus(sessionId: Long): Result<ApprovalBridgeStatusDto> =
+        withContext(Dispatchers.IO) {
+            val res = RustBridge.herdrApprovalBridgeStatus(sessionId)
+            res.onFailure { err -> inspectSessionAfterRpcFailure(sessionId, err.message) }
+            res
+        }
+
+    suspend fun installHerdrApprovalBridge(
+        sessionId: Long,
+        harnesses: List<String>,
+    ): Result<ApprovalBridgeStatusDto> = withContext(Dispatchers.IO) {
+        val res = RustBridge.herdrInstallApprovalBridge(sessionId, harnesses)
+        res.onFailure { err -> inspectSessionAfterRpcFailure(sessionId, err.message) }
+        res
+    }
+
+    suspend fun uninstallHerdrApprovalBridge(
+        sessionId: Long,
+        harnesses: List<String>,
+    ): Result<ApprovalBridgeStatusDto> = withContext(Dispatchers.IO) {
+        val res = RustBridge.herdrUninstallApprovalBridge(sessionId, harnesses)
+        res.onFailure { err -> inspectSessionAfterRpcFailure(sessionId, err.message) }
+        res
+    }
+
+    suspend fun respondHerdrApproval(
+        sessionId: Long,
+        requestId: String,
+        decision: String,
+        message: String = "",
+    ): Result<ApprovalDecisionResultDto> = withContext(Dispatchers.IO) {
+        val res = RustBridge.herdrRespondApproval(sessionId, requestId, decision, message)
+        res.onFailure { err -> inspectSessionAfterRpcFailure(sessionId, err.message) }
+        res
     }
 
     // --- Native SFTP Operations ---
