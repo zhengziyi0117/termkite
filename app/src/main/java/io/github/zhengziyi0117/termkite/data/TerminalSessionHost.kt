@@ -8,7 +8,10 @@ import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.connectbot.terminal.InlineImages
@@ -28,8 +31,11 @@ class TerminalSessionHost(
     private class Entry(
         val sessionId: Long,
         val emulator: TerminalEmulator,
+        val mouseTracker: TerminalMouseTracker = TerminalMouseTracker(),
+        val inputChannel: Channel<ByteArray> = Channel(Channel.UNLIMITED),
         @Volatile var disposed: Boolean = false,
         var pumpJob: Job? = null,
+        var inputJob: Job? = null,
         var resizeJob: Job? = null,
         var lastSentResize: Pair<Int, Int>? = null,
         var appliedThemeId: String = "",
@@ -38,6 +44,22 @@ class TerminalSessionHost(
 
     private val lock = Any()
     private val entries = ConcurrentHashMap<Long, Entry>()
+    private val fallbackMouseState = MutableStateFlow(TerminalMouseState())
+
+    fun observeMouseState(sessionId: Long): StateFlow<TerminalMouseState> =
+        entries[sessionId]?.takeUnless { it.disposed }?.mouseTracker?.state ?: fallbackMouseState
+
+    fun sendRawInput(sessionId: Long, bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        enqueueInput(sessionId, bytes)
+    }
+
+    private fun enqueueInput(sessionId: Long, bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        val entry = entries[sessionId] ?: return
+        if (entry.disposed) return
+        entry.inputChannel.trySend(bytes)
+    }
 
     fun getOrCreateEmulator(sessionId: Long, preferences: AppPreferences): TerminalEmulator {
         val existing = entries[sessionId]
@@ -54,11 +76,7 @@ class TerminalSessionHost(
                 initialCols = 80,
                 defaultForeground = Color(theme.foreground),
                 defaultBackground = Color(theme.background),
-                onKeyboardInput = { bytes ->
-                    if (bytes.isNotEmpty()) {
-                        RustBridge.sendInput(sessionId, bytes)
-                    }
-                },
+                onKeyboardInput = { bytes -> enqueueInput(sessionId, bytes) },
                 onBell = { onBell(sessionId) },
                 onResize = { dims -> scheduleDebouncedResize(sessionId, dims.rows, dims.columns) },
                 onClipboardCopy = onOsc52Copy,
@@ -76,6 +94,7 @@ class TerminalSessionHost(
                 appliedCursorStyle = preferences.cursorStyle,
             )
             entries[sessionId] = created
+            created.inputJob = startInputJob(created)
             created.pumpJob = startPumpJob(created)
             created
         }
@@ -103,6 +122,8 @@ class TerminalSessionHost(
             entries.remove(sessionId)?.also { it.disposed = true }
         } ?: return
         removed.pumpJob?.cancel()
+        removed.inputChannel.close()
+        removed.inputJob?.cancel()
         removed.resizeJob?.cancel()
         runCatching { removed.emulator.close() }
     }
@@ -116,8 +137,19 @@ class TerminalSessionHost(
         }
         for (entry in all) {
             entry.pumpJob?.cancel()
+            entry.inputChannel.close()
+            entry.inputJob?.cancel()
             entry.resizeJob?.cancel()
             runCatching { entry.emulator.close() }
+        }
+    }
+
+    private fun startInputJob(entry: Entry): Job = scope.launch(Dispatchers.IO) {
+        for (bytes in entry.inputChannel) {
+            if (entry.disposed || !isActive) break
+            if (bytes.isNotEmpty()) {
+                RustBridge.sendInput(entry.sessionId, bytes)
+            }
         }
     }
 
@@ -159,6 +191,7 @@ class TerminalSessionHost(
             if (bytes != null && bytes.isNotEmpty()) {
                 idleStreak = 0
                 if (entry.disposed) break
+                entry.mouseTracker.feed(bytes)
                 val wrote = runCatching {
                     entry.emulator.writeInput(bytes)
                     true

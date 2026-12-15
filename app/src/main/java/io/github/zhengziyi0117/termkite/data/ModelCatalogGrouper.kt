@@ -35,8 +35,8 @@ object ModelCatalogGrouper {
     private val LABEL_EFFORT_PAREN_RE = Regex("""^(.+?)\s*\((low|medium|med|high|xhigh|max)\)\s*$""", RegexOption.IGNORE_CASE)
     private val ORCHESTRATOR_LABEL_RE = Regex("""^orchestrator\s*\(([^)]+)\)\s*$""", RegexOption.IGNORE_CASE)
     private val ORCHESTRATOR_ID_RE = Regex("""^.*orchestrator(?:-([a-z0-9]+))?$""", RegexOption.IGNORE_CASE)
-    // Strict token boundary matching so "gemini" NEVER matches "mini".
-    private val FAST_TOKEN_RE = Regex("""(?:^|[\s\-_./(])(fast|flash|mini|haiku|lite|spark|turbo)(?:$|[\s\-_./)])""", RegexOption.IGNORE_CASE)
+    // Match only explicit Fast model variants (never flash/mini/haiku/lite/spark/turbo).
+    private val FAST_TOKEN_RE = Regex("""(?:^|[\s\-_./(])fast(?:$|[\s\-_./)])""", RegexOption.IGNORE_CASE)
 
     fun effortDisplayLabel(effortKey: String): String = when (effortKey.trim().lowercase()) {
         "low" -> "Low"
@@ -95,6 +95,7 @@ object ModelCatalogGrouper {
             probe.contains("gemini") || probe.contains("orchestrator") -> "gemini"
             probe.contains("claude") || probe.contains("sonnet") || probe.contains("opus") || probe.contains("haiku") -> "claude"
             probe.contains("gpt") || probe.contains("codex") || probe.contains("o1") || probe.contains("o3") || probe.contains("o4") -> "codex"
+            probe.contains("cursor") || probe.contains("composer") || probe.contains("grok") -> "cursor"
             probe.contains("deepseek") -> "deepseek"
             else -> fallbackAgent
         }
@@ -115,9 +116,13 @@ object ModelCatalogGrouper {
         )
 
         val families = LinkedHashMap<String, MutableFamily>()
+        // Codex uses separate session options. A suffix like "-high" can be part of a real ID.
+        val harness = AgentHarness.fromAgentKind(fallbackAgent)
+        val isCodex = harness == AgentHarness.CODEX
+        val isCursor = harness == AgentHarness.CURSOR
 
         for (opt in options) {
-            val orchTier = extractOrchestratorTier(opt.id, opt.label)
+            val orchTier = if (isCodex) null else extractOrchestratorTier(opt.id, opt.label)
             if (orchTier != null) {
                 val (tierKey, tierLabel) = orchTier
                 val fam = families.getOrPut("gemini-pro-orchestrator") {
@@ -140,8 +145,8 @@ object ModelCatalogGrouper {
                 continue
             }
 
-            val idMatch = ID_EFFORT_SUFFIX_RE.matchEntire(opt.id.trim())
-            val labelMatch = LABEL_EFFORT_PAREN_RE.matchEntire(opt.label.trim())
+            val idMatch = if (isCodex) null else ID_EFFORT_SUFFIX_RE.matchEntire(opt.id.trim())
+            val labelMatch = if (isCodex) null else LABEL_EFFORT_PAREN_RE.matchEntire(opt.label.trim())
 
             val effortKey = idMatch?.groupValues?.get(2)?.let(::normalizeEffortKey)
                 ?: labelMatch?.groupValues?.get(2)?.let(::normalizeEffortKey)
@@ -158,7 +163,7 @@ object ModelCatalogGrouper {
                         familyKey = baseId,
                         displayName = baseLabel,
                         brandKey = resolveBrandKey(opt.id, opt.label, fallbackAgent),
-                        isFast = isFastStyleModel(opt.id, opt.label),
+                        isFast = isCursor && isFastStyleModel(opt.id, opt.label),
                     )
                 }
                 if (fam.displayName == fam.familyKey && baseLabel != baseId) {
@@ -179,7 +184,7 @@ object ModelCatalogGrouper {
                         displayName = opt.label.ifBlank { opt.id },
                         brandKey = resolveBrandKey(opt.id, opt.label, fallbackAgent),
                         standalone = opt,
-                        isFast = isFastStyleModel(opt.id, opt.label),
+                        isFast = isCursor && isFastStyleModel(opt.id, opt.label),
                     )
                 }
             }
@@ -204,11 +209,36 @@ object ModelCatalogGrouper {
         }
     }
 
+    private val MULTI_DASH_RE = Regex("-{2,}")
+
+    fun isInternalWorkerModel(modelIdOrLabel: String): Boolean {
+        val lower = modelIdOrLabel.trim().lowercase()
+        if (lower.isEmpty()) return false
+        return lower.contains("-worker") || lower.contains("_worker") || lower.endsWith("worker")
+    }
+
+    fun canonicalModelKey(raw: String): String {
+        val normalized = raw.trim()
+            .lowercase()
+            .replace('(', ' ')
+            .replace(')', ' ')
+            .replace(Regex("""[\s_]+"""), "-")
+        return MULTI_DASH_RE.replace(normalized, "-").trim('-')
+    }
+
     fun matchesActiveModel(option: ModelOption, activeModel: String): Boolean {
         if (activeModel.isBlank()) return false
-        return activeModel.equals(option.id, ignoreCase = true) ||
+        if (activeModel.equals(option.id, ignoreCase = true) ||
             activeModel.equals(option.commandValue, ignoreCase = true) ||
             activeModel.equals(option.label, ignoreCase = true)
+        ) {
+            return true
+        }
+        val targetKey = canonicalModelKey(activeModel)
+        if (targetKey.isEmpty()) return false
+        return targetKey == canonicalModelKey(option.id) ||
+            targetKey == canonicalModelKey(option.commandValue) ||
+            targetKey == canonicalModelKey(option.label)
     }
 
     fun findActiveVariant(family: GroupedModelFamily, activeModel: String): EffortVariant? {
@@ -283,8 +313,7 @@ object ModelCatalogGrouper {
                 k.contains("gemini") && k.contains("hydrogen") -> 0
                 k.contains("gemini") && k.contains("neon") -> 1
                 k.contains("claude") && k.contains("sonnet") -> 2
-                fam.isFastModel -> 3
-                configuredExecutor.isNotBlank() && isFamilySelected(fam, configuredExecutor) -> 4
+                configuredExecutor.isNotBlank() && isFamilySelected(fam, configuredExecutor) -> 3
                 else -> -1
             }
         }

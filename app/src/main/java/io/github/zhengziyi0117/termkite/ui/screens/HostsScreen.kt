@@ -304,7 +304,7 @@ fun HostsScreen(
                     }
                     itemsIndexed(onlineHosts, key = { _, h -> h.id }) { idx, host ->
                         val firstLive = liveSessionsByHost[host.id]?.firstOrNull()
-                        val herdrCount = firstLive?.let { herdrDashboards[it.sessionId]?.items?.size } ?: 0
+                        val herdrCount = firstLive?.let { herdrDashboards[it.sessionId]?.items?.count { item -> item.isAgent } } ?: 0
                         HostRowItem(
                             host = host,
                             liveSession = firstLive,

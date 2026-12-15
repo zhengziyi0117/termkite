@@ -124,6 +124,8 @@ pub async fn discover_agent_capabilities(
         discover_claude_models(handle, &mut caps).await;
     } else if lower.contains("codex") {
         discover_codex_models(handle, &mut caps).await;
+    } else if lower.contains("cursor") {
+        discover_cursor_models(handle, &mut caps).await;
     }
 
     // 2. Discover real remote custom commands & skills from project + user dirs
@@ -736,6 +738,117 @@ fi
     }
 }
 
+async fn discover_cursor_models(handle: &Handle<ClientHandler>, caps: &mut AgentCapabilities) {
+    let config_cmd = r#"cat "$HOME/.cursor/cli-config.json" 2>/dev/null"#;
+    let models_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; if command -v cursor-agent >/dev/null 2>&1; then cursor-agent models 2>/dev/null; elif command -v agent >/dev/null 2>&1; then agent models 2>/dev/null; fi'"#;
+    let version_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; if command -v cursor-agent >/dev/null 2>&1; then cursor-agent --version 2>/dev/null; elif command -v agent >/dev/null 2>&1; then agent --version 2>/dev/null; fi'"#;
+
+    let (config_res, models_res, version_res) = tokio::join!(
+        exec_on_handle(handle, config_cmd, Duration::from_secs(3)),
+        exec_on_handle(handle, models_cmd, Duration::from_secs(5)),
+        exec_on_handle(handle, version_cmd, Duration::from_secs(3)),
+    );
+
+    if let Ok(raw) = config_res {
+        parse_cursor_cli_config_json(&raw, caps);
+    }
+    if let Ok(raw) = models_res {
+        caps.models = parse_cursor_models_output(&raw);
+    }
+    if let Ok(raw) = version_res {
+        let ver = crate::herdr_client::strip_ansi(&raw)
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or_default()
+            .to_owned();
+        caps.cli_version = ver;
+    }
+    if !caps.default_model.is_empty()
+        && !caps
+            .models
+            .iter()
+            .any(|m| m.id.eq_ignore_ascii_case(&caps.default_model))
+    {
+        caps.models.insert(
+            0,
+            DiscoveredModel {
+                id: caps.default_model.clone(),
+                label: caps.default_model.clone(),
+                source: "cursor_cli".to_owned(),
+            },
+        );
+    }
+}
+
+pub fn parse_cursor_cli_config_json(raw: &str, caps: &mut AgentCapabilities) {
+    let Ok(val) = serde_json::from_str::<Value>(raw.trim()) else {
+        return;
+    };
+    let model_id = val
+        .get("model")
+        .and_then(|m| {
+            m.get("modelId")
+                .or_else(|| m.get("displayModelId"))
+                .and_then(Value::as_str)
+        })
+        .or_else(|| {
+            val.get("selectedModel")
+                .and_then(|s| s.get("modelId").or_else(|| s.get("id")).or(Some(s)))
+                .and_then(Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(m) = model_id {
+        caps.default_model = m.to_owned();
+    }
+    if let Some(mode) = val
+        .get("approvalMode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        caps.default_permission_mode = mode.to_owned();
+    }
+}
+
+pub fn parse_cursor_models_output(raw: &str) -> Vec<DiscoveredModel> {
+    let mut models = Vec::new();
+    let stripped = crate::herdr_client::strip_ansi(raw);
+    let cleaned: String = stripped
+        .chars()
+        .filter(|c| !matches!(c, '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}'))
+        .collect();
+    for line in cleaned.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("Available models")
+            || trimmed.starts_with("Loading")
+            || trimmed.starts_with("Error")
+        {
+            continue;
+        }
+        let (id, label) = if let Some((left, right)) = trimmed.split_once(" - ") {
+            (left.trim(), right.trim())
+        } else {
+            let mut parts = trimmed.split_whitespace();
+            let Some(first) = parts.next() else {
+                continue;
+            };
+            (first, first)
+        };
+        if id.len() < 2
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == ':')
+        {
+            continue;
+        }
+        push_model(&mut models, id, label, "cursor_cli");
+    }
+    models
+}
+
 async fn discover_remote_commands_and_skills(
     handle: &Handle<ClientHandler>,
     lower_agent: &str,
@@ -787,15 +900,19 @@ scan_skill_dir() {{
 if [ -n "$CWD" ] && [ -d "$CWD" ]; then
   scan_md_dir "$CWD/.claude/commands" "project_command"
   scan_md_dir "$CWD/.codex/prompts" "project_command"
+  scan_md_dir "$CWD/.cursor/commands" "project_command"
   scan_skill_dir "$CWD/.claude/skills" "project_skill"
+  scan_skill_dir "$CWD/.cursor/skills" "project_skill"
   scan_skill_dir "$CWD/.agents/skills" "project_skill"
   scan_skill_dir "$CWD/.gemini/skills" "project_skill"
 fi
 
 scan_md_dir "$HOME/.claude/commands" "user_command"
 scan_md_dir "$HOME/.codex/prompts" "user_command"
+scan_md_dir "$HOME/.cursor/commands" "user_command"
 scan_skill_dir "$HOME/.claude/skills" "user_skill"
 scan_skill_dir "$HOME/.codex/skills" "user_skill"
+scan_skill_dir "$HOME/.cursor/skills" "user_skill"
 scan_skill_dir "$HOME/.gemini/antigravity-cli/skills" "user_skill"
 scan_skill_dir "$HOME/.gemini/antigravity-cli/builtin/skills" "builtin_skill"
 '"#
@@ -1206,6 +1323,59 @@ print(json.dumps(out, ensure_ascii=False))
 fi
 '"#
         .to_owned()
+    } else if lower.contains("cursor") {
+        let _ = cwd;
+        r#"/bin/sh -c '
+if command -v python3 >/dev/null 2>&1; then
+  python3 -c "
+import glob, json, os, re, time
+base = os.path.expanduser(\"~/.cursor/projects\")
+raw_files = glob.glob(os.path.join(base, \"*\", \"agent-transcripts\", \"*\", \"*.jsonl\")) + glob.glob(os.path.join(base, \"*\", \"agent-transcripts\", \"*.jsonl\"))
+files = list(dict.fromkeys(raw_files))
+files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+def extract_title(t):
+    m = re.search(r\"<user_query>(.*?)</user_query>\", t, re.S)
+    body = m.group(1) if m else re.sub(r\"<(?:timestamp|message_address)>.*?</(?:timestamp|message_address)>\", \" \", t, flags=re.S)
+    body = re.sub(r\"</?[a-zA-Z0-9_:-]+>\", \" \", body)
+    s = \" \".join(body.strip().split())
+    return s[:100]
+out = []
+for fp in files[:25]:
+    sid = os.path.splitext(os.path.basename(fp))[0]
+    title = sid
+    steps = 0
+    try:
+        with open(fp, encoding=\"utf-8\", errors=\"ignore\") as f:
+            for line in f:
+                steps += 1
+                if steps > 80 and title != sid:
+                    continue
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                if title == sid and d.get(\"role\") == \"user\":
+                    msg = d.get(\"message\", {})
+                    c = msg.get(\"content\") if isinstance(msg, dict) else \"\"
+                    if isinstance(c, str):
+                        cand = extract_title(c)
+                        if cand: title = cand
+                    elif isinstance(c, list):
+                        for blk in c:
+                            if isinstance(blk, dict) and blk.get(\"type\") == \"text\":
+                                cand = extract_title(blk.get(\"text\") or \"\")
+                                if cand:
+                                    title = cand
+                                    break
+    except Exception:
+        pass
+    mt = time.strftime(\"%Y-%m-%d %H:%M\", time.localtime(os.path.getmtime(fp)))
+    out.append({\"id\": sid, \"title\": title, \"cwd\": \"\", \"updated_at\": mt, \"step_count\": steps, \"status\": \"idle\"})
+print(json.dumps(out, ensure_ascii=False))
+" 2>/dev/null
+fi
+'"#
+        .to_owned()
     } else {
         return Ok(Vec::new());
     };
@@ -1330,6 +1500,45 @@ print(json.dumps(d, indent=2, ensure_ascii=False))
             r##"/bin/sh -c 'sed -E "s/(token|key|secret)([[:space:]]*=[[:space:]]*).*/\1\2\"***\"/Ig" "$HOME/.codex/config.toml" 2>/dev/null || printf "(empty)\n"'"##,
             true,
             "toml",
+        ),
+        (false, "config") if lower_agent.contains("cursor") => (
+            "Cursor 配置",
+            "~/.cursor/cli-config.json",
+            r#"/bin/sh -c 'python3 -c "
+import json, os
+p = os.path.expanduser(\"~/.cursor/cli-config.json\")
+d = json.load(open(p)) if os.path.exists(p) else {}
+def redact(obj):
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            ku = str(k).upper()
+            if k == \"authInfo\" or any(s in ku for s in (\"TOKEN\", \"KEY\", \"SECRET\", \"COOKIE\")):
+                out[k] = \"***\"
+            else:
+                out[k] = redact(v)
+        return out
+    if isinstance(obj, list):
+        return [redact(x) for x in obj]
+    return obj
+print(json.dumps(redact(d), indent=2, ensure_ascii=False))
+" 2>/dev/null || printf "{}\n"'"#,
+            true,
+            "json",
+        ),
+        (false, "mcp") if lower_agent.contains("cursor") => (
+            "MCP 服务器",
+            "cursor-agent mcp list",
+            r#"/bin/sh -c 'PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; if command -v cursor-agent >/dev/null 2>&1; then cursor-agent mcp list 2>&1; else agent mcp list 2>&1; fi'"#,
+            false,
+            "",
+        ),
+        (false, "plugins") | (false, "plugin") if lower_agent.contains("cursor") => (
+            "已安装插件",
+            "cursor-agent plugin list",
+            r#"/bin/sh -c 'PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; if command -v cursor-agent >/dev/null 2>&1; then cursor-agent plugin list 2>&1; else agent plugin list 2>&1; fi'"#,
+            false,
+            "",
         ),
         _ => {
             return Ok(HarnessQueryResult {
@@ -1536,5 +1745,35 @@ diff --git a/src/main.rs b/src/main.rs
         assert!(parsed.supports_role_config);
 
         assert!(parse_update_agy_orchestrator_output("settings.json root is not a JSON object").is_err());
+    }
+
+    #[test]
+    fn parses_cursor_models_output_and_strips_zero_width_chars() {
+        let sample = "Available models\n\nauto - Auto (default)\ngrok-4.7-low-fast - Grok 4.7 Low Fast\u{200b}\u{200b}\ncomposer-2.5 - Composer 2.5\n";
+        let models = parse_cursor_models_output(sample);
+        assert_eq!(models.len(), 3);
+        assert_eq!(models[0].id, "auto");
+        assert_eq!(models[0].label, "Auto (default)");
+        assert_eq!(models[0].source, "cursor_cli");
+        assert_eq!(models[1].id, "grok-4.7-low-fast");
+        assert_eq!(models[1].label, "Grok 4.7 Low Fast");
+        assert_eq!(models[2].id, "composer-2.5");
+    }
+
+    #[test]
+    fn parses_cursor_cli_config_json() {
+        let mut caps = AgentCapabilities::default();
+        parse_cursor_cli_config_json(
+            r#"{
+                "approvalMode": "auto-review",
+                "model": {
+                    "modelId": "grok-4.7",
+                    "displayName": "Grok 4.7 500K High Fast"
+                }
+            }"#,
+            &mut caps,
+        );
+        assert_eq!(caps.default_model, "grok-4.7");
+        assert_eq!(caps.default_permission_mode, "auto-review");
     }
 }

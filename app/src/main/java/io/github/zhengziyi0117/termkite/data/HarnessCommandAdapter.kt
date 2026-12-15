@@ -6,6 +6,7 @@ enum class AgentHarness(val id: String, val displayName: String) {
     AGY("agy", "Antigravity"),
     CLAUDE("claude", "Claude Code"),
     CODEX("codex", "Codex"),
+    CURSOR("cursor", "Cursor"),
     GENERIC("generic", "AI"),
     ;
 
@@ -16,6 +17,7 @@ enum class AgentHarness(val id: String, val displayName: String) {
                 lower == "agy" || lower.contains("antigravity") -> AGY
                 lower.contains("claude") -> CLAUDE
                 lower.contains("codex") -> CODEX
+                lower.contains("cursor") -> CURSOR
                 else -> GENERIC
             }
         }
@@ -55,6 +57,7 @@ data class HarnessSlashSpec(
 sealed interface HarnessCommandAction {
     data class OpenContextAndUsage(val refreshLive: Boolean = true) : HarnessCommandAction
     data object OpenModelPicker : HarnessCommandAction
+    data object InvalidCodexSetting : HarnessCommandAction
     data object OpenEffortPicker : HarnessCommandAction
     data object OpenModeAndPermissions : HarnessCommandAction
     data object OpenGitDiff : HarnessCommandAction
@@ -108,6 +111,8 @@ object HarnessCommandAdapter {
 
             "/model" -> return if (args.isEmpty()) {
                 HarnessCommandAction.OpenModelPicker
+            } else if (harness == AgentHarness.CODEX) {
+                CodexModelChange.parse(args) ?: HarnessCommandAction.InvalidCodexSetting
             } else {
                 HarnessCommandAction.SwitchModelSilent(
                     commandToSend = "/model $args",
@@ -211,23 +216,43 @@ object HarnessCommandAdapter {
 
             AgentHarness.CODEX -> {
                 when (cmd) {
-                    "/effort" -> {
-                        val normEffort = args.lowercase()
-                        return if (normEffort.isEmpty()) {
-                            HarnessCommandAction.OpenEffortPicker
-                        } else if (normEffort in validAgyEfforts) {
-                            HarnessCommandAction.SwitchEffortSilent(
-                                commandToSend = "/effort $normEffort",
-                                effort = normEffort,
-                            )
-                        } else {
-                            HarnessCommandAction.OpenEffortPicker
-                        }
+                    "/effort" -> return if (args.isBlank()) {
+                        HarnessCommandAction.OpenModelPicker
+                    } else {
+                        CodexModelChange.forEffort(args)
+                            ?: HarnessCommandAction.InvalidCodexSetting
                     }
-                    "/fast" -> return resolveFastCommand(args)
+                    "/fast" -> return when (args.lowercase()) {
+                        "" -> CodexModelChange()
+                        "on", "true", "enable", "1" -> CodexModelChange(speed = "fast")
+                        "off", "false", "disable", "0" -> CodexModelChange(speed = "standard")
+                        else -> HarnessCommandAction.InvalidCodexSetting
+                    }
                     "/config", "/settings" ->
                         return HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.CONFIG)
                     "/review" -> {
+                        if (args.isEmpty() && fromMenuClick) {
+                            return HarnessCommandAction.PrefillComposer("$cmd ")
+                        }
+                        return HarnessCommandAction.SendAsAiTurn(trimmed)
+                    }
+                }
+            }
+
+            AgentHarness.CURSOR -> {
+                when (cmd) {
+                    "/config", "/settings" ->
+                        return HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.CONFIG)
+                    "/mcp" ->
+                        return HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.MCP)
+                    "/plugin", "/plugins" ->
+                        return HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.PLUGINS)
+                    "/compress" ->
+                        return HarnessCommandAction.RunSilentControl(
+                            commandToSend = if (args.isEmpty()) "/compress" else "/compress $args",
+                            feedbackText = "已发送 /compress，正在压缩上下文…",
+                        )
+                    "/plan" -> {
                         if (args.isEmpty() && fromMenuClick) {
                             return HarnessCommandAction.PrefillComposer("$cmd ")
                         }
@@ -299,6 +324,17 @@ object HarnessCommandAdapter {
                     AiPermissionMode.PLAN, AiPermissionMode.DEFAULT -> Unit
                 }
             }
+            AgentHarness.CURSOR -> buildString {
+                append("cursor-agent")
+                when (permissionMode) {
+                    AiPermissionMode.YOLO -> append(" --yolo")
+                    AiPermissionMode.AUTO -> append(" --auto-review")
+                    AiPermissionMode.PLAN -> append(" --plan")
+                    AiPermissionMode.DEFAULT -> Unit
+                }
+                append(" --resume ")
+                append(safeId)
+            }
             AgentHarness.GENERIC -> ""
         }
     }
@@ -355,6 +391,20 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/compact", "压缩上下文", "静默压缩对话释放窗口", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/new", "新建会话", "静默开启全新对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/review", "代码审查", "执行自动化 Code Review", "AI 技能", CommandExecutionMode.PROMPT_TEMPLATE),
+        )
+
+        AgentHarness.CURSOR -> listOf(
+            HarnessSlashSpec("/status", "状态与上下文", "查看当前会话上下文状态", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/model", "切换模型", "查看并切换 Cursor 可用模型", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/resume", "历史会话", "从 Cursor 历史对话一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/permissions", "权限模式", "切换默认 / Auto-Review / Plan / YOLO", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/config", "Cursor 配置", "查看脱敏后的 cli-config.json", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/mcp", "MCP 服务器", "查看 cursor-agent MCP 服务列表", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/plugins", "已装插件", "查看 cursor-agent 已安装插件", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/compact", "压缩上下文", "静默压缩当前对话上下文", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/new", "新建会话", "静默清空并开启新对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/plan", "规划模式", "以规划分析启动当前任务", "AI 技能", CommandExecutionMode.PROMPT_TEMPLATE),
         )
 
         AgentHarness.GENERIC -> listOf(

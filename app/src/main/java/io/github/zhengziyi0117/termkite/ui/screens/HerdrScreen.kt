@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
@@ -103,6 +104,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -127,6 +129,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AgentHarness
+import io.github.zhengziyi0117.termkite.data.CodexChangeResult
+import io.github.zhengziyi0117.termkite.data.CodexModelChange
+import io.github.zhengziyi0117.termkite.data.CodexModelState
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.ChatAttachment
@@ -247,7 +252,7 @@ fun HerdrScreen(
     val activeConversationKey by sessionManager.activeHerdrConversationKey.collectAsStateWithLifecycle()
     var cachedOpenedItem by remember(currentSession?.hostId) { mutableStateOf<HerdrItemDto?>(null) }
     var loading by remember { mutableStateOf(false) }
-    var filterMode by remember { mutableStateOf("all") }
+    var filterMode by remember { mutableStateOf("agents") }
     var hostMenuOpen by remember { mutableStateOf(false) }
     var showNewChatSheet by remember { mutableStateOf(false) }
     var prefillNewChatCwd by remember { mutableStateOf("") }
@@ -384,15 +389,17 @@ fun HerdrScreen(
     val dashboard = dashboards[currentSession.sessionId]
     val probe = currentSession.herdr
     val allItems = dashboard?.items.orEmpty()
-    val agentCount = allItems.count { it.isAgent }
-    val workingCount = allItems.count { it.status == "working" }
-    val waitingCount = allItems.count { it.status == "waiting" }
+    val agentItems = remember(allItems) { allItems.filter { it.isAgent } }
+    val otherItems = remember(allItems) { allItems.filter { !it.isAgent } }
+    val agentCount = agentItems.size
+    val workingCount = agentItems.count { it.status == "working" }
+    val waitingCount = agentItems.count { it.status == "waiting" }
 
-    val visibleItems = remember(allItems, filterMode) {
+    val visibleItems = remember(agentItems, otherItems, filterMode) {
         when (filterMode) {
-            "all" -> allItems
-            "agents" -> allItems.filter { it.isAgent }
-            else -> allItems.filter { it.workspace == filterMode }
+            "agents", "all" -> agentItems
+            "other" -> otherItems
+            else -> agentItems.filter { it.workspace == filterMode }
         }
     }
 
@@ -496,7 +503,7 @@ fun HerdrScreen(
                         },
                         onClick = {
                             hostMenuOpen = false
-                            filterMode = "all"
+                            filterMode = "agents"
                             onSelectHostSession(s.sessionId)
                         },
                     )
@@ -561,9 +568,11 @@ fun HerdrScreen(
             return
         }
 
-        // Compact borderless filter pills (only when multiple scopes exist)
-        val workspaces = dashboard?.workspaces.orEmpty()
-        if (allItems.isNotEmpty() && (agentCount in 1 until allItems.size || workspaces.size > 1)) {
+        // Compact borderless filter pills (only when multiple workspaces or non-agent panes exist)
+        val workspaces = remember(agentItems) {
+            agentItems.map { it.workspace }.filter { it.isNotBlank() }.distinct()
+        }
+        if (workspaces.size > 1 || otherItems.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -573,22 +582,22 @@ fun HerdrScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CompactPillChip(
-                    label = "全部 ${allItems.size}",
-                    selected = filterMode == "all",
-                    onClick = { filterMode = "all" },
+                    label = "AI $agentCount",
+                    selected = filterMode == "agents",
+                    onClick = { filterMode = "agents" },
                 )
-                if (agentCount in 1 until allItems.size) {
-                    CompactPillChip(
-                        label = "AI $agentCount",
-                        selected = filterMode == "agents",
-                        onClick = { filterMode = "agents" },
-                    )
-                }
                 workspaces.forEach { ws ->
                     CompactPillChip(
                         label = ws,
                         selected = filterMode == ws,
                         onClick = { filterMode = ws },
+                    )
+                }
+                if (otherItems.isNotEmpty()) {
+                    CompactPillChip(
+                        label = "普通终端 ${otherItems.size}",
+                        selected = filterMode == "other",
+                        onClick = { filterMode = "other" },
                     )
                 }
             }
@@ -880,10 +889,11 @@ private fun HerdrAiChatView(
     var loadingCapabilities by remember(session.hostId, item.id) { mutableStateOf(false) }
     var uploadingAttachment by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
-    var commandFeedback by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
+    var commandFeedback by remember(session.sessionId, item.id) { mutableStateOf<String?>(null) }
     var compactingActive by remember(session.hostId, item.id) { mutableStateOf(false) }
     var compactingBaselinePct by remember(session.hostId, item.id) { mutableStateOf(-1) }
     var compactingBaselineCompactCount by remember(session.hostId, item.id) { mutableStateOf(0) }
+    var changingCodexModel by remember(session.sessionId, item.id) { mutableStateOf(false) }
     var optimisticModelLabel by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
     var optimisticEffort by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
     var optimisticFastMode by remember(session.hostId, item.id) { mutableStateOf<Boolean?>(null) }
@@ -929,12 +939,17 @@ private fun HerdrAiChatView(
     val effectiveTitle = chatSnapshot?.sessionTitle?.takeIf { it.isNotBlank() } ?: item.title
     val effectiveSummary = chatSnapshot?.sessionSummary?.takeIf { it.isNotBlank() } ?: item.summary
     val effectivePermissionMode = contextInfo.permissionMode.ifBlank { capabilities?.defaultPermissionMode.orEmpty() }
-    val activeModel = optimisticModelLabel?.takeIf { it.isNotBlank() }
-        ?: contextInfo.model.ifBlank { capabilities?.defaultModel.orEmpty() }
-    val activeEffort = optimisticEffort?.takeIf { it.isNotBlank() }
+    val codexModel = if (harness == AgentHarness.CODEX) CodexModelState.resolve(contextInfo, capabilities) else null
+    val safeContextModel = contextInfo.model.takeUnless { ModelCatalogGrouper.isInternalWorkerModel(it) }.orEmpty()
+    val activeModel = codexModel?.id ?: optimisticModelLabel?.takeIf { it.isNotBlank() }
+        ?: safeContextModel.ifBlank { capabilities?.defaultModel.orEmpty() }
+    val activeEffort = codexModel?.effort ?: optimisticEffort?.takeIf { it.isNotBlank() }
         ?: ModelCatalogGrouper.extractEffortFromModel(activeModel)
         ?: capabilities?.defaultEffort.orEmpty()
-    val activeFastMode = optimisticFastMode ?: (capabilities?.fastMode == true)
+    val activeFastMode = codexModel?.fast ?: optimisticFastMode ?: (capabilities?.fastMode == true)
+    val modelSummary = codexModel?.summary() ?: ModelCatalogGrouper.formatCompactHeaderModel(
+        activeModel, activeEffort, activeFastMode, capabilities?.orchestrator?.planner.orEmpty(),
+    )
     val progressUiState = resolveChatProgressUiState(
         liveStatus = liveStatus,
         statusMessage = chatSnapshot?.statusMessage,
@@ -944,8 +959,8 @@ private fun HerdrAiChatView(
         commandFeedback = commandFeedback,
     )
 
-    LaunchedEffect(commandFeedback) {
-        if (commandFeedback != null) {
+    LaunchedEffect(commandFeedback, changingCodexModel) {
+        if (commandFeedback != null && !changingCodexModel) {
             delay(2_800)
             commandFeedback = null
         }
@@ -1035,6 +1050,31 @@ private fun HerdrAiChatView(
             is HarnessCommandAction.OpenHarnessInfo -> {
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
                 activeHarnessInfo = action.kind
+            }
+            HarnessCommandAction.InvalidCodexSetting -> {
+                commandFeedback = "请检查 Codex 模型 ID、推理强度或速度参数"
+            }
+            is CodexModelChange -> {
+                if (!session.connected || changingCodexModel) {
+                    commandFeedback = if (changingCodexModel) "正在等待 Codex 确认" else "连接已断开，设置未发送"
+                    return
+                }
+                if (composerText.trim() == rawText.trim()) sessionManager.updateChatDraft(session.hostId, item.id, "")
+                changingCodexModel = true
+                commandFeedback = "正在等待 Codex 确认"
+                val sent = sessionManager.sendCodexModelChange(session.sessionId, item.id, action)
+                scope.launch {
+                    try {
+                        val updates = snapshotFlow { chatSnapshot?.context }
+                        commandFeedback = when (action.checkResult(sent.await(), contextInfo, updates)) {
+                            CodexChangeResult.CONFIRMED -> "Codex 设置已更新"
+                            CodexChangeResult.UNCONFIRMED -> "Codex 未确认设置，请查看终端"
+                            CodexChangeResult.FAILED -> "Codex 设置发送失败，请检查连接"
+                        }
+                    } finally {
+                        changingCodexModel = false
+                    }
+                }
             }
             is HarnessCommandAction.SwitchModelSilent -> {
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
@@ -1408,12 +1448,7 @@ private fun HerdrAiChatView(
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
-                            text = ModelCatalogGrouper.formatCompactHeaderModel(
-                                activeModel = activeModel,
-                                activeEffort = activeEffort,
-                                fastMode = activeFastMode,
-                                orchestratorPlanner = capabilities?.orchestrator?.planner.orEmpty(),
-                            ),
+                            text = modelSummary,
                             fontSize = 11.5.sp,
                             color = cs.onSurfaceVariant,
                             maxLines = 1,
@@ -1529,12 +1564,7 @@ private fun HerdrAiChatView(
                                     text = when {
                                         liveStatus == "exited" -> "会话已结束"
                                         liveStatus == "working" -> "正在初始化会话…"
-                                        activeModel.isNotBlank() -> ModelCatalogGrouper.formatCompactHeaderModel(
-                                            activeModel = activeModel,
-                                            activeEffort = activeEffort,
-                                            fastMode = activeFastMode,
-                                            orchestratorPlanner = capabilities?.orchestrator?.planner.orEmpty(),
-                                        )
+                                        activeModel.isNotBlank() -> modelSummary
                                         else -> "新会话已就绪"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
@@ -1826,7 +1856,7 @@ private fun HerdrAiChatView(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        Icons.Rounded.Check,
+                        if (changingCodexModel) Icons.Rounded.Schedule else Icons.Rounded.Info,
                         contentDescription = null,
                         tint = cs.onSecondaryContainer,
                         modifier = Modifier.size(16.dp),
@@ -2260,12 +2290,7 @@ private fun HerdrAiChatView(
             connected = session.connected,
             reconnecting = isReconnecting,
             cwd = effectiveCwd,
-            modelSummary = ModelCatalogGrouper.formatCompactHeaderModel(
-                activeModel = activeModel,
-                activeEffort = activeEffort,
-                fastMode = activeFastMode,
-                orchestratorPlanner = capabilities?.orchestrator?.planner.orEmpty(),
-            ),
+            modelSummary = modelSummary,
             permissionMode = effectivePermissionMode,
             contextPercent = contextPct,
             quotaRemainingPercent = headlineQuota?.remainingPercent ?: -1,
@@ -2303,7 +2328,7 @@ private fun HerdrAiChatView(
         ChatContextSheet(
             agentName = agentName,
             source = chatSnapshot?.source ?: "herdr",
-            contextInfo = contextInfo,
+            contextInfo = if (codexModel != null) contextInfo.copy(model = modelSummary) else contextInfo,
             quotas = capabilities?.quotas.orEmpty(),
             creditsSummary = capabilities?.creditsSummary.orEmpty(),
             loadingQuotas = loadingCapabilities,
@@ -2322,6 +2347,7 @@ private fun HerdrAiChatView(
             activeModel = activeModel,
             activeEffort = activeEffort,
             activeFastMode = activeFastMode,
+            codexModel = codexModel,
             cliVersion = capabilities?.cliVersion.orEmpty(),
             orchestratorConfig = capabilities?.orchestrator ?: OrchestratorConfigDto(),
             discoveredLive = capabilities?.models.orEmpty(),
@@ -2432,7 +2458,7 @@ private fun HerdrAiChatView(
                 val normalized = when {
                     agentName.contains("claude", ignoreCase = true) -> "claude"
                     agentName.contains("codex", ignoreCase = true) -> "codex"
-                    agentName.contains("opencode", ignoreCase = true) -> "opencode"
+                    agentName.contains("cursor", ignoreCase = true) -> "cursor"
                     else -> "agy"
                 }
                 onStartNewYoloSession(normalized, effectiveCwd)
@@ -3408,7 +3434,7 @@ private fun NewAiChatSheet(
                     Triple("agy", "Agy", R.drawable.ic_agent_agy_color),
                     Triple("claude", "Claude", R.drawable.ic_agent_claude),
                     Triple("codex", "Codex", R.drawable.ic_agent_codex),
-                    Triple("opencode", "OpenCode", R.drawable.ic_agent_opencode),
+                    Triple("cursor", "Cursor", R.drawable.ic_agent_cursor),
                     Triple("custom", "自定义", null),
                 )
                 agents.forEach { (id, label, resId) ->
@@ -3561,7 +3587,7 @@ private fun NewAiChatSheet(
                 }
             }
 
-            if (selectedAgent == "agy" || selectedAgent == "claude" || selectedAgent == "codex") {
+            if (selectedAgent == "agy" || selectedAgent == "claude" || selectedAgent == "codex" || selectedAgent == "cursor") {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = cs.surfaceContainer,

@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -90,7 +91,15 @@ class SessionManager(private val context: Context) {
     private val _trustedHostKeys = MutableStateFlow(store.loadTrustedHostKeys())
     val trustedHostKeys: StateFlow<Map<String, TrustedHostKey>> = _trustedHostKeys.asStateFlow()
 
-    private val _preferences = MutableStateFlow(store.loadPreferences())
+    private val _preferences = MutableStateFlow(
+        store.loadPreferences().let { loaded ->
+            if (loaded.defaultAiAgent.equals("opencode", ignoreCase = true)) {
+                loaded.copy(defaultAiAgent = "agy")
+            } else {
+                loaded
+            }
+        },
+    )
     val preferences: StateFlow<AppPreferences> = _preferences.asStateFlow()
 
     private val _sessions = MutableStateFlow<List<ActiveSession>>(emptyList())
@@ -276,6 +285,13 @@ class SessionManager(private val context: Context) {
 
     fun getTerminalEmulator(sessionId: Long): TerminalEmulator =
         terminalHost.getOrCreateEmulator(sessionId, _preferences.value)
+
+    fun observeTerminalMouseState(sessionId: Long): StateFlow<TerminalMouseState> =
+        terminalHost.observeMouseState(sessionId)
+
+    fun sendTerminalRawInput(sessionId: Long, bytes: ByteArray) {
+        terminalHost.sendRawInput(sessionId, bytes)
+    }
 
     private fun handleOsc52Copy(text: String) {
         if (text.isEmpty()) return
@@ -920,6 +936,10 @@ class SessionManager(private val context: Context) {
         withContext(Dispatchers.IO) {
             RustBridge.herdrSendInput(sessionId, targetId, text, submit)
         }
+
+    // Keep the one write alive if the chat closes. Only its UI acknowledgement is cancellable.
+    fun sendCodexModelChange(sessionId: Long, targetId: String, change: CodexModelChange) =
+        scope.async { sendHerdrInput(sessionId, targetId, change.command) }
 
     fun setActiveHerdrConversation(sessionId: Long?, targetId: String?) {
         conversationStore.setActiveConversation(sessionId, targetId)

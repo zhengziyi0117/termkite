@@ -1,6 +1,8 @@
 package io.github.zhengziyi0117.termkite.data
 
+import io.github.zhengziyi0117.termkite.nativecore.DiscoveredModelDto
 import io.github.zhengziyi0117.termkite.ui.components.ModelOption
+import io.github.zhengziyi0117.termkite.ui.components.modelOptionsForAgent
 import io.github.zhengziyi0117.termkite.ui.components.stripLeadingHarnessPrefix
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,13 +65,41 @@ class ModelCatalogGrouperTest {
         assertEquals("Orchestrator · Neon", ModelCatalogGrouper.formatCompactHeaderModel("gemini-pro-orchestrator-neon", "high", false))
         assertEquals("Orchestrator · Carbon", ModelCatalogGrouper.formatCompactHeaderModel("gemini-pro-orchestrator", "", false))
         assertEquals("gpt-6.2-sol · xHigh · Fast", ModelCatalogGrouper.formatCompactHeaderModel("gpt-6.2-sol", "xhigh", true))
-        // Gemini contains substring "mini" — must NEVER be tagged Fast!
+        // Only explicit fast variants match `isFastStyleModel` (never flash/mini/haiku).
         assertFalse(ModelCatalogGrouper.isFastStyleModel("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"))
         assertFalse(ModelCatalogGrouper.isFastStyleModel("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"))
-        assertTrue(ModelCatalogGrouper.isFastStyleModel("gpt-4o-mini", "GPT-4o Mini"))
-        assertTrue(ModelCatalogGrouper.isFastStyleModel("claude-haiku-4-5", "Claude Haiku"))
-        assertTrue(ModelCatalogGrouper.isFastStyleModel("gemini-flash-2.5", "Gemini Flash"))
+        assertFalse(ModelCatalogGrouper.isFastStyleModel("gpt-4o-mini", "GPT-4o Mini"))
+        assertFalse(ModelCatalogGrouper.isFastStyleModel("claude-haiku-4-5", "Claude Haiku"))
+        assertFalse(ModelCatalogGrouper.isFastStyleModel("gemini-flash-2.5", "Gemini Flash"))
         assertFalse(ModelCatalogGrouper.isFastStyleModel("claude-opus-5-5-high", "Claude Opus 5.5 (High)"))
+        assertTrue(ModelCatalogGrouper.isFastStyleModel("composer-2.5-fast", "Composer 2.5 Fast"))
+        assertTrue(ModelCatalogGrouper.isFastStyleModel("gpt-5.3-codex-high-fast", "Codex 5.3 High Fast"))
+
+        // Only Cursor explicit `-fast` variants receive `isFastModel = true` on model cards.
+        val cursorGrouped = ModelCatalogGrouper.groupModels(
+            listOf(
+                ModelOption("composer-2.5", "Composer 2.5", "cursor"),
+                ModelOption("composer-2.5-fast", "Composer 2.5 Fast", "cursor"),
+                ModelOption("gpt-5.3-codex-high-fast", "Codex 5.3 High Fast", "cursor"),
+                ModelOption("gemini-flash-2.5", "Gemini Flash", "cursor"),
+            ),
+            "cursor",
+        )
+        assertFalse(cursorGrouped.first { it.displayName == "Composer 2.5" }.isFastModel)
+        assertTrue(cursorGrouped.first { it.displayName == "Composer 2.5 Fast" }.isFastModel)
+        assertTrue(cursorGrouped.first { it.displayName == "Codex 5.3 High Fast" }.isFastModel)
+        assertFalse(cursorGrouped.first { it.displayName == "Gemini Flash" }.isFastModel)
+
+        for (agent in listOf("agy", "claude", "codex")) {
+            val nonCursor = ModelCatalogGrouper.groupModels(
+                listOf(
+                    ModelOption("composer-2.5-fast", "Composer 2.5 Fast", "test"),
+                    ModelOption("gemini-flash-2.5", "Gemini Flash", "test"),
+                ),
+                agent,
+            )
+            assertTrue("Non-cursor agent $agent should not tag cards as isFastModel", nonCursor.none { it.isFastModel })
+        }
     }
 
     @Test
@@ -156,5 +186,48 @@ class ModelCatalogGrouperTest {
                 orchestratorPlanner = "claude-opus-5-5-high",
             ),
         )
+    }
+
+    @Test
+    fun filtersInternalAgyWorkerModelsAndMatchesCanonicalModelNames() {
+        assertTrue(ModelCatalogGrouper.isInternalWorkerModel("gemini-flash-worker-agy"))
+        assertFalse(ModelCatalogGrouper.isInternalWorkerModel("gemini-4-neon-high"))
+        assertFalse(ModelCatalogGrouper.isInternalWorkerModel("gemini-pro-orchestrator-neon"))
+        assertFalse(ModelCatalogGrouper.isInternalWorkerModel("claude-opus-5-5-high"))
+
+        val neonOption = ModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)", "agy models")
+        val opusOption = ModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)", "agy models")
+        assertTrue(ModelCatalogGrouper.matchesActiveModel(neonOption, "Gemini 4 Neon high"))
+        assertTrue(ModelCatalogGrouper.matchesActiveModel(opusOption, "Claude Opus 5.5 high"))
+
+        val discovered = listOf(
+            DiscoveredModelDto("gemini-4-neon-high", "Gemini 4 Neon (High)", "agy_cli"),
+            DiscoveredModelDto("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", "agy_cli"),
+            DiscoveredModelDto("claude-opus-5-5-high", "Claude Opus 5.5 (High)", "agy_cli"),
+        )
+        val filtered = modelOptionsForAgent(
+            agentKind = "agy",
+            activeModel = "gemini-flash-worker-agy",
+            discoveredLive = discovered,
+            transcriptModels = listOf("gemini-flash-worker-agy", "old-legacy-model"),
+        )
+        assertEquals(
+            listOf("gemini-4-neon-high", "gemini-pro-orchestrator-neon", "claude-opus-5-5-high"),
+            filtered.map { it.id },
+        )
+
+        val noDupOrch = modelOptionsForAgent(
+            agentKind = "agy",
+            activeModel = "Orchestrator (Gemini 4 Neon)",
+            discoveredLive = discovered,
+            transcriptModels = emptyList(),
+        )
+        assertEquals(
+            listOf("gemini-4-neon-high", "gemini-pro-orchestrator-neon", "claude-opus-5-5-high"),
+            noDupOrch.map { it.id },
+        )
+        val grouped = ModelCatalogGrouper.groupModels(noDupOrch, "agy")
+        val orchFamily = grouped.first { it.isOrchestrator }
+        assertTrue(ModelCatalogGrouper.isFamilySelected(orchFamily, "Orchestrator (Gemini 4 Neon)"))
     }
 }

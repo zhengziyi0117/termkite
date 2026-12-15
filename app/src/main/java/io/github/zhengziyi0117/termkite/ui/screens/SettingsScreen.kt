@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScreenLockPortrait
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -91,6 +92,7 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveWavyProgress
 import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
+import io.github.zhengziyi0117.termkite.ui.components.TerminalShortcutEditorSheet
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalTheme
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
@@ -111,6 +113,7 @@ fun SettingsScreen(
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
     var fontImportStatus by remember { mutableStateOf<String?>(null) }
+    var showShortcutEditor by remember { mutableStateOf(false) }
 
     val fontPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -210,7 +213,7 @@ fun SettingsScreen(
                                 SegmentedOption("agy", "Agy", drawableRes = R.drawable.ic_agent_agy_color, preserveDrawableColor = true),
                                 SegmentedOption("claude", "Claude", drawableRes = R.drawable.ic_agent_claude),
                                 SegmentedOption("codex", "Codex", drawableRes = R.drawable.ic_agent_codex),
-                                SegmentedOption("opencode", "Open", drawableRes = R.drawable.ic_agent_opencode),
+                                SegmentedOption("cursor", "Cursor", drawableRes = R.drawable.ic_agent_cursor),
                             ),
                             selected = preferences.defaultAiAgent,
                             onSelect = { id -> onUpdatePreferences { it.copy(defaultAiAgent = id) } },
@@ -246,7 +249,7 @@ fun SettingsScreen(
                 ExpressiveSectionHeader("终端")
             }
             item(key = "term_preview_and_palette") {
-                ExpressiveGroupedRow(shape = groupedItemShape(0, 3)) {
+                ExpressiveGroupedRow(shape = groupedItemShape(0, 4)) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -304,7 +307,7 @@ fun SettingsScreen(
                 }
             }
             item(key = "term_font_cursor") {
-                ExpressiveGroupedRow(shape = groupedItemShape(1, 3)) {
+                ExpressiveGroupedRow(shape = groupedItemShape(1, 4)) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -359,7 +362,7 @@ fun SettingsScreen(
                 }
             }
             item(key = "term_sliders") {
-                ExpressiveGroupedRow(shape = groupedItemShape(2, 3)) {
+                ExpressiveGroupedRow(shape = groupedItemShape(2, 4)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -380,6 +383,45 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = cs.primary,
                             modifier = Modifier.width(30.dp),
+                        )
+                    }
+                }
+            }
+            item(key = "term_shortcuts") {
+                ExpressiveGroupedRow(
+                    shape = groupedItemShape(3, 4),
+                    onClick = { showShortcutEditor = true },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "自定义终端快捷键",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = cs.onSurface,
+                            )
+                            Text(
+                                text = "主栏 ${preferences.terminalPrimaryKeys.size} 键 · 扩展 ${preferences.terminalSecondaryKeys.size} 键",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -666,6 +708,22 @@ fun SettingsScreen(
 
             item { Spacer(Modifier.height(16.dp)) }
         }
+    }
+
+    if (showShortcutEditor) {
+        TerminalShortcutEditorSheet(
+            primaryKeys = preferences.terminalPrimaryKeys,
+            secondaryKeys = preferences.terminalSecondaryKeys,
+            onSaveKeys = { primary, secondary ->
+                onUpdatePreferences {
+                    it.copy(
+                        terminalPrimaryKeys = primary,
+                        terminalSecondaryKeys = secondary,
+                    )
+                }
+            },
+            onDismiss = { showShortcutEditor = false },
+        )
     }
 }
 

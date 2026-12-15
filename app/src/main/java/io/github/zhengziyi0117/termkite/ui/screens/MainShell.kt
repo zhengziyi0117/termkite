@@ -10,13 +10,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,7 +80,6 @@ private sealed interface ShellRoute {
     data class HostWorkspace(val hostId: String, val tab: HostWorkspaceTab) : ShellRoute
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainShell(
     sessionManager: SessionManager,
@@ -239,7 +235,7 @@ fun MainShell(
     }
     val workspaceHerdrBadge = remember(workspacePrimarySession, herdrDashboards) {
         val s = workspacePrimarySession ?: return@remember 0
-        val count = herdrDashboards[s.sessionId]?.items?.size ?: 0
+        val count = herdrDashboards[s.sessionId]?.items?.count { it.isAgent } ?: 0
         if (count > 0) count else if (s.herdr.installed) 1 else 0
     }
     val workspaceTerminalBadge = remember(workspaceSessions) {
@@ -260,8 +256,7 @@ fun MainShell(
         exitHostWorkspace()
     }
 
-    val hideBottomBar = inAiChat ||
-        (workspaceHostId != null && hostTab == HostWorkspaceTab.TERMINAL && WindowInsets.isImeVisible)
+    val hideBottomBar = inAiChat
 
     val cs = MaterialTheme.colorScheme
     val navItemColors = NavigationBarItemDefaults.colors(

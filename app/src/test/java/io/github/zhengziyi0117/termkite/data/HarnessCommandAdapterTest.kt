@@ -107,16 +107,45 @@ class HarnessCommandAdapterTest {
         assertEquals(true, claudeFast.explicitEnabled)
 
         val codexFast = HarnessCommandAdapter.resolve(AgentHarness.CODEX, "/fast")
-        assertTrue(codexFast is HarnessCommandAction.ToggleFastModeSilent)
-        assertEquals("/fast", (codexFast as HarnessCommandAction.ToggleFastModeSilent).commandToSend)
+        assertEquals("/fast", (codexFast as CodexModelChange).command)
 
         assertEquals(
             HarnessCommandAction.SwitchEffortSilent("/effort high", "high"),
             HarnessCommandAdapter.resolve(AgentHarness.CLAUDE, "/effort high"),
         )
         assertEquals(
-            HarnessCommandAction.SwitchEffortSilent("/effort xhigh", "xhigh"),
+            CodexModelChange(effort = "xhigh"),
             HarnessCommandAdapter.resolve(AgentHarness.CODEX, "/effort xhigh"),
+        )
+    }
+
+    @Test
+    fun cursorHarnessCommandsAndResumeBuildProperly() {
+        assertEquals(AgentHarness.CURSOR, AgentHarness.fromAgentKind("Cursor"))
+        assertEquals(AgentHarness.CURSOR, AgentHarness.fromAgentKind("cursor-agent"))
+        assertEquals(
+            HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.MCP),
+            HarnessCommandAdapter.resolve(AgentHarness.CURSOR, "/mcp"),
+        )
+        assertEquals(
+            HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.PLUGINS),
+            HarnessCommandAdapter.resolve(AgentHarness.CURSOR, "/plugins"),
+        )
+        assertEquals(
+            HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.CONFIG),
+            HarnessCommandAdapter.resolve(AgentHarness.CURSOR, "/config"),
+        )
+        assertEquals(
+            HarnessCommandAction.PrefillComposer("/plan "),
+            HarnessCommandAdapter.resolve(AgentHarness.CURSOR, "/plan", fromMenuClick = true),
+        )
+        assertEquals(
+            "cursor-agent --yolo --resume cur-99",
+            HarnessCommandAdapter.buildResumeCommand(AgentHarness.CURSOR, "cur-99", AiPermissionMode.YOLO),
+        )
+        assertEquals(
+            "cursor-agent --auto-review --resume cur-99",
+            HarnessCommandAdapter.buildResumeCommand(AgentHarness.CURSOR, "cur-99", AiPermissionMode.AUTO),
         )
     }
 }

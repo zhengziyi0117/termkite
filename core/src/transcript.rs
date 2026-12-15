@@ -1,3 +1,5 @@
+mod codex_status;
+
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
@@ -35,6 +37,9 @@ pub struct ChatMessage {
 pub struct ChatContextInfo {
     /// Active model name, e.g. "gemini-4-neon-high", "claude-sonnet-4-6", "gpt-6.2-sol"
     pub model: String,
+    /// Per-session Codex settings. Missing values are unknown, not client defaults.
+    pub reasoning_effort: Option<String>,
+    pub service_tier: Option<String>,
     /// Transcript or agent session ID
     pub session_id: String,
     /// Active working directory
@@ -139,6 +144,7 @@ enum TranscriptLocatorKind {
     ClaudeSessionId(String),
     ClaudeSingleCwd(String),
     CodexSessionId(String),
+    CursorSessionId(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,12 +161,13 @@ impl TranscriptLocator {
             TranscriptLocatorKind::ClaudeSessionId(id) => format!("{}|id|{id}", self.source),
             TranscriptLocatorKind::ClaudeSingleCwd(c) => format!("{}|cwd|{c}", self.source),
             TranscriptLocatorKind::CodexSessionId(id) => format!("{}|id|{id}", self.source),
+            TranscriptLocatorKind::CursorSessionId(id) => format!("{}|id|{id}", self.source),
         }
     }
 }
 
 /// Returns true for agents that natively write structured JSONL transcripts
-/// (`agy`/`antigravity`, `claude`, `codex`). For these agents we never scrape raw
+/// (`agy`/`antigravity`, `claude`, `codex`, `cursor`). For these agents we never scrape raw
 /// terminal banners/shell prompts into fake chat bubbles before a real transcript exists.
 pub fn is_structured_transcript_agent(agent_kind: &str) -> bool {
     let lower = agent_kind.trim().to_ascii_lowercase();
@@ -168,6 +175,7 @@ pub fn is_structured_transcript_agent(agent_kind: &str) -> bool {
         || lower.contains("antigravity")
         || lower.contains("claude")
         || lower.contains("codex")
+        || lower.contains("cursor")
 }
 
 /// Strictly resolves a transcript source bound to this pane/session.
@@ -192,6 +200,8 @@ fn resolve_transcript_locator(item: &HerdrItem) -> Option<TranscriptLocator> {
                 "codex_jsonl"
             } else if lower_agent == "agy" || lower_agent.contains("antigravity") {
                 "agy_jsonl"
+            } else if lower_agent.contains("cursor") {
+                "cursor_jsonl"
             } else {
                 "claude_jsonl"
             };
@@ -219,6 +229,13 @@ fn resolve_transcript_locator(item: &HerdrItem) -> Option<TranscriptLocator> {
         return session_id.map(|id| TranscriptLocator {
             source: "codex_jsonl",
             kind: TranscriptLocatorKind::CodexSessionId(id.to_owned()),
+        });
+    }
+
+    if lower_agent.contains("cursor") {
+        return session_id.map(|id| TranscriptLocator {
+            source: "cursor_jsonl",
+            kind: TranscriptLocatorKind::CursorSessionId(id.to_owned()),
         });
     }
 
@@ -308,7 +325,7 @@ pub async fn fetch_chat_snapshot_cached(
                 } else {
                     None
                 };
-                enrich_context_from_status_bar(&mut parsed.context, &raw_tail);
+                enrich_context_from_status_bar(&mut parsed.context, &raw_tail, &agent_kind);
                 if let Some(pct) = fresh_compact_pct {
                     if pct >= 0 {
                         parsed.context.context_percent = pct;
@@ -364,7 +381,7 @@ pub async fn fetch_chat_snapshot_cached(
         permission_mode: detect_permission_mode_from_command(&base_cmd),
         ..Default::default()
     };
-    enrich_context_from_status_bar(&mut context, &raw_tail);
+    enrich_context_from_status_bar(&mut context, &raw_tail, &agent_kind);
 
     let (session_title, session_summary) = item
         .as_ref()
@@ -426,6 +443,11 @@ async fn try_read_jsonl_transcript_cached(
     let size: u64 = parts[3].parse().ok()?;
     let mtime = parts[4].to_owned();
 
+    let prev_cached_model = valid_cache
+        .as_ref()
+        .map(|c| c.parsed.context.model.clone())
+        .unwrap_or_default();
+
     let (raw_window, partial_line, codex_cfg_cache) = match mode {
         "TK_DELTA" => {
             let prev = valid_cache?;
@@ -444,8 +466,17 @@ async fn try_read_jsonl_transcript_cached(
     let mut parsed = match locator.source {
         "codex_jsonl" => parse_codex_jsonl_full(&raw_window),
         "agy_jsonl" => parse_agy_jsonl_full(&raw_window),
+        "cursor_jsonl" => parse_cursor_jsonl_full(&raw_window),
         _ => parse_claude_jsonl_full(&raw_window),
     };
+
+    if locator.source == "agy_jsonl"
+        && parsed.context.model.is_empty()
+        && !prev_cached_model.is_empty()
+        && !is_internal_agy_worker_model(&prev_cached_model)
+    {
+        parsed.context.model = prev_cached_model;
+    }
 
     let mut codex_config_model = codex_cfg_cache;
     if locator.source == "codex_jsonl" {
@@ -462,9 +493,6 @@ async fn try_read_jsonl_transcript_cached(
         }
         if let Some(ref m) = codex_config_model {
             push_unique(&mut parsed.context.available_models, m);
-            if parsed.context.model.is_empty() {
-                parsed.context.model = m.clone();
-            }
         }
     }
 
@@ -518,6 +546,13 @@ fn build_incremental_read_script(
             format!(
                 "f=$(find \"$HOME/.codex/sessions\" -type f -name '*{}*.jsonl' 2>/dev/null | head -n 1)",
                 safe_id
+            )
+        }
+        TranscriptLocatorKind::CursorSessionId(id) => {
+            let safe_id = id.replace('\'', "").replace('/', "");
+            format!(
+                "f=$(find \"$HOME/.cursor/projects\" -maxdepth 4 -type f -name {} 2>/dev/null | head -n 1)",
+                shell_quote(&format!("{safe_id}.jsonl"))
             )
         }
     };
@@ -1131,6 +1166,235 @@ fn parse_claude_jsonl_full(raw: &str) -> ParsedTranscript {
     }
 }
 
+fn strip_tag_block(input: &str, open_tag: &str, close_tag: &str) -> String {
+    let mut current = input.to_owned();
+    while let Some(start) = current.find(open_tag) {
+        if let Some(end_rel) = current[start + open_tag.len()..].find(close_tag) {
+            let end = start + open_tag.len() + end_rel + close_tag.len();
+            current.replace_range(start..end, "\n");
+        } else {
+            break;
+        }
+    }
+    current
+}
+
+fn clean_cursor_user_text(raw: &str) -> String {
+    if let Some(start) = raw.find("<user_query>") {
+        let rest = &raw[start + "<user_query>".len()..];
+        if let Some(end) = rest.find("</user_query>") {
+            return clean_user_wrapper(&rest[..end]);
+        }
+        return clean_user_wrapper(rest);
+    }
+    let without_ts = strip_tag_block(raw, "<timestamp>", "</timestamp>");
+    let without_addr = strip_tag_block(&without_ts, "<message_address>", "</message_address>");
+    clean_user_wrapper(&without_addr)
+}
+
+fn parse_cursor_jsonl_full(raw: &str) -> ParsedTranscript {
+    let mut out: Vec<ChatMessage> = Vec::new();
+    let mut seq = 0usize;
+    let mut tool_index: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut ctx = ChatContextInfo {
+        context_percent: -1,
+        ..Default::default()
+    };
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if let Some(sid) = val.get("sessionId").and_then(Value::as_str) {
+            if !sid.is_empty() {
+                ctx.session_id = sid.to_owned();
+            }
+        }
+        if let Some(cwd) = val.get("cwd").and_then(Value::as_str) {
+            if !cwd.is_empty() {
+                ctx.cwd = cwd.to_owned();
+            }
+        }
+        let Some(msg_obj) = val.get("message") else {
+            continue;
+        };
+        let role = val
+            .get("role")
+            .and_then(Value::as_str)
+            .or_else(|| msg_obj.get("role").and_then(Value::as_str))
+            .unwrap_or_default();
+        if role != "user" && role != "assistant" {
+            continue;
+        }
+        if let Some(model) = msg_obj.get("model").and_then(Value::as_str) {
+            if !model.is_empty() {
+                ctx.model = model.to_owned();
+                push_unique(&mut ctx.available_models, model);
+            }
+        }
+        if let Some(usage) = msg_obj.get("usage").and_then(Value::as_object) {
+            let inp = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+            let cache_r = usage
+                .get("cache_read_input_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let out_tok = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+            if inp + cache_r > 0 {
+                ctx.context_tokens = inp + cache_r;
+            }
+            ctx.output_tokens = ctx.output_tokens.saturating_add(out_tok);
+        }
+
+        let Some(content) = msg_obj.get("content") else {
+            continue;
+        };
+        let mut text_parts = Vec::new();
+        let mut thinking_parts = Vec::new();
+        let mut tools: Vec<(Option<String>, ChatToolCall)> = Vec::new();
+
+        match content {
+            Value::String(s) => {
+                let cleaned = if role == "user" {
+                    clean_cursor_user_text(s)
+                } else {
+                    clean_user_wrapper(s)
+                };
+                if !cleaned.is_empty() {
+                    text_parts.push(cleaned);
+                }
+            }
+            Value::Array(arr) => {
+                for block in arr {
+                    let btype = block.get("type").and_then(Value::as_str).unwrap_or_default();
+                    match btype {
+                        "text" => {
+                            if let Some(t) = block.get("text").and_then(Value::as_str) {
+                                let cleaned = if role == "user" {
+                                    clean_cursor_user_text(t)
+                                } else {
+                                    clean_user_wrapper(t)
+                                };
+                                if !cleaned.is_empty() {
+                                    text_parts.push(cleaned);
+                                }
+                            }
+                        }
+                        "thinking" => {
+                            if let Some(t) = block.get("thinking").and_then(Value::as_str) {
+                                if !t.trim().is_empty() {
+                                    thinking_parts.push(t.trim().to_owned());
+                                }
+                            }
+                        }
+                        "tool_use" => {
+                            let id = block.get("id").and_then(Value::as_str).map(str::to_owned);
+                            let name = block
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Tool")
+                                .to_owned();
+                            let input = block.get("input");
+                            tools.push((
+                                id,
+                                ChatToolCall {
+                                    name,
+                                    summary: summarize_tool_input(input),
+                                    input_detail: format_tool_input_detail(input),
+                                    output_detail: String::new(),
+                                    status: String::new(),
+                                },
+                            ));
+                        }
+                        "tool_result" => {
+                            if let Some(tid) = block.get("tool_use_id").and_then(Value::as_str) {
+                                let is_err =
+                                    block.get("is_error").and_then(Value::as_bool) == Some(true);
+                                let out_text = extract_tool_result_text(block.get("content"));
+                                if let Some(&(m_idx, t_idx)) = tool_index.get(tid) {
+                                    if let Some(tc) = out.get_mut(m_idx).and_then(|m| m.tools.get_mut(t_idx)) {
+                                        tc.output_detail = out_text;
+                                        tc.status = if is_err { "error" } else { "done" }.to_owned();
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        let text = text_parts.join("\n\n").trim().to_owned();
+        let thinking = thinking_parts.join("\n").trim().to_owned();
+        if text.is_empty() && thinking.is_empty() && tools.is_empty() {
+            continue;
+        }
+
+        if role == "assistant" {
+            if let Some(last_idx) = out.len().checked_sub(1).filter(|&i| out[i].role == "assistant") {
+                let last = &mut out[last_idx];
+                if !thinking.is_empty() {
+                    if !last.thinking.is_empty() {
+                        last.thinking.push('\n');
+                    }
+                    last.thinking.push_str(&thinking);
+                }
+                for (tid, tc) in tools {
+                    let t_idx = last.tools.len();
+                    last.tools.push(tc);
+                    if let Some(id) = tid {
+                        tool_index.insert(id, (last_idx, t_idx));
+                    }
+                }
+                if !text.is_empty() {
+                    if !last.text.is_empty() {
+                        last.text.push_str("\n\n");
+                    }
+                    last.text.push_str(&text);
+                }
+                continue;
+            }
+        }
+
+        seq += 1;
+        let m_idx = out.len();
+        let mut msg_tools = Vec::with_capacity(tools.len());
+        for (tid, tc) in tools {
+            let t_idx = msg_tools.len();
+            msg_tools.push(tc);
+            if let Some(id) = tid {
+                tool_index.insert(id, (m_idx, t_idx));
+            }
+        }
+        out.push(ChatMessage {
+            id: format!("cur-{seq}"),
+            role: role.to_owned(),
+            text,
+            thinking,
+            tools: msg_tools,
+        });
+    }
+
+    let messages = if out.len() > 80 {
+        out.split_off(out.len() - 80)
+    } else {
+        out
+    };
+    ctx.turn_count = messages.len() as u32;
+    ParsedTranscript {
+        messages,
+        context: ctx,
+        activities: Vec::new(),
+        compacting: false,
+        compacted_freshly: false,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CodexEventSource {
     EventMsg,
@@ -1170,12 +1434,7 @@ fn parse_codex_jsonl_full(raw: &str) -> ParsedTranscript {
                 ctx.cwd = cwd.to_owned();
             }
         } else if rec_type == "turn_context" {
-            if let Some(model) = payload.get("model").and_then(Value::as_str) {
-                if !model.is_empty() {
-                    ctx.model = model.to_owned();
-                    push_unique(&mut ctx.available_models, model);
-                }
-            }
+            codex_status::read_turn(&mut ctx, payload);
             if let Some(pol) = payload.get("approval_policy").and_then(Value::as_str) {
                 ctx.permission_mode = pol.to_owned();
             }
@@ -1471,6 +1730,7 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
     let mut act_seq = 0usize;
     let mut compacting = false;
     let mut compacted_freshly = false;
+    let mut in_execution_phase = false;
     let mut ctx = ChatContextInfo {
         context_percent: -1,
         ..Default::default()
@@ -1494,7 +1754,11 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
             "USER_INPUT" => {
                 pending_tools.clear();
                 compacted_freshly = false;
+                in_execution_phase = false;
                 if let Some(content) = val.get("content").and_then(Value::as_str) {
+                    if let Some(selected) = extract_agy_user_settings_model(content) {
+                        ctx.model = selected;
+                    }
                     let cleaned = extract_agy_user_request(content);
                     let trimmed_cmd = cleaned.trim();
                     compacting = trimmed_cmd == "/compact" || trimmed_cmd.starts_with("/compact ");
@@ -1514,9 +1778,12 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
                 compacting = false;
                 compacted_freshly = false;
                 if let Some(model) = val.get("model").and_then(Value::as_str) {
-                    if !model.is_empty() {
-                        ctx.model = model.to_owned();
-                        push_unique(&mut ctx.available_models, model);
+                    let trimmed_model = model.trim();
+                    if !trimmed_model.is_empty() && !is_internal_agy_worker_model(trimmed_model) {
+                        if !in_execution_phase || ctx.model.is_empty() {
+                            ctx.model = trimmed_model.to_owned();
+                        }
+                        push_unique(&mut ctx.available_models, trimmed_model);
                     }
                 }
                 let inp = val.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
@@ -1789,6 +2056,12 @@ fn parse_agy_jsonl_full(raw: &str) -> ParsedTranscript {
             }
             "SYSTEM_MESSAGE" => {
                 if let Some(content) = val.get("content").and_then(Value::as_str) {
+                    let lower = content.to_ascii_lowercase();
+                    if lower.contains("plan mode is off: this turn runs on the execution model") {
+                        in_execution_phase = true;
+                    } else if lower.contains("[plan review") {
+                        in_execution_phase = false;
+                    }
                     if let Some((sender, body)) = parse_agy_system_message(content) {
                         let (status, preview) = summarize_bg_result(&body);
                         if !activities.update_status(&sender, &status, Some(preview.clone()), &ts) {
@@ -1927,7 +2200,11 @@ fn tail_indicates_compacting(raw_tail: &str) -> bool {
 
 /// Extract live Context % and model name hints from bottom terminal status lines
 /// (e.g. `Gemini 4 Neon high · ~/RustProject · Context 12% used`).
-pub fn enrich_context_from_status_bar(ctx: &mut ChatContextInfo, raw_tail: &str) {
+fn enrich_context_from_status_bar(ctx: &mut ChatContextInfo, raw_tail: &str, agent_kind: &str) {
+    let is_codex = agent_kind.to_ascii_lowercase().contains("codex");
+    if is_codex {
+        codex_status::read_footer(ctx, raw_tail);
+    }
     let lines: Vec<&str> = raw_tail.lines().rev().take(10).collect();
     for line in lines {
         let lower = line.to_ascii_lowercase();
@@ -1966,7 +2243,7 @@ pub fn enrich_context_from_status_bar(ctx: &mut ChatContextInfo, raw_tail: &str)
         // Extract model segment from `ModelName · ~/dir · Context ...`.
         // When the live status bar explicitly indicates Orchestrator mode, prefer that over an
         // underlying executor model recorded on the last transcript turn (e.g. `gemini-4-hydrogen-high`).
-        if line.contains(" · ") {
+        if !is_codex && line.contains(" · ") {
             if let Some(first) = line.split(" · ").next() {
                 let cand = first.trim();
                 let cand_lower = cand.to_ascii_lowercase();
@@ -1998,18 +2275,28 @@ pub fn enrich_context_from_status_bar(ctx: &mut ChatContextInfo, raw_tail: &str)
 
 pub fn detect_permission_mode_from_command(cmd: &str) -> String {
     let lower = cmd.to_ascii_lowercase();
+    let has_force_short_flag = lower.split_whitespace().any(|tok| tok == "-f");
     if lower.contains("--dangerously-skip-permissions")
         || lower.contains("--dangerously-bypass-approvals-and-sandbox")
         || lower.contains("--yolo")
+        || lower.contains("--force")
+        || has_force_short_flag
         || lower.contains("bypasspermissions")
         || lower.contains("danger-full-access")
     {
         return "yolo".to_owned();
     }
-    if lower.contains("--full-auto") || lower.contains("--permission-mode auto") {
+    if lower.contains("--full-auto")
+        || lower.contains("--permission-mode auto")
+        || lower.contains("--auto-review")
+    {
         return "auto".to_owned();
     }
-    if lower.contains("--permission-mode plan") {
+    if lower.contains("--permission-mode plan")
+        || lower.contains("--mode=plan")
+        || lower.contains("--mode plan")
+        || lower.split_whitespace().any(|tok| tok == "--plan")
+    {
         return "plan".to_owned();
     }
     if lower.contains("--permission-mode acceptedits") {
@@ -2225,6 +2512,8 @@ fn looks_like_shell_launch_command(body: &str) -> bool {
         "agy ",
         "claude ",
         "codex ",
+        "cursor ",
+        "cursor-agent ",
         "herdr ",
         "cd ",
         "export ",
@@ -2241,7 +2530,7 @@ fn looks_like_shell_launch_command(body: &str) -> bool {
             return true;
         }
     }
-    matches!(lower.as_str(), "agy" | "claude" | "codex")
+    matches!(lower.as_str(), "agy" | "claude" | "codex" | "cursor" | "cursor-agent")
 }
 
 fn has_active_idle_prompt_below(trailing: &[&str]) -> bool {
@@ -2528,6 +2817,46 @@ fn clean_user_wrapper(text: &str) -> String {
     trimmed.to_owned()
 }
 
+fn is_internal_agy_worker_model(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return true;
+    }
+    lower.contains("-worker") || lower.contains("_worker") || lower.ends_with("worker")
+}
+
+fn extract_agy_user_settings_model(content: &str) -> Option<String> {
+    let after_request = if let Some(end_req) = content.find("</USER_REQUEST>") {
+        &content[end_req + "</USER_REQUEST>".len()..]
+    } else {
+        content
+    };
+    let start = after_request.find("<USER_SETTINGS_CHANGE>")?;
+    let rest = &after_request[start + "<USER_SETTINGS_CHANGE>".len()..];
+    let block = rest.split("</USER_SETTINGS_CHANGE>").next().unwrap_or(rest);
+    let needle = "changed setting `Model Selection` from ";
+    for line in block.lines() {
+        if let Some(idx) = line.find(needle) {
+            let after_from = &line[idx + needle.len()..];
+            if let Some((_, rhs)) = after_from.split_once(" to ") {
+                let candidate = rhs
+                    .split(". ")
+                    .next()
+                    .unwrap_or(rhs)
+                    .trim()
+                    .trim_end_matches('.');
+                if !candidate.is_empty()
+                    && !candidate.eq_ignore_ascii_case("None")
+                    && !is_internal_agy_worker_model(candidate)
+                {
+                    return Some(candidate.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
 fn extract_agy_user_request(content: &str) -> String {
     if let Some(start) = content.find("<USER_REQUEST>") {
         let rest = &content[start + "<USER_REQUEST>".len()..];
@@ -2764,6 +3093,7 @@ mod tests {
         enrich_context_from_status_bar(
             &mut parsed.context,
             "Gemini 4 Neon high · ~/RustProject · Context 12% used · (129k)",
+            "agy",
         );
         assert_eq!(parsed.messages.len(), 2);
         assert_eq!(parsed.messages[1].tools[0].summary, "Check local herdr");
@@ -2875,6 +3205,7 @@ Do you trust the contents of this project?
         enrich_context_from_status_bar(
             &mut ctx,
             "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+            "agy",
         );
         assert_eq!(ctx.permission_mode, "yolo");
     }
@@ -2896,6 +3227,18 @@ Do you trust the contents of this project?
         assert_eq!(
             detect_permission_mode_from_command("codex --full-auto"),
             "auto"
+        );
+        assert_eq!(
+            detect_permission_mode_from_command("cursor-agent --yolo"),
+            "yolo"
+        );
+        assert_eq!(
+            detect_permission_mode_from_command("cursor-agent --auto-review"),
+            "auto"
+        );
+        assert_eq!(
+            detect_permission_mode_from_command("cursor-agent --plan"),
+            "plan"
         );
     }
 
@@ -3150,8 +3493,106 @@ Do you trust the contents of this project?
         enrich_context_from_status_bar(
             &mut ctx,
             "Orchestrator (Gemini 4 Neon) · ~/RustProject/termkite · Context 18% used\n",
+            "agy",
         );
         assert_eq!(ctx.model, "Orchestrator (Gemini 4 Neon)");
         assert_eq!(ctx.context_percent, 18);
+    }
+
+    #[test]
+    fn parses_cursor_jsonl_turns_and_tools() {
+        let raw = r#"
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>2026-12-15 09:00</timestamp>\n<user_query>\nCheck build status\n</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Checking now."},{"type":"tool_use","id":"tu1","name":"Shell","input":{"command":"cargo test"}}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"All tests passed."}]}}
+"#;
+        let parsed = parse_cursor_jsonl_full(raw);
+        assert!(is_structured_transcript_agent("Cursor"));
+        assert_eq!(parsed.messages.len(), 2);
+        assert_eq!(parsed.messages[0].role, "user");
+        assert_eq!(parsed.messages[0].text, "Check build status");
+        assert_eq!(parsed.messages[1].role, "assistant");
+        assert_eq!(parsed.messages[1].tools.len(), 1);
+        assert_eq!(parsed.messages[1].tools[0].name, "Shell");
+        assert!(parsed.messages[1].text.contains("Checking now."));
+        assert!(parsed.messages[1].text.contains("All tests passed."));
+    }
+
+    #[test]
+    fn resolves_cursor_transcript_locator_strictly() {
+        let mut cursor_item = HerdrItem {
+            id: "p9".into(),
+            name: "cursor".into(),
+            title: "Cursor".into(),
+            summary: String::new(),
+            workspace: "A".into(),
+            command: "cursor-agent".into(),
+            cwd: "/work/project-a".into(),
+            pid: None,
+            is_agent: true,
+            agent_kind: "Cursor".into(),
+            status: "idle".into(),
+            status_message: String::new(),
+            progress: None,
+            exit_code: None,
+            created_ms: 0,
+            labels: Default::default(),
+            has_explicit_title: false,
+        };
+        assert_eq!(resolve_transcript_locator(&cursor_item), None);
+
+        cursor_item
+            .labels
+            .insert("herdr.transcript.kind".into(), "id".into());
+        cursor_item
+            .labels
+            .insert("herdr.transcript.value".into(), "cur-uuid-123".into());
+        assert_eq!(
+            resolve_transcript_locator(&cursor_item),
+            Some(TranscriptLocator {
+                source: "cursor_jsonl",
+                kind: TranscriptLocatorKind::CursorSessionId("cur-uuid-123".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn agy_orchestrator_ignores_internal_worker_model_during_execution() {
+        let raw = r#"
+{"type":"USER_INPUT","created_at":"2026-12-15T01:00:00Z","content":"<USER_REQUEST>\nFix UI\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Orchestrator (Neon). No need to comment on this change.\n</USER_SETTINGS_CHANGE>"}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-15T01:00:05Z","model":"gemini-pro-orchestrator-neon","input_tokens":1000,"cache_read_tokens":2000,"output_tokens":200,"content":"Plan ready."}
+{"type":"SYSTEM_MESSAGE","created_at":"2026-12-15T01:00:10Z","content":"<SYSTEM_MESSAGE>\nPlan mode is off: this turn runs on the execution model.\n</SYSTEM_MESSAGE>"}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-15T01:00:15Z","model":"gemini-flash-worker-agy","input_tokens":1500,"cache_read_tokens":2500,"output_tokens":180,"content":"Executed edits."}
+"#;
+        let parsed = parse_agy_jsonl_full(raw);
+        assert_eq!(parsed.context.model, "gemini-pro-orchestrator-neon");
+        assert!(
+            !parsed
+                .context
+                .available_models
+                .iter()
+                .any(|m| m.contains("worker")),
+            "internal worker model should never enter available_models: {:?}",
+            parsed.context.available_models
+        );
+    }
+
+    #[test]
+    fn agy_plan_execution_preserves_selected_model_and_parses_dotted_settings_model() {
+        let raw = r#"
+{"type":"USER_INPUT","created_at":"2026-12-15T01:00:00Z","content":"<USER_REQUEST>\nPlan work\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Claude Opus 5.5 (High). No need to comment on this change.\n</USER_SETTINGS_CHANGE>"}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-15T01:00:05Z","model":"gemini-4-neon-high","input_tokens":1000,"cache_read_tokens":2000,"output_tokens":200,"content":"Planning."}
+{"type":"SYSTEM_MESSAGE","created_at":"2026-12-15T01:00:10Z","content":"<SYSTEM_MESSAGE>\nPlan mode is off: this turn runs on the execution model.\n</SYSTEM_MESSAGE>"}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-15T01:00:15Z","model":"gemini-4-hydrogen-high","input_tokens":1500,"cache_read_tokens":2500,"output_tokens":180,"content":"Executed step."}
+"#;
+        let execution_parsed = parse_agy_jsonl_full(raw);
+        assert_eq!(execution_parsed.context.model, "gemini-4-neon-high");
+
+        let with_settings_change = format!(
+            "{raw}\n{}",
+            r#"{"type":"USER_INPUT","created_at":"2026-12-15T01:01:00Z","content":"<USER_REQUEST>\nNext task\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from Gemini 4 Neon (High) to Claude Opus 5.5 (High). No need to comment on this change.\n</USER_SETTINGS_CHANGE>"}"#
+        );
+        let updated_parsed = parse_agy_jsonl_full(&with_settings_change);
+        assert_eq!(updated_parsed.context.model, "Claude Opus 5.5 (High)");
     }
 }
