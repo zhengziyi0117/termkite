@@ -1,4 +1,4 @@
-use super::{push_unique, ChatContextInfo};
+use super::{context::push_unique, ChatContextInfo};
 use serde_json::Value;
 
 fn effort(raw: &str) -> Option<String> {
@@ -113,7 +113,9 @@ pub(super) fn read_footer(ctx: &mut ChatContextInfo, raw: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcript::{enrich_context_from_status_bar, parse_codex_jsonl_full};
+    use crate::agents::{
+        adapters::codex::parse as parse_codex_jsonl_full, enrich_context_from_status_bar,
+    };
 
     #[test]
     fn live_model_and_speed_override_the_last_turn_without_polluting_ids() {

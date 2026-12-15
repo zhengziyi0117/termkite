@@ -5,6 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HarnessCommandAdapterTest {
+    @Test fun agentNamesDoNotMatchArbitraryArguments() {
+        assertEquals(AgentHarness.GENERIC, AgentHarness.fromAgentKind("cat codex-notes.md"))
+        assertEquals(AgentHarness.GENERIC, AgentHarness.fromAgentKind("not-claude"))
+        assertEquals(AgentHarness.CODEX, AgentHarness.fromAgentKind("/usr/local/bin/codex"))
+        assertEquals(AgentHarness.CLAUDE, AgentHarness.fromAgentKind("Claude Code"))
+    }
+
 
     @Test
     fun agyQueryCommandsRouteToNativePanelsNeverRawTerminal() {

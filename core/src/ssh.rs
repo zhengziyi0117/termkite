@@ -21,7 +21,7 @@ use crate::approval_bridge::{
 use crate::herdr::{parse_probe_output, probe_script, HerdrProbeResult};
 use crate::herdr_client::{self, HerdrDashboard, HerdrOutput};
 use crate::sftp::{self, SftpDirListing, SftpFileContent, SftpWriteResult};
-use crate::transcript::{self, HerdrChatSnapshot, TranscriptCacheEntry};
+use crate::agents::{self, HerdrChatSnapshot, TranscriptCacheEntry};
 
 const MAX_RAW_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -679,7 +679,7 @@ impl SessionRegistry {
                     .iter()
                     .find(|i| i.id == target_id)
                     .filter(|i| {
-                        !transcript::is_structured_transcript_agent(&i.agent_kind)
+                        !agents::is_structured_transcript_agent(&i.agent_kind)
                             || i.labels.contains_key("herdr.transcript.value")
                             || i.labels.contains_key("whip.transcript.value")
                     })
@@ -689,7 +689,7 @@ impl SessionRegistry {
             }
         });
         let cached_transcript = session.transcript_cache.lock().get(target_id).cloned();
-        let (mut snapshot, updated_cache) = transcript::fetch_chat_snapshot_cached(
+        let (mut snapshot, updated_cache) = agents::fetch_chat_snapshot_cached(
             &session.handle,
             &probe,
             target_id,
@@ -709,22 +709,14 @@ impl SessionRegistry {
         // Enrich open chat snapshot with exact bound session title/summary (TTL-cached).
         let live_query = cached_item
             .as_ref()
+            .filter(|_| snapshot.interactive_prompt.is_none())
             .and_then(herdr_client::session_title_query_for_item)
             .or_else(|| {
                 let sid = snapshot.context.session_id.trim();
                 if sid.is_empty() {
                     return None;
                 }
-                let lower = snapshot.agent_kind.trim().to_ascii_lowercase();
-                let agent = if lower == "agy" || lower.contains("antigravity") {
-                    "agy"
-                } else if lower.contains("claude") {
-                    "claude"
-                } else if lower.contains("codex") {
-                    "codex"
-                } else {
-                    return None;
-                };
+                let agent = agents::Agent::identify(&snapshot.agent_kind)?.transcript_id()?;
                 let kind = if sid.contains('/') { "path" } else { "id" };
                 Some(herdr_client::SessionTitleQuery {
                     cache_key: format!("{agent}|{kind}|{sid}"),

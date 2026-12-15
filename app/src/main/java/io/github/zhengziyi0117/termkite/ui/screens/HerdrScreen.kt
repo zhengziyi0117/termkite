@@ -148,6 +148,7 @@ import io.github.zhengziyi0117.termkite.data.PendingOutgoingMessage
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
 import io.github.zhengziyi0117.termkite.data.resolveChatProgressUiState
+import io.github.zhengziyi0117.termkite.data.verifiedMenuKeys
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
@@ -1796,86 +1797,51 @@ private fun HerdrAiChatView(
             }
         }
 
-        // Native Interactive TUI Menu Card
-        val activeInteractive = if (activeHookApproval == null) chatSnapshot?.interactivePrompt else null
-        AnimatedVisibility(visible = activeInteractive != null) {
-            if (activeInteractive != null) {
-                NativeInteractiveMenuCard(
-                    prompt = activeInteractive,
-                    onSelectOption = { targetIdx ->
-                        scope.launch {
-                            val delta = targetIdx - activeInteractive.selectedIndex
-                            val keys = buildList {
-                                if (delta > 0) repeat(delta) { add("down") }
-                                else if (delta < 0) repeat(-delta) { add("up") }
-                                add("enter")
-                            }
+        val displayed = chatSnapshot
+        val activeInteractive = displayed?.interactivePrompt
+        var checkingMenu by remember(memKey) { mutableStateOf(false) }
+        if (activeHookApproval == null && displayed != null && activeInteractive != null) {
+            fun submitMenu(selection: Int?) {
+                if (checkingMenu || !session.connected) return
+                checkingMenu = true
+                scope.launch {
+                    try {
+                        val fresh = sessionManager.fetchHerdrChatSnapshot(session.sessionId, item.id).getOrNull()
+                        if (sessionManager.activeHerdrConversationKey.value != memKey) return@launch
+                        val keys = fresh?.let { verifiedMenuKeys(displayed, it, item.id, selection) }
+                        if (keys == null) {
+                            commandFeedback = "无法确认当前菜单，未发送按键，请在终端核对"
+                        } else {
                             sessionManager.sendHerdrKeys(session.sessionId, item.id, keys)
+                                .onFailure { commandFeedback = "按键发送未确认，请在终端核对" }
                             delay(350)
-                            pollChat()
                         }
-                    },
-                    onCancelEsc = {
-                        scope.launch {
-                            sessionManager.sendHerdrKeys(session.sessionId, item.id, listOf("esc"))
-                            delay(250)
-                            pollChat()
-                        }
-                    },
-                )
+                        if (sessionManager.activeHerdrConversationKey.value == memKey) pollChat()
+                    } finally {
+                        checkingMenu = false
+                    }
+                }
             }
-        }
-
-        // Compact One-Tap Approval Strip when waiting
-        AnimatedVisibility(visible = liveStatus == "waiting" && activeHookApproval == null && activeInteractive == null) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            NativeInteractiveMenuCard(
+                prompt = activeInteractive,
+                onSelectOption = { submitMenu(it) },
+                onCancelEsc = { submitMenu(null) },
+            )
+        } else if (activeHookApproval == null && (liveStatus == "waiting" || liveStatus == "blocked")) {
+            // A waiting state alone does not tell us which input the CLI expects.
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = chatSnapshot?.statusMessage?.ifBlank { null } ?: "等待确认",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SemanticColors.Amber,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    ExpressiveIconButton(
-                        icon = Icons.Rounded.Close,
-                        contentDescription = "拒绝",
-                        containerColor = cs.surface.copy(alpha = 0.7f),
-                        contentColor = cs.error,
-                        size = 36.dp,
-                        onClick = {
-                            scope.launch {
-                                sessionManager.sendHerdrKeys(session.sessionId, item.id, listOf("n", "Enter"))
-                                delay(300)
-                                pollChat()
-                            }
-                        },
-                    )
-                    ExpressiveIconButton(
-                        icon = Icons.Rounded.Check,
-                        contentDescription = "允许",
-                        containerColor = cs.primary,
-                        contentColor = cs.onPrimary,
-                        size = 36.dp,
-                        onClick = {
-                            scope.launch {
-                                sessionManager.sendHerdrKeys(session.sessionId, item.id, listOf("y", "Enter"))
-                                delay(300)
-                                pollChat()
-                            }
-                        },
-                    )
+                Text(
+                    text = displayed?.statusMessage?.takeIf { it.isNotBlank() } ?: "等待输入",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onOpenRawTerminal, enabled = session.connected) {
+                    Text("在终端确认")
                 }
             }
         }

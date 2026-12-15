@@ -111,25 +111,27 @@ pub async fn discover_agent_capabilities(
     agent_kind: &str,
     cwd: &str,
 ) -> Result<AgentCapabilities, String> {
-    let lower = agent_kind.trim().to_ascii_lowercase();
+    let lower = crate::agents::Agent::identify(agent_kind)
+        .and_then(|a| a.transcript_id())
+        .unwrap_or_default();
     let mut caps = AgentCapabilities {
         agent_kind: agent_kind.trim().to_owned(),
         ..Default::default()
     };
 
     // 1. Discover real models + default settings per agent
-    if lower == "agy" || lower.contains("antigravity") {
+    if lower == "agy" {
         discover_agy_models(handle, &mut caps).await;
-    } else if lower.contains("claude") {
+    } else if lower == "claude" {
         discover_claude_models(handle, &mut caps).await;
-    } else if lower.contains("codex") {
+    } else if lower == "codex" {
         discover_codex_models(handle, &mut caps).await;
-    } else if lower.contains("cursor") {
+    } else if lower == "cursor" {
         discover_cursor_models(handle, &mut caps).await;
     }
 
     // 2. Discover real remote custom commands & skills from project + user dirs
-    discover_remote_commands_and_skills(handle, &lower, cwd, &mut caps).await;
+    discover_remote_commands_and_skills(handle, lower, cwd, &mut caps).await;
 
     Ok(caps)
 }
@@ -938,7 +940,7 @@ pub fn parse_discovered_commands(raw: &str, lower_agent: &str) -> Vec<Discovered
         }
         // Only show agy builtin skills for Agy sessions to avoid cluttering Claude/Codex lists.
         if source == "builtin_skill"
-            && !(lower_agent == "agy" || lower_agent.contains("antigravity"))
+            && lower_agent != "agy"
         {
             continue;
         }
@@ -1201,8 +1203,10 @@ pub async fn list_history_sessions(
     agent_kind: &str,
     cwd: &str,
 ) -> Result<Vec<HistorySessionItem>, String> {
-    let lower = agent_kind.trim().to_ascii_lowercase();
-    let script = if lower == "agy" || lower.contains("antigravity") {
+    let lower = crate::agents::Agent::identify(agent_kind)
+        .and_then(|a| a.transcript_id())
+        .unwrap_or_default();
+    let script = if lower == "agy" {
         // Read Agy's native SQLite index `conversation_summaries.db` read-only.
         r#"/bin/sh -c '
 db="$HOME/.gemini/antigravity-cli/conversation_summaries.db"
@@ -1242,7 +1246,7 @@ print(json.dumps(out, ensure_ascii=False))
 fi
 '"#
         .to_owned()
-    } else if lower.contains("claude") {
+    } else if lower == "claude" {
         let _ = cwd;
         r#"/bin/sh -c '
 if command -v python3 >/dev/null 2>&1; then
@@ -1283,7 +1287,7 @@ print(json.dumps(out, ensure_ascii=False))
 fi
 '"#
         .to_owned()
-    } else if lower.contains("codex") {
+    } else if lower == "codex" {
         r#"/bin/sh -c '
 if command -v python3 >/dev/null 2>&1; then
   python3 -c "
@@ -1323,7 +1327,7 @@ print(json.dumps(out, ensure_ascii=False))
 fi
 '"#
         .to_owned()
-    } else if lower.contains("cursor") {
+    } else if lower == "cursor" {
         let _ = cwd;
         r#"/bin/sh -c '
 if command -v python3 >/dev/null 2>&1; then
@@ -1440,9 +1444,11 @@ pub async fn run_harness_query(
     query_kind: &str,
     _cwd: &str,
 ) -> Result<HarnessQueryResult, String> {
-    let lower_agent = agent_kind.trim().to_ascii_lowercase();
+    let lower_agent = crate::agents::Agent::identify(agent_kind)
+        .and_then(|a| a.transcript_id())
+        .unwrap_or_default();
     let lower_query = query_kind.trim().to_ascii_lowercase();
-    let is_agy = lower_agent == "agy" || lower_agent.contains("antigravity");
+    let is_agy = lower_agent == "agy";
 
     let (title, subtitle, cmd, is_code, language) = match (is_agy, lower_query.as_str()) {
         (true, "mcp") => (
@@ -1480,7 +1486,7 @@ pub async fn run_harness_query(
             false,
             "",
         ),
-        (false, "config") if lower_agent.contains("claude") => (
+        (false, "config") if lower_agent == "claude" => (
             "Claude 配置",
             "~/.claude/settings.json",
             r#"/bin/sh -c 'python3 -c "
@@ -1494,14 +1500,14 @@ print(json.dumps(d, indent=2, ensure_ascii=False))
             true,
             "json",
         ),
-        (false, "config") if lower_agent.contains("codex") => (
+        (false, "config") if lower_agent == "codex" => (
             "Codex 配置",
             "~/.codex/config.toml",
             r##"/bin/sh -c 'sed -E "s/(token|key|secret)([[:space:]]*=[[:space:]]*).*/\1\2\"***\"/Ig" "$HOME/.codex/config.toml" 2>/dev/null || printf "(empty)\n"'"##,
             true,
             "toml",
         ),
-        (false, "config") if lower_agent.contains("cursor") => (
+        (false, "config") if lower_agent == "cursor" => (
             "Cursor 配置",
             "~/.cursor/cli-config.json",
             r#"/bin/sh -c 'python3 -c "
@@ -1526,14 +1532,14 @@ print(json.dumps(redact(d), indent=2, ensure_ascii=False))
             true,
             "json",
         ),
-        (false, "mcp") if lower_agent.contains("cursor") => (
+        (false, "mcp") if lower_agent == "cursor" => (
             "MCP 服务器",
             "cursor-agent mcp list",
             r#"/bin/sh -c 'PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; if command -v cursor-agent >/dev/null 2>&1; then cursor-agent mcp list 2>&1; else agent mcp list 2>&1; fi'"#,
             false,
             "",
         ),
-        (false, "plugins") | (false, "plugin") if lower_agent.contains("cursor") => (
+        (false, "plugins") | (false, "plugin") if lower_agent == "cursor" => (
             "已安装插件",
             "cursor-agent plugin list",
             r#"/bin/sh -c 'PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; if command -v cursor-agent >/dev/null 2>&1; then cursor-agent plugin list 2>&1; else agent plugin list 2>&1; fi'"#,

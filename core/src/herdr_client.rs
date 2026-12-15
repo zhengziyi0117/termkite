@@ -1534,57 +1534,13 @@ fn normalize_status(raw: &str, finished: bool) -> String {
     }
 }
 
-fn is_shell_path_prompt_title(raw: &str) -> bool {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    if let Some((left, right)) = trimmed.split_once(':') {
-        let r = right.trim();
-        if left.contains('@') && !left.contains(' ') && (r.starts_with('~') || r.starts_with('/')) {
-            return true;
-        }
-    }
-    if trimmed.ends_with("/cursor-agent") || trimmed.contains("/cursor-agent ") || trimmed.ends_with("/pi") {
-        return false;
-    }
-    trimmed.starts_with('/') || trimmed.starts_with("~/") || trimmed == "~"
-}
-
 fn detect_agent_kind(label_agent: &str, app: &str, fg_name: &str, argv: &[String]) -> String {
-    let first_arg = argv.first().map(String::as_str).unwrap_or_default();
-    let joined = argv.join(" ");
-    for candidate in [label_agent, app, fg_name, first_arg, &joined] {
-        if is_shell_path_prompt_title(candidate) {
-            continue;
-        }
-        let lower = candidate.trim().to_ascii_lowercase();
-        if lower.contains("claude") {
-            return "Claude".to_owned();
-        }
-        if lower.contains("codex") {
-            return "Codex".to_owned();
-        }
-        if lower == "agy" || lower.starts_with("agy ") || lower.contains("antigravity") {
-            return "Agy".to_owned();
-        }
-        if lower == "gemini" || lower.starts_with("gemini ") {
-            return "Gemini".to_owned();
-        }
-        if lower == "cursor"
-            || lower == "cursor-agent"
-            || lower.starts_with("cursor ")
-            || lower.starts_with("cursor-agent ")
-            || lower.ends_with("/cursor-agent")
-            || lower.contains("cursor agent")
-        {
-            return "Cursor".to_owned();
-        }
-        if lower == "pi" || lower.ends_with("/pi") || lower.starts_with("pi ") {
-            return "Pi".to_owned();
-        }
-    }
-    String::new()
+    let argv0 = argv.first().map(String::as_str).unwrap_or_default();
+    [label_agent, app, fg_name, argv0]
+        .into_iter()
+        .find_map(crate::agents::Agent::identify)
+        .map(|agent| agent.display().to_owned())
+        .unwrap_or_default()
 }
 
 fn folder_label(cwd: &str) -> String {
@@ -1657,50 +1613,12 @@ pub fn strip_ansi(input: &str) -> String {
 }
 
 pub fn session_title_query_for_item(item: &HerdrItem) -> Option<SessionTitleQuery> {
-    let raw_val = item
-        .labels
-        .get("herdr.transcript.value")
-        .or_else(|| item.labels.get("whip.transcript.value"))
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())?;
-    let raw_kind = item
-        .labels
-        .get("herdr.transcript.kind")
-        .or_else(|| item.labels.get("whip.transcript.kind"))
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            if raw_val.contains('/') {
-                "path".to_owned()
-            } else {
-                "id".to_owned()
-            }
-        });
-    let raw_agent = item
-        .labels
-        .get("herdr.transcript.agent")
-        .or_else(|| item.labels.get("whip.transcript.agent"))
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| item.agent_kind.trim().to_ascii_lowercase());
-
-    let agent = if raw_agent == "agy" || raw_agent.contains("antigravity") {
-        "agy"
-    } else if raw_agent.contains("claude") {
-        "claude"
-    } else if raw_agent.contains("codex") {
-        "codex"
-    } else if raw_agent.contains("cursor") {
-        "cursor"
-    } else {
-        return None;
-    };
-
+    let (agent, raw_kind, raw_val) = crate::agents::title_binding(item)?;
     Some(SessionTitleQuery {
         cache_key: format!("{agent}|{raw_kind}|{raw_val}"),
         agent: agent.to_owned(),
-        kind: raw_kind,
-        value: raw_val.to_owned(),
+        kind: raw_kind.to_owned(),
+        value: raw_val,
     })
 }
 
@@ -1849,6 +1767,8 @@ for q in queries:
     val = (q.get("value") or "").strip()
     if not key or not val:
         continue
+    if kind == "id" and glob.escape(val) != val:
+        continue
     if agent == "agy" and kind == "id":
         agy_ids.setdefault(val, []).append(key)
     elif agent == "codex":
@@ -1954,7 +1874,7 @@ for key, kind, val in claude_queries:
             fp = cand
     elif kind == "id" and "/" not in val and "\\" not in val and ".." not in val:
         matches = glob.glob(os.path.expanduser(f"~/.claude/projects/*/{val}.jsonl"))
-        if matches:
+        if len(matches) == 1:
             fp = matches[0]
     if not fp:
         continue
@@ -2012,9 +1932,9 @@ for key, kind, val in cursor_queries:
     elif kind == "id" and "/" not in val and "\\" not in val and ".." not in val:
         matches = (
             glob.glob(os.path.expanduser(f"~/.cursor/projects/*/agent-transcripts/{val}/{val}.jsonl"))
-            or glob.glob(os.path.expanduser(f"~/.cursor/projects/*/agent-transcripts/{val}.jsonl"))
+            + glob.glob(os.path.expanduser(f"~/.cursor/projects/*/agent-transcripts/{val}.jsonl"))
         )
-        if matches:
+        if len(matches) == 1:
             fp = matches[0]
     if not fp:
         continue
@@ -2077,6 +1997,9 @@ mod tests {
     #[test]
     fn detects_agents_across_sources() {
         assert_eq!(detect_agent_kind("", "", "codex-raw", &[]), "Codex");
+        assert_eq!(detect_agent_kind("", "", "cat", &["cat".into(), "codex-notes.md".into()]), "");
+        assert_eq!(detect_agent_kind("", "", "/usr/local/bin/codex", &[]), "Codex");
+        assert_eq!(detect_agent_kind("", "", "cat claude.md", &[]), "");
         assert_eq!(detect_agent_kind("claude", "", "node", &[]), "Claude");
         assert_eq!(detect_agent_kind("", "agy", "agy --dangerously-skip-permissions", &[]), "Agy");
         assert_eq!(detect_agent_kind("", "", "zsh", &["zsh".into()]), "");

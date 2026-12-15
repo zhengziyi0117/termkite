@@ -452,16 +452,7 @@ pub fn normalize_harnesses(harnesses: &[String]) -> Vec<&'static str> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for raw in harnesses {
-        let lower = raw.trim().to_ascii_lowercase();
-        let norm = if lower.contains("claude") {
-            Some("claude")
-        } else if lower.contains("codex") {
-            Some("codex")
-        } else if lower == "agy" || lower.contains("antigravity") {
-            Some("agy")
-        } else {
-            None
-        };
+        let norm = crate::agents::Agent::identify(raw).and_then(crate::agents::Agent::hook);
         if let Some(h) = norm {
             if seen.insert(h) {
                 out.push(h);

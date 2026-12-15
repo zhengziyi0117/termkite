@@ -13,11 +13,13 @@ enum class AgentHarness(val id: String, val displayName: String) {
     companion object {
         fun fromAgentKind(agentKind: String): AgentHarness {
             val lower = agentKind.trim().lowercase()
-            return when {
-                lower == "agy" || lower.contains("antigravity") -> AGY
-                lower.contains("claude") -> CLAUDE
-                lower.contains("codex") -> CODEX
-                lower.contains("cursor") -> CURSOR
+            return when (lower.substringBefore(' ').substringAfterLast('/')) {
+                "agy", "antigravity", "antigravity-cli" -> AGY
+                "claude", "claude-code", "claude_code" -> CLAUDE
+                "codex", "codex-cli", "codex-raw" -> CODEX
+                "cursor-agent" -> CURSOR
+                "cursor" -> if (lower.startsWith("cursor")) CURSOR else GENERIC
+                "openai" -> if (lower == "openai codex") CODEX else GENERIC
                 else -> GENERIC
             }
         }

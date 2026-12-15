@@ -3765,7 +3765,12 @@ fun ToolCallDetailSheet(
                                 color = if (isError) cs.errorContainer else cs.primaryContainer,
                             ) {
                                 Text(
-                                    text = if (isError) "异常" else "已完成",
+                                    text = when (tool.status.lowercase()) {
+                                        "error" -> "异常"
+                                        "running" -> "运行中"
+                                        "done" -> "已完成"
+                                        else -> "状态未知"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isError) cs.onErrorContainer else cs.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),

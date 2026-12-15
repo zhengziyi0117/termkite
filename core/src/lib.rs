@@ -7,7 +7,7 @@ mod sftp;
 mod ssh;
 #[allow(dead_code)]
 mod terminal;
-mod transcript;
+mod agents;
 
 use std::sync::OnceLock;
 
