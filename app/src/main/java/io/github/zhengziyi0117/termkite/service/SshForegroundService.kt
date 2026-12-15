@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -43,7 +42,6 @@ data class LiveIslandState(
     /** Authentic task completion progress 0..100 (-1 if indeterminate/unknown; never fabricated). */
     val taskProgress: Int = -1,
     val activeAgentCount: Int = 0,
-    val isPreview: Boolean = false,
 )
 
 data class IslandDiagnostics(
@@ -62,18 +60,6 @@ data class IslandDiagnostics(
             Build.VERSION.SDK_INT >= 36 -> "Android 16 · 请开启实况更新权限"
             else -> "$romFamily · 实况通知已适配"
         }
-}
-
-/**
- * Cancels only the standalone preview notification without touching or stopping the live SSH
- * foreground keep-alive service.
- */
-class PreviewNotificationReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action == SshForegroundService.ACTION_DISMISS_PREVIEW) {
-            SshForegroundService.dismissPreview(context)
-        }
-    }
 }
 
 class SshForegroundService : Service() {
@@ -109,7 +95,6 @@ class SshForegroundService : Service() {
             contextPercent = intent?.getIntExtra(EXTRA_CONTEXT_PERCENT, -1) ?: -1,
             taskProgress = intent?.getIntExtra(EXTRA_TASK_PROGRESS, -1) ?: -1,
             activeAgentCount = intent?.getIntExtra(EXTRA_ACTIVE_AGENT_COUNT, 0) ?: 0,
-            isPreview = false,
         )
 
         ensureChannel(this)
@@ -148,12 +133,9 @@ class SshForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "termkite_live_island"
         internal const val NOTIFICATION_ID = 3001
-        internal const val PREVIEW_NOTIFICATION_ID = 3002
-        private const val PREVIEW_TIMEOUT_MS = 15_000L
 
         private const val ACTION_DISCONNECT_ALL = "io.github.zhengziyi0117.termkite.DISCONNECT_ALL"
         private const val ACTION_STOP = "io.github.zhengziyi0117.termkite.STOP_SERVICE"
-        const val ACTION_DISMISS_PREVIEW = "io.github.zhengziyi0117.termkite.DISMISS_PREVIEW"
 
         const val EXTRA_NAV_SESSION_ID = "nav_session_id"
         const val EXTRA_NAV_HOST_ID = "nav_host_id"
@@ -212,25 +194,6 @@ class SshForegroundService : Service() {
             }
         }
 
-        /**
-         * Posts a standalone preview notification under [PREVIEW_NOTIFICATION_ID] with auto-timeout.
-         * Never overwrites [NOTIFICATION_ID] and never starts or stops the live foreground service.
-         */
-        fun showPreview(context: Context, state: LiveIslandState) {
-            ensureChannel(context)
-            val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            val notification = buildLiveNotification(context, state.copy(isPreview = true))
-            runCatching { nm.notify(PREVIEW_NOTIFICATION_ID, notification) }
-        }
-
-        /**
-         * Dismisses only the standalone preview notification; the live SSH service stays untouched.
-         */
-        fun dismissPreview(context: Context) {
-            val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            runCatching { nm.cancel(PREVIEW_NOTIFICATION_ID) }
-        }
-
         fun stop(context: Context) {
             runCatching {
                 context.stopService(Intent(context, SshForegroundService::class.java))
@@ -259,43 +222,30 @@ class SshForegroundService : Service() {
             val hasAgent = state.agentKind.isNotBlank() || state.agentTitle.isNotBlank()
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                if (!state.isPreview && state.sourceSessionId > 0L) {
+                if (state.sourceSessionId > 0L) {
                     putExtra(EXTRA_NAV_SESSION_ID, state.sourceSessionId)
                     putExtra(EXTRA_NAV_HOST_ID, state.sourceHostId)
                     putExtra(EXTRA_NAV_ITEM_ID, state.sourceItemId)
                     putExtra(EXTRA_NAV_OPEN_AI, hasAgent && state.sourceItemId.isNotBlank())
                 }
             }
-            val openReqCode = if (state.isPreview) 200 else 100
             val openPending = PendingIntent.getActivity(
                 context,
-                openReqCode,
+                100,
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
-            val stopLabel = if (state.isPreview) "关闭预览" else "断开连接"
-            val stopPending = if (state.isPreview) {
-                val dismissIntent = Intent(context, PreviewNotificationReceiver::class.java).apply {
-                    action = ACTION_DISMISS_PREVIEW
-                }
-                PendingIntent.getBroadcast(
-                    context,
-                    201,
-                    dismissIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-            } else {
-                val disconnectIntent = Intent(context, SshForegroundService::class.java).apply {
-                    action = ACTION_DISCONNECT_ALL
-                }
-                PendingIntent.getService(
-                    context,
-                    101,
-                    disconnectIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
+            val stopLabel = "断开连接"
+            val disconnectIntent = Intent(context, SshForegroundService::class.java).apply {
+                action = ACTION_DISCONNECT_ALL
             }
+            val stopPending = PendingIntent.getService(
+                context,
+                101,
+                disconnectIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
 
             val brand = resolveAgentBrand(state.agentKind)
             val isWaiting = state.agentStatus == "waiting"
@@ -346,13 +296,12 @@ class SshForegroundService : Service() {
                 if (state.contextPercent in 0..100 && hasAgent) {
                     append(" · 上下文 ${state.contextPercent}%")
                 }
-                if (state.sessionCount > 1 && !state.isPreview) {
+                if (state.sessionCount > 1) {
                     append(" · ${state.sessionCount} 台主机")
                 }
             }
 
             val subText = when {
-                state.isPreview -> "灵动岛预览"
                 isWaiting -> "${state.hostTitle} · 需要审批"
                 isWorking -> "${state.hostTitle} · AI 运行中"
                 state.activeAgentCount > 1 -> "${state.hostTitle} · ${state.activeAgentCount} 个 AI 会话"
@@ -362,7 +311,6 @@ class SshForegroundService : Service() {
 
             // Redacted lock-screen public notification to avoid leaking project paths or commands.
             val publicSummary = when {
-                state.isPreview -> "TermKite · 灵动岛预览"
                 isWaiting -> "TermKite · 有 AI 任务等待审批"
                 isWorking -> "TermKite · AI 任务运行中"
                 else -> "TermKite · ${state.sessionCount} 个 SSH 会话在线"
@@ -371,7 +319,7 @@ class SshForegroundService : Service() {
                 .setSmallIcon(R.drawable.ic_stat_termkite)
                 .setContentTitle("TermKite")
                 .setContentText(publicSummary)
-                .setOngoing(!state.isPreview)
+                .setOngoing(true)
                 .setSilent(true)
                 .build()
 
@@ -399,7 +347,7 @@ class SshForegroundService : Service() {
                 )
                 putString("miui.focus.param", hyperJson)
                 putString("miui.focus.ticker", pillText)
-                putBoolean("miui.focus.enableFloat", isWaiting || state.isPreview)
+                putBoolean("miui.focus.enableFloat", isWaiting)
 
                 val picsBundle = Bundle().apply {
                     putParcelable(PIC_AGENT_KEY, Icon.createWithBitmap(badgeBitmap))
@@ -441,9 +389,9 @@ class SshForegroundService : Service() {
                 .setContentTitle(contentTitle)
                 .setContentText(contentText)
                 .setSubText(subText)
-                .setOngoing(!state.isPreview)
-                .setAutoCancel(state.isPreview)
-                .setOnlyAlertOnce(!isWaiting && !state.isPreview)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(!isWaiting)
                 .setSilent(true)
                 .setCategory(if (isWaiting) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_PROGRESS)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -452,10 +400,6 @@ class SshForegroundService : Service() {
                 .addExtras(extras)
                 .addAction(0, if (isWaiting) "立即审批" else "打开", openPending)
                 .addAction(0, stopLabel, stopPending)
-
-            if (state.isPreview) {
-                builder.setTimeoutAfter(PREVIEW_TIMEOUT_MS)
-            }
 
             if (isWorking) {
                 if (hasRealTaskProgress) {
@@ -518,9 +462,9 @@ class SshForegroundService : Service() {
                     put("updatable", true)
                     put("ticker", pillText)
                     put("tickerPic", PIC_AGENT_KEY)
-                    put("enableFloat", isWaiting || state.isPreview)
+                    put("enableFloat", isWaiting)
                     put("isShowNotification", true)
-                    put("islandFirstFloat", isWaiting || state.isPreview)
+                    put("islandFirstFloat", isWaiting)
                     // baseInfo already carries picFunction; hiding the extra small icon avoids
                     // rendering two competing icons on the focus card.
                     put("showSmallIcon", false)
@@ -611,7 +555,7 @@ class SshForegroundService : Service() {
                                 put("type", 0)
                                 put("action", ACTION_STOP_KEY)
                                 put("actionTitle", stopLabel)
-                                put("actionIntentType", if (state.isPreview) 2 else 3)
+                                put("actionIntentType", 3)
                             },
                         )
                     }

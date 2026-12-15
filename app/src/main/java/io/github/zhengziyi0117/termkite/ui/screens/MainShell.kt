@@ -1,6 +1,10 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.net.toUri
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
@@ -49,14 +53,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.zhengziyi0117.termkite.data.AppReleaseInfo
+import io.github.zhengziyi0117.termkite.data.AppUpdateManager
+import io.github.zhengziyi0117.termkite.data.AppUpdateStatus
 import io.github.zhengziyi0117.termkite.data.HostProfile
 import io.github.zhengziyi0117.termkite.data.PendingHostKeyPrompt
 import io.github.zhengziyi0117.termkite.data.SessionManager
+import io.github.zhengziyi0117.termkite.ui.components.AppUpdateSheet
 
 enum class RootTab(val label: String) {
     HOSTS("主机"),
@@ -93,12 +102,77 @@ fun MainShell(
     val pendingNotificationNav by sessionManager.pendingNotificationNav.collectAsStateWithLifecycle()
     val herdrDashboards by sessionManager.herdrDashboards.collectAsStateWithLifecycle()
     val activeConversationKey by sessionManager.activeHerdrConversationKey.collectAsStateWithLifecycle()
+    val updateStatus by sessionManager.updateStatus.collectAsStateWithLifecycle()
+    val pendingUpdatePrompt by sessionManager.pendingUpdatePrompt.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     var rootTab by remember { mutableStateOf(RootTab.HOSTS) }
     var workspaceHostId by remember { mutableStateOf<String?>(null) }
     var hostTab by remember { mutableStateOf(HostWorkspaceTab.AI) }
     var editingHost by remember { mutableStateOf<HostProfile?>(null) }
     var showKeychain by remember { mutableStateOf(false) }
+    var showUpdateSheet by remember { mutableStateOf(false) }
+    var lastUpdateRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var pendingInstallApkPath by remember { mutableStateOf<String?>(null) }
+    var installPermissionDeniedHint by remember { mutableStateOf(false) }
+    var autoLaunchedInstallTag by remember { mutableStateOf<String?>(null) }
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val apkPath = pendingInstallApkPath
+        if (AppUpdateManager.canInstallPackages(context) && apkPath != null) {
+            pendingInstallApkPath = null
+            installPermissionDeniedHint = false
+            AppUpdateManager.launchApkInstaller(context, apkPath).onFailure {
+                installPermissionDeniedHint = true
+            }
+        } else if (apkPath != null) {
+            installPermissionDeniedHint = true
+        }
+    }
+
+    fun triggerInstall(apkPath: String) {
+        if (!AppUpdateManager.canInstallPackages(context)) {
+            pendingInstallApkPath = apkPath
+            installPermissionDeniedHint = false
+            unknownSourcesLauncher.launch(AppUpdateManager.buildUnknownSourcesSettingsIntent(context))
+        } else {
+            installPermissionDeniedHint = false
+            AppUpdateManager.launchApkInstaller(context, apkPath).onFailure {
+                installPermissionDeniedHint = true
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        sessionManager.checkForUpdatesIfDue()
+    }
+
+    LaunchedEffect(pendingUpdatePrompt) {
+        if (pendingUpdatePrompt != null) {
+            lastUpdateRelease = pendingUpdatePrompt
+            installPermissionDeniedHint = false
+            showUpdateSheet = true
+        }
+    }
+
+    LaunchedEffect(updateStatus, showUpdateSheet) {
+        when (val st = updateStatus) {
+            is AppUpdateStatus.UpdateAvailable -> lastUpdateRelease = st.release
+            is AppUpdateStatus.Downloading -> lastUpdateRelease = st.release
+            is AppUpdateStatus.Verifying -> lastUpdateRelease = st.release
+            is AppUpdateStatus.ReadyToInstall -> {
+                lastUpdateRelease = st.release
+                if (showUpdateSheet && autoLaunchedInstallTag != st.release.tagName) {
+                    autoLaunchedInstallTag = st.release.tagName
+                    triggerInstall(st.apkPath)
+                }
+            }
+            is AppUpdateStatus.Error -> if (st.release != null) lastUpdateRelease = st.release
+            else -> Unit
+        }
+    }
 
     fun enterHostWorkspace(sessionId: Long, targetTab: HostWorkspaceTab) {
         val targetSession = sessions.find { it.sessionId == sessionId }
@@ -235,11 +309,23 @@ fun MainShell(
                                 )
                             },
                         )
+                        val hasUpdateBadge = updateStatus is AppUpdateStatus.UpdateAvailable ||
+                            updateStatus is AppUpdateStatus.ReadyToInstall
                         NavigationBarItem(
                             selected = rootTab == RootTab.SETTINGS,
                             onClick = { rootTab = RootTab.SETTINGS },
                             colors = navItemColors,
-                            icon = { Icon(Icons.Rounded.Settings, contentDescription = RootTab.SETTINGS.label) },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (hasUpdateBadge) {
+                                            Badge()
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.Settings, contentDescription = RootTab.SETTINGS.label)
+                                }
+                            },
                             label = {
                                 Text(
                                     RootTab.SETTINGS.label,
@@ -429,8 +515,16 @@ fun MainShell(
 
                             RootTab.SETTINGS -> SettingsScreen(
                                 preferences = preferences,
+                                updateStatus = updateStatus,
                                 onUpdatePreferences = sessionManager::updatePreferences,
                                 onImportCustomFont = sessionManager::importCustomTerminalFont,
+                                onCheckUpdates = sessionManager::checkForUpdatesManual,
+                                onOpenUpdateSheet = {
+                                    installPermissionDeniedHint = false
+                                    showUpdateSheet = true
+                                },
+                                onCancelUpdateDownload = sessionManager::cancelUpdateDownload,
+                                onInstallUpdate = ::triggerInstall,
                             )
                         }
 
@@ -490,7 +584,9 @@ fun MainShell(
                             HostWorkspaceTab.TERMINAL -> TerminalScreen(
                                 sessions = workspaceSessions.ifEmpty { sessions },
                                 activeSessionId = workspaceActiveSessionId,
+                                reconnectingHostIds = reconnectingHostIds,
                                 preferences = preferences,
+                                sessionManager = sessionManager,
                                 onSelectSession = { sid ->
                                     sessionManager.selectSession(sid)
                                     sessions.find { it.sessionId == sid }?.let { workspaceHostId = it.hostId }
@@ -498,6 +594,12 @@ fun MainShell(
                                 onCloseSession = sessionManager::disconnect,
                                 onReconnectSession = { deadSession ->
                                     sessionManager.reconnectSession(deadSession.sessionId, silent = false, isAuto = false)
+                                },
+                                onNewTabOnCurrentHost = {
+                                    val hostId = workspaceHostId ?: workspacePrimarySession?.hostId
+                                    if (hostId != null) {
+                                        sessionManager.openNewShellOnHost(hostId)
+                                    }
                                 },
                                 onOpenHosts = ::exitHostWorkspace,
                                 onOpenHerdr = { hostTab = HostWorkspaceTab.AI },
@@ -549,6 +651,35 @@ fun MainShell(
                 sessionManager.importKey(name, pem, pass)
             },
             onDeleteKey = sessionManager::deleteKey,
+        )
+    }
+
+    if (showUpdateSheet) {
+        AppUpdateSheet(
+            status = updateStatus,
+            fallbackRelease = lastUpdateRelease,
+            installPermissionDeniedHint = installPermissionDeniedHint,
+            onStartDownload = { release ->
+                installPermissionDeniedHint = false
+                autoLaunchedInstallTag = null
+                sessionManager.downloadUpdate(release)
+            },
+            onCancelDownload = sessionManager::cancelUpdateDownload,
+            onInstallApk = ::triggerInstall,
+            onOpenReleasesPage = { url ->
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                }
+            },
+            onRetryCheck = sessionManager::checkForUpdatesManual,
+            onIgnoreVersion = { tag ->
+                sessionManager.ignoreUpdateRelease(tag)
+                showUpdateSheet = false
+            },
+            onDismiss = {
+                showUpdateSheet = false
+                sessionManager.dismissUpdatePrompt()
+            },
         )
     }
 }

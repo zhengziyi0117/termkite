@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -18,8 +18,33 @@ use crate::agent_meta::{
 use crate::herdr::{parse_probe_output, probe_script, HerdrProbeResult};
 use crate::herdr_client::{self, HerdrDashboard, HerdrOutput};
 use crate::sftp::{self, SftpDirListing, SftpFileContent, SftpWriteResult};
-use crate::terminal::{TerminalEmulator, TerminalSnapshot};
 use crate::transcript::{self, HerdrChatSnapshot, TranscriptCacheEntry};
+
+const MAX_RAW_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+
+pub(crate) fn push_bounded_bytes(buf: &mut VecDeque<u8>, data: &[u8], cap: usize) {
+    if cap == 0 || data.is_empty() {
+        return;
+    }
+    if data.len() >= cap {
+        buf.clear();
+        buf.extend(&data[data.len() - cap..]);
+        return;
+    }
+    let needed = buf.len().saturating_add(data.len()).saturating_sub(cap);
+    if needed > 0 {
+        buf.drain(..needed);
+    }
+    buf.extend(data);
+}
+
+pub(crate) fn drain_bounded_bytes(buf: &mut VecDeque<u8>, max_bytes: usize) -> Vec<u8> {
+    if buf.is_empty() || max_bytes == 0 {
+        return Vec::new();
+    }
+    let count = buf.len().min(max_bytes);
+    buf.drain(..count).collect()
+}
 
 #[derive(Debug, Deserialize)]
 pub struct ConnectRequest {
@@ -184,7 +209,7 @@ impl client::Handler for ClientHandler {
 
 struct ActiveSession {
     handle: Arc<Handle<ClientHandler>>,
-    emulator: Arc<Mutex<TerminalEmulator>>,
+    raw_output: Arc<Mutex<VecDeque<u8>>>,
     control_tx: mpsc::UnboundedSender<ShellControl>,
     status: Arc<Mutex<SessionStatus>>,
     herdr_probe: Mutex<HerdrProbeResult>,
@@ -325,7 +350,7 @@ impl SessionRegistry {
         }
 
         let session_id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let emulator = Arc::new(Mutex::new(TerminalEmulator::new(rows, cols)));
+        let raw_output = Arc::new(Mutex::new(VecDeque::with_capacity(16 * 1024)));
         let status = Arc::new(Mutex::new(SessionStatus {
             session_id,
             state: "connected".to_owned(),
@@ -334,7 +359,7 @@ impl SessionRegistry {
         }));
         let (control_tx, mut control_rx) = mpsc::unbounded_channel::<ShellControl>();
 
-        let emu_clone = emulator.clone();
+        let raw_output_clone = raw_output.clone();
         let status_clone = status.clone();
         tokio::spawn(async move {
             let mut closed_reason: Option<String> = None;
@@ -343,10 +368,12 @@ impl SessionRegistry {
                     msg = channel.wait() => {
                         match msg {
                             Some(ChannelMsg::Data { data }) => {
-                                emu_clone.lock().process(&data);
+                                let mut out = raw_output_clone.lock();
+                                push_bounded_bytes(&mut out, &data, MAX_RAW_OUTPUT_BYTES);
                             }
                             Some(ChannelMsg::ExtendedData { data, .. }) => {
-                                emu_clone.lock().process(&data);
+                                let mut out = raw_output_clone.lock();
+                                push_bounded_bytes(&mut out, &data, MAX_RAW_OUTPUT_BYTES);
                             }
                             Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => {
                                 break;
@@ -368,7 +395,6 @@ impl SessionRegistry {
                                 }
                             }
                             Some(ShellControl::Resize { rows, cols }) => {
-                                emu_clone.lock().resize(rows, cols);
                                 let _ = channel.window_change(u32::from(cols), u32::from(rows), 0, 0).await;
                             }
                             Some(ShellControl::Close) | None => {
@@ -395,7 +421,7 @@ impl SessionRegistry {
 
         let session = Arc::new(ActiveSession {
             handle: handle.clone(),
-            emulator,
+            raw_output,
             control_tx,
             status,
             herdr_probe: Mutex::new(herdr.clone()),
@@ -431,23 +457,10 @@ impl SessionRegistry {
             .map_err(|_| "Session closed".to_owned())
     }
 
-    pub fn set_scrollback(&self, session_id: u64, offset: usize) -> Result<(), String> {
+    pub fn drain_output(&self, session_id: u64, max_bytes: usize) -> Result<Vec<u8>, String> {
         let session = self.get(session_id)?;
-        session.emulator.lock().set_scrollback(offset);
-        Ok(())
-    }
-
-    pub fn snapshot_if_changed(
-        &self,
-        session_id: u64,
-        last_generation: u64,
-    ) -> Result<Option<TerminalSnapshot>, String> {
-        let session = self.get(session_id)?;
-        let emu = session.emulator.lock();
-        if emu.generation() == last_generation {
-            return Ok(None);
-        }
-        Ok(Some(emu.snapshot()))
+        let mut out = session.raw_output.lock();
+        Ok(drain_bounded_bytes(&mut out, max_bytes))
     }
 
     pub fn status(&self, session_id: u64) -> Option<SessionStatus> {
@@ -1041,5 +1054,22 @@ mod tests {
             evaluate_host_key(Some("SHA256:abc"), Some("SHA256:new"), "SHA256:evil"),
             HostKeyDecision::Mismatch
         );
+    }
+
+    #[test]
+    fn bounded_raw_output_appends_drains_and_drops_oldest_on_overflow() {
+        let mut buf = VecDeque::new();
+        assert!(drain_bounded_bytes(&mut buf, 16).is_empty());
+
+        push_bounded_bytes(&mut buf, b"hello ", 10);
+        push_bounded_bytes(&mut buf, b"world!", 10);
+        // Total 12 bytes with cap 10 -> keeps newest 10 bytes: "llo world!"
+        assert_eq!(drain_bounded_bytes(&mut buf, 4), b"llo ");
+        assert_eq!(drain_bounded_bytes(&mut buf, 16), b"world!");
+        assert!(drain_bounded_bytes(&mut buf, 16).is_empty());
+
+        // Single oversized chunk > cap keeps only tail cap bytes
+        push_bounded_bytes(&mut buf, b"0123456789abcdef", 6);
+        assert_eq!(drain_bounded_bytes(&mut buf, 16), b"abcdef");
     }
 }

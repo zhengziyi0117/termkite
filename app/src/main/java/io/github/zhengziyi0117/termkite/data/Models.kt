@@ -101,6 +101,9 @@ data class AppPreferences(
     val defaultAiAgent: String = "agy",
     val defaultAiPermissionMode: AiPermissionMode = AiPermissionMode.YOLO,
     val defaultAiContinueLast: Boolean = false,
+    val autoCheckUpdates: Boolean = true,
+    val ignoredUpdateTag: String = "",
+    val lastUpdateCheckAt: Long = 0L,
 )
 
 data class ActiveSession(

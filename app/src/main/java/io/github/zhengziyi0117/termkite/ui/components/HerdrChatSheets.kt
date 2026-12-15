@@ -2672,7 +2672,7 @@ fun ChatRemoteFileViewerSheet(
     preferences: AppPreferences,
     sessionManager: SessionManager,
     onDismiss: () -> Unit,
-    onAttachToChat: (relPath: String, fullPath: String, sizeBytes: Long) -> Unit,
+    onAttachToChat: ((relPath: String, fullPath: String, sizeBytes: Long) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
@@ -2839,22 +2839,24 @@ fun ChatRemoteFileViewerSheet(
                     }
                 }
 
-                ExpressiveIconButton(
-                    icon = Icons.Rounded.Code,
-                    contentDescription = "引用 @",
-                    size = 34.dp,
-                    iconSize = 18.dp,
-                    onClick = {
-                        val cleanBase = baseCwd.trimEnd('/')
-                        val rel = if (cleanBase.isNotEmpty() && fileLink.path.startsWith("$cleanBase/")) {
-                            fileLink.path.removePrefix("$cleanBase/")
-                        } else {
-                            fileLink.path
-                        }
-                        onAttachToChat(rel, fileLink.path, fileSize)
-                        onDismiss()
-                    },
-                )
+                if (onAttachToChat != null) {
+                    ExpressiveIconButton(
+                        icon = Icons.Rounded.Code,
+                        contentDescription = "引用 @",
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        onClick = {
+                            val cleanBase = baseCwd.trimEnd('/')
+                            val rel = if (cleanBase.isNotEmpty() && fileLink.path.startsWith("$cleanBase/")) {
+                                fileLink.path.removePrefix("$cleanBase/")
+                            } else {
+                                fileLink.path
+                            }
+                            onAttachToChat(rel, fileLink.path, fileSize)
+                            onDismiss()
+                        },
+                    )
+                }
                 if (!isImageExt && !isBinary && loadedContent != null) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.ContentCopy,

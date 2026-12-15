@@ -4,13 +4,14 @@ mod herdr_client;
 mod keygen;
 mod sftp;
 mod ssh;
+#[allow(dead_code)]
 mod terminal;
 mod transcript;
 
 use std::sync::OnceLock;
 
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jboolean, jint, jlong, jstring};
+use jni::sys::{jboolean, jbyteArray, jint, jlong, jstring};
 use jni::JNIEnv;
 use serde::Serialize;
 use tokio::runtime::Runtime;
@@ -120,30 +121,17 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSetScrollback(
-    _env: JNIEnv,
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeDrainOutput(
+    env: JNIEnv,
     _class: JClass,
     session_id: jlong,
-    offset: jint,
-) {
-    let _ = registry().set_scrollback(session_id as u64, offset.max(0) as usize);
-}
-
-#[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativePollSnapshot(
-    mut env: JNIEnv,
-    _class: JClass,
-    session_id: jlong,
-    last_generation: jlong,
-) -> jstring {
-    match registry().snapshot_if_changed(session_id as u64, last_generation as u64) {
-        Ok(Some(snapshot)) => {
-            if let Ok(json) = serde_json::to_string(&snapshot) {
-                to_jstring(&mut env, &json)
-            } else {
-                std::ptr::null_mut()
-            }
-        }
+    max_bytes: jint,
+) -> jbyteArray {
+    match registry().drain_output(session_id as u64, max_bytes.clamp(1024, 512 * 1024) as usize) {
+        Ok(bytes) if !bytes.is_empty() => env
+            .byte_array_from_slice(&bytes)
+            .map(|arr| arr.into_raw())
+            .unwrap_or(std::ptr::null_mut()),
         _ => std::ptr::null_mut(),
     }
 }

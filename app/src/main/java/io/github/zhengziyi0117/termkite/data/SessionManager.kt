@@ -1,11 +1,14 @@
 package io.github.zhengziyi0117.termkite.data
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import org.connectbot.terminal.TerminalEmulator
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import io.github.zhengziyi0117.termkite.nativecore.ConnectRequestDto
@@ -20,7 +23,6 @@ import io.github.zhengziyi0117.termkite.nativecore.RustBridge
 import io.github.zhengziyi0117.termkite.nativecore.SftpDirListingDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpFileContentDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpWriteResultDto
-import io.github.zhengziyi0117.termkite.service.LiveIslandState
 import io.github.zhengziyi0117.termkite.service.SshForegroundService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,6 +114,18 @@ class SessionManager(private val context: Context) {
     private val _fgsTimeoutNotice = MutableStateFlow<String?>(null)
     val fgsTimeoutNotice: StateFlow<String?> = _fgsTimeoutNotice.asStateFlow()
 
+    private val _terminalNotice = MutableStateFlow<String?>(null)
+    val terminalNotice: StateFlow<String?> = _terminalNotice.asStateFlow()
+
+    private val _terminalBellNonce = MutableStateFlow(0L)
+    val terminalBellNonce: StateFlow<Long> = _terminalBellNonce.asStateFlow()
+
+    private val terminalHost = TerminalSessionHost(
+        scope = scope,
+        onOsc52Copy = ::handleOsc52Copy,
+        onBell = { _terminalBellNonce.update { it + 1L } },
+    )
+
     private val _pendingHostKeyPrompt = MutableStateFlow<PendingHostKeyPrompt?>(null)
     val pendingHostKeyPrompt: StateFlow<PendingHostKeyPrompt?> = _pendingHostKeyPrompt.asStateFlow()
 
@@ -119,6 +134,15 @@ class SessionManager(private val context: Context) {
 
     private val _herdrDashboards = MutableStateFlow<Map<Long, HerdrDashboardDto>>(emptyMap())
     val herdrDashboards: StateFlow<Map<Long, HerdrDashboardDto>> = _herdrDashboards.asStateFlow()
+
+    private val updateManager = AppUpdateManager(
+        context = context,
+        scope = scope,
+        getPreferences = { _preferences.value },
+        updatePreferences = ::updatePreferences,
+    )
+    val updateStatus: StateFlow<AppUpdateStatus> = updateManager.status
+    val pendingUpdatePrompt: StateFlow<AppReleaseInfo?> = updateManager.pendingAutoPrompt
 
     val activeHerdrConversationKey: StateFlow<String?> = conversationStore.activeConversationKey
     val chatDrafts: StateFlow<Map<String, String>> = conversationStore.chatDrafts
@@ -244,6 +268,24 @@ class SessionManager(private val context: Context) {
 
     fun clearFgsTimeoutNotice() {
         _fgsTimeoutNotice.value = null
+    }
+
+    fun clearTerminalNotice() {
+        _terminalNotice.value = null
+    }
+
+    fun getTerminalEmulator(sessionId: Long): TerminalEmulator =
+        terminalHost.getOrCreateEmulator(sessionId, _preferences.value)
+
+    private fun handleOsc52Copy(text: String) {
+        if (text.isEmpty()) return
+        scope.launch(Dispatchers.Main) {
+            runCatching {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("Terminal OSC52", text))
+                _terminalNotice.value = "远端已复制内容到剪贴板"
+            }
+        }
     }
 
     fun requestNavigationFromNotification(
@@ -394,10 +436,16 @@ class SessionManager(private val context: Context) {
     }
 
     fun updatePreferences(transform: (AppPreferences) -> AppPreferences) {
-        _preferences.update { prev ->
-            val next = transform(prev)
-            store.savePreferences(next)
-            next
+        var prevPrefs = _preferences.value
+        val nextPrefs = _preferences.updateAndGet { prev ->
+            prevPrefs = prev
+            transform(prev)
+        }
+        store.savePreferences(nextPrefs)
+        if (prevPrefs.terminalThemeId != nextPrefs.terminalThemeId ||
+            prevPrefs.cursorStyle != nextPrefs.cursorStyle
+        ) {
+            terminalHost.applyThemeAndCursorToAll(nextPrefs)
         }
         syncLiveService()
     }
@@ -462,6 +510,20 @@ class SessionManager(private val context: Context) {
             profile = profile,
             initialCommand = initialCommand,
             isHerdrTab = isHerdrTab,
+            approvedFingerprint = null,
+            onConnected = onConnected,
+        )
+    }
+
+    fun openNewShellOnHost(
+        hostId: String,
+        onConnected: (ActiveSession) -> Unit = {},
+    ) {
+        val profile = _hosts.value.find { it.id == hostId } ?: return
+        connectInternal(
+            profile = profile,
+            initialCommand = null,
+            isHerdrTab = false,
             approvedFingerprint = null,
             onConnected = onConnected,
         )
@@ -580,7 +642,9 @@ class SessionManager(private val context: Context) {
                     }
                 }
 
-                // Dispose old native handle cleanly in background
+                // Dispose old native handle and emulator cleanly
+                terminalHost.disposeSession(deadSessionId)
+                terminalHost.getOrCreateEmulator(newSessionId, _preferences.value)
                 runCatching { RustBridge.disconnect(deadSessionId) }
 
                 fgsTimedOutInBackground = false
@@ -666,10 +730,15 @@ class SessionManager(private val context: Context) {
                 val updatedHost = profile.copy(lastConnectedAt = System.currentTimeMillis())
                 saveHost(updatedHost)
 
+                val liveShellCount = _sessions.value.count { it.hostId == profile.id && it.connected && !it.isHerdrTab }
                 val session = ActiveSession(
                     sessionId = resp.sessionId,
                     hostId = profile.id,
-                    label = if (isHerdrTab) "${profile.displayTitle} · Herdr" else profile.displayTitle,
+                    label = when {
+                        isHerdrTab -> "${profile.displayTitle} · Herdr"
+                        liveShellCount > 0 -> "${profile.displayTitle} · ${liveShellCount + 1}"
+                        else -> profile.displayTitle
+                    },
                     address = profile.addressLine,
                     connected = true,
                     latencyMs = resp.latencyMs,
@@ -685,8 +754,10 @@ class SessionManager(private val context: Context) {
                         _herdrDashboards.update { (it - oldId) + (session.sessionId to oldDash) }
                     }
                     conversationStore.migrateSessionId(oldId, session.sessionId)
+                    terminalHost.disposeSession(oldId)
                     runCatching { RustBridge.disconnect(oldId) }
                 }
+                terminalHost.getOrCreateEmulator(session.sessionId, _preferences.value)
                 _sessions.update { list ->
                     list.filterNot { it.hostId == profile.id && !it.connected } + session
                 }
@@ -1186,6 +1257,7 @@ class SessionManager(private val context: Context) {
     }
 
     fun disconnect(sessionId: Long) {
+        terminalHost.disposeSession(sessionId)
         scope.launch {
             RustBridge.disconnect(sessionId)
         }
@@ -1206,6 +1278,7 @@ class SessionManager(private val context: Context) {
 
     fun disconnectAll() {
         val ids = _sessions.value.map { it.sessionId }
+        terminalHost.disposeAll()
         _sessions.value = emptyList()
         _herdrDashboards.value = emptyMap()
         lastDashboardFetchMs.clear()
@@ -1254,13 +1327,17 @@ class SessionManager(private val context: Context) {
         }
     }
 
-    fun showLiveIslandPreview(state: LiveIslandState) {
-        SshForegroundService.showPreview(context, state)
-    }
+    fun checkForUpdatesIfDue() = updateManager.checkForUpdatesIfDue()
 
-    fun dismissLiveIslandPreview() {
-        SshForegroundService.dismissPreview(context)
-    }
+    fun checkForUpdatesManual() = updateManager.checkForUpdates(manual = true)
+
+    fun downloadUpdate(release: AppReleaseInfo) = updateManager.downloadUpdate(release)
+
+    fun cancelUpdateDownload() = updateManager.cancelDownload()
+
+    fun dismissUpdatePrompt() = updateManager.dismissAutoPrompt()
+
+    fun ignoreUpdateRelease(tagName: String) = updateManager.ignoreRelease(tagName)
 
     private fun syncLiveService() {
         val state = LiveIslandSelector.select(

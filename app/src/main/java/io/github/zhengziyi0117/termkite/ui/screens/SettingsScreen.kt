@@ -28,33 +28,33 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.FormatLineSpacing
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScreenLockPortrait
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -77,16 +77,19 @@ import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.AppThemeMode
+import io.github.zhengziyi0117.termkite.data.AppUpdateStatus
 import io.github.zhengziyi0117.termkite.data.CursorStyle
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
-import io.github.zhengziyi0117.termkite.service.LiveIslandState
+import io.github.zhengziyi0117.termkite.data.formatUpdateBytes
 import io.github.zhengziyi0117.termkite.service.SshForegroundService
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveLoadingIndicator
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSectionHeader
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSegmentedGroup
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveWavyProgress
 import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalTheme
@@ -97,8 +100,13 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     preferences: AppPreferences,
+    updateStatus: AppUpdateStatus,
     onUpdatePreferences: ((AppPreferences) -> AppPreferences) -> Unit,
     onImportCustomFont: (Uri, (Result<String>) -> Unit) -> Unit,
+    onCheckUpdates: () -> Unit,
+    onOpenUpdateSheet: () -> Unit,
+    onCancelUpdateDownload: () -> Unit,
+    onInstallUpdate: (String) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -251,7 +259,6 @@ fun SettingsScreen(
                                 .background(Color(selectedTerminalTheme.background))
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
-                            val lineHeightSp = (preferences.terminalFontSizeSp * preferences.terminalLineHeight).sp
                             val promptText = buildAnnotatedString {
                                 withStyle(SpanStyle(color = Color(selectedTerminalTheme.ansi[2]), fontWeight = FontWeight.Bold)) {
                                     append("dev@kite")
@@ -279,7 +286,6 @@ fun SettingsScreen(
                                 text = promptText,
                                 fontFamily = previewFontFamily,
                                 fontSize = preferences.terminalFontSizeSp.sp,
-                                lineHeight = lineHeightSp,
                                 maxLines = 1,
                             )
                         }
@@ -354,55 +360,32 @@ fun SettingsScreen(
             }
             item(key = "term_sliders") {
                 ExpressiveGroupedRow(shape = groupedItemShape(2, 3)) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(Icons.Rounded.FormatSize, contentDescription = "字号", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            Slider(
-                                value = preferences.terminalFontSizeSp,
-                                onValueChange = { v -> onUpdatePreferences { it.copy(terminalFontSizeSp = v) } },
-                                valueRange = 9.5f..22f,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%.0f", preferences.terminalFontSizeSp),
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.primary,
-                                modifier = Modifier.width(30.dp),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(Icons.Rounded.FormatLineSpacing, contentDescription = "行高", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            Slider(
-                                value = preferences.terminalLineHeight,
-                                onValueChange = { v -> onUpdatePreferences { it.copy(terminalLineHeight = v) } },
-                                valueRange = 1.05f..1.55f,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%.2f", preferences.terminalLineHeight),
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.primary,
-                                modifier = Modifier.width(30.dp),
-                            )
-                        }
+                        Icon(Icons.Rounded.FormatSize, contentDescription = "字号", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Slider(
+                            value = preferences.terminalFontSizeSp,
+                            onValueChange = { v -> onUpdatePreferences { it.copy(terminalFontSizeSp = v) } },
+                            valueRange = 8.5f..24f,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.0f", preferences.terminalFontSizeSp),
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.primary,
+                            modifier = Modifier.width(30.dp),
+                        )
                     }
                 }
             }
 
-            // 4. System, Background Keep-Alive & Dynamic Island
+            // 4. System & Background Keep-Alive
             item(key = "sec_system") {
                 Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
                 ExpressiveSectionHeader("系统与灵动岛")
@@ -412,7 +395,7 @@ fun SettingsScreen(
                     icon = Icons.Rounded.ScreenLockPortrait,
                     title = "终端常亮",
                     checked = preferences.keepScreenOn,
-                    shape = groupedItemShape(0, 3),
+                    shape = groupedItemShape(0, 2),
                     onCheckedChange = { enabled ->
                         onUpdatePreferences { it.copy(keepScreenOn = enabled) }
                     },
@@ -420,132 +403,263 @@ fun SettingsScreen(
             }
             item(key = "live_notify") {
                 val diag = remember(context) { SshForegroundService.inspectCapabilities(context) }
-                CompactSwitchRow(
-                    icon = Icons.Rounded.NotificationsActive,
-                    title = "后台保活与灵动岛",
-                    subtitle = diag.summaryLabel,
-                    checked = preferences.liveNotificationEnabled,
-                    shape = groupedItemShape(1, 3),
-                    onCheckedChange = { enabled ->
-                        onUpdatePreferences { it.copy(liveNotificationEnabled = enabled) }
+                ExpressiveGroupedRow(
+                    shape = groupedItemShape(1, 2),
+                    onClick = {
+                        onUpdatePreferences { it.copy(liveNotificationEnabled = !it.liveNotificationEnabled) }
                     },
-                )
-            }
-            item(key = "island_tools") {
-                var previewStep by remember { mutableIntStateOf(0) }
-                ExpressiveGroupedRow(shape = groupedItemShape(2, 3)) {
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        FilledTonalButton(
-                            onClick = {
-                                previewStep = (previewStep + 1) % 3
-                                when (previewStep) {
-                                    1 -> SshForegroundService.showPreview(
-                                        context = context,
-                                        state = LiveIslandState(
-                                            hostTitle = "dev-box",
-                                            subtitle = "root@dev-box",
-                                            sessionCount = 1,
-                                            agentKind = "agy",
-                                            agentTitle = "重构灵动岛适配",
-                                            agentStatus = "working",
-                                            agentStatusMessage = "正在编译并验证 Android Release…",
-                                            contextPercent = 42,
-                                            taskProgress = 68,
-                                            activeAgentCount = 2,
-                                            isPreview = true,
-                                        ),
-                                    )
-                                    2 -> SshForegroundService.showPreview(
-                                        context = context,
-                                        state = LiveIslandState(
-                                            hostTitle = "dev-box",
-                                            subtitle = "root@dev-box",
-                                            sessionCount = 1,
-                                            agentKind = "claude",
-                                            agentTitle = "发布 v3.10.0",
-                                            agentStatus = "waiting",
-                                            agentStatusMessage = "等待确认执行 git push origin main",
-                                            contextPercent = 36,
-                                            taskProgress = -1,
-                                            activeAgentCount = 2,
-                                            isPreview = true,
-                                        ),
-                                    )
-                                    else -> SshForegroundService.dismissPreview(context)
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = if (previewStep == 0) Icons.Rounded.PlayArrow else Icons.Rounded.Stop,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = when (previewStep) {
-                                    1 -> "预览: Agy 运行中"
-                                    2 -> "预览: Claude 待审批"
-                                    else -> "测试灵动岛效果"
-                                },
-                                maxLines = 1,
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "后台保活与灵动岛",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = cs.onSurface,
+                            )
+                            Text(
+                                text = diag.summaryLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant,
                             )
                         }
-                        FilledTonalButton(
+                        ExpressiveIconButton(
+                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "打开通知与灵动岛权限",
+                            containerColor = cs.surfaceContainerHigh,
+                            contentColor = cs.primary,
+                            size = 34.dp,
+                            iconSize = 17.dp,
                             onClick = {
                                 val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                                     putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                                 }
                                 runCatching { context.startActivity(intent) }
                             },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "权限",
-                                maxLines = 1,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
+                        )
+                        Switch(
+                            checked = preferences.liveNotificationEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdatePreferences { it.copy(liveNotificationEnabled = enabled) }
+                            },
+                        )
                     }
                 }
             }
 
-            // 5. Minimal About footer
-            item(key = "about") {
+            // 5. App Updates & Version
+            item(key = "sec_update") {
                 Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-                ExpressiveGroupedRow(shape = groupedItemShape(0, 1)) {
-                    Row(
+                ExpressiveSectionHeader("应用更新")
+            }
+            item(key = "auto_check_updates") {
+                CompactSwitchRow(
+                    icon = Icons.Rounded.SystemUpdate,
+                    title = "启动时自动检查更新",
+                    subtitle = "通过 GitHub Releases 检查正式版",
+                    checked = preferences.autoCheckUpdates,
+                    shape = groupedItemShape(0, 2),
+                    onCheckedChange = { enabled ->
+                        onUpdatePreferences { it.copy(autoCheckUpdates = enabled) }
+                    },
+                )
+            }
+            item(key = "about_update_row") {
+                val rowOnClick: () -> Unit = when (updateStatus) {
+                    is AppUpdateStatus.Checking,
+                    is AppUpdateStatus.Verifying -> ({})
+                    is AppUpdateStatus.UpdateAvailable,
+                    is AppUpdateStatus.Downloading -> onOpenUpdateSheet
+                    is AppUpdateStatus.ReadyToInstall -> ({ onInstallUpdate(updateStatus.apkPath) })
+                    is AppUpdateStatus.Error -> if (updateStatus.release != null) onOpenUpdateSheet else onCheckUpdates
+                    is AppUpdateStatus.Idle,
+                    is AppUpdateStatus.UpToDate -> onCheckUpdates
+                }
+                val subtitleText = when (updateStatus) {
+                    is AppUpdateStatus.Idle -> "点击检查 GitHub 最新版本 · Compose + Rust"
+                    is AppUpdateStatus.Checking -> "正在检查最新版本…"
+                    is AppUpdateStatus.UpToDate -> "已是最新版本"
+                    is AppUpdateStatus.UpdateAvailable -> "发现新版本 ${updateStatus.release.tagName}，点击查看"
+                    is AppUpdateStatus.Downloading -> {
+                        val totalText = if (updateStatus.totalBytes > 0L) {
+                            formatUpdateBytes(updateStatus.totalBytes)
+                        } else {
+                            "未知大小"
+                        }
+                        "正在下载 ${formatUpdateBytes(updateStatus.downloadedBytes)} / $totalText"
+                    }
+                    is AppUpdateStatus.Verifying -> "正在校验安装包 SHA-256…"
+                    is AppUpdateStatus.ReadyToInstall -> "新版本 ${updateStatus.release.tagName} 已就绪，点击安装"
+                    is AppUpdateStatus.Error -> updateStatus.message
+                }
+                ExpressiveGroupedRow(
+                    shape = groupedItemShape(1, 2),
+                    onClick = rowOnClick,
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = "TermKite",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = cs.onSurface,
-                        )
-                        Text(
-                            text = "v${BuildConfig.VERSION_NAME} · Compose + Rust",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = cs.onSurfaceVariant,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "TermKite",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = cs.onSurface,
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = cs.surfaceContainerHigh,
+                                    ) {
+                                        Text(
+                                            text = "v${BuildConfig.VERSION_NAME}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = cs.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = subtitleText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (updateStatus is AppUpdateStatus.Error) cs.error else cs.onSurfaceVariant,
+                                )
+                            }
+
+                            when (updateStatus) {
+                                is AppUpdateStatus.Checking,
+                                is AppUpdateStatus.Verifying -> {
+                                    ExpressiveLoadingIndicator(size = 24.dp)
+                                }
+                                is AppUpdateStatus.UpdateAvailable -> {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = cs.primaryContainer,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onOpenUpdateSheet),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Download,
+                                                contentDescription = null,
+                                                tint = cs.onPrimaryContainer,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                text = "发现 ${updateStatus.release.tagName}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = cs.onPrimaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+                                is AppUpdateStatus.Downloading -> {
+                                    ExpressiveIconButton(
+                                        icon = Icons.Rounded.Close,
+                                        contentDescription = "取消下载",
+                                        containerColor = cs.surfaceContainerHigh,
+                                        contentColor = cs.onSurfaceVariant,
+                                        size = 34.dp,
+                                        iconSize = 17.dp,
+                                        onClick = onCancelUpdateDownload,
+                                    )
+                                }
+                                is AppUpdateStatus.ReadyToInstall -> {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = cs.primaryContainer,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { onInstallUpdate(updateStatus.apkPath) },
+                                    ) {
+                                        Text(
+                                            text = "立即安装",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = cs.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                                is AppUpdateStatus.Error -> {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = cs.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(onClick = rowOnClick),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = null,
+                                                tint = cs.primary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                text = "重试",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = cs.primary,
+                                            )
+                                        }
+                                    }
+                                }
+                                is AppUpdateStatus.Idle,
+                                is AppUpdateStatus.UpToDate -> {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = cs.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onCheckUpdates),
+                                    ) {
+                                        Text(
+                                            text = "检查更新",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = cs.primary,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (updateStatus is AppUpdateStatus.Downloading) {
+                            ExpressiveWavyProgress(progress = updateStatus.progress)
+                        } else if (updateStatus is AppUpdateStatus.Verifying) {
+                            ExpressiveWavyProgress(progress = null)
+                        }
                     }
                 }
             }

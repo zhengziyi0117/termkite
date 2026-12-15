@@ -47,18 +47,18 @@
 - [x] **多格式预览** `.md` 支持 Markdown 预览 ↔ 源码编辑切换。常见图片格式支持采样预览与双指缩放查看。
 - [ ] 批量多选操作（批量下载/删除）与大文件传输进度通知增强（规划）。
 
-## 4 原生终端（目标 60 fps，`TerminalScreen` + `NativeTerminalView`）
+## 4 原生终端（`TerminalScreen` + `TermlibTerminalSurface`）
 
-- [x] Rust `vt100` 完整终端状态机 + 紧凑 CJK/ASCII 合并 span + 后台线程快照解码 + 原生 Canvas 网格渲染，支持多会话 Tab 切换（按 `sessionId` 独立同步 PTY 尺寸）与历史回滚（Scrollback）。
-- [x] 支持 Android 系统默认输入法键盘（中文/英文/粘贴）+ 底部扩展快捷键栏（`ExtraKeysBar`：`Esc`、`Tab`、`Ctrl`、`Alt`、方向键、常用符号等）。
-- [x] 终端支持多套内置配色主题（如 Tokyo Night 等）、内置 `JetBrains Mono` / 系统等宽 / 导入本地 `.ttf` `.otf` 自定义字体、字号/行高/光标样式（竖线/方块/下划线）实时调节。
-- [ ] 长按拖选文本复制、自动识别终端内 URL 点击打开、鼠标上报模式 SGR 1006（规划）。
+- [x] **ConnectBot `termlib`（`libvterm`）原生 Compose 终端底座** Rust 侧通过直接 JNI（`nativeDrainOutput`）输出有界原始 PTY 字节流，`SessionManager`（`TerminalSessionHost`）为每个会话独立维护后台字节泵与 `TerminalEmulator` 状态机，切 Tab / 切页不丢屏与 Scrollback；支持 90 ms 防抖 PTY 尺寸同步、DECCKM、Bracketed Paste、OSC 52 剪贴板同步、OSC 133 最近命令输出提取与 Kitty / iTerm2 内联图片按会话开关。
+- [x] **文本选择、链接与鼠标上报** 支持长按或工具栏触发拖选（水滴手柄与放大镜、按字/词/行切换、全选当前屏）、终端内 URL 自动识别与 OSC 8 超链接点击打开、从选区或最近命令输出识别远端文件路径并直达 Sora 编辑器（`ChatRemoteFileViewerSheet`）、鼠标上报模式及惯性滚动。
+- [x] **中文输入与重构后的 `ExtraKeysBar` / 工具面板** 支持系统输入法与 `termlib` 光标处中文/语音组合输入浮层（`ComposeController`）；`ExtraKeysBar` 采用两页单行免滚布局，支持 `CTRL`/`ALT`/`SHIFT` 三态（单击粘滞、双击或长按锁定）、方向与导航键长按连发、选中态自动切换为选区操作条、多行粘贴安全确认；顶栏支持当前主机新建终端标签页、活跃会话防误关确认及「终端工具」Sheet（字号步进、清屏、识别链接/文件、复制最近命令输出）。
+- [x] 终端支持多套内置配色主题（如 Tokyo Night 等）、内置 `JetBrains Mono` / 系统等宽 / 导入本地 `.ttf` `.otf` 自定义字体、字号与默认光标样式（竖线/方块/下划线）实时调节。
 
 ## 5 后台保活、实况通知与灵动岛（`SshForegroundService`）
 
 - [x] 前台服务维持 SSH 长连接并覆盖 Android 15 `onTimeout` 优雅收尾与前台恢复提示，支持保持屏幕常亮开关。
 - [x] 已接入 **Android 16 Live Updates**（`POST_PROMOTED_NOTIFICATIONS`、`setRequestPromotedOngoing`、`setShortCriticalText`）与 **小米澎湃超级岛 / 焦点通知（`miui.focus.param` protocol v3 + `miui.focus.pics` + `miui.focus.actions`）**，保留真实来源主机/会话/对话路由、支持点击「立即审批」直达对应会话、锁屏隐私脱敏摘要，并将上下文占用与真实任务进度明确分离（不伪造固定进度）。
-- [x] 设置页内置设备灵动岛能力诊断、独立通知 ID 的一键「测试灵动岛效果」（自动 15 秒消退且关闭预览绝不影响正式 SSH 保活服务）及通知/超级岛权限直达入口。
+- [x] 设置页内置设备灵动岛能力诊断与通知/超级岛权限直达入口。
 - [ ] 进一步适配 OPPO ColorOS 流体云、vivo OriginOS 原子岛专属扩展模板与通知栏直接发送审批指令（规划）。
 
 ## 6 主机、密钥、设置与网络能力（`HostsScreen` / `HostEditorSheet` / `KeychainSheet` / `SettingsScreen`）
@@ -67,5 +67,6 @@
 - [x] SSH 主机密钥首次连接（TOFU）SHA-256 指纹核验与密钥变更前高危拦截，使用 `EncryptedSharedPreferences` + Android Keystore 加密存储凭据（Keystore 不可用时仅内存临时态且严禁明文回退，恢复后自动迁移遗留降级数据并读回校验后清理），支持客户端本地生成 Ed25519 密钥对、一键复制公钥、指纹展示与密钥管理。
 - [x] v3.12.1 桌面图标采用命令行提示符。普通模式保留深色背景和白色光标，箭头在 Android 12+ 跟随系统强调色，旧版本显示荧光绿。Android 13+ 支持主题图标的桌面可对整个单色图层统一着色。
 - [x] 外观与偏好设置支持跟随系统 / 深色 / 浅色主题、Android 12+ Material You 动态取色、终端字体与配色预览、AI 默认 Agent / 默认权限模式 / 默认续接会话配置。
+- [x] **应用内自动更新**：支持启动按间隔静默检查与设置页手动检查 GitHub Releases 最新正式版、支持忽略指定版本、流式下载并严格校验 `.sha256`（含包名校验），经 `FileProvider` 与 `REQUEST_INSTALL_PACKAGES` 唤起系统安装器完成原地升级。
 - [ ] SSH 本地/远程端口转发（`-L` / `-R`）与跳板机（ProxyJump）（规划）。
 - [ ] Tailscale 设备自动发现 & 导入 `~/.ssh/config` 一键同步多台主机（规划）。
