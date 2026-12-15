@@ -48,6 +48,8 @@ import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.TextDecrease
 import androidx.compose.material.icons.rounded.TextIncrease
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -92,6 +94,7 @@ import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.TerminalLinkTarget
 import io.github.zhengziyi0117.termkite.data.TerminalModifierState
+import io.github.zhengziyi0117.termkite.data.TerminalMouseState
 import io.github.zhengziyi0117.termkite.data.TerminalPathExtractor
 import io.github.zhengziyi0117.termkite.data.TerminalTargetKind
 import io.github.zhengziyi0117.termkite.ui.components.ChatRemoteFileViewerSheet
@@ -104,6 +107,7 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExtraKeysBar
 import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
 import io.github.zhengziyi0117.termkite.ui.components.TermlibTerminalSurface
+import io.github.zhengziyi0117.termkite.ui.components.TerminalShortcutEditorSheet
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.loadTerminalTypeface
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
@@ -162,6 +166,9 @@ fun TerminalScreen(
     val emulator = remember(activeSession.sessionId) {
         sessionManager.getTerminalEmulator(activeSession.sessionId)
     }
+    val mouseState by remember(activeSession.sessionId) {
+        sessionManager.observeTerminalMouseState(activeSession.sessionId)
+    }.collectAsStateWithLifecycle()
     val modifierState = remember(activeSession.sessionId) { TerminalModifierState() }
     var selectionController by remember(activeSession.sessionId) { mutableStateOf<SelectionController?>(null) }
     var composeController by remember(activeSession.sessionId) { mutableStateOf<ComposeController?>(null) }
@@ -170,6 +177,7 @@ fun TerminalScreen(
     var wantSoftKeyboard by remember { mutableStateOf(false) }
     var imeVisible by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
+    var showShortcutEditor by remember { mutableStateOf(false) }
     var inlineImagesEnabled by remember(activeSession.sessionId) { mutableStateOf(false) }
     var pendingMultiLinePaste by remember { mutableStateOf<String?>(null) }
     var closingSession by remember { mutableStateOf<ActiveSession?>(null) }
@@ -302,6 +310,7 @@ fun TerminalScreen(
     val selectionActive = selectionController?.isSelectionActive == true
     val composeActive = composeController?.isComposeModeActive == true
     val resizeSuspended = showToolsSheet ||
+        showShortcutEditor ||
         pendingMultiLinePaste != null ||
         closingSession != null ||
         viewingFileLink != null
@@ -456,6 +465,9 @@ fun TerminalScreen(
                 emulator = emulator,
                 preferences = preferences,
                 modifierState = modifierState,
+                mouseState = mouseState,
+                mouseReportingEnabled = preferences.terminalMouseReporting,
+                selectionActive = selectionActive,
                 showSoftKeyboard = wantSoftKeyboard,
                 focusRequester = focusRequester,
                 resizeSuspended = resizeSuspended,
@@ -473,6 +485,9 @@ fun TerminalScreen(
                 onComposeControllerAvailable = { composeController = it },
                 onHyperlinkClick = ::handleHyperlinkOrPath,
                 onPasteRequest = ::triggerSafePaste,
+                onSendRawBytes = { bytes ->
+                    sessionManager.sendTerminalRawInput(activeSession.sessionId, bytes)
+                },
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -491,6 +506,8 @@ fun TerminalScreen(
             imeVisible = imeVisible,
             selectionActive = selectionActive,
             composeActive = composeActive,
+            primaryKeys = preferences.terminalPrimaryKeys,
+            secondaryKeys = preferences.terminalSecondaryKeys,
             onToggleKeyboard = {
                 if (imeVisible) {
                     wantSoftKeyboard = false
@@ -522,6 +539,10 @@ fun TerminalScreen(
                 }
             },
             onClearSelection = { selectionController?.clearSelection() },
+            onSendRawBytes = { bytes ->
+                sessionManager.sendTerminalRawInput(activeSession.sessionId, bytes)
+            },
+            onOpenShortcutEditor = { showShortcutEditor = true },
         )
     }
 
@@ -534,6 +555,8 @@ fun TerminalScreen(
             fontSizeSp = preferences.terminalFontSizeSp,
             composeActive = composeActive,
             inlineImagesEnabled = inlineImagesEnabled,
+            mouseReportingEnabled = preferences.terminalMouseReporting,
+            mouseState = mouseState,
             lastCommandOutput = lastCommandOutput,
             detectedTargets = detectedTargets,
             onDismiss = { showToolsSheet = false },
@@ -547,6 +570,10 @@ fun TerminalScreen(
             onToggleComposeMode = {
                 showToolsSheet = false
                 composeController?.toggleComposeMode()
+            },
+            onOpenShortcutEditor = {
+                showToolsSheet = false
+                showShortcutEditor = true
             },
             onPaste = {
                 showToolsSheet = false
@@ -566,6 +593,9 @@ fun TerminalScreen(
                     emulator.setInlineImages(if (enabled) InlineImages.On() else InlineImages.Off)
                 }
             },
+            onToggleMouseReporting = { enabled ->
+                sessionManager.updatePreferences { it.copy(terminalMouseReporting = enabled) }
+            },
             onNewTabOnCurrentHost = {
                 showToolsSheet = false
                 onNewTabOnCurrentHost()
@@ -581,6 +611,22 @@ fun TerminalScreen(
             onCopyTarget = { text ->
                 copyToClipboard(text)
             },
+        )
+    }
+
+    if (showShortcutEditor) {
+        TerminalShortcutEditorSheet(
+            primaryKeys = preferences.terminalPrimaryKeys,
+            secondaryKeys = preferences.terminalSecondaryKeys,
+            onSaveKeys = { primary, secondary ->
+                sessionManager.updatePreferences {
+                    it.copy(
+                        terminalPrimaryKeys = primary,
+                        terminalSecondaryKeys = secondary,
+                    )
+                }
+            },
+            onDismiss = { showShortcutEditor = false },
         )
     }
 
@@ -747,16 +793,20 @@ private fun TerminalToolsSheet(
     fontSizeSp: Float,
     composeActive: Boolean,
     inlineImagesEnabled: Boolean,
+    mouseReportingEnabled: Boolean,
+    mouseState: TerminalMouseState,
     lastCommandOutput: String?,
     detectedTargets: List<TerminalLinkTarget>,
     onDismiss: () -> Unit,
     onAdjustFontSize: (Float) -> Unit,
     onToggleSelection: () -> Unit,
     onToggleComposeMode: () -> Unit,
+    onOpenShortcutEditor: () -> Unit,
     onPaste: () -> Unit,
     onClearScreen: () -> Unit,
     onCopyLastCommandOutput: (String) -> Unit,
     onToggleInlineImages: (Boolean) -> Unit,
+    onToggleMouseReporting: (Boolean) -> Unit,
     onNewTabOnCurrentHost: () -> Unit,
     onOpenHosts: () -> Unit,
     onOpenTarget: (TerminalLinkTarget) -> Unit,
@@ -776,6 +826,7 @@ private fun TerminalToolsSheet(
     )
 
     val actions = buildList {
+        add(QuickAction(Icons.Rounded.Tune, "自定义快捷键栏", "调整常用键顺序、添加命令与符号", onOpenShortcutEditor))
         add(QuickAction(Icons.Rounded.SelectAll, "文本选择模式", "长按也可触发拖选与放大镜", onToggleSelection))
         add(
             QuickAction(
@@ -836,7 +887,7 @@ private fun TerminalToolsSheet(
             }
 
             item(key = "font_stepper") {
-                ExpressiveGroupedRow(shape = groupedItemShape(0, 2)) {
+                ExpressiveGroupedRow(shape = groupedItemShape(0, 3)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -877,7 +928,7 @@ private fun TerminalToolsSheet(
             }
 
             item(key = "inline_images_toggle") {
-                ExpressiveGroupedRow(shape = groupedItemShape(1, 2)) {
+                ExpressiveGroupedRow(shape = groupedItemShape(1, 3)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -906,6 +957,47 @@ private fun TerminalToolsSheet(
                         Switch(
                             checked = inlineImagesEnabled,
                             onCheckedChange = onToggleInlineImages,
+                        )
+                    }
+                }
+            }
+
+            item(key = "mouse_reporting_toggle") {
+                val mouseSubtitle = when {
+                    !mouseReportingEnabled -> "已关闭；滑动仅浏览本地终端回滚历史"
+                    mouseState.mouseTrackingEnabled -> "远端已开启鼠标模式 (${mouseState.encoding.name})：支持点击与上下滑动"
+                    mouseState.alternateScreen -> "全屏应用备选屏幕已激活：上下滑动映射方向键"
+                    else -> "进入 tmux / vim / less 等应用时自动启用点击与上下滑动"
+                }
+                ExpressiveGroupedRow(shape = groupedItemShape(2, 3)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.TouchApp,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "触摸点击与滑动上报",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.onSurface,
+                            )
+                            Text(
+                                text = mouseSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = mouseReportingEnabled,
+                            onCheckedChange = onToggleMouseReporting,
                         )
                     }
                 }

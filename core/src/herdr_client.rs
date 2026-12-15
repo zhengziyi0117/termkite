@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use russh::client::Handle;
@@ -244,6 +244,8 @@ pub fn parse_herdr_server_snapshot(result_val: &Value, fallback_version: &str) -
         }
     }
 
+    let has_agents_table = snapshot.get("agents").and_then(Value::as_array).is_some();
+
     let mut tab_labels: HashMap<String, String> = HashMap::new();
     if let Some(tab_arr) = snapshot.get("tabs").and_then(Value::as_array) {
         for t in tab_arr {
@@ -261,19 +263,62 @@ pub fn parse_herdr_server_snapshot(result_val: &Value, fallback_version: &str) -
         .and_then(Value::as_array)
         .or_else(|| snapshot.get("agents").and_then(Value::as_array));
 
+    let mut agent_tab_ids: HashSet<String> = HashSet::new();
     if let Some(pane_arr) = panes {
+        for p in pane_arr {
+            let pid = p.get("pane_id").and_then(Value::as_str).unwrap_or_default();
+            let tab_id = p.get("tab_id").and_then(Value::as_str).unwrap_or_default();
+            if tab_id.is_empty() {
+                continue;
+            }
+            let agent_info = agents_by_pane.get(pid).copied();
+            let raw_agent = non_empty_trimmed(p.get("display_agent"))
+                .or_else(|| agent_info.and_then(|a| non_empty_trimmed(a.get("display_agent"))))
+                .or_else(|| non_empty_trimmed(p.get("agent")))
+                .or_else(|| agent_info.and_then(|a| non_empty_trimmed(a.get("agent"))))
+                .unwrap_or_default();
+            let session_agent = p
+                .get("agent_session")
+                .and_then(Value::as_object)
+                .or_else(|| agent_info.and_then(|a| a.get("agent_session")).and_then(Value::as_object))
+                .and_then(|s| s.get("agent"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default();
+            if agent_info.is_some() || !raw_agent.is_empty() || !session_agent.is_empty() {
+                agent_tab_ids.insert(tab_id.to_owned());
+            }
+        }
+
         for (idx, p) in pane_arr.iter().enumerate() {
             let pid = p.get("pane_id").and_then(Value::as_str).unwrap_or_default();
             let agent_info = agents_by_pane.get(pid).copied();
             let tab_id = p.get("tab_id").and_then(Value::as_str).unwrap_or_default();
             let tab_label = tab_labels.get(tab_id).map(String::as_str);
-            if let Some(item) = parse_herdr_pane(p, agent_info, tab_label, &ws_labels, idx) {
-                if !workspaces.contains(&item.workspace) {
-                    workspaces.push(item.workspace.clone());
+            if let Some(item) = parse_herdr_pane(p, agent_info, tab_label, &ws_labels, has_agents_table, idx) {
+                // Plain companion shell panes split inside an AI agent tab must not show up as
+                // separate sessions or harnesses in the Herdr AI dashboard.
+                if !item.is_agent && !tab_id.is_empty() && agent_tab_ids.contains(tab_id) {
+                    continue;
                 }
                 items.push(item);
             }
         }
+    }
+
+    if !items.is_empty() {
+        let mut active_workspaces: Vec<String> = Vec::new();
+        for ws in &workspaces {
+            if items.iter().any(|item| &item.workspace == ws) && !active_workspaces.contains(ws) {
+                active_workspaces.push(ws.clone());
+            }
+        }
+        for item in &items {
+            if !item.workspace.is_empty() && !active_workspaces.contains(&item.workspace) {
+                active_workspaces.push(item.workspace.clone());
+            }
+        }
+        workspaces = active_workspaces;
     }
 
     sort_herdr_items(&mut items);
@@ -309,9 +354,9 @@ fn is_generic_cli_or_shell_title(s: &str, agent_kind: &str) -> bool {
             | "claude"
             | "codex"
             | "gemini"
-            | "opencode"
             | "deepseek"
             | "cursor"
+            | "cursor-agent"
             | "pi"
             | "zsh"
             | "bash"
@@ -388,6 +433,7 @@ fn parse_herdr_pane(
     agent_info: Option<&Value>,
     tab_label: Option<&str>,
     ws_labels: &HashMap<String, String>,
+    has_agents_table: bool,
     idx: usize,
 ) -> Option<HerdrItem> {
     let id = p.get("pane_id").and_then(Value::as_str)?.to_owned();
@@ -461,7 +507,16 @@ fn parse_herdr_pane(
         }
     }
 
-    let agent_kind = detect_agent_kind(&session_agent, raw_agent, term_title, &[]);
+    let has_explicit_agent_meta =
+        agent_info.is_some() || !raw_agent.is_empty() || !session_agent.is_empty();
+    let agent_kind = if has_agents_table && !has_explicit_agent_meta {
+        // When Herdr already maintains an authoritative `agents` table, plain shell panes
+        // must not be promoted into fake AI harnesses just because their cwd/title mentions
+        // a tool name (e.g. `cursor` / `claude`).
+        String::new()
+    } else {
+        detect_agent_kind(&session_agent, raw_agent, term_title, &[])
+    };
     let is_agent = !agent_kind.is_empty();
 
     let raw_status = p
@@ -1479,19 +1534,36 @@ fn normalize_status(raw: &str, finished: bool) -> String {
     }
 }
 
+fn is_shell_path_prompt_title(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some((left, right)) = trimmed.split_once(':') {
+        let r = right.trim();
+        if left.contains('@') && !left.contains(' ') && (r.starts_with('~') || r.starts_with('/')) {
+            return true;
+        }
+    }
+    if trimmed.ends_with("/cursor-agent") || trimmed.contains("/cursor-agent ") || trimmed.ends_with("/pi") {
+        return false;
+    }
+    trimmed.starts_with('/') || trimmed.starts_with("~/") || trimmed == "~"
+}
+
 fn detect_agent_kind(label_agent: &str, app: &str, fg_name: &str, argv: &[String]) -> String {
     let first_arg = argv.first().map(String::as_str).unwrap_or_default();
     let joined = argv.join(" ");
     for candidate in [label_agent, app, fg_name, first_arg, &joined] {
-        let lower = candidate.to_ascii_lowercase();
+        if is_shell_path_prompt_title(candidate) {
+            continue;
+        }
+        let lower = candidate.trim().to_ascii_lowercase();
         if lower.contains("claude") {
             return "Claude".to_owned();
         }
         if lower.contains("codex") {
             return "Codex".to_owned();
-        }
-        if lower.contains("opencode") {
-            return "OpenCode".to_owned();
         }
         if lower == "agy" || lower.starts_with("agy ") || lower.contains("antigravity") {
             return "Agy".to_owned();
@@ -1499,7 +1571,13 @@ fn detect_agent_kind(label_agent: &str, app: &str, fg_name: &str, argv: &[String
         if lower == "gemini" || lower.starts_with("gemini ") {
             return "Gemini".to_owned();
         }
-        if lower == "cursor" || lower.starts_with("cursor ") {
+        if lower == "cursor"
+            || lower == "cursor-agent"
+            || lower.starts_with("cursor ")
+            || lower.starts_with("cursor-agent ")
+            || lower.ends_with("/cursor-agent")
+            || lower.contains("cursor agent")
+        {
             return "Cursor".to_owned();
         }
         if lower == "pi" || lower.ends_with("/pi") || lower.starts_with("pi ") {
@@ -1612,6 +1690,8 @@ pub fn session_title_query_for_item(item: &HerdrItem) -> Option<SessionTitleQuer
         "claude"
     } else if raw_agent.contains("codex") {
         "codex"
+    } else if raw_agent.contains("cursor") {
+        "cursor"
     } else {
         return None;
     };
@@ -1728,7 +1808,7 @@ pub async fn fetch_session_titles_batch(
     };
 
     const PY_SCRIPT: &str = r#"
-import glob, json, os, sqlite3, sys
+import glob, json, os, re, sqlite3, sys
 
 try:
     queries = json.loads(sys.argv[1])
@@ -1744,12 +1824,23 @@ def clean(text, limit=140):
         return ""
     return s[:limit]
 
+def clean_cursor_text(text, limit=96):
+    if not isinstance(text, str):
+        return ""
+    m = re.search(r"<user_query>(.*?)</user_query>", text, re.S)
+    if m:
+        return clean(m.group(1), limit)
+    stripped = re.sub(r"<(?:timestamp|message_address)>.*?</(?:timestamp|message_address)>", " ", text, flags=re.S)
+    stripped = re.sub(r"</?[a-zA-Z0-9_:-]+>", " ", stripped)
+    return clean(stripped, limit)
+
 res = {}
 
 agy_ids = {}
 codex_ids = {}
 codex_paths = {}
 claude_queries = []
+cursor_queries = []
 
 for q in queries:
     key = q.get("key") or ""
@@ -1767,6 +1858,8 @@ for q in queries:
             codex_ids.setdefault(val, []).append(key)
     elif agent == "claude":
         claude_queries.append((key, kind, val))
+    elif agent == "cursor":
+        cursor_queries.append((key, kind, val))
 
 # 1. Agy: exact conversation_id lookup in conversation_summaries.db
 if agy_ids:
@@ -1908,6 +2001,54 @@ for key, kind, val in claude_queries:
         desc = first_user
     if title or desc:
         res[key] = {"title": title, "summary": desc if desc != title else ""}
+
+# 4. Cursor: exact jsonl path or UUID match under ~/.cursor/projects/*/agent-transcripts/
+for key, kind, val in cursor_queries:
+    fp = None
+    if kind == "path":
+        cand = os.path.expanduser(val)
+        if os.path.isfile(cand) and cand.endswith(".jsonl"):
+            fp = cand
+    elif kind == "id" and "/" not in val and "\\" not in val and ".." not in val:
+        matches = (
+            glob.glob(os.path.expanduser(f"~/.cursor/projects/*/agent-transcripts/{val}/{val}.jsonl"))
+            or glob.glob(os.path.expanduser(f"~/.cursor/projects/*/agent-transcripts/{val}.jsonl"))
+        )
+        if matches:
+            fp = matches[0]
+    if not fp:
+        continue
+    first_user = ""
+    try:
+        with open(fp, encoding="utf-8", errors="ignore") as f:
+            for idx, line in enumerate(f):
+                if idx > 80:
+                    break
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                if d.get("role") == "user":
+                    msg = d.get("message")
+                    c = msg.get("content") if isinstance(msg, dict) else ""
+                    if isinstance(c, str):
+                        fu = clean_cursor_text(c, 96)
+                        if fu:
+                            first_user = fu
+                            break
+                    elif isinstance(c, list):
+                        for blk in c:
+                            if isinstance(blk, dict) and blk.get("type") == "text":
+                                fu = clean_cursor_text(blk.get("text"), 96)
+                                if fu:
+                                    first_user = fu
+                                    break
+                        if first_user:
+                            break
+    except Exception:
+        pass
+    if first_user:
+        res[key] = {"title": first_user, "summary": ""}
 
 print(json.dumps(res, ensure_ascii=False))
 "#;
@@ -2158,5 +2299,76 @@ mod tests {
         let pre_send = RpcFailure::TransportBeforeSend("streamlocal blocked".into());
         assert!(pre_send.can_fallback_to_cli());
         assert!(!pre_send.can_fallback_to_pane_send());
+    }
+
+    #[test]
+    fn ignores_split_shell_pane_in_agent_tab_even_with_agent_word_in_title() {
+        let sample = json!({
+            "snapshot": {
+                "version": "0.9.5",
+                "workspaces": [{ "workspace_id": "w1", "label": "termkite" }],
+                "tabs": [{ "tab_id": "w1:t1", "label": "agy" }],
+                "agents": [
+                    { "pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "agent": "agy", "agent_status": "idle" }
+                ],
+                "panes": [
+                    {
+                        "pane_id": "w1:p1",
+                        "tab_id": "w1:t1",
+                        "workspace_id": "w1",
+                        "agent": "agy",
+                        "agent_status": "idle",
+                        "cwd": "/work/termkite"
+                    },
+                    {
+                        "pane_id": "w1:p2",
+                        "tab_id": "w1:t1",
+                        "workspace_id": "w1",
+                        "agent": "",
+                        "agent_status": "",
+                        "cwd": "/work/cursor",
+                        "terminal_title_stripped": "cursor-agent notes (claude)"
+                    }
+                ]
+            }
+        });
+        let dash = parse_herdr_server_snapshot(&sample, "herdr 0.9.5");
+        assert_eq!(dash.items.len(), 1);
+        assert_eq!(dash.items[0].id, "w1:p1");
+        assert_eq!(dash.items[0].agent_kind, "Agy");
+    }
+
+    #[test]
+    fn keeps_multiple_real_agents_in_split_tab() {
+        let sample = json!({
+            "snapshot": {
+                "version": "0.9.5",
+                "workspaces": [{ "workspace_id": "w1", "label": "termkite" }],
+                "tabs": [{ "tab_id": "w1:t1", "label": "split" }],
+                "agents": [
+                    { "pane_id": "w1:p1", "tab_id": "w1:t1", "agent": "agy" },
+                    { "pane_id": "w1:p2", "tab_id": "w1:t1", "agent": "cursor" }
+                ],
+                "panes": [
+                    { "pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "agent": "agy", "cwd": "/work/termkite" },
+                    { "pane_id": "w1:p2", "tab_id": "w1:t1", "workspace_id": "w1", "agent": "cursor", "cwd": "/work/termkite" }
+                ]
+            }
+        });
+        let dash = parse_herdr_server_snapshot(&sample, "herdr 0.9.5");
+        assert_eq!(dash.items.len(), 2);
+        let kinds: Vec<&str> = dash.items.iter().map(|i| i.agent_kind.as_str()).collect();
+        assert!(kinds.contains(&"Agy"));
+        assert!(kinds.contains(&"Cursor"));
+    }
+
+    #[test]
+    fn detects_cursor_and_does_not_treat_opencode_as_builtin() {
+        assert_eq!(detect_agent_kind("", "cursor", "", &[]), "Cursor");
+        assert_eq!(detect_agent_kind("", "", "cursor-agent --yolo", &[]), "Cursor");
+        assert_eq!(detect_agent_kind("", "", "/usr/local/bin/cursor-agent", &[]), "Cursor");
+        assert_eq!(detect_agent_kind("", "", "/home/user/cursor", &[]), "");
+        assert_eq!(detect_agent_kind("", "", "user@box: ~/cursor", &[]), "");
+        assert_eq!(detect_agent_kind("", "opencode", "opencode", &[]), "");
     }
 }

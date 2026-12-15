@@ -4,20 +4,21 @@
 
 ## 1 信息架构与五 Tab 导航（`MainShell`）
 
-- [x] **底部 5 Tab 导航** `主机`、`AI`（带在线会话/Herdr 数量角标）、`文件`（SFTP）、`终端`（带活跃连接角标）、`设置`。在 AI 与终端页面弹出输入法时自动隐藏底栏释放可视空间。
+- [x] **底部 5 Tab 导航** `主机`、`AI`（带活跃 AI 会话数量角标）、`文件`（SFTP）、`终端`（带活跃连接角标）、`设置`。在 AI 对话流中隐藏底栏；终端内输入法弹起与关闭时底栏稳定停留在键盘后方，`ExtraKeysBar` 随 `imePadding` 顺滑贴合键盘上沿而不闪跳。
 - [x] **多主机多会话管理** 支持同时保持多个 SSH 会话在线、主机卡片一键直达 AI / 文件 / 终端（界面精简，不堆砌无意义的延迟 ms 数值）。
 
 ## 2 原生 Herdr Core AI 对话控制台（核心主场景，`HerdrScreen` + `HerdrChatSheets`）
 
 - [x] **Herdr Core 探测与零终端接入**
   - 产品以新版 Herdr Core 为目标，现有 `hc` 和 `herdr` 两条通信路径见[架构说明](ARCHITECTURE.md)。自动探测远端安装与运行状态。未安装时提供清晰引导卡片。
-  - 免进终端直接展示全部 AI 会话列表（下拉刷新 + Shimmer 骨架屏、自动读取 Herdr 元数据及精确绑定的 Agy/Codex/Claude 会话标题与简介）、支持新建会话与关闭/销毁会话。
+  - 免进终端直接展示全部 AI 会话列表（下拉刷新 + Shimmer 骨架屏、自动读取 Herdr 元数据及精确绑定的 Agy/Codex/Claude/Cursor 会话标题与简介、自动过滤同 Tab 分屏伴随普通 Shell 窗格）、支持新建会话与关闭/销毁会话。
 - [x] **多 AI CLI 适配、品牌图标与启动控制**
-  - 原生支持 **`agy`（Antigravity）**、**`claude`（Claude Code）**、**`codex`**、**`gemini`**、**`opencode`**、**`deepseek`** 及自定义命令启动，全链路配备专属矢量品牌图标（会话列表、对话顶栏、AI 回复头像、新建对话、模型列表、设置页与灵动岛通知徽章统一一致）。
-  - **4 种权限/运行模式** `标准安全审批 (DEFAULT)`、`自动放行安全操作 (AUTO)`、`规划模式 (PLAN)`、`权限全放开 (YOLO)`（自动拼装 `--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox` / `--permission-mode` / `-s read-only` 等原生参数）。
+  - 原生支持 **`agy`（Antigravity）**、**`claude`（Claude Code）**、**`codex`**、**`cursor`（`cursor-agent`）**、**`gemini`**、**`deepseek`** 及自定义命令启动，全链路配备专属矢量品牌图标（会话列表、对话顶栏、AI 回复头像、新建对话、模型列表、设置页与灵动岛通知徽章统一一致）。
+  - **4 种权限/运行模式** `标准安全审批 (DEFAULT)`、`自动放行安全操作 (AUTO)`、`规划模式 (PLAN)`、`权限全放开 (YOLO)`（自动拼装 `--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox` / `--yolo` / `--auto-review` / `--permission-mode` / `-s read-only` 等原生参数）。
   - 支持开启「续接上次会话（`--continue` / `resume --last`）」、自定义默认 Agent / 默认权限模式 / 默认模型（持久化在设置页）。
 - [x] **远端真实能力自动发现（`core/src/agent_meta.rs`）**
-  - 自动探测远端真实可用模型列表、CLI 版本与默认配置（`agy` / `claude` / `codex`），并在 `agy >= 1.5.14` 上原生支持 Orchestrator 双模型调度（按账号真实可用模型动态选配 Planner / Executor 及其 Effort 并原子写回远端 `settings.json`，旧版自动回退预设别名）。
+  - 自动探测远端真实可用模型列表、CLI 版本与默认配置（`agy` / `claude` / `codex` / `cursor`），自动过滤内部执行 Worker 模型（`*-worker*`）避免覆盖活跃模型或误占列表行；在 `agy >= 1.5.14` 上原生支持 Orchestrator 双模型调度（按账号真实可用模型动态选配 Planner / Executor 及其 Effort 并原子写回远端 `settings.json`，旧版自动回退预设别名），Agy 移除顶部冗余 `/effort` 栏（直接点击模型卡片内联强度胶囊），`Fast` 卡片徽章仅用于 Cursor 显式 `-fast` 模型变体。
+  - Codex 的模型、推理强度和速度优先读取当前窗口状态栏，再用已绑定会话的记录和主机默认配置补全。顶栏与模型面板共用会话状态，按模型 ID 高亮。切换使用新版 `/model --reasoning=…` 和 `/model --speed=…`，未确认时提示查看终端，不自动重发。
   - 自动扫描远端项目级与用户级自定义斜杠命令及 Skills，与内置斜杠命令智能合并（`SlashCommandSheet`）。
   - 自动拉取并展示模型配额/用量额度（`QuotaBucket`，含剩余百分比、5h/weekly 窗口与重置时间，支持按当前模型高亮展示）。
 - [x] **类 ChatGPT 原生富文本对话流**
@@ -50,8 +51,8 @@
 ## 4 原生终端（`TerminalScreen` + `TermlibTerminalSurface`）
 
 - [x] **ConnectBot `termlib`（`libvterm`）原生 Compose 终端底座** Rust 侧通过直接 JNI（`nativeDrainOutput`）输出有界原始 PTY 字节流，`SessionManager`（`TerminalSessionHost`）为每个会话独立维护后台字节泵与 `TerminalEmulator` 状态机，切 Tab / 切页不丢屏与 Scrollback；支持 90 ms 防抖 PTY 尺寸同步、DECCKM、Bracketed Paste、OSC 52 剪贴板同步、OSC 133 最近命令输出提取与 Kitty / iTerm2 内联图片按会话开关。
-- [x] **文本选择、链接与鼠标上报** 支持长按或工具栏触发拖选（水滴手柄与放大镜、按字/词/行切换、全选当前屏）、终端内 URL 自动识别与 OSC 8 超链接点击打开、从选区或最近命令输出识别远端文件路径并直达 Sora 编辑器（`ChatRemoteFileViewerSheet`）、鼠标上报模式及惯性滚动。
-- [x] **中文输入与重构后的 `ExtraKeysBar` / 工具面板** 支持系统输入法与 `termlib` 光标处中文/语音组合输入浮层（`ComposeController`）；`ExtraKeysBar` 采用两页单行免滚布局，支持 `CTRL`/`ALT`/`SHIFT` 三态（单击粘滞、双击或长按锁定）、方向与导航键长按连发、选中态自动切换为选区操作条、多行粘贴安全确认；顶栏支持当前主机新建终端标签页、活跃会话防误关确认及「终端工具」Sheet（字号步进、清屏、识别链接/文件、复制最近命令输出）。
+- [x] **文本选择、链接与触摸鼠标上报** 支持长按或工具栏触发拖选（水滴手柄与放大镜、按字/词/行切换、全选当前屏）、终端内 URL 自动识别与 OSC 8 超链接点击打开、从选区或最近命令输出识别远端文件路径并直达 Sora 编辑器（`ChatRemoteFileViewerSheet`）；基于 PTY 私有模式跟踪（`?1000`/`?1002`/`?1003`/`?1006`/`?1015`/`?1049`/`?1`）支持终端内单指点击定位与上下滑动/惯性滚动上报（适配 `tmux`、`vim`、`less` 与 AI TUI，并在终端工具栏提供按需开关）。
+- [x] **中文输入与可自定义 `ExtraKeysBar` / 工具面板** 支持系统输入法与 `termlib` 光标处中文/语音组合输入浮层（`ComposeController`）；`ExtraKeysBar` 采用两页布局，支持从预设添加或自定义文本/命令/`Ctrl` 组合/特殊键、排序删改与恢复默认（支持在「终端工具」或「设置」编辑，超出单行容量自动切换横向滑动），保留 `CTRL`/`ALT`/`SHIFT` 三态（单击粘滞、双击或长按锁定）、方向与导航键长按连发、选中态自动切换为选区操作条、多行粘贴安全确认；顶栏支持当前主机新建终端标签页、活跃会话防误关确认及「终端工具」Sheet（字号步进、清屏、识别链接/文件、复制最近命令输出）。
 - [x] 终端支持多套内置配色主题（如 Tokyo Night 等）、内置 `JetBrains Mono` / 系统等宽 / 导入本地 `.ttf` `.otf` 自定义字体、字号与默认光标样式（竖线/方块/下划线）实时调节。
 
 ## 5 后台保活、实况通知与灵动岛（`SshForegroundService`）

@@ -94,16 +94,16 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             containerDark = Color(0xFF182847),
             accentHex = "#4E7BF5",
         )
-        lower.contains("opencode") -> AgentBrandMeta(
-            key = "opencode",
-            displayName = "OpenCode",
-            shortTag = "OpenCode",
-            monoDrawableRes = R.drawable.ic_agent_opencode,
-            brandLight = Color(0xFF4F46E5),
-            brandDark = Color(0xFFA5B4FC),
-            containerLight = Color(0xFFEEF0FF),
-            containerDark = Color(0xFF232248),
-            accentHex = "#6366F1",
+        lower.contains("cursor") -> AgentBrandMeta(
+            key = "cursor",
+            displayName = "Cursor",
+            shortTag = "Cursor",
+            monoDrawableRes = R.drawable.ic_agent_cursor,
+            brandLight = Color(0xFF0F766E),
+            brandDark = Color(0xFF5EEAD4),
+            containerLight = Color(0xFFE6F7F5),
+            containerDark = Color(0xFF132E2B),
+            accentHex = "#14B8A6",
         )
         lower.contains("deepseek") -> AgentBrandMeta(
             key = "deepseek",
@@ -131,7 +131,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
 }
 
 private val LEADING_HARNESS_PREFIX_RE = Regex(
-    """^(?:agy|antigravity|claude(?:\s+code)?|codex|opencode|gemini|deepseek)\s*[·•:\-|/]\s*""",
+    """^(?:agy|antigravity|claude(?:\s+code)?|codex|cursor(?:\s+agent)?|gemini|deepseek)\s*[·•:\-|/]\s*""",
     RegexOption.IGNORE_CASE,
 )
 

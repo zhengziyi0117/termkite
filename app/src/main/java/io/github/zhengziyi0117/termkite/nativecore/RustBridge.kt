@@ -108,6 +108,8 @@ data class ChatContextInfoDto(
     @SerialName("turn_count") val turnCount: Int = 0,
     @SerialName("permission_mode") val permissionMode: String = "",
     @SerialName("available_models") val availableModels: List<String> = emptyList(),
+    @SerialName("reasoning_effort") val reasoningEffort: String? = null,
+    @SerialName("service_tier") val serviceTier: String? = null,
 )
 
 @Serializable

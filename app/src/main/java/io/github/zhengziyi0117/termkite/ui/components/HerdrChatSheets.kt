@@ -100,6 +100,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zhengziyi0117.termkite.data.AgentHarness
+import io.github.zhengziyi0117.termkite.data.CodexModelChange
+import io.github.zhengziyi0117.termkite.data.CodexModelState
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.CommandExecutionMode
@@ -167,6 +169,17 @@ fun buildAgentLaunchCommand(
             }
             if (m.isNotEmpty()) append(" -m $m")
         }
+        "cursor" -> buildString {
+            append("cursor-agent")
+            when (permissionMode) {
+                AiPermissionMode.YOLO -> append(" --yolo")
+                AiPermissionMode.AUTO -> append(" --auto-review")
+                AiPermissionMode.PLAN -> append(" --plan")
+                AiPermissionMode.DEFAULT -> Unit
+            }
+            if (continueLast) append(" --continue")
+            if (m.isNotEmpty()) append(" --model $m")
+        }
         else -> buildString {
             append(agent)
             if (m.isNotEmpty()) append(" --model $m")
@@ -201,10 +214,12 @@ fun modelOptionsForAgent(
 ): List<ModelOption> {
     val seenIds = LinkedHashSet<String>()
     val seenLabels = LinkedHashSet<String>()
+    val seenCanonical = LinkedHashSet<String>()
     val result = mutableListOf<ModelOption>()
 
     fun sourceHint(src: String): String = when (src) {
         "agy_cli" -> "agy models"
+        "cursor_cli" -> "Cursor CLI"
         "codex_catalog" -> "Codex 目录"
         "claude_settings" -> "Claude 配置"
         "proxy_api" -> "远端 API"
@@ -212,27 +227,43 @@ fun modelOptionsForAgent(
     }
 
     for (m in discoveredLive) {
-        val normId = m.id.trim().lowercase()
+        val rawId = m.id.trim()
+        val normId = rawId.lowercase()
         if (normId.isBlank() || !seenIds.add(normId)) continue
-        val label = m.label.trim().ifBlank { m.id.trim() }
+        val label = m.label.trim().ifBlank { rawId }
         seenLabels.add(label.lowercase())
+        ModelCatalogGrouper.canonicalModelKey(rawId).takeIf { it.isNotEmpty() }?.let(seenCanonical::add)
+        ModelCatalogGrouper.canonicalModelKey(label).takeIf { it.isNotEmpty() }?.let(seenCanonical::add)
         result += ModelOption(
-            id = m.id.trim(),
+            id = rawId,
             label = label,
             hint = sourceHint(m.source),
-            commandValue = m.id.trim(),
+            commandValue = rawId,
         )
     }
 
-    for (m in buildList {
+    val isAgy = AgentHarness.fromAgentKind(agentKind) == AgentHarness.AGY
+    val hasDiscoveredOrchestrator = discoveredLive.any {
+        ModelCatalogGrouper.isOrchestratorModel(it.id, it.label)
+    }
+    val extraCandidates = buildList {
         if (activeModel.isNotBlank()) add(activeModel)
-        addAll(transcriptModels)
-    }) {
+        if (!(isAgy && discoveredLive.isNotEmpty())) {
+            addAll(transcriptModels)
+        }
+    }
+
+    for (m in extraCandidates) {
         val norm = m.trim()
         val lower = norm.lowercase()
-        if (norm.isBlank() || lower in seenIds || lower in seenLabels) continue
+        if (norm.isBlank()) continue
+        if (ModelCatalogGrouper.isInternalWorkerModel(norm)) continue
+        if (hasDiscoveredOrchestrator && ModelCatalogGrouper.isOrchestratorModel(norm, norm)) continue
+        val canon = ModelCatalogGrouper.canonicalModelKey(norm)
+        if (lower in seenIds || lower in seenLabels || (canon.isNotEmpty() && canon in seenCanonical)) continue
         seenIds.add(lower)
         seenLabels.add(lower)
+        if (canon.isNotEmpty()) seenCanonical.add(canon)
         result.add(0, ModelOption(norm, norm, "当前活跃", norm))
     }
 
@@ -252,6 +283,12 @@ fun modelOptionsForAgent(
             kind.contains("codex") -> listOf(
                 ModelOption("gpt-6.2-sol", "GPT-6.2 Sol", "预设"),
                 ModelOption("gpt-5.4", "GPT-5.4", "预设"),
+            )
+            kind.contains("cursor") -> listOf(
+                ModelOption("auto", "Auto (default)", "预设"),
+                ModelOption("composer-2.5", "Composer 2.5", "预设"),
+                ModelOption("claude-sonnet-5-thinking-high", "Claude Sonnet 5 1M Thinking", "预设"),
+                ModelOption("gpt-5.3-codex-high", "Codex 5.3 High", "预设"),
             )
             else -> listOf(
                 ModelOption("sonnet", "Sonnet", "预设"),
@@ -526,6 +563,57 @@ fun ModeControlSheet(
                                 contentColor = cs.onPrimaryContainer,
                             )
                             Text("/approvals 审批与沙箱模式", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                        }
+                    }
+                }
+
+                lower.contains("cursor") -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ExpressiveGroupedRow(
+                            shape = groupedItemShape(0, 1),
+                            onClick = {
+                                onDismiss()
+                                onSendKeys(listOf("shift+tab"))
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                SheetLeadingIconBadge(
+                                    icon = Icons.Rounded.Tune,
+                                    containerColor = cs.primaryContainer,
+                                    contentColor = cs.onPrimaryContainer,
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("切换执行模式 (Shift+Tab)", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                    Text(
+                                        text = "切换 Agent / Plan / Ask 模式",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ModeActionPill(
+                                icon = Icons.Rounded.Map,
+                                label = "/plan",
+                                onClick = {
+                                    onDismiss()
+                                    onPrefillCommand("/plan ")
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
@@ -911,6 +999,7 @@ fun ChatContextSheet(
                         "agy_jsonl" -> "Agy 结构化记录"
                         "claude_jsonl" -> "Claude 结构化记录"
                         "codex_jsonl" -> "Codex 结构化记录"
+                        "cursor_jsonl" -> "Cursor 结构化记录"
                         "awaiting_transcript" -> "新会话 · 等待首条对话"
                         "terminal_parsed" -> "终端输出"
                         else -> source
@@ -1113,6 +1202,7 @@ fun ModelPickerSheet(
     activeModel: String,
     activeEffort: String = "",
     activeFastMode: Boolean = false,
+    codexModel: CodexModelState? = null,
     cliVersion: String = "",
     orchestratorConfig: OrchestratorConfigDto = OrchestratorConfigDto(),
     discoveredLive: List<DiscoveredModelDto>,
@@ -1137,14 +1227,14 @@ fun ModelPickerSheet(
     val families = remember(options, agentName) {
         ModelCatalogGrouper.groupModels(options, agentName)
     }
-    val detectedEffort = remember(activeEffort, activeModel) {
+    val detectedEffort = codexModel?.effort ?: remember(activeEffort, activeModel) {
         activeEffort.ifBlank { ModelCatalogGrouper.extractEffortFromModel(activeModel).orEmpty() }
     }
 
     var customModel by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
-    var reasoningEffort by remember(detectedEffort) { mutableStateOf(detectedEffort) }
-    var fastEnabled by remember(activeFastMode) { mutableStateOf(activeFastMode) }
+    var reasoningEffort by remember(activeModel, detectedEffort) { mutableStateOf(detectedEffort) }
+    val fastEnabled = activeFastMode
     var familyFilter by remember { mutableStateOf("all") }
 
     val harness = remember(agentName) { AgentHarness.fromAgentKind(agentName) }
@@ -1223,7 +1313,7 @@ fun ModelPickerSheet(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text("模型与推理", style = MaterialTheme.typography.titleLarge)
-                    val summary = ModelCatalogGrouper.formatCompactHeaderModel(
+                    val summary = codexModel?.summary() ?: ModelCatalogGrouper.formatCompactHeaderModel(
                         activeModel = activeModel,
                         activeEffort = reasoningEffort,
                         fastMode = fastEnabled,
@@ -1246,18 +1336,9 @@ fun ModelPickerSheet(
                 )
             }
 
-            // Context-aware Reasoning Effort / Legacy Orchestrator Tier / Fast Mode control card.
-            // On Agy >= 1.5.14 with Orchestrator active, the full Planner + Executor editor lives
-            // inside the scrollable LazyColumn so small screens & 200% font scale never starve the list.
-            val activeOrchVariant = remember(activeFamily, activeModel) {
-                if (activeFamily?.isOrchestrator == true) {
-                    ModelCatalogGrouper.findActiveVariant(activeFamily, activeModel)
-                } else {
-                    null
-                }
-            }
-            val isAgyOrch = isAgy && activeFamily?.isOrchestrator == true
-            val showTopControlCard = (isAgy || isClaude || isCodex) && !(isAgyOrch && supportsAgyRoleEditor)
+            // Context-aware Reasoning Effort & Fast Mode controls for harnesses with separate options.
+            // Agy effort is encoded per model card (`Low / Med / High / xHigh`) rather than `/effort`.
+            val showTopControlCard = isClaude || isCodex
             if (showTopControlCard) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -1274,7 +1355,7 @@ fun ModelPickerSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = if (isAgyOrch) "预设调度别名 (Orchestrator)" else "推理强度 (Effort)",
+                                text = "推理强度 (Effort)",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = cs.onSurfaceVariant,
                             )
@@ -1288,7 +1369,7 @@ fun ModelPickerSheet(
                                             val cmd = if (reasoningEffort.isBlank()) {
                                                 "/model $activeModel"
                                             } else {
-                                                "/model $activeModel $reasoningEffort"
+                                                CodexModelChange(effort = reasoningEffort).command
                                             }
                                             onDismiss()
                                             onSelectModelCommand(cmd, activeModel)
@@ -1301,15 +1382,7 @@ fun ModelPickerSheet(
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                                     )
                                 }
-                            } else if (isAgyOrch && activeOrchVariant != null) {
-                                Text(
-                                    text = activeOrchVariant.effortLabel,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.sp,
-                                    color = cs.primary,
-                                )
-                            } else if (!isAgyOrch && reasoningEffort.isNotBlank()) {
+                            } else if (reasoningEffort.isNotBlank()) {
                                 Text(
                                     text = ModelCatalogGrouper.effortDisplayLabel(reasoningEffort),
                                     fontFamily = FontFamily.Monospace,
@@ -1320,27 +1393,16 @@ fun ModelPickerSheet(
                             }
                         }
 
-                        val effortOptions = when {
-                            isAgyOrch -> activeFamily?.variants.orEmpty().map {
-                                SegmentedOption(it.effortKey, it.effortLabel)
-                            }
-                            isAgy && activeFamily?.hasEffortVariants == true -> activeFamily.variants.map {
-                                SegmentedOption(it.effortKey, it.effortLabel)
-                            }
-                            isAgy -> listOf(
-                                SegmentedOption("low", "Low"),
-                                SegmentedOption("medium", "Med"),
-                                SegmentedOption("high", "High"),
-                                SegmentedOption("xhigh", "xHigh"),
-                            )
-                            isCodex -> listOf(
+                        val effortOptions = if (isCodex) {
+                            listOf(
                                 SegmentedOption("", "默认"),
                                 SegmentedOption("low", "Low"),
                                 SegmentedOption("medium", "Med"),
                                 SegmentedOption("high", "High"),
                                 SegmentedOption("xhigh", "xHigh"),
                             )
-                            else -> listOf(
+                        } else {
+                            listOf(
                                 SegmentedOption("low", "Low"),
                                 SegmentedOption("medium", "Med"),
                                 SegmentedOption("high", "High"),
@@ -1352,32 +1414,9 @@ fun ModelPickerSheet(
                         if (effortOptions.isNotEmpty()) {
                             ExpressiveSegmentedGroup(
                                 options = effortOptions,
-                                selected = if (isAgyOrch) activeOrchVariant?.effortKey.orEmpty() else reasoningEffort,
+                                selected = reasoningEffort,
                                 onSelect = { level ->
                                     when {
-                                        isAgyOrch -> {
-                                            val matched = activeFamily?.variants?.firstOrNull { it.effortKey == level }
-                                            if (matched != null) {
-                                                onDismiss()
-                                                onSelectModelCommand(
-                                                    "/model ${matched.option.commandValue}",
-                                                    matched.option.label,
-                                                )
-                                            }
-                                        }
-                                        isAgy -> {
-                                            reasoningEffort = level
-                                            val matchedVariant = activeFamily?.variants?.firstOrNull { it.effortKey == level }
-                                            onDismiss()
-                                            if (matchedVariant != null) {
-                                                onSelectModelCommand(
-                                                    "/model ${matchedVariant.option.commandValue}",
-                                                    matchedVariant.option.label,
-                                                )
-                                            } else {
-                                                onSelectEffort(level)
-                                            }
-                                        }
                                         isClaude -> {
                                             reasoningEffort = level
                                             onDismiss()
@@ -1392,18 +1431,6 @@ fun ModelPickerSheet(
                             )
                         }
 
-                        if (isAgyOrch) {
-                            Text(
-                                text = if (cliVersion.isNotBlank()) {
-                                    "远端 agy v$cliVersion 仅支持预设别名（来自 agy models），升级至 v1.5.14+ 可自选 Planner / Executor"
-                                } else {
-                                    "当前显示远端 agy models 返回的预设调度别名"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
-                            )
-                        }
-
                         if (supportsFastToggle) {
                             Row(
                                 modifier = Modifier
@@ -1411,7 +1438,6 @@ fun ModelPickerSheet(
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         val next = !fastEnabled
-                                        fastEnabled = next
                                         onDismiss()
                                         onToggleFastMode(next)
                                     }
@@ -1440,7 +1466,7 @@ fun ModelPickerSheet(
                                         color = cs.onSurface,
                                     )
                                     Text(
-                                        text = "优先低延迟输出 (/fast)",
+                                        text = if (isCodex) "优先低延迟输出" else "优先低延迟输出 (/fast)",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = cs.onSurfaceVariant,
                                     )
@@ -1448,7 +1474,6 @@ fun ModelPickerSheet(
                                 Switch(
                                     checked = fastEnabled,
                                     onCheckedChange = { next ->
-                                        fastEnabled = next
                                         onDismiss()
                                         onToggleFastMode(next)
                                     },
@@ -1459,48 +1484,52 @@ fun ModelPickerSheet(
                 }
             }
 
-            if (isAgy && families.size > 2) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val hasOrch = families.any { it.isOrchestrator }
-                    val filterItems = buildList {
-                        add("all" to "全部")
-                        add("gemini" to "Gemini")
-                        if (hasOrch) add("orchestrator" to "Orchestrator")
-                        add("claude" to "Claude")
-                    }
-                    filterItems.forEach { (key, label) ->
-                        val selected = familyFilter == key
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
-                                .clickable {
-                                    familyFilter = key
-                                    if (key == "orchestrator" && supportsAgyRoleEditor) {
-                                        editingOrchestrator = true
+            if (isAgy) {
+                val hasGemini = families.any { it.brandKey == "gemini" && !it.isOrchestrator }
+                val hasOrch = families.any { it.isOrchestrator }
+                val hasClaude = families.any { it.brandKey == "claude" }
+                val filterItems = buildList {
+                    add("all" to "全部")
+                    if (hasGemini) add("gemini" to "Gemini")
+                    if (hasOrch) add("orchestrator" to "Orchestrator")
+                    if (hasClaude) add("claude" to "Claude")
+                }
+                if (filterItems.size > 2) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        filterItems.forEach { (key, label) ->
+                            val selected = familyFilter == key
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
+                                    .clickable {
+                                        familyFilter = key
+                                        if (key == "orchestrator" && supportsAgyRoleEditor) {
+                                            editingOrchestrator = true
+                                        }
                                     }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                maxLines = 1,
-                            )
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (families.size > 5) {
+            if (families.size > 8) {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
@@ -1592,8 +1621,8 @@ fun ModelPickerSheet(
                                 return@ExpressiveGroupedRow
                             }
                             val chosen = defaultOption ?: return@ExpressiveGroupedRow
-                            val cmd = if (isCodex && reasoningEffort.isNotBlank()) {
-                                "/model ${chosen.commandValue} $reasoningEffort"
+                            val cmd = if (isCodex) {
+                                CodexModelChange(model = chosen.commandValue, effort = reasoningEffort).command
                             } else {
                                 "/model ${chosen.commandValue}"
                             }
@@ -1689,7 +1718,7 @@ fun ModelPickerSheet(
                                 } else if (isSelected) {
                                     Icon(
                                         Icons.Rounded.Check,
-                                        contentDescription = null,
+                                        contentDescription = "当前模型",
                                         tint = cs.onPrimaryContainer,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -1761,11 +1790,11 @@ fun ModelPickerSheet(
                     modifier = Modifier.weight(1f),
                 )
                 Button(
-                    enabled = customModel.isNotBlank(),
+                    enabled = if (isCodex) CodexModelChange.validModelId(customModel.trim()) else customModel.isNotBlank(),
                     onClick = {
                         val target = customModel.trim()
-                        val cmd = if (isCodex && reasoningEffort.isNotBlank()) {
-                            "/model $target $reasoningEffort"
+                        val cmd = if (isCodex) {
+                            CodexModelChange(model = target, effort = reasoningEffort).command
                         } else {
                             "/model $target"
                         }

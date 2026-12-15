@@ -23,7 +23,7 @@
 
 - **原生 Material 3 & Material You**：支持深色、浅色与 Android 12+ 壁纸动态取色，界面采用系统默认字体。v3.12.1 起，普通桌面图标的箭头跟随 Android 12+ 系统配色，光标保持白色。启用主题图标后，桌面会统一为箭头和光标着色。
 - **Rust 原生 SSH2 + `termlib` 终端底座**：基于 `russh`（纯 Rust + `ring`）通过直接 JNI 吐出有界原始 PTY 字节流，配合 `TerminalSessionHost` 为每个会话独立维护 `libvterm` 状态机与后台字节泵，支持密码与 Ed25519 / PEM 私钥认证、Android Keystore AES-256-GCM 加密存储、内置一键生成 Ed25519 密钥对。
-- **移动端深度终端交互**：支持 TrueColor / 256 色 / CJK 双宽字符与框线自绘、惯性滚动、长按拖选（放大镜与水滴手柄，按字/词/行切换）、自动识别终端 URL 与远端文件路径并直达 Sora 编辑器、鼠标上报、DECCKM、Bracketed Paste（含多行粘贴安全确认）、OSC 52/133、中文组合输入浮层，以及两页单行免滚 `ExtraKeysBar`（`CTRL`/`ALT`/`SHIFT` 单击粘滞与双击/长按锁定、方向键长按连发、选中态操作条）。
+- **移动端深度终端交互**：支持 TrueColor / 256 色 / CJK 双宽字符与框线自绘、惯性滚动、触摸点击与上下滑动鼠标上报（适配 `tmux` / `vim` / `less` / AI TUI）、长按拖选（放大镜与水滴手柄，按字/词/行切换）、自动识别终端 URL 与远端文件路径并直达 Sora 编辑器、DECCKM、Bracketed Paste（含多行粘贴安全确认）、OSC 52/133、中文组合输入浮层，以及可自定义的两页单行免滚 `ExtraKeysBar`（支持预设快捷添加与自定义文本/命令/`Ctrl` 组合、`CTRL`/`ALT`/`SHIFT` 单击粘滞与双击/长按锁定、方向键长按连发、选中态操作条）。
 - **终端字体完全可定制**：内置 `JetBrains Mono`，可随时切换系统等宽或导入手机本地任意 `.ttf` / `.otf` 字体，并实时调节字号与默认光标样式（竖线 / 方块 / 下划线）。
 - **可靠的 Herdr 自动探测**：自动同时检测远端 **Herdr Core (`hc`)** 与 **Herdr 服务端 (`herdr`)**，覆盖 `~/.local/bin`、`~/.cargo/bin`、`~/.herdr/bin`、`~/bin`、`/opt/homebrew/bin`、`/usr/local/bin`、`~/.nix-profile/bin`、`/snap/bin` 等非交互 SSH 常见路径，一键直连活跃会话或在终端安装。
 - **后台保活与灵动岛 / 实况通知**：内置 Foreground Service 保持长连接活跃，已接入 Android 16 Live Updates（`requestPromotedOngoing`）与小米澎湃 OS 焦点通知元数据，支持查看 Agent 状态与一键断开。

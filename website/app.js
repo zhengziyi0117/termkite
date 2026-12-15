@@ -20,13 +20,13 @@
       featuresSub: '极简 Rust 引擎配纯原生 Jetpack Compose，快、轻、顺手。',
       f1Title: '极简 Rust 核心 + 原生 Compose',
       f1Desc:
-        '彻底告别 WebView 与 JS 运行时。基于 ConnectBot termlib (libvterm) + Rust (russh) 直接 JNI 流式传输，支持原生水滴选区、URL/文件直达与 Compose 流畅渲染。',
+        '彻底告别 WebView 与 JS 运行时。基于 ConnectBot termlib (libvterm) + Rust (russh) 直接 JNI 流式传输，支持触摸点击与滑动鼠标上报、可自定义快捷键栏、原生水滴选区与 URL/文件直达。',
       f2Title: 'Tailscale & MagicDNS 直连',
       f2Desc:
         '复用本机已连接的 Tailscale 网络，直接输入 MagicDNS 主机名或 100.x 私网 IP 秒连内网服务器，内置 Ed25519 密钥生成与 Keystore 加密存储。',
-      f3Title: '可靠 Herdr 多路径自动探测',
+      f3Title: '原生 Herdr AI 控制台与多路径探测',
       f3Desc:
-        '自动同时识别远端 Herdr Core (hc) 与 Legacy (herdr)，覆盖 ~/.local/bin、~/.cargo/bin、Homebrew 与 Nix 等常见路径，一键直连活跃会话。',
+        '免进终端即可操控 agy / claude / codex / cursor 等远端 AI 会话，自动过滤分屏伴随终端、发现真实模型与配额，并覆盖常见路径一键直连。',
       f4Title: 'Material You + 终端字体自定义',
       f4Desc:
         'Android 12+ 支持动态配色，普通桌面图标的箭头跟随系统配色，光标保持白色。终端可选 JetBrains Mono、系统等宽字体或导入本地 .ttf / .otf 字体。',
@@ -75,13 +75,13 @@
       featuresSub: 'Minimal Rust core paired with pure Jetpack Compose Material 3 — fast, tiny, and focused.',
       f1Title: 'Minimal Rust Core + Jetpack Compose',
       f1Desc:
-        'Zero WebView or JS runtime overhead. Powered by ConnectBot termlib (libvterm) + Rust (russh) over direct JNI streaming, with native selection handles, URL/file opening, and Compose rendering.',
+        'Zero WebView or JS runtime overhead. Powered by ConnectBot termlib (libvterm) + Rust (russh) over direct JNI streaming, with touch mouse click/scroll reporting, customizable ExtraKeys shortcuts, native selection handles, and URL/file opening.',
       f2Title: 'Tailscale & MagicDNS Ready',
       f2Desc:
         'Uses your device’s active Tailscale network directly—connect by MagicDNS hostname or 100.x IP, with built-in Ed25519 keygen and Android Keystore encryption.',
-      f3Title: 'Reliable Herdr Auto-Detection',
+      f3Title: 'Native Herdr AI Console & Auto-Detection',
       f3Desc:
-        'Automatically probes both Herdr Core (hc) and Legacy (herdr) across ~/.local/bin, ~/.cargo/bin, Homebrew, and Nix paths for one-tap session attach.',
+        'Control remote agy, claude, codex, and cursor AI sessions natively outside the terminal with split-shell filtering, live model/quota discovery, and multi-path probing.',
       f4Title: 'Material You + Custom Terminal Fonts',
       f4Desc:
         'On Android 12+, the standard app icon uses the system accent for its arrow and keeps the cursor white. Choose JetBrains Mono, the system monospace font, or a local .ttf or .otf file for the terminal.',

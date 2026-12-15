@@ -18,13 +18,15 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -59,11 +61,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.data.ModifierKeyState
+import io.github.zhengziyi0117.termkite.data.TerminalKeyKind
+import io.github.zhengziyi0117.termkite.data.TerminalKeySpec
 import io.github.zhengziyi0117.termkite.data.TerminalModifierState
+import io.github.zhengziyi0117.termkite.data.TerminalShortcutDefaults
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -79,6 +85,8 @@ fun ExtraKeysBar(
     imeVisible: Boolean,
     selectionActive: Boolean,
     composeActive: Boolean,
+    primaryKeys: List<TerminalKeySpec>,
+    secondaryKeys: List<TerminalKeySpec>,
     onToggleKeyboard: () -> Unit,
     onPaste: () -> Unit,
     onToggleSelection: () -> Unit,
@@ -87,18 +95,23 @@ fun ExtraKeysBar(
     onSelectAllVisible: () -> Unit,
     onOpenSelectedTarget: () -> Unit,
     onClearSelection: () -> Unit,
+    onSendRawBytes: (ByteArray) -> Unit,
+    onOpenShortcutEditor: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var page by remember { mutableIntStateOf(0) }
 
+    val resolvedPrimary = primaryKeys.ifEmpty { TerminalShortcutDefaults.defaultPrimaryKeys }
+    val resolvedSecondary = secondaryKeys.ifEmpty { TerminalShortcutDefaults.defaultSecondaryKeys }
+
     fun syncComposeShortcutMode() {
         composeController?.syncImeShortcutInputMode(modifierState.toImeShortcutInputMode())
     }
 
-    fun dispatchVTermKey(vtermKey: Int) {
-        val mods = modifierState.toVTermModifierMask()
+    fun dispatchVTermKey(vtermKey: Int, extraMods: Int = 0) {
+        val mods = modifierState.toVTermModifierMask() or extraMods
         runCatching { emulator.dispatchKey(mods, vtermKey) }
         modifierState.clearTransients()
         syncComposeShortcutMode()
@@ -109,6 +122,167 @@ fun ExtraKeysBar(
         runCatching { emulator.dispatchCharacter(mods, ch.code) }
         modifierState.clearTransients()
         syncComposeShortcutMode()
+    }
+
+    @Composable
+    fun RenderDynamicKey(spec: TerminalKeySpec, keyModifier: Modifier) {
+        val labelLen = spec.label.length
+        val fontSize = when {
+            labelLen >= 4 -> 10.sp
+            labelLen == 3 -> 10.5.sp
+            spec.label in setOf("←", "↓", "↑", "→", "⇧") -> 12.sp
+            else -> 11.sp
+        }
+        val desc = TerminalShortcutDefaults.describeKey(spec)
+        when (spec.kind) {
+            TerminalKeyKind.MODIFIER -> {
+                when (spec.value.uppercase()) {
+                    "CTRL" -> ModifierKeyCap(
+                        label = spec.label,
+                        state = modifierState.ctrlState,
+                        contentDesc = desc,
+                        fontSize = fontSize,
+                        modifier = keyModifier,
+                        onTap = {
+                            modifierState.tapCtrl()
+                            syncComposeShortcutMode()
+                        },
+                        onLongPress = {
+                            modifierState.longPressCtrl()
+                            syncComposeShortcutMode()
+                        },
+                    )
+                    "ALT" -> ModifierKeyCap(
+                        label = spec.label,
+                        state = modifierState.altState,
+                        contentDesc = desc,
+                        fontSize = fontSize,
+                        modifier = keyModifier,
+                        onTap = {
+                            modifierState.tapAlt()
+                            syncComposeShortcutMode()
+                        },
+                        onLongPress = {
+                            modifierState.longPressAlt()
+                            syncComposeShortcutMode()
+                        },
+                    )
+                    else -> ModifierKeyCap(
+                        label = spec.label,
+                        state = modifierState.shiftState,
+                        contentDesc = desc,
+                        fontSize = fontSize,
+                        modifier = keyModifier,
+                        onTap = {
+                            modifierState.tapShift()
+                            syncComposeShortcutMode()
+                        },
+                        onLongPress = {
+                            modifierState.longPressShift()
+                            syncComposeShortcutMode()
+                        },
+                    )
+                }
+            }
+
+            TerminalKeyKind.VTERM_KEY -> {
+                val trigger: () -> Unit = {
+                    if (spec.value.equals("SHIFT_TAB", ignoreCase = true)) {
+                        dispatchVTermKey(VTermKey.TAB, extraMods = 1)
+                    } else {
+                        val code = TerminalShortcutDefaults.resolveVTermKeyCode(spec.value)
+                        if (code != null) {
+                            dispatchVTermKey(code)
+                        }
+                    }
+                }
+                if (spec.repeatable) {
+                    RepeatableKeyCap(
+                        label = spec.label,
+                        contentDesc = desc,
+                        fontSize = fontSize,
+                        modifier = keyModifier,
+                        onTrigger = trigger,
+                    )
+                } else {
+                    ActionKeyCap(
+                        label = spec.label,
+                        contentDesc = desc,
+                        fontSize = fontSize,
+                        modifier = keyModifier,
+                        onClick = trigger,
+                    )
+                }
+            }
+
+            TerminalKeyKind.CTRL_CHAR -> {
+                ActionKeyCap(
+                    label = spec.label,
+                    contentDesc = desc,
+                    fontSize = fontSize,
+                    modifier = keyModifier,
+                    onClick = {
+                        val ch = spec.value.trim().lowercase().firstOrNull() ?: 'c'
+                        dispatchChar(ch, forceCtrl = true)
+                    },
+                )
+            }
+
+            TerminalKeyKind.ACTION -> {
+                when (spec.value.uppercase()) {
+                    "COMPOSE" -> ActionKeyCap(
+                        label = spec.label,
+                        contentDesc = if (composeActive) "关闭中文组合输入浮层" else desc,
+                        active = composeActive,
+                        fontSize = fontSize,
+                        modifier = keyModifier,
+                        onClick = { composeController?.toggleComposeMode() },
+                    )
+                    "SELECTION" -> ActionKeyCap(
+                        label = spec.label,
+                        contentDesc = desc,
+                        fontSize = fontSize,
+                        modifier = keyModifier,
+                        onClick = onToggleSelection,
+                    )
+                    "PASTE" -> ActionKeyCap(
+                        label = spec.label,
+                        contentDesc = desc,
+                        fontSize = fontSize,
+                        modifier = keyModifier,
+                        onClick = onPaste,
+                    )
+                    else -> ActionKeyCap(
+                        label = spec.label,
+                        contentDesc = desc,
+                        fontSize = fontSize,
+                        modifier = keyModifier,
+                        onClick = {},
+                    )
+                }
+            }
+
+            TerminalKeyKind.TEXT -> {
+                ActionKeyCap(
+                    label = spec.label,
+                    contentDesc = desc,
+                    fontSize = fontSize,
+                    modifier = keyModifier,
+                    onClick = {
+                        if (!spec.sendEnter && spec.value.length == 1) {
+                            dispatchChar(spec.value[0])
+                        } else {
+                            val bytes = TerminalShortcutDefaults.encodeTextShortcut(spec)
+                            if (bytes.isNotEmpty()) {
+                                onSendRawBytes(bytes)
+                            }
+                            modifierState.clearTransients()
+                            syncComposeShortcutMode()
+                        }
+                    },
+                )
+            }
+        }
     }
 
     Surface(
@@ -136,7 +310,7 @@ fun ExtraKeysBar(
                         icon = Icons.Rounded.ContentCopy,
                         highlighted = true,
                         contentDesc = "复制选中文本",
-                        weight = 1.15f,
+                        modifier = Modifier.weight(1.15f),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onCopySelection()
@@ -147,7 +321,7 @@ fun ExtraKeysBar(
                         icon = null,
                         highlighted = false,
                         contentDesc = "切换按字、按词或按行选择",
-                        weight = 1.15f,
+                        modifier = Modifier.weight(1.15f),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onToggleSelectionMode()
@@ -158,7 +332,7 @@ fun ExtraKeysBar(
                         icon = Icons.Rounded.SelectAll,
                         highlighted = false,
                         contentDesc = "全选当前屏幕",
-                        weight = 1f,
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectAllVisible()
@@ -169,7 +343,7 @@ fun ExtraKeysBar(
                         icon = Icons.AutoMirrored.Rounded.OpenInNew,
                         highlighted = false,
                         contentDesc = "打开选中链接或文件",
-                        weight = 1f,
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenSelectedTarget()
@@ -180,7 +354,7 @@ fun ExtraKeysBar(
                         icon = Icons.Rounded.Close,
                         highlighted = false,
                         contentDesc = "取消文本选择",
-                        weight = 0.95f,
+                        modifier = Modifier.weight(0.95f),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onClearSelection()
@@ -195,90 +369,60 @@ fun ExtraKeysBar(
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ActionKeyCap(
-                        label = "ESC",
-                        contentDesc = "Escape",
-                        weight = 1.0f,
-                        onClick = { dispatchVTermKey(VTermKey.ESCAPE) },
-                    )
-                    ActionKeyCap(
-                        label = "TAB",
-                        contentDesc = "Tab",
-                        weight = 1.0f,
-                        onClick = { dispatchVTermKey(VTermKey.TAB) },
-                    )
-                    ModifierKeyCap(
-                        label = "CTRL",
-                        state = modifierState.ctrlState,
-                        contentDesc = "Ctrl 修饰键，双击或长按锁定",
-                        weight = 1.2f,
-                        onTap = {
-                            modifierState.tapCtrl()
-                            syncComposeShortcutMode()
-                        },
-                        onLongPress = {
-                            modifierState.longPressCtrl()
-                            syncComposeShortcutMode()
-                        },
-                    )
-                    ModifierKeyCap(
-                        label = "ALT",
-                        state = modifierState.altState,
-                        contentDesc = "Alt 修饰键，双击或长按锁定",
-                        weight = 1.0f,
-                        onTap = {
-                            modifierState.tapAlt()
-                            syncComposeShortcutMode()
-                        },
-                        onLongPress = {
-                            modifierState.longPressAlt()
-                            syncComposeShortcutMode()
-                        },
-                    )
-                    RepeatableKeyCap(
-                        label = "←",
-                        contentDesc = "左方向键，长按连发",
-                        weight = 0.9f,
-                        onTrigger = { dispatchVTermKey(VTermKey.LEFT) },
-                    )
-                    RepeatableKeyCap(
-                        label = "↓",
-                        contentDesc = "下方向键，长按连发",
-                        weight = 0.9f,
-                        onTrigger = { dispatchVTermKey(VTermKey.DOWN) },
-                    )
-                    RepeatableKeyCap(
-                        label = "↑",
-                        contentDesc = "上方向键，长按连发",
-                        weight = 0.9f,
-                        onTrigger = { dispatchVTermKey(VTermKey.UP) },
-                    )
-                    RepeatableKeyCap(
-                        label = "→",
-                        contentDesc = "右方向键，长按连发",
-                        weight = 0.9f,
-                        onTrigger = { dispatchVTermKey(VTermKey.RIGHT) },
-                    )
-                    ActionKeyCap(
-                        label = "^C",
-                        contentDesc = "发送中断 Ctrl+C",
-                        weight = 0.95f,
-                        onClick = { dispatchChar('c', forceCtrl = true) },
-                    )
-                    ActionKeyCap(
-                        label = "符",
-                        active = composeActive,
-                        contentDesc = "更多符号与工具键",
-                        weight = 0.9f,
-                        onClick = { page = 1 },
-                    )
-                    IconKeyCap(
-                        icon = if (imeVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
-                        contentDesc = if (imeVisible) "收起系统键盘" else "展开系统键盘",
-                        active = imeVisible,
-                        weight = 0.95f,
-                        onClick = onToggleKeyboard,
-                    )
+                    if (resolvedPrimary.size <= 9) {
+                        resolvedPrimary.forEach { spec ->
+                            RenderDynamicKey(
+                                spec = spec,
+                                keyModifier = Modifier.weight(keyCapWeight(spec)),
+                            )
+                        }
+                        ActionKeyCap(
+                            label = "符",
+                            active = composeActive,
+                            contentDesc = "更多符号与工具键（长按自定义快捷键）",
+                            modifier = Modifier.weight(0.9f),
+                            onLongClick = onOpenShortcutEditor,
+                            onClick = { page = 1 },
+                        )
+                        IconKeyCap(
+                            icon = if (imeVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
+                            contentDesc = if (imeVisible) "收起系统键盘" else "展开系统键盘",
+                            active = imeVisible,
+                            modifier = Modifier.weight(0.95f),
+                            onClick = onToggleKeyboard,
+                        )
+                    } else {
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            itemsIndexed(
+                                resolvedPrimary,
+                                key = { idx, item -> "p_${item.id}_$idx" },
+                            ) { _, spec ->
+                                RenderDynamicKey(
+                                    spec = spec,
+                                    keyModifier = Modifier.defaultMinSize(minWidth = 38.dp),
+                                )
+                            }
+                        }
+                        ActionKeyCap(
+                            label = "符",
+                            active = composeActive,
+                            contentDesc = "更多符号与工具键（长按自定义快捷键）",
+                            modifier = Modifier.width(34.dp),
+                            onLongClick = onOpenShortcutEditor,
+                            onClick = { page = 1 },
+                        )
+                        IconKeyCap(
+                            icon = if (imeVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
+                            contentDesc = if (imeVisible) "收起系统键盘" else "展开系统键盘",
+                            active = imeVisible,
+                            modifier = Modifier.width(36.dp),
+                            onClick = onToggleKeyboard,
+                        )
+                    }
                 }
             } else {
                 Row(
@@ -288,121 +432,80 @@ fun ExtraKeysBar(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ModifierKeyCap(
-                        label = "⇧",
-                        state = modifierState.shiftState,
-                        contentDesc = "Shift 修饰键，双击或长按锁定",
-                        weight = 0.95f,
-                        fontSize = 12.sp,
-                        onTap = {
-                            modifierState.tapShift()
-                            syncComposeShortcutMode()
-                        },
-                        onLongPress = {
-                            modifierState.longPressShift()
-                            syncComposeShortcutMode()
-                        },
-                    )
-                    RepeatableKeyCap(
-                        label = "Home",
-                        contentDesc = "Home 键，长按连发",
-                        weight = 1.1f,
-                        fontSize = 10.sp,
-                        onTrigger = { dispatchVTermKey(VTermKey.HOME) },
-                    )
-                    RepeatableKeyCap(
-                        label = "End",
-                        contentDesc = "End 键，长按连发",
-                        weight = 1.0f,
-                        fontSize = 10.sp,
-                        onTrigger = { dispatchVTermKey(VTermKey.END) },
-                    )
-                    RepeatableKeyCap(
-                        label = "PgU",
-                        contentDesc = "Page Up，长按连发",
-                        weight = 1.05f,
-                        fontSize = 10.sp,
-                        onTrigger = { dispatchVTermKey(VTermKey.PAGEUP) },
-                    )
-                    RepeatableKeyCap(
-                        label = "PgD",
-                        contentDesc = "Page Down，长按连发",
-                        weight = 1.05f,
-                        fontSize = 10.sp,
-                        onTrigger = { dispatchVTermKey(VTermKey.PAGEDOWN) },
-                    )
-                    ActionKeyCap(
-                        label = "|",
-                        contentDesc = "管道符",
-                        weight = 0.75f,
-                        fontSize = 11.5.sp,
-                        onClick = { dispatchChar('|') },
-                    )
-                    ActionKeyCap(
-                        label = "/",
-                        contentDesc = "斜杠",
-                        weight = 0.75f,
-                        fontSize = 11.5.sp,
-                        onClick = { dispatchChar('/') },
-                    )
-                    ActionKeyCap(
-                        label = "-",
-                        contentDesc = "连字符",
-                        weight = 0.75f,
-                        fontSize = 11.5.sp,
-                        onClick = { dispatchChar('-') },
-                    )
-                    ActionKeyCap(
-                        label = "~",
-                        contentDesc = "波浪号",
-                        weight = 0.75f,
-                        fontSize = 11.5.sp,
-                        onClick = { dispatchChar('~') },
-                    )
-                    ActionKeyCap(
-                        label = "拼",
-                        active = composeActive,
-                        contentDesc = if (composeActive) "关闭中文组合输入浮层" else "开启中文组合输入浮层",
-                        weight = 0.9f,
-                        fontSize = 11.sp,
-                        onClick = {
-                            composeController?.toggleComposeMode()
-                        },
-                    )
-                    ActionKeyCap(
-                        label = "选",
-                        contentDesc = "文本选择模式",
-                        weight = 0.9f,
-                        fontSize = 11.sp,
-                        onClick = onToggleSelection,
-                    )
-                    ActionKeyCap(
-                        label = "贴",
-                        contentDesc = "粘贴剪贴板",
-                        weight = 0.9f,
-                        fontSize = 11.sp,
-                        onClick = onPaste,
-                    )
-                    ActionKeyCap(
-                        label = "主",
-                        contentDesc = "返回主快捷键页",
-                        weight = 0.9f,
-                        fontSize = 11.sp,
-                        onClick = { page = 0 },
-                    )
+                    if (resolvedSecondary.size <= 13) {
+                        resolvedSecondary.forEach { spec ->
+                            RenderDynamicKey(
+                                spec = spec,
+                                keyModifier = Modifier.weight(keyCapWeight(spec, compact = true)),
+                            )
+                        }
+                        ActionKeyCap(
+                            label = "主",
+                            contentDesc = "返回主快捷键页（长按自定义快捷键）",
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(0.9f),
+                            onLongClick = onOpenShortcutEditor,
+                            onClick = { page = 0 },
+                        )
+                    } else {
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            itemsIndexed(
+                                resolvedSecondary,
+                                key = { idx, item -> "s_${item.id}_$idx" },
+                            ) { _, spec ->
+                                RenderDynamicKey(
+                                    spec = spec,
+                                    keyModifier = Modifier.defaultMinSize(minWidth = 38.dp),
+                                )
+                            }
+                        }
+                        ActionKeyCap(
+                            label = "主",
+                            contentDesc = "返回主快捷键页（长按自定义快捷键）",
+                            fontSize = 11.sp,
+                            modifier = Modifier.width(34.dp),
+                            onLongClick = onOpenShortcutEditor,
+                            onClick = { page = 0 },
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+private fun keyCapWeight(spec: TerminalKeySpec, compact: Boolean = false): Float = when (spec.kind) {
+    TerminalKeyKind.MODIFIER -> when (spec.value.uppercase()) {
+        "CTRL" -> 1.2f
+        "ALT" -> 1.0f
+        else -> 0.95f
+    }
+    TerminalKeyKind.VTERM_KEY -> when (spec.value.uppercase()) {
+        "ESCAPE", "TAB" -> 1.0f
+        "HOME", "END", "PAGEUP", "PAGEDOWN", "SHIFT_TAB" -> 1.05f
+        "LEFT", "DOWN", "UP", "RIGHT" -> 0.9f
+        else -> 0.95f
+    }
+    TerminalKeyKind.CTRL_CHAR -> 0.95f
+    TerminalKeyKind.ACTION -> 0.9f
+    TerminalKeyKind.TEXT -> when {
+        spec.label.length == 1 -> if (compact) 0.75f else 0.85f
+        spec.label.length >= 3 -> 1.15f
+        else -> 0.95f
+    }
+}
+
 @Composable
-private fun RowScope.SelectionActionCap(
+private fun SelectionActionCap(
     label: String,
     icon: ImageVector?,
     highlighted: Boolean,
     contentDesc: String,
-    weight: Float,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -421,8 +524,7 @@ private fun RowScope.SelectionActionCap(
     val fg = if (highlighted) cs.onPrimaryContainer else cs.onSurface
 
     Box(
-        modifier = Modifier
-            .weight(weight)
+        modifier = modifier
             .height(40.dp)
             .clip(RoundedCornerShape(corner))
             .background(bg)
@@ -462,13 +564,16 @@ private fun RowScope.SelectionActionCap(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RowScope.ActionKeyCap(
+private fun ActionKeyCap(
     label: String,
     contentDesc: String,
-    weight: Float,
+    modifier: Modifier = Modifier,
     active: Boolean = false,
     fontSize: TextUnit = 11.sp,
+    horizontalPadding: Dp = 4.dp,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -496,8 +601,7 @@ private fun RowScope.ActionKeyCap(
     )
 
     Box(
-        modifier = Modifier
-            .weight(weight)
+        modifier = modifier
             .height(40.dp)
             .clip(RoundedCornerShape(corner))
             .background(bg)
@@ -505,7 +609,7 @@ private fun RowScope.ActionKeyCap(
                 contentDescription = contentDesc
                 selected = active
             }
-            .clickable(
+            .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
@@ -513,7 +617,16 @@ private fun RowScope.ActionKeyCap(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
                 },
-            ),
+                onLongClick = if (onLongClick != null) {
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClick()
+                    }
+                } else {
+                    null
+                },
+            )
+            .padding(horizontal = horizontalPadding),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -530,11 +643,11 @@ private fun RowScope.ActionKeyCap(
 }
 
 @Composable
-private fun RowScope.IconKeyCap(
+private fun IconKeyCap(
     icon: ImageVector,
     contentDesc: String,
     active: Boolean,
-    weight: Float,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -562,8 +675,7 @@ private fun RowScope.IconKeyCap(
     )
 
     Box(
-        modifier = Modifier
-            .weight(weight)
+        modifier = modifier
             .height(40.dp)
             .clip(RoundedCornerShape(corner))
             .background(bg)
@@ -593,11 +705,11 @@ private fun RowScope.IconKeyCap(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RowScope.ModifierKeyCap(
+private fun ModifierKeyCap(
     label: String,
     state: ModifierKeyState,
     contentDesc: String,
-    weight: Float,
+    modifier: Modifier = Modifier,
     fontSize: TextUnit = 11.sp,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
@@ -631,8 +743,7 @@ private fun RowScope.ModifierKeyCap(
     )
 
     Box(
-        modifier = Modifier
-            .weight(weight)
+        modifier = modifier
             .height(40.dp)
             .clip(RoundedCornerShape(corner))
             .background(bg)
@@ -650,7 +761,8 @@ private fun RowScope.ModifierKeyCap(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onLongPress()
                 },
-            ),
+            )
+            .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -667,10 +779,10 @@ private fun RowScope.ModifierKeyCap(
 }
 
 @Composable
-private fun RowScope.RepeatableKeyCap(
+private fun RepeatableKeyCap(
     label: String,
     contentDesc: String,
-    weight: Float,
+    modifier: Modifier = Modifier,
     fontSize: TextUnit = 12.sp,
     onTrigger: () -> Unit,
 ) {
@@ -689,8 +801,7 @@ private fun RowScope.RepeatableKeyCap(
     )
 
     Box(
-        modifier = Modifier
-            .weight(weight)
+        modifier = modifier
             .height(40.dp)
             .clip(RoundedCornerShape(corner))
             .background(bg)
@@ -703,7 +814,8 @@ private fun RowScope.RepeatableKeyCap(
                     pressed = isDown
                 },
                 onTrigger = onTrigger,
-            ),
+            )
+            .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

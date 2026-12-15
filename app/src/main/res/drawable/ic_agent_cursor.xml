@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Outer hexagon cube silhouette -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M12,1.75L21,6.95V17.35L12,22.55L3,17.35V6.95L12,1.75ZM12,3.6L4.6,7.87V16.43L12,20.7L19.4,16.43V7.87L12,3.6Z" />
+    <!-- Inner Cursor pointer triangle prism pointing toward center -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,6.2L17.9,9.6L12,13.0V19.6L6.1,9.6L12,6.2Z" />
+</vector>
