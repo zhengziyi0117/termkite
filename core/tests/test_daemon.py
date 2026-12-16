@@ -256,7 +256,11 @@ class DaemonMockIntegrationTests(unittest.TestCase):
         self.assertTrue(os.path.exists(sock_path))
         self.assertEqual(os.stat(sock_path).st_mode & 0o777, 0o600)
         health = rpc(self.root_dir, "daemon/health")
-        self.assertEqual(health["version"], 3)
+        daemon_dir = os.path.dirname(DAEMON_SCRIPT)
+        if daemon_dir not in sys.path:
+            sys.path.insert(0, daemon_dir)
+        from tk_common import DAEMON_VERSION
+        self.assertEqual(health["version"], DAEMON_VERSION)
 
     def test_scope_mismatch_does_not_resume_another_project(self):
         for harness in ("agy", "codex"):
