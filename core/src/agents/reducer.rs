@@ -1,6 +1,7 @@
 use super::{
     activities::ActivityTracker,
     events::{AgentEvent, Call},
+    tools::compute_tps,
     ChatContextInfo, ChatMessage, ParsedTranscript,
 };
 use std::collections::HashMap;
@@ -10,16 +11,30 @@ use std::collections::HashMap;
 pub(super) struct Reducer {
     prefix: &'static str,
     messages: Vec<ChatMessage>,
+    turn_timings: Vec<(u64, u64)>,
     calls: HashMap<String, Option<(usize, usize)>>,
     pub activities: ActivityTracker,
+    session_timed_output: u64,
+    session_timed_duration_ms: u64,
+    last_step_tps: f32,
+    min_tps_duration_ms: u64,
+    min_tps_tokens: u64,
 }
 
 impl Reducer {
     pub fn new(prefix: &'static str) -> Self {
         Self {
             prefix,
+            min_tps_duration_ms: 1_000,
+            min_tps_tokens: 20,
             ..Self::default()
         }
+    }
+
+    pub fn with_tps_thresholds(mut self, min_duration_ms: u64, min_tokens: u64) -> Self {
+        self.min_tps_duration_ms = min_duration_ms;
+        self.min_tps_tokens = min_tokens;
+        self
     }
 
     pub fn apply(&mut self, event: AgentEvent) {
@@ -75,6 +90,50 @@ impl Reducer {
         });
     }
 
+    pub fn record_usage(
+        &mut self,
+        input_tokens: u64,
+        cache_read_tokens: u64,
+        output_tokens: u64,
+    ) {
+        if let Some(msg) = self
+            .messages
+            .last_mut()
+            .filter(|m| m.role == "assistant" && !m.id.starts_with("a-compact"))
+        {
+            msg.input_tokens = msg.input_tokens.saturating_add(input_tokens);
+            msg.cache_read_tokens = msg.cache_read_tokens.saturating_add(cache_read_tokens);
+            msg.output_tokens = msg.output_tokens.saturating_add(output_tokens);
+        }
+    }
+
+    pub fn record_timed_step(&mut self, output_tokens: u64, duration_ms: u64) {
+        if duration_ms == 0 || duration_ms > 600_000 || output_tokens == 0 {
+            return;
+        }
+        self.session_timed_output = self.session_timed_output.saturating_add(output_tokens);
+        self.session_timed_duration_ms = self.session_timed_duration_ms.saturating_add(duration_ms);
+        let step_tps = compute_tps(
+            output_tokens,
+            duration_ms,
+            self.min_tps_duration_ms,
+            self.min_tps_tokens,
+        );
+        if step_tps > 0.0 {
+            self.last_step_tps = step_tps;
+        }
+        if let Some(idx) = self
+            .messages
+            .iter()
+            .rposition(|m| m.role == "assistant" && !m.id.starts_with("a-compact"))
+        {
+            if let Some(slot) = self.turn_timings.get_mut(idx) {
+                slot.0 = slot.0.saturating_add(output_tokens);
+                slot.1 = slot.1.saturating_add(duration_ms);
+            }
+        }
+    }
+
     fn push(&mut self, prefix: &str, role: &str, text: String) {
         self.messages.push(ChatMessage {
             id: format!("{prefix}-{}", self.messages.len() + 1),
@@ -82,7 +141,9 @@ impl Reducer {
             text,
             thinking: String::new(),
             tools: Vec::new(),
+            ..Default::default()
         });
+        self.turn_timings.push((0, 0));
     }
 
     pub fn finish(
@@ -91,8 +152,29 @@ impl Reducer {
         compacting: bool,
         compacted_freshly: bool,
     ) -> ParsedTranscript {
+        for (msg, &(timed_out, dur_ms)) in self.messages.iter_mut().zip(self.turn_timings.iter()) {
+            msg.duration_ms = dur_ms;
+            msg.tokens_per_second = compute_tps(
+                timed_out,
+                dur_ms,
+                self.min_tps_duration_ms,
+                self.min_tps_tokens,
+            );
+        }
+        if context.avg_tokens_per_second <= 0.0 {
+            context.avg_tokens_per_second = compute_tps(
+                self.session_timed_output,
+                self.session_timed_duration_ms,
+                self.min_tps_duration_ms,
+                self.min_tps_tokens,
+            );
+        }
+        if context.last_tokens_per_second <= 0.0 {
+            context.last_tokens_per_second = self.last_step_tps;
+        }
         let keep = self.messages.len().saturating_sub(80);
         self.messages.drain(..keep);
+        self.turn_timings.drain(..keep);
         context.turn_count = self.messages.len() as u32;
         ParsedTranscript {
             messages: self.messages,

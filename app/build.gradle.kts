@@ -16,8 +16,8 @@ android {
         applicationId = "io.github.zhengziyi0117.termkite"
         minSdk = 26
         targetSdk = 35
-        versionCode = 332
-        versionName = "3.13.1"
+        versionCode = 333
+        versionName = "3.14.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

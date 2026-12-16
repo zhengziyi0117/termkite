@@ -247,6 +247,11 @@ class ConversationStateStore(
         }
     }
 
+    fun clearOutgoing(sessionId: Long, targetId: String) {
+        val memKey = ConversationKeys.memoryKey(sessionId, targetId)
+        _outgoingMessages.update { it - memKey }
+    }
+
     fun restoreFailedToDraft(sessionId: Long, hostId: String, targetId: String, msgId: String) {
         val memKey = ConversationKeys.memoryKey(sessionId, targetId)
         val item = _outgoingMessages.value[memKey].orEmpty().find { it.id == msgId } ?: return

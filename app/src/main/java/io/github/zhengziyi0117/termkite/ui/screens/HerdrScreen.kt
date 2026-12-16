@@ -142,10 +142,14 @@ import io.github.zhengziyi0117.termkite.data.HarnessCommandAdapter
 import io.github.zhengziyi0117.termkite.data.HarnessInfoKind
 import io.github.zhengziyi0117.termkite.data.HarnessSlashSpec
 import io.github.zhengziyi0117.termkite.data.InlineMentionHelper
+import io.github.zhengziyi0117.termkite.data.MessageTelemetryFormatter
 import io.github.zhengziyi0117.termkite.data.ModelCatalogGrouper
 import io.github.zhengziyi0117.termkite.data.OutgoingMessageState
 import io.github.zhengziyi0117.termkite.data.PendingOutgoingMessage
 import io.github.zhengziyi0117.termkite.data.SessionManager
+import io.github.zhengziyi0117.termkite.data.SessionResetGuard
+import io.github.zhengziyi0117.termkite.data.SessionResetPolicy
+import io.github.zhengziyi0117.termkite.data.SessionResetSendOutcome
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
 import io.github.zhengziyi0117.termkite.data.resolveChatProgressUiState
 import io.github.zhengziyi0117.termkite.data.verifiedMenuKeys
@@ -913,6 +917,9 @@ private fun HerdrAiChatView(
     var compactingBaselinePct by remember(session.hostId, item.id) { mutableStateOf(-1) }
     var compactingBaselineCompactCount by remember(session.hostId, item.id) { mutableStateOf(0) }
     var changingCodexModel by remember(session.sessionId, item.id) { mutableStateOf(false) }
+    var resettingSession by remember(session.sessionId, item.id) { mutableStateOf(false) }
+    var resetClearedItemMeta by remember(session.hostId, item.id) { mutableStateOf(false) }
+    var initialScrollDone by remember(item.id) { mutableStateOf(false) }
     var optimisticModelLabel by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
     var optimisticEffort by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
     var optimisticFastMode by remember(session.hostId, item.id) { mutableStateOf<Boolean?>(null) }
@@ -958,8 +965,17 @@ private fun HerdrAiChatView(
     val harness = remember(agentName) { AgentHarness.fromAgentKind(agentName) }
     val contextInfo = chatSnapshot?.context ?: ChatContextInfoDto(cwd = item.cwd)
     val effectiveCwd = contextInfo.cwd.ifBlank { item.cwd }
-    val effectiveTitle = chatSnapshot?.sessionTitle?.takeIf { it.isNotBlank() } ?: item.title
-    val effectiveSummary = chatSnapshot?.sessionSummary?.takeIf { it.isNotBlank() } ?: item.summary
+    val snapSessionTitle = chatSnapshot?.sessionTitle.orEmpty()
+    val effectiveTitle = when {
+        snapSessionTitle.isNotBlank() -> snapSessionTitle
+        resetClearedItemMeta -> "$agentName · ${shortPath(effectiveCwd).ifBlank { item.workspace }}"
+        else -> item.title
+    }
+    val effectiveSummary = when {
+        chatSnapshot?.sessionSummary?.isNotBlank() == true -> chatSnapshot?.sessionSummary.orEmpty()
+        resetClearedItemMeta -> ""
+        else -> item.summary
+    }
     val effectivePermissionMode = contextInfo.permissionMode.ifBlank { capabilities?.defaultPermissionMode.orEmpty() }
     val codexModel = if (harness == AgentHarness.CODEX) CodexModelState.resolve(contextInfo, capabilities) else null
     val safeContextModel = contextInfo.model.takeUnless { ModelCatalogGrouper.isInternalWorkerModel(it) }.orEmpty()
@@ -981,8 +997,8 @@ private fun HerdrAiChatView(
         commandFeedback = commandFeedback,
     )
 
-    LaunchedEffect(commandFeedback, changingCodexModel) {
-        if (commandFeedback != null && !changingCodexModel) {
+    LaunchedEffect(commandFeedback, changingCodexModel, resettingSession) {
+        if (commandFeedback != null && !changingCodexModel && !resettingSession) {
             delay(2_800)
             commandFeedback = null
         }
@@ -995,6 +1011,9 @@ private fun HerdrAiChatView(
         sessionManager.fetchHerdrChatSnapshot(session.sessionId, item.id)
             .onSuccess { snap ->
                 chatSnapshot = snap
+                if (snap.messages.isNotEmpty() || snap.sessionTitle.isNotBlank()) {
+                    resetClearedItemMeta = false
+                }
                 val nextModel = snap.context.model
                 val lastRole = snap.messages.lastOrNull()?.role.orEmpty()
                 val assistantArrived = snap.messages.size > prevMsgCount &&
@@ -1159,6 +1178,65 @@ private fun HerdrAiChatView(
                     delay(900)
                     pollChat()
                     if (action.refreshCapabilities) refreshCapabilities(force = true)
+                }
+            }
+            is HarnessCommandAction.ResetSession -> {
+                val guard = SessionResetPolicy.checkGuard(
+                    connected = session.connected,
+                    resetting = resettingSession,
+                    liveStatus = liveStatus,
+                    hasPendingApproval = chatSnapshot?.pendingApproval != null,
+                )
+                if (guard is SessionResetGuard.Blocked) {
+                    if (guard.shouldReconnect) onReconnect()
+                    commandFeedback = guard.message
+                    return
+                }
+                if (composerText.trim() == rawText.trim()) {
+                    sessionManager.updateChatDraft(session.hostId, item.id, "")
+                }
+                resettingSession = true
+                commandFeedback = "正在新建会话…"
+                val sent = sessionManager.sendSessionReset(session.sessionId, item.id, action.commandToSend)
+                scope.launch {
+                    try {
+                        when (val outcome = SessionResetPolicy.classifySendOutcome(sent.await())) {
+                            SessionResetSendOutcome.Confirmed -> {
+                                sessionManager.clearCachedChatSnapshot(session.hostId, item.id)
+                                sessionManager.clearOutgoingMessages(session.sessionId, item.id)
+                                compactingActive = false
+                                compactingBaselinePct = -1
+                                compactingBaselineCompactCount = 0
+                                optimisticModelLabel = null
+                                optimisticEffort = null
+                                optimisticFastMode = null
+                                initialScrollDone = false
+                                resetClearedItemMeta = true
+                                chatSnapshot = SessionResetPolicy.buildResetSnapshot(
+                                    previous = chatSnapshot,
+                                    targetId = item.id,
+                                    agentKind = agentName,
+                                    cwd = effectiveCwd,
+                                    fallbackPermissionMode = effectivePermissionMode,
+                                )
+                                commandFeedback = action.feedbackText
+                                sessionManager.refreshHerdrDashboard(session.sessionId, force = true)
+                                pollChat()
+                                delay(700)
+                                pollChat()
+                            }
+                            SessionResetSendOutcome.Ambiguous -> {
+                                commandFeedback = "新建会话结果待确认，请稍候或查看终端"
+                                sessionManager.refreshHerdrDashboard(session.sessionId, force = true)
+                                pollChat()
+                            }
+                            is SessionResetSendOutcome.Failed -> {
+                                commandFeedback = "新建会话失败：${outcome.message}"
+                            }
+                        }
+                    } finally {
+                        resettingSession = false
+                    }
                 }
             }
             is HarnessCommandAction.PrefillComposer -> {
@@ -1347,7 +1425,6 @@ private fun HerdrAiChatView(
         ConversationNavigator.buildTurns(messages)
     }
 
-    var initialScrollDone by remember(item.id) { mutableStateOf(false) }
     val isNearBottom by remember(listState) {
         derivedStateOf {
             val info = listState.layoutInfo
@@ -1421,12 +1498,18 @@ private fun HerdrAiChatView(
                     onClick = onBack,
                 )
 
+                val avatarDotColor = when {
+                    isReconnecting -> SemanticColors.Amber
+                    session.connected -> SemanticColors.Emerald
+                    else -> cs.error
+                }
                 AgentBrandAvatar(
                     agentKind = agentName,
                     size = 30.dp,
                     isAgent = true,
                     status = liveStatus,
                     isDark = isDark,
+                    connectionDotColor = avatarDotColor,
                     modifier = Modifier.padding(start = 2.dp),
                 )
 
@@ -1452,20 +1535,22 @@ private fun HerdrAiChatView(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        val hostShortLabel = session.label.removeSuffix(" · Herdr")
-                        ConnectionStatusPill(
-                            connected = session.connected,
-                            reconnecting = isReconnecting,
-                            hostLabel = hostShortLabel,
-                            compact = true,
-                            onClick = {
-                                if (!session.connected && !isReconnecting) {
-                                    onReconnect()
-                                } else {
-                                    showControlSheet = true
-                                }
-                            },
-                        )
+                        if (!session.connected || isReconnecting) {
+                            val hostShortLabel = session.label.removeSuffix(" · Herdr")
+                            ConnectionStatusPill(
+                                connected = session.connected,
+                                reconnecting = isReconnecting,
+                                hostLabel = hostShortLabel,
+                                compact = true,
+                                onClick = {
+                                    if (!session.connected && !isReconnecting) {
+                                        onReconnect()
+                                    } else {
+                                        showControlSheet = true
+                                    }
+                                },
+                            )
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -3090,6 +3175,7 @@ private fun AssistantChatTurn(
     val clipboard = LocalClipboardManager.current
     var thinkingExpanded by remember(message.id) { mutableStateOf(false) }
     var copiedReply by remember(message.id) { mutableStateOf(false) }
+    var telemetryExpanded by remember(message.id) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -3196,6 +3282,12 @@ private fun AssistantChatTurn(
             )
 
             // Lightweight borderless reply action bar
+            val compactTelemetry = remember(message.inputTokens, message.outputTokens, message.tokensPerSecond) {
+                MessageTelemetryFormatter.formatTurnCompact(message)
+            }
+            val canExpandTelemetry = remember(message.inputTokens, message.cacheReadTokens, message.outputTokens, message.durationMs, message.tokensPerSecond) {
+                MessageTelemetryFormatter.hasExpandableDetail(message)
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -3226,6 +3318,46 @@ private fun AssistantChatTurn(
                             text = if (copiedReply) "已复制" else "复制",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (copiedReply) SemanticColors.Emerald else cs.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                if (compactTelemetry.isNotEmpty()) {
+                    Text(
+                        text = compactTelemetry,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = cs.onSurfaceVariant.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .then(
+                                if (canExpandTelemetry) {
+                                    Modifier.clickable { telemetryExpanded = !telemetryExpanded }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            AnimatedVisibility(visible = telemetryExpanded && canExpandTelemetry) {
+                val detailText = remember(message.inputTokens, message.cacheReadTokens, message.outputTokens, message.durationMs, message.tokensPerSecond) {
+                    MessageTelemetryFormatter.formatTurnDetail(message)
+                }
+                if (detailText.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = cs.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = detailText,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         )
                     }
                 }

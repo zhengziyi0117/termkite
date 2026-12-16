@@ -37,9 +37,18 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
         context_percent: -1,
         ..Default::default()
     };
+    let mut last_step_start_ms: Option<i64> = None;
+    let mut saw_token_usage_record = false;
+    let mut prev_tc_total_out: u64 = 0;
+    let mut prev_tc_total_in: u64 = 0;
+    let mut prev_tc_total_cache: u64 = 0;
 
     for val in records(raw) {
         let rec_type = val.get("type").and_then(Value::as_str).unwrap_or_default();
+        let rec_ts_ms = val
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(parse_iso8601_epoch_ms);
         let payload = val.get("payload").unwrap_or(&val);
 
         if rec_type == "session_meta" {
@@ -59,12 +68,52 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
                     ctx.cwd = cwd.to_owned();
                 }
             }
+        } else if rec_type == "token_usage_record" {
+            saw_token_usage_record = true;
+            if let Some(usage) = payload.get("usage").and_then(Value::as_object) {
+                let raw_in = usage
+                    .get("input_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let cache_r = usage
+                    .get("cached_input_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let uncached_in = raw_in.saturating_sub(cache_r);
+                let out_tok = usage
+                    .get("output_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                if raw_in > 0 {
+                    ctx.context_tokens = raw_in;
+                }
+                ctx.total_input_tokens = ctx.total_input_tokens.saturating_add(uncached_in);
+                ctx.cache_read_tokens = ctx.cache_read_tokens.saturating_add(cache_r);
+                ctx.output_tokens = ctx.output_tokens.saturating_add(out_tok);
+                r.record_usage(uncached_in, cache_r, out_tok);
+                if let (Some(start_ms), Some(end_ms)) = (last_step_start_ms, rec_ts_ms) {
+                    if out_tok > 0 && end_ms > start_ms {
+                        let dt = (end_ms - start_ms) as u64;
+                        if (300..=600_000).contains(&dt) {
+                            r.record_timed_step(out_tok, dt);
+                        }
+                    }
+                }
+            }
+            if let Some(ts) = rec_ts_ms {
+                last_step_start_ms = Some(ts);
+            }
         } else if rec_type == "event_msg" {
             let ev = payload
                 .get("type")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             match ev {
+                "task_started" => {
+                    if let Some(ts) = rec_ts_ms {
+                        last_step_start_ms = Some(ts);
+                    }
+                }
                 "token_count" => {
                     if let Some(info) = payload.get("info").and_then(Value::as_object) {
                         if let Some(win) = info.get("model_context_window").and_then(Value::as_u64)
@@ -83,10 +132,54 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
                                 ctx.context_tokens = inp;
                             }
                         }
-                        if let Some(tot) = info.get("total_token_usage").and_then(Value::as_object)
-                        {
-                            if let Some(o) = tot.get("output_tokens").and_then(Value::as_u64) {
-                                ctx.output_tokens = o;
+                        if !saw_token_usage_record {
+                            if let Some(tot) =
+                                info.get("total_token_usage").and_then(Value::as_object)
+                            {
+                                let tot_in = tot
+                                    .get("input_tokens")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0);
+                                let tot_cache = tot
+                                    .get("cached_input_tokens")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0);
+                                let tot_out = tot
+                                    .get("output_tokens")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0);
+                                let tot_uncached = tot_in.saturating_sub(tot_cache);
+                                let d_in = tot_uncached.saturating_sub(prev_tc_total_in);
+                                let d_cache = tot_cache.saturating_sub(prev_tc_total_cache);
+                                let d_out = tot_out.saturating_sub(prev_tc_total_out);
+                                prev_tc_total_in = prev_tc_total_in.max(tot_uncached);
+                                prev_tc_total_cache = prev_tc_total_cache.max(tot_cache);
+                                prev_tc_total_out = prev_tc_total_out.max(tot_out);
+                                if tot_out > 0 {
+                                    ctx.output_tokens = tot_out;
+                                }
+                                ctx.total_input_tokens =
+                                    ctx.total_input_tokens.saturating_add(d_in);
+                                ctx.cache_read_tokens =
+                                    ctx.cache_read_tokens.saturating_add(d_cache);
+                                if d_in > 0 || d_cache > 0 || d_out > 0 {
+                                    r.record_usage(d_in, d_cache, d_out);
+                                }
+                                if d_out > 0 {
+                                    if let (Some(start_ms), Some(end_ms)) =
+                                        (last_step_start_ms, rec_ts_ms)
+                                    {
+                                        if end_ms > start_ms {
+                                            let dt = (end_ms - start_ms) as u64;
+                                            if (300..=600_000).contains(&dt) {
+                                                r.record_timed_step(d_out, dt);
+                                            }
+                                        }
+                                    }
+                                    if let Some(ts) = rec_ts_ms {
+                                        last_step_start_ms = Some(ts);
+                                    }
+                                }
                             }
                         }
                     }
@@ -100,6 +193,11 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
                             ev == "user_message",
                             msg,
                         );
+                    }
+                    if ev == "user_message" {
+                        if let Some(ts) = rec_ts_ms {
+                            last_step_start_ms = Some(ts);
+                        }
                     }
                 }
                 "agent_reasoning" => {
@@ -140,6 +238,11 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
                             role == "user",
                             &joined,
                         );
+                        if role == "user" {
+                            if let Some(ts) = rec_ts_ms {
+                                last_step_start_ms = Some(ts);
+                            }
+                        }
                     }
                 }
                 "function_call" | "custom_tool_call" => {
@@ -274,6 +377,9 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
                             output: out_text,
                             status,
                         });
+                    }
+                    if let Some(ts) = rec_ts_ms {
+                        last_step_start_ms = Some(ts);
                     }
                 }
                 _ => {}

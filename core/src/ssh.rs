@@ -219,6 +219,7 @@ struct ActiveSession {
     herdr_dashboard_cache: Mutex<Option<(Instant, HerdrDashboard)>>,
     session_title_cache: Mutex<HashMap<String, (Instant, herdr_client::SessionTitleMeta)>>,
     transcript_cache: Mutex<HashMap<String, TranscriptCacheEntry>>,
+    reset_fences: Mutex<HashMap<String, agents::TranscriptResetFence>>,
     approval_bridge_installed: Mutex<Option<(Instant, bool)>>,
     sftp: tokio::sync::Mutex<Option<Arc<SftpSession>>>,
 }
@@ -432,6 +433,7 @@ impl SessionRegistry {
             herdr_dashboard_cache: Mutex::new(None),
             session_title_cache: Mutex::new(HashMap::new()),
             transcript_cache: Mutex::new(HashMap::new()),
+            reset_fences: Mutex::new(HashMap::new()),
             approval_bridge_installed: Mutex::new(None),
             sftp: tokio::sync::Mutex::new(None),
         });
@@ -500,11 +502,38 @@ impl SessionRegistry {
         const TITLE_HIT_TTL: Duration = Duration::from_secs(60);
         const TITLE_MISS_TTL: Duration = Duration::from_secs(8);
 
+        let item_fenced: Vec<bool> = {
+            let mut fences = session.reset_fences.lock();
+            items
+                .iter()
+                .map(|item| {
+                    let Some(fence) = fences.get(&item.id) else {
+                        return false;
+                    };
+                    if agents::locator_key_for_item(item).as_deref()
+                        == Some(fence.locator_key.as_str())
+                    {
+                        true
+                    } else {
+                        fences.remove(&item.id);
+                        false
+                    }
+                })
+                .collect()
+        };
+
         let mut pending_queries: Vec<herdr_client::SessionTitleQuery> = Vec::new();
         let mut seen_keys = std::collections::HashSet::new();
         let item_queries: Vec<Option<herdr_client::SessionTitleQuery>> = items
             .iter()
-            .map(herdr_client::session_title_query_for_item)
+            .zip(item_fenced.iter())
+            .map(|(item, &fenced)| {
+                if fenced {
+                    None
+                } else {
+                    herdr_client::session_title_query_for_item(item)
+                }
+            })
             .collect();
 
         {
@@ -536,7 +565,15 @@ impl SessionRegistry {
         }
 
         let cache = session.session_title_cache.lock();
-        for (item, q_opt) in items.iter_mut().zip(item_queries.iter()) {
+        for ((item, q_opt), &fenced) in items
+            .iter_mut()
+            .zip(item_queries.iter())
+            .zip(item_fenced.iter())
+        {
+            if fenced {
+                item.summary.clear();
+                continue;
+            }
             if let Some(q) = q_opt {
                 if let Some((_, meta)) = cache.get(&q.cache_key) {
                     herdr_client::apply_session_title_meta(item, meta);
@@ -619,17 +656,41 @@ impl SessionRegistry {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
         let trimmed = text.trim();
+        let is_reset = submit && is_session_reset_command(trimmed);
+        let (pre_reset_fence, old_title_key) = if is_reset {
+            let dash_item = session.herdr_dashboard_cache.lock().as_ref().and_then(|(_, d)| {
+                d.items.iter().find(|i| i.id == target_id).cloned()
+            });
+            let fence = session
+                .transcript_cache
+                .lock()
+                .get(target_id)
+                .map(|e| e.to_reset_fence())
+                .or_else(|| dash_item.as_ref().and_then(agents::reset_fence_from_item));
+            let title_key = dash_item
+                .as_ref()
+                .and_then(herdr_client::session_title_query_for_item)
+                .map(|q| q.cache_key);
+            (fence, title_key)
+        } else {
+            (None, None)
+        };
+
         let res = herdr_client::send_input(&session.handle, &probe, target_id, text, submit).await;
-        if res.is_ok()
-            && (trimmed.eq_ignore_ascii_case("/clear")
-                || trimmed.eq_ignore_ascii_case("/new")
-                || trimmed.eq_ignore_ascii_case("/compact")
-                || trimmed.eq_ignore_ascii_case("/fast")
-                || trimmed.to_ascii_lowercase().starts_with("/fast ")
-                || trimmed.to_ascii_lowercase().starts_with("/model ")
-                || trimmed.to_ascii_lowercase().starts_with("/effort "))
-        {
-            session.transcript_cache.lock().remove(target_id);
+        if res.is_ok() {
+            if is_reset {
+                *session.herdr_dashboard_cache.lock() = None;
+                if let Some(key) = old_title_key {
+                    session.session_title_cache.lock().remove(&key);
+                }
+                if let Some(fence) = pre_reset_fence {
+                    session.reset_fences.lock().insert(target_id.to_owned(), fence);
+                } else {
+                    session.transcript_cache.lock().remove(target_id);
+                }
+            } else if should_invalidate_transcript_cache(trimmed) {
+                session.transcript_cache.lock().remove(target_id);
+            }
         }
         res
     }
@@ -660,7 +721,13 @@ impl SessionRegistry {
     pub async fn herdr_kill_item(&self, session_id: u64, target_id: &str) -> Result<(), String> {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
-        herdr_client::kill_item(&session.handle, &probe, target_id).await
+        let res = herdr_client::kill_item(&session.handle, &probe, target_id).await;
+        if res.is_ok() {
+            session.transcript_cache.lock().remove(target_id);
+            session.reset_fences.lock().remove(target_id);
+            *session.herdr_dashboard_cache.lock() = None;
+        }
+        res
     }
 
     pub async fn herdr_chat_snapshot(
@@ -670,31 +737,37 @@ impl SessionRegistry {
     ) -> Result<HerdrChatSnapshot, String> {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
+        let current_fence = session.reset_fences.lock().get(target_id).cloned();
         // Reuse recent dashboard item (<= 4s) to avoid redundant full session.snapshot RPCs,
-        // EXCEPT when a structured agent (agy/claude/codex) hasn't bound its `agent_session` yet —
-        // always query fresh metadata so the first turn picks up its JSONL transcript immediately.
-        let cached_item = session.herdr_dashboard_cache.lock().as_ref().and_then(|(ts, dash)| {
-            if ts.elapsed() <= Duration::from_secs(4) {
-                dash.items
-                    .iter()
-                    .find(|i| i.id == target_id)
-                    .filter(|i| {
-                        !agents::is_structured_transcript_agent(&i.agent_kind)
-                            || i.labels.contains_key("herdr.transcript.value")
-                            || i.labels.contains_key("whip.transcript.value")
-                    })
-                    .cloned()
-            } else {
-                None
-            }
-        });
+        // EXCEPT when a reset fence is active or a structured agent hasn't bound its `agent_session` yet —
+        // always query fresh metadata so session rotation or first turn picks up immediately.
+        let cached_item = if current_fence.is_some() {
+            None
+        } else {
+            session.herdr_dashboard_cache.lock().as_ref().and_then(|(ts, dash)| {
+                if ts.elapsed() <= Duration::from_secs(4) {
+                    dash.items
+                        .iter()
+                        .find(|i| i.id == target_id)
+                        .filter(|i| {
+                            !agents::is_structured_transcript_agent(&i.agent_kind)
+                                || i.labels.contains_key("herdr.transcript.value")
+                                || i.labels.contains_key("whip.transcript.value")
+                        })
+                        .cloned()
+                } else {
+                    None
+                }
+            })
+        };
         let cached_transcript = session.transcript_cache.lock().get(target_id).cloned();
-        let (mut snapshot, updated_cache) = agents::fetch_chat_snapshot_cached(
+        let (mut snapshot, updated_cache, updated_fence) = agents::fetch_chat_snapshot_cached(
             &session.handle,
             &probe,
             target_id,
             cached_item.clone(),
             cached_transcript,
+            current_fence,
         )
         .await?;
         if let Some(entry) = updated_cache {
@@ -705,26 +778,36 @@ impl SessionRegistry {
         } else {
             session.transcript_cache.lock().remove(target_id);
         }
+        let is_fenced = updated_fence.is_some();
+        if let Some(fence) = updated_fence {
+            session.reset_fences.lock().insert(target_id.to_owned(), fence);
+        } else {
+            session.reset_fences.lock().remove(target_id);
+        }
 
         // Enrich open chat snapshot with exact bound session title/summary (TTL-cached).
-        let live_query = cached_item
-            .as_ref()
-            .filter(|_| snapshot.interactive_prompt.is_none())
-            .and_then(herdr_client::session_title_query_for_item)
-            .or_else(|| {
-                let sid = snapshot.context.session_id.trim();
-                if sid.is_empty() {
-                    return None;
-                }
-                let agent = agents::Agent::identify(&snapshot.agent_kind)?.transcript_id()?;
-                let kind = if sid.contains('/') { "path" } else { "id" };
-                Some(herdr_client::SessionTitleQuery {
-                    cache_key: format!("{agent}|{kind}|{sid}"),
-                    agent: agent.to_owned(),
-                    kind: kind.to_owned(),
-                    value: sid.to_owned(),
+        let live_query = if is_fenced {
+            None
+        } else {
+            cached_item
+                .as_ref()
+                .filter(|_| snapshot.interactive_prompt.is_none())
+                .and_then(herdr_client::session_title_query_for_item)
+                .or_else(|| {
+                    let sid = snapshot.context.session_id.trim();
+                    if sid.is_empty() {
+                        return None;
+                    }
+                    let agent = agents::Agent::identify(&snapshot.agent_kind)?.transcript_id()?;
+                    let kind = if sid.contains('/') { "path" } else { "id" };
+                    Some(herdr_client::SessionTitleQuery {
+                        cache_key: format!("{agent}|{kind}|{sid}"),
+                        agent: agent.to_owned(),
+                        kind: kind.to_owned(),
+                        value: sid.to_owned(),
+                    })
                 })
-            });
+        };
         if let Some(q) = live_query {
             const TITLE_HIT_TTL: Duration = Duration::from_secs(60);
             const TITLE_MISS_TTL: Duration = Duration::from_secs(8);
@@ -1106,6 +1189,29 @@ pub(crate) async fn exec_on_handle(
         .map(|o| o.stdout)
 }
 
+pub(crate) fn is_session_reset_command(trimmed: &str) -> bool {
+    let Some(cmd) = trimmed.split_whitespace().next() else {
+        return false;
+    };
+    cmd.eq_ignore_ascii_case("/new")
+        || cmd.eq_ignore_ascii_case("/clear")
+        || cmd.eq_ignore_ascii_case("/reset")
+}
+
+pub(crate) fn should_invalidate_transcript_cache(trimmed: &str) -> bool {
+    if is_session_reset_command(trimmed) {
+        return true;
+    }
+    let Some(cmd) = trimmed.split_whitespace().next() else {
+        return false;
+    };
+    cmd.eq_ignore_ascii_case("/compact")
+        || cmd.eq_ignore_ascii_case("/compress")
+        || cmd.eq_ignore_ascii_case("/fast")
+        || cmd.eq_ignore_ascii_case("/model")
+        || cmd.eq_ignore_ascii_case("/effort")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1159,5 +1265,24 @@ mod tests {
         // Single oversized chunk > cap keeps only tail cap bytes
         push_bounded_bytes(&mut buf, b"0123456789abcdef", 6);
         assert_eq!(drain_bounded_bytes(&mut buf, 16), b"abcdef");
+    }
+
+    #[test]
+    fn reset_and_cache_invalidation_commands_match_with_or_without_args() {
+        for reset_cmd in ["/new", "/NEW", "/new bug-bash", "/clear", "/clear prep", "/reset"] {
+            assert!(is_session_reset_command(reset_cmd), "expected reset: {reset_cmd}");
+            assert!(
+                should_invalidate_transcript_cache(reset_cmd),
+                "expected invalidation: {reset_cmd}"
+            );
+        }
+        for other_invalidate in ["/compact", "/compact focus", "/compress", "/fast", "/fast on", "/model gpt-5.4", "/effort high"] {
+            assert!(!is_session_reset_command(other_invalidate));
+            assert!(should_invalidate_transcript_cache(other_invalidate));
+        }
+        for normal in ["/new-feature", "/clearing", "hello /new", "/plan fix bug", ""] {
+            assert!(!is_session_reset_command(normal), "unexpected reset: {normal}");
+            assert!(!should_invalidate_transcript_cache(normal), "unexpected invalidation: {normal}");
+        }
     }
 }

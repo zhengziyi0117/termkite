@@ -174,3 +174,136 @@ pub(super) fn truncate_chars(s: &str, max_chars: usize) -> String {
     }
     out
 }
+
+pub(in crate::agents) fn parse_iso8601_epoch_ms(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    let (date_part, rest) = s.split_once('T')?;
+    let mut d_parts = date_part.split('-');
+    let year: i64 = d_parts.next()?.parse().ok()?;
+    let month: u32 = d_parts.next()?.parse().ok()?;
+    let day: u32 = d_parts.next()?.parse().ok()?;
+    if d_parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+
+    let (time_and_frac, tz_offset_secs): (&str, i64) = if let Some(stripped) = rest.strip_suffix('Z')
+    {
+        (stripped, 0)
+    } else if let Some(idx) = rest.rfind(['+', '-']) {
+        // Offset follows HH:MM:SS (index >= 8)
+        if idx >= 8 {
+            let off_str = &rest[idx..];
+            let sign = if off_str.starts_with('-') { -1i64 } else { 1i64 };
+            let digits = &off_str[1..];
+            let (oh, om): (i64, i64) = if let Some((h, m)) = digits.split_once(':') {
+                (h.parse().ok()?, m.parse().ok()?)
+            } else if digits.len() == 4 {
+                (digits[..2].parse().ok()?, digits[2..].parse().ok()?)
+            } else if digits.len() == 2 {
+                (digits.parse().ok()?, 0)
+            } else {
+                return None;
+            };
+            if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
+                return None;
+            }
+            (&rest[..idx], sign * (oh * 3600 + om * 60))
+        } else {
+            (rest, 0)
+        }
+    } else {
+        (rest, 0)
+    };
+
+    let (hms_part, frac_part) = match time_and_frac.split_once('.') {
+        Some((h, f)) => (h, Some(f)),
+        None => (time_and_frac, None),
+    };
+    let mut t_parts = hms_part.split(':');
+    let hour: i64 = t_parts.next()?.parse().ok()?;
+    let min: i64 = t_parts.next()?.parse().ok()?;
+    let sec: i64 = t_parts.next()?.parse().ok()?;
+    if t_parts.next().is_some()
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&min)
+        || !(0..=60).contains(&sec)
+    {
+        return None;
+    }
+
+    let ms: i64 = match frac_part {
+        Some(f) => {
+            let digits: String = f.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.is_empty() {
+                return None;
+            }
+            let mut scaled = 0i64;
+            let bytes = digits.as_bytes();
+            for i in 0..3 {
+                let d = bytes.get(i).map(|b| (b - b'0') as i64).unwrap_or(0);
+                scaled = scaled * 10 + d;
+            }
+            scaled
+        }
+        None => 0,
+    };
+
+    let days = days_from_civil(year, month, day);
+    let secs = days * 86_400 + hour * 3600 + min * 60 + sec - tz_offset_secs;
+    Some(secs * 1000 + ms)
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let m = month as i64;
+    let d = day as i64;
+    let y = year - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+pub(in crate::agents) fn compute_tps(
+    output_tokens: u64,
+    duration_ms: u64,
+    min_duration_ms: u64,
+    min_tokens: u64,
+) -> f32 {
+    if output_tokens < min_tokens || duration_ms < min_duration_ms {
+        return 0.0;
+    }
+    let tps = (output_tokens as f64) * 1000.0 / (duration_ms as f64);
+    if !tps.is_finite() || tps > 2000.0 {
+        return 0.0;
+    }
+    ((tps * 10.0).round() / 10.0) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_iso8601_timestamps_and_computes_tps() {
+        let t1 = parse_iso8601_epoch_ms("2026-12-15T16:45:03Z").unwrap();
+        let t2 = parse_iso8601_epoch_ms("2026-12-15T16:45:05.500Z").unwrap();
+        assert_eq!(t2 - t1, 2500);
+
+        let tz = parse_iso8601_epoch_ms("2026-12-16T00:45:03+08:00").unwrap();
+        assert_eq!(tz, t1);
+
+        let micro = parse_iso8601_epoch_ms("2026-02-29T00:00:00.123456Z").unwrap();
+        let micro_base = parse_iso8601_epoch_ms("2026-02-29T00:00:00Z").unwrap();
+        assert_eq!(micro - micro_base, 123);
+
+        assert!(parse_iso8601_epoch_ms("not-a-timestamp").is_none());
+        assert!(parse_iso8601_epoch_ms("2026-13-01T00:00:00Z").is_none());
+
+        assert_eq!(compute_tps(10, 2000, 1000, 20), 0.0);
+        assert_eq!(compute_tps(100, 500, 1000, 20), 0.0);
+        assert_eq!(compute_tps(5000, 1000, 1000, 20), 0.0);
+        assert_eq!(compute_tps(250, 2500, 1000, 20), 100.0);
+        assert_eq!(compute_tps(123, 2000, 1000, 20), 61.5);
+    }
+}

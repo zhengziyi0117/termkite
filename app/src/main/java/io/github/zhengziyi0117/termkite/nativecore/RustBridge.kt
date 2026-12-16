@@ -94,6 +94,11 @@ data class ChatMessageDto(
     val text: String = "",
     val thinking: String = "",
     val tools: List<ChatToolCallDto> = emptyList(),
+    @SerialName("input_tokens") val inputTokens: Long = 0L,
+    @SerialName("cache_read_tokens") val cacheReadTokens: Long = 0L,
+    @SerialName("output_tokens") val outputTokens: Long = 0L,
+    @SerialName("duration_ms") val durationMs: Long = 0L,
+    @SerialName("tokens_per_second") val tokensPerSecond: Double = 0.0,
 )
 
 @Serializable
@@ -105,6 +110,11 @@ data class ChatContextInfoDto(
     @SerialName("context_window") val contextWindow: Long = 0L,
     @SerialName("context_percent") val contextPercent: Int = -1,
     @SerialName("output_tokens") val outputTokens: Long = 0L,
+    @SerialName("total_input_tokens") val totalInputTokens: Long = 0L,
+    @SerialName("cache_read_tokens") val cacheReadTokens: Long = 0L,
+    @SerialName("avg_tokens_per_second") val avgTokensPerSecond: Double = 0.0,
+    @SerialName("last_tokens_per_second") val lastTokensPerSecond: Double = 0.0,
+    @SerialName("total_cost_usd") val totalCostUsd: Double = 0.0,
     @SerialName("turn_count") val turnCount: Int = 0,
     @SerialName("permission_mode") val permissionMode: String = "",
     @SerialName("available_models") val availableModels: List<String> = emptyList(),

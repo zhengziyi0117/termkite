@@ -1,10 +1,27 @@
 use super::*;
+use std::collections::HashMap;
+
+fn flush_claude_timing(r: &mut Reducer, timing: &mut Option<(String, i64, i64, u64)>) {
+    if let Some((_, start_ms, end_ms, out_tok)) = timing.take() {
+        if out_tok > 0 && end_ms > start_ms {
+            let dt = (end_ms - start_ms) as u64;
+            if (300..=600_000).contains(&dt) {
+                r.record_timed_step(out_tok, dt);
+            }
+        }
+    }
+}
+
 pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
     let mut r = Reducer::new("c");
     let mut ctx = ChatContextInfo {
         context_percent: -1,
         ..Default::default()
     };
+    let mut last_user_ts_ms: Option<i64> = None;
+    let mut seen_usage_by_msg_id: HashMap<String, (u64, u64, u64)> = HashMap::new();
+    let mut active_timing: Option<(String, i64, i64, u64)> = None;
+    let mut cost_api_duration_ms: u64 = 0;
 
     for val in records(raw) {
         if let Some(sid) = val.get("sessionId").and_then(Value::as_str) {
@@ -19,11 +36,34 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
         }
 
         let rec_type = val.get("type").and_then(Value::as_str).unwrap_or_default();
+        if rec_type == "cost-state" {
+            if let Some(c) = val.get("totalCostUSD").and_then(Value::as_f64) {
+                if c > 0.0 {
+                    ctx.total_cost_usd = c;
+                }
+            }
+            if let Some(d) = val.get("totalAPIDuration").and_then(Value::as_u64) {
+                if d > 0 {
+                    cost_api_duration_ms = d;
+                }
+            }
+            continue;
+        }
         if rec_type != "user" && rec_type != "assistant" {
             continue;
         }
         if val.get("isMeta").and_then(Value::as_bool) == Some(true) {
             continue;
+        }
+        let rec_ts_ms = val
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(parse_iso8601_epoch_ms);
+        if rec_type == "user" {
+            flush_claude_timing(&mut r, &mut active_timing);
+            if let Some(ts_ms) = rec_ts_ms {
+                last_user_ts_ms = Some(ts_ms);
+            }
         }
         let Some(msg_obj) = val.get("message") else {
             continue;
@@ -35,6 +75,12 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
                 push_unique(&mut ctx.available_models, model);
             }
         }
+        let msg_id = msg_obj
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mut raw_out_tok = 0u64;
+        let mut turn_usage = (0u64, 0u64, 0u64);
         if let Some(usage) = msg_obj.get("usage").and_then(Value::as_object) {
             let inp = usage
                 .get("input_tokens")
@@ -52,11 +98,36 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
                 .get("output_tokens")
                 .and_then(Value::as_u64)
                 .unwrap_or(0);
+            raw_out_tok = out_tok;
             let total_in = inp.saturating_add(cache_r).saturating_add(cache_w);
             if total_in > 0 {
                 ctx.context_tokens = total_in;
             }
-            ctx.output_tokens = ctx.output_tokens.saturating_add(out_tok);
+            let uncached_in = inp.saturating_add(cache_w);
+            let (delta_in, delta_cache_r, delta_out) = if !msg_id.is_empty() {
+                let prev = seen_usage_by_msg_id
+                    .get(msg_id)
+                    .copied()
+                    .unwrap_or((0, 0, 0));
+                let d_in = uncached_in.saturating_sub(prev.0);
+                let d_cr = cache_r.saturating_sub(prev.1);
+                let d_out = out_tok.saturating_sub(prev.2);
+                seen_usage_by_msg_id.insert(
+                    msg_id.to_owned(),
+                    (
+                        prev.0.max(uncached_in),
+                        prev.1.max(cache_r),
+                        prev.2.max(out_tok),
+                    ),
+                );
+                (d_in, d_cr, d_out)
+            } else {
+                (uncached_in, cache_r, out_tok)
+            };
+            ctx.total_input_tokens = ctx.total_input_tokens.saturating_add(delta_in);
+            ctx.cache_read_tokens = ctx.cache_read_tokens.saturating_add(delta_cache_r);
+            ctx.output_tokens = ctx.output_tokens.saturating_add(delta_out);
+            turn_usage = (delta_in, delta_cache_r, delta_out);
         }
 
         let role = msg_obj
@@ -243,11 +314,43 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
         let text = text_parts.join("\n\n").trim().to_owned();
         let thinking = thinking_parts.join("\n").trim().to_owned();
         match role {
-            "assistant" => r.assistant(text, thinking, tools),
+            "assistant" => {
+                r.assistant(text, thinking, tools);
+                r.record_usage(turn_usage.0, turn_usage.1, turn_usage.2);
+                if let Some(end_ms) = rec_ts_ms {
+                    if !msg_id.is_empty() {
+                        if let Some((ref cur_id, _, ref mut prev_end, ref mut prev_out)) =
+                            active_timing
+                        {
+                            if cur_id == msg_id {
+                                *prev_end = (*prev_end).max(end_ms);
+                                *prev_out = (*prev_out).max(raw_out_tok);
+                            } else {
+                                flush_claude_timing(&mut r, &mut active_timing);
+                                active_timing = last_user_ts_ms
+                                    .map(|s| (msg_id.to_owned(), s, end_ms, raw_out_tok));
+                            }
+                        } else {
+                            active_timing = last_user_ts_ms
+                                .map(|s| (msg_id.to_owned(), s, end_ms, raw_out_tok));
+                        }
+                    } else if let Some(start_ms) = last_user_ts_ms {
+                        if turn_usage.2 > 0 && end_ms > start_ms {
+                            let dt = (end_ms - start_ms) as u64;
+                            if (300..=600_000).contains(&dt) {
+                                r.record_timed_step(turn_usage.2, dt);
+                            }
+                        }
+                        last_user_ts_ms = Some(end_ms);
+                    }
+                }
+            }
             "user" => r.apply(AgentEvent::User(text)),
             _ => continue,
         }
     }
+
+    flush_claude_timing(&mut r, &mut active_timing);
 
     if ctx.context_window == 0 && ctx.context_tokens > 0 {
         ctx.context_window = infer_context_window(&ctx.model, 200_000);
@@ -255,5 +358,13 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
             ((ctx.context_tokens.saturating_mul(100)) / ctx.context_window).min(100) as i32;
     }
 
-    r.finish(ctx, false, false)
+    let mut parsed = r.finish(ctx, false, false);
+    if parsed.context.avg_tokens_per_second <= 0.0
+        && cost_api_duration_ms >= 1_000
+        && parsed.context.output_tokens >= 20
+    {
+        parsed.context.avg_tokens_per_second =
+            compute_tps(parsed.context.output_tokens, cost_api_duration_ms, 1_000, 20);
+    }
+    parsed
 }

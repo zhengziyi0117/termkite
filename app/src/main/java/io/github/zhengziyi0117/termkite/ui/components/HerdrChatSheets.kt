@@ -114,6 +114,7 @@ import io.github.zhengziyi0117.termkite.data.CommandExecutionMode
 import io.github.zhengziyi0117.termkite.data.GroupedModelFamily
 import io.github.zhengziyi0117.termkite.data.HarnessCommandAdapter
 import io.github.zhengziyi0117.termkite.data.HarnessSlashSpec
+import io.github.zhengziyi0117.termkite.data.MessageTelemetryFormatter
 import io.github.zhengziyi0117.termkite.data.ModelCatalogGrouper
 import io.github.zhengziyi0117.termkite.data.RemoteFileEditorController
 import io.github.zhengziyi0117.termkite.data.SessionManager
@@ -1420,7 +1421,7 @@ fun ChatContextSheet(
         pct >= 60 -> SemanticColors.Amber
         else -> SemanticColors.Emerald
     }
-    val resetCommand = if (agentName.equals("Codex", ignoreCase = true)) "/new" else "/clear"
+    val resetCommand = HarnessCommandAdapter.primaryResetCommand(AgentHarness.fromAgentKind(agentName))
     val (permBadge, _, _) = permissionModeDisplay(contextInfo.permissionMode)
 
     ModalBottomSheet(
@@ -1448,7 +1449,7 @@ fun ChatContextSheet(
                     status = "idle",
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("额度与上下文", style = MaterialTheme.typography.titleMedium)
+                    Text("上下文与用量", style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = contextInfo.model.ifBlank { "当前会话" },
                         style = MaterialTheme.typography.bodySmall,
@@ -1478,7 +1479,7 @@ fun ChatContextSheet(
                 }
             }
 
-            // 1. Live Remaining Quota / Usage Section
+            // 1. Current Session: Context Window + Tokens + TPS
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = cs.surfaceContainer,
@@ -1493,7 +1494,98 @@ fun ChatContextSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("剩余额度 (Usage)", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                        Column {
+                            Text("当前会话 · 上下文", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                            if (contextInfo.contextWindow > 0L) {
+                                Text(
+                                    text = "${formatTokenCount(contextInfo.contextTokens)} / ${formatTokenCount(contextInfo.contextWindow)}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (pct >= 0) "$pct%" else "—",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = if (pct >= 0) meterColor else cs.onSurfaceVariant,
+                        )
+                    }
+                    ExpressiveWavyProgress(
+                        progress = if (pct >= 0) pct / 100f else 0f,
+                        color = meterColor,
+                        trackColor = cs.surfaceContainerHighest,
+                    )
+                    val avgTpsText = MessageTelemetryFormatter.formatTps(contextInfo.avgTokensPerSecond)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ContextStatChip(
+                            label = "上下文",
+                            value = if (contextInfo.contextTokens > 0) formatTokenCount(contextInfo.contextTokens) else "—",
+                            modifier = Modifier.weight(1f),
+                        )
+                        ContextStatChip(
+                            label = "累计输出",
+                            value = if (contextInfo.outputTokens > 0) formatTokenCount(contextInfo.outputTokens) else "—",
+                            modifier = Modifier.weight(1f),
+                        )
+                        ContextStatChip(
+                            label = "平均速度",
+                            value = avgTpsText.ifBlank { "—" },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    val costText = MessageTelemetryFormatter.formatUsd(contextInfo.totalCostUsd)
+                    val lastTpsText = MessageTelemetryFormatter.formatTps(contextInfo.lastTokensPerSecond)
+                    if (contextInfo.totalInputTokens > 0L ||
+                        contextInfo.cacheReadTokens > 0L ||
+                        costText.isNotEmpty() ||
+                        lastTpsText.isNotEmpty()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ContextStatChip(
+                                label = "累计输入",
+                                value = if (contextInfo.totalInputTokens > 0) formatTokenCount(contextInfo.totalInputTokens) else "—",
+                                modifier = Modifier.weight(1f),
+                            )
+                            ContextStatChip(
+                                label = "缓存读取",
+                                value = if (contextInfo.cacheReadTokens > 0) formatTokenCount(contextInfo.cacheReadTokens) else "—",
+                                modifier = Modifier.weight(1f),
+                            )
+                            ContextStatChip(
+                                label = if (costText.isNotEmpty()) "估算费用" else "最近速度",
+                                value = costText.ifBlank { lastTpsText.ifBlank { "—" } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Account Quota Section (separated from current session)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = cs.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("账号剩余额度", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
                         if (loadingQuotas) {
                             ExpressiveLoadingIndicator(size = 20.dp, color = cs.primary)
                         } else if (quotas.isEmpty()) {
@@ -1523,57 +1615,8 @@ fun ChatContextSheet(
                             QuotaProgressRow(q)
                         }
                     }
-                }
-            }
-
-            // 2. Context Window Section
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = cs.surfaceContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("上下文占用", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                        Text(
-                            text = if (pct >= 0) "$pct%" else "—",
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = if (pct >= 0) meterColor else cs.onSurfaceVariant,
-                        )
-                    }
-                    ExpressiveWavyProgress(
-                        progress = if (pct >= 0) pct / 100f else 0f,
-                        color = meterColor,
-                        trackColor = cs.surfaceContainerHighest,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        ContextStatChip(
-                            label = "已用",
-                            value = if (contextInfo.contextTokens > 0) formatTokenCount(contextInfo.contextTokens) else "—",
-                            modifier = Modifier.weight(1f),
-                        )
-                        ContextStatChip(
-                            label = "上限",
-                            value = if (contextInfo.contextWindow > 0) formatTokenCount(contextInfo.contextWindow) else "—",
-                            modifier = Modifier.weight(1f),
-                        )
-                        ContextStatChip(
-                            label = "输出",
-                            value = if (contextInfo.outputTokens > 0) formatTokenCount(contextInfo.outputTokens) else "—",
-                            modifier = Modifier.weight(1f),
-                        )
+                    if (creditsSummary.isNotBlank()) {
+                        ContextMetaRow("积分", "$creditsSummary G1 Credits")
                     }
                 }
             }
@@ -1586,9 +1629,6 @@ fun ChatContextSheet(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     ContextMetaRow("权限", permBadge)
-                    if (creditsSummary.isNotBlank()) {
-                        ContextMetaRow("积分", "$creditsSummary G1 Credits")
-                    }
                     val sourceLabel = when (source) {
                         "agy_jsonl" -> "Agy 结构化记录"
                         "claude_jsonl" -> "Claude 结构化记录"
@@ -1649,7 +1689,7 @@ fun ChatContextSheet(
                 )
                 ModeActionPill(
                     icon = Icons.Rounded.DeleteSweep,
-                    label = "清空",
+                    label = "新会话",
                     onClick = {
                         onDismiss()
                         onRunSlashCommand(resetCommand)

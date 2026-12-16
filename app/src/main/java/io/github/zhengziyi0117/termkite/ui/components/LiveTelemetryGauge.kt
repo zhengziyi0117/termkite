@@ -5,11 +5,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -36,12 +34,10 @@ import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
 /**
- * Live animated circular progress gauge(s) for the chat TopBar, replacing the static DataUsage icon.
+ * Clean single-ring Context window usage gauge for the chat TopBar.
  *
- * - Ring 1 (when contextPercent >= 0, or placeholder when both are unknown): Context window usage %
- *   (primary -> amber -> error as usage climbs).
- * - Ring 2 (when quotaRemainingPercent >= 0): Remaining model quota %
- *   (emerald -> amber -> error as remaining drops).
+ * Keeps the TopBar focused on the active conversation's context occupancy; remaining account
+ * quota is surfaced in the sheet and only emits a tiny warning dot here when running low (<= 20%).
  */
 @Composable
 fun LiveContextQuotaGauge(
@@ -53,11 +49,12 @@ fun LiveContextQuotaGauge(
     val cs = MaterialTheme.colorScheme
     val hasContext = contextPercent in 0..100
     val hasQuota = quotaRemainingPercent in 0..100
+    val lowQuota = quotaRemainingPercent in 0..20
 
     val desc = buildString {
-        append("额度与上下文")
-        if (hasContext) append("，上下文已用 $contextPercent%")
-        if (hasQuota) append("，剩余额度 $quotaRemainingPercent%")
+        append("上下文与用量")
+        if (hasContext) append("，当前上下文已用 $contextPercent%")
+        if (hasQuota) append("，账号剩余额度 $quotaRemainingPercent%")
     }
 
     val contextColor = when {
@@ -67,61 +64,47 @@ fun LiveContextQuotaGauge(
         else -> cs.primary
     }
 
-    val quotaColor = when {
-        quotaRemainingPercent <= 15 -> cs.error
-        quotaRemainingPercent <= 35 -> SemanticColors.Amber
-        else -> SemanticColors.Emerald
-    }
-
-    val showBoth = hasContext && hasQuota
-    val capsuleBg = if (showBoth) cs.surfaceContainerHigh.copy(alpha = 0.72f) else Color.Transparent
+    val lowQuotaColor = if (quotaRemainingPercent <= 10) cs.error else SemanticColors.Amber
+    val label = if (hasContext) "$contextPercent%" else "—"
 
     Box(
         modifier = modifier
-            .height(34.dp)
+            .size(36.dp)
             .clip(CircleShape)
-            .background(capsuleBg)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = desc }
-            .padding(horizontal = if (showBoth) 4.dp else 3.dp),
+            .padding(2.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (hasContext || !hasQuota) {
-                MiniLiveRingGauge(
-                    fraction = if (hasContext) contextPercent / 100f else 0f,
-                    label = if (hasContext) "$contextPercent" else "—",
-                    activeColor = contextColor,
-                    trackColor = cs.onSurfaceVariant.copy(alpha = 0.16f),
-                    labelColor = if (hasContext) cs.onSurface else cs.onSurfaceVariant,
-                    size = 26.dp,
-                )
-            }
-            if (hasQuota) {
-                MiniLiveRingGauge(
-                    fraction = quotaRemainingPercent / 100f,
-                    label = "$quotaRemainingPercent",
-                    activeColor = quotaColor,
-                    trackColor = quotaColor.copy(alpha = 0.16f),
-                    labelColor = quotaColor,
-                    size = 26.dp,
-                )
-            }
+        SingleContextRing(
+            fraction = if (hasContext) contextPercent / 100f else 0f,
+            label = label,
+            activeColor = contextColor,
+            trackColor = cs.onSurfaceVariant.copy(alpha = 0.16f),
+            labelColor = if (hasContext) cs.onSurface else cs.onSurfaceVariant,
+            size = 32.dp,
+        )
+        if (lowQuota) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(lowQuotaColor)
+                    .border(1.5.dp, cs.background, CircleShape),
+            )
         }
     }
 }
 
 @Composable
-private fun MiniLiveRingGauge(
+private fun SingleContextRing(
     fraction: Float,
     label: String,
     activeColor: Color,
     trackColor: Color,
     labelColor: Color,
-    size: Dp = 26.dp,
+    size: Dp = 32.dp,
 ) {
     val animatedFraction by animateFloatAsState(
         targetValue = fraction.coerceIn(0f, 1f),
@@ -134,7 +117,7 @@ private fun MiniLiveRingGauge(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.size(size)) {
-            val strokePx = 2.4.dp.toPx()
+            val strokePx = 2.6.dp.toPx()
             val inset = strokePx / 2f
             val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
             val topLeft = Offset(inset, inset)
@@ -164,7 +147,7 @@ private fun MiniLiveRingGauge(
             text = label,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            fontSize = if (label.length >= 3) 7.5.sp else 9.sp,
+            fontSize = if (label.length >= 4) 7.sp else 8.5.sp,
             color = labelColor,
             maxLines = 1,
             softWrap = false,

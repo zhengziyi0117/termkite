@@ -5,7 +5,7 @@
 ## Phase 1 · 纯原生 v3.x 重构与核心体验（已完成）
 
 - [x] **纯原生 Android ARM64 架构**：彻底剥离 React Native / Expo / iOS / Whip / 语音 / 打赏 / 楷体等历史包袱，基于 Kotlin + Jetpack Compose Material 3 Expressive + Rust (`russh` / `russh-sftp` / `vt100` + 直接 JNI) 构建，UI 坚持系统默认字体。
-- [x] **免进终端的原生 Herdr Core AI 对话控制台**：以新版 Herdr Core 为目标，原生支持 `agy` / `claude` / `codex` / `cursor` / `gemini` / `deepseek` 专属品牌图标（自动过滤同 Tab 分屏伴随 Shell 窗格）、4 种权限模式（含 YOLO 全放开）、自动发现远端真实模型/斜杠命令/Skills 与配额用量（Usage）、原生交互式菜单捕捉、图片上传与远程文件引用、文件超链接直达编辑器。
+- [x] **免进终端的原生 Herdr Core AI 对话控制台**：以新版 Herdr Core 为目标，原生支持 `agy` / `claude` / `codex` / `cursor` / `gemini` / `deepseek` 专属品牌图标（自动过滤同 Tab 分屏伴随 Shell 窗格）、4 种权限模式（含 YOLO 全放开）、Hook 审批桥接（Claude / Codex / Agy / Cursor）、自动发现远端真实模型/斜杠命令/Skills 与配额用量（Usage）、`/new` 与 `/clear` 分 CLI 重置适配、单环上下文与每轮 Token/TPS 遥测、原生交互式菜单捕捉、图片上传与远程文件引用、文件超链接直达编辑器。
 - [x] **成熟库驱动的富文本与代码编辑体验**：接入 `multiplatform-markdown-renderer`（含横向可滚动 GFM 表格）、**Rosemoe Sora Editor**（行号/缩放/换行/搜索/Undo/Redo/行号跳转 + `.md` 预览切换）、离线 `mermaid@11` 图表、原生 `JLaTeXMath` 公式、GitHub 风格 Diff 卡片、工具调用折叠时间线、官方 M3E 动效（`LoadingIndicator` / `LinearWavyProgressIndicator`）与 `compose-shimmer` 骨架屏。
 - [x] **原生 SFTP 文件管理 & 原生终端（目标 60 fps）**：复用加密 SSH 通道，支持在线编辑与传输；终端支持系统默认输入法 + `ExtraKeysBar` + 可配置字体（内置 `JetBrains Mono` / 系统等宽 / 导入本地 `.ttf` `.otf`）与配色主题。
 - [x] **后台保活与灵动岛 / 实况通知联动**：接入 Android 16 Live Updates 与小米澎湃超级岛（`miui.focus.param` protocol v3），实时展示 AI Agent 品牌图标、执行进度与等待审批状态，并在设置页提供权限诊断与跳转。

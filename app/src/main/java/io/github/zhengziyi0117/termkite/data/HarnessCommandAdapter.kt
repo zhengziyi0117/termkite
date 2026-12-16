@@ -79,6 +79,11 @@ sealed interface HarnessCommandAction {
         val refreshCapabilities: Boolean = false,
     ) : HarnessCommandAction
 
+    data class ResetSession(
+        val commandToSend: String,
+        val feedbackText: String,
+    ) : HarnessCommandAction
+
     data class PrefillComposer(val prefill: String) : HarnessCommandAction
     data class SendAsAiTurn(val promptText: String) : HarnessCommandAction
 }
@@ -140,17 +145,8 @@ object HarnessCommandAdapter {
                     feedbackText = "已发送 /compact，正在压缩上下文…",
                 )
 
-            "/clear" ->
-                return HarnessCommandAction.RunSilentControl(
-                    commandToSend = "/clear",
-                    feedbackText = "已清空当前会话上下文",
-                )
-
-            "/new" ->
-                return HarnessCommandAction.RunSilentControl(
-                    commandToSend = "/new",
-                    feedbackText = "已重置为新会话",
-                )
+            "/clear", "/new", "/reset" ->
+                return resolveResetCommand(harness, cmd, args)
         }
 
         // 2. Harness-specialized commands
@@ -273,6 +269,32 @@ object HarnessCommandAdapter {
         return HarnessCommandAction.SendAsAiTurn(trimmed)
     }
 
+    fun primaryResetCommand(harness: AgentHarness): String = when (harness) {
+        AgentHarness.CODEX, AgentHarness.CURSOR -> "/new"
+        AgentHarness.AGY, AgentHarness.CLAUDE, AgentHarness.GENERIC -> "/clear"
+    }
+
+    private fun resolveResetCommand(
+        harness: AgentHarness,
+        cmd: String,
+        args: String,
+    ): HarnessCommandAction.ResetSession {
+        val commandToSend = when (harness) {
+            AgentHarness.AGY -> "/clear"
+            AgentHarness.CLAUDE -> if (args.isEmpty()) "/clear" else "/clear $args"
+            AgentHarness.CODEX -> {
+                val base = if (cmd == "/clear") "/clear" else "/new"
+                if (args.isEmpty()) base else "$base $args"
+            }
+            AgentHarness.CURSOR -> "/new"
+            AgentHarness.GENERIC -> if (cmd == "/new") "/new" else "/clear"
+        }
+        return HarnessCommandAction.ResetSession(
+            commandToSend = commandToSend,
+            feedbackText = "已开启新会话",
+        )
+    }
+
     private fun resolveFastCommand(args: String): HarnessCommandAction.ToggleFastModeSilent {
         return when (args.lowercase()) {
             "on", "true", "enable", "1" -> HarnessCommandAction.ToggleFastModeSilent(
@@ -355,6 +377,7 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/plugins", "已装插件", "查看 Agy 已安装插件", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/agents", "自定义 Agents", "查看可用子 Agent 列表", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/compact", "压缩上下文", "静默总结历史释放上下文窗口", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/new", "新建会话", "清空上下文并开启新对话（映射到 /clear）", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/clear", "清空对话", "静默重置当前会话上下文", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/plan", "规划模式", "分步规划后再执行（写入对话）", "AI 技能", CommandExecutionMode.PROMPT_TEMPLATE),
             HarnessSlashSpec("/boost", "深度思考", "多视角分析与严格验证", "AI 技能", CommandExecutionMode.PROMPT_TEMPLATE),
@@ -377,7 +400,8 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/permissions", "权限策略", "Shift+Tab 切换审批模式", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/config", "Claude 配置", "查看脱敏后的 settings.json", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/compact", "压缩上下文", "静默摘要历史节省 Token", "会话控制", CommandExecutionMode.SILENT_CONTROL),
-            HarnessSlashSpec("/clear", "清空上下文", "静默清除历史重置窗口", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/new", "新建会话", "开启空白上下文的新对话（映射到 /clear）", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/clear", "清空上下文", "清除历史并重置会话窗口", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/review", "代码审查", "让 Claude 审查当前改动", "AI 技能", CommandExecutionMode.PROMPT_TEMPLATE),
         )
 
@@ -391,7 +415,8 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/approvals", "审批模式", "切换命令审批与沙箱策略", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/config", "Codex 配置", "查看脱敏后的 config.toml", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/compact", "压缩上下文", "静默压缩对话释放窗口", "会话控制", CommandExecutionMode.SILENT_CONTROL),
-            HarnessSlashSpec("/new", "新建会话", "静默开启全新对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/new", "新建会话", "开启全新对话，可选附带会话名称", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/clear", "清屏并新建", "清空终端视图并开启新对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/review", "代码审查", "执行自动化 Code Review", "AI 技能", CommandExecutionMode.PROMPT_TEMPLATE),
         )
 
@@ -405,7 +430,8 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/mcp", "MCP 服务器", "查看 cursor-agent MCP 服务列表", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/plugins", "已装插件", "查看 cursor-agent 已安装插件", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/compact", "压缩上下文", "静默压缩当前对话上下文", "会话控制", CommandExecutionMode.SILENT_CONTROL),
-            HarnessSlashSpec("/new", "新建会话", "静默清空并开启新对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/new", "新建会话", "开启全新 Cursor 对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/clear", "清空对话", "重置当前会话上下文（映射到 /new）", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/plan", "规划模式", "以规划分析启动当前任务", "AI 技能", CommandExecutionMode.PROMPT_TEMPLATE),
         )
 
@@ -414,6 +440,7 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/model", "切换模型", "打开模型选择器", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/diff", "查看 Git 变更", "查看工作区代码变更", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/compact", "压缩上下文", "压缩历史上下文", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/new", "新建会话", "重置并开启新对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/clear", "清空上下文", "清空对话重来", "会话控制", CommandExecutionMode.SILENT_CONTROL),
         )
     }

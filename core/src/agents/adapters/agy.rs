@@ -24,7 +24,8 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
     let mut compacting = false;
     let mut compacted_freshly = false;
     let mut in_execution_phase = false;
-    let mut r = Reducer::new("a");
+    let mut r = Reducer::new("a").with_tps_thresholds(2_000, 30);
+    let mut pending_planner_step: Option<(i64, u64)> = None;
     let mut ctx = ChatContextInfo {
         context_percent: -1,
         ..Default::default()
@@ -40,6 +41,7 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
         match rec_type {
             "USER_INPUT" => {
                 pending_tools.clear();
+                pending_planner_step = None;
                 compacted_freshly = false;
                 in_execution_phase = false;
                 if let Some(content) = val.get("content").and_then(Value::as_str) {
@@ -79,6 +81,8 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
                 if total_in > 0 {
                     ctx.context_tokens = total_in;
                 }
+                ctx.total_input_tokens = ctx.total_input_tokens.saturating_add(inp);
+                ctx.cache_read_tokens = ctx.cache_read_tokens.saturating_add(cache_r);
                 ctx.output_tokens = ctx.output_tokens.saturating_add(out_tok);
 
                 let text = val
@@ -147,9 +151,33 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
                         ));
                     }
                 }
+                let has_tools = !tools.is_empty();
                 r.assistant(text.into(), thinking.into(), tools);
+                r.record_usage(inp, cache_r, out_tok);
+                pending_planner_step = if has_tools && out_tok > 0 {
+                    val.get("created_at")
+                        .and_then(Value::as_str)
+                        .and_then(parse_iso8601_epoch_ms)
+                        .map(|ms| (ms, out_tok))
+                } else {
+                    None
+                };
             }
             "GENERIC" | "TOOL_RESULT" | "TOOL_RESPONSE" => {
+                if let Some((start_ms, out_tok)) = pending_planner_step.take() {
+                    if let Some(end_ms) = val
+                        .get("created_at")
+                        .and_then(Value::as_str)
+                        .and_then(parse_iso8601_epoch_ms)
+                    {
+                        if end_ms > start_ms {
+                            let dt = (end_ms - start_ms) as u64;
+                            if (2_000..=600_000).contains(&dt) {
+                                r.record_timed_step(out_tok, dt);
+                            }
+                        }
+                    }
+                }
                 // Older transcripts have no call IDs and emit results in order.
                 // A labelled result must never consume a different pending call.
                 let pending = if let Some(id) = call_id(&val) {
@@ -203,6 +231,7 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
             }
             "CHECKPOINT" => {
                 pending_tools.clear();
+                pending_planner_step = None;
                 let step_status = val
                     .get("status")
                     .and_then(Value::as_str)

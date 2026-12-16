@@ -155,4 +155,87 @@ class HarnessCommandAdapterTest {
             HarnessCommandAdapter.buildResumeCommand(AgentHarness.CURSOR, "cur-99", AiPermissionMode.AUTO),
         )
     }
+
+    @Test
+    fun resetSessionCommandsRoutePerHarnessAndExposeBothSlashEntries() {
+        assertEquals("/clear", HarnessCommandAdapter.primaryResetCommand(AgentHarness.AGY))
+        assertEquals("/clear", HarnessCommandAdapter.primaryResetCommand(AgentHarness.CLAUDE))
+        assertEquals("/new", HarnessCommandAdapter.primaryResetCommand(AgentHarness.CODEX))
+        assertEquals("/new", HarnessCommandAdapter.primaryResetCommand(AgentHarness.CURSOR))
+        assertEquals("/clear", HarnessCommandAdapter.primaryResetCommand(AgentHarness.GENERIC))
+
+        // Agy: /new, /clear, /reset all canonicalize to bare /clear
+        assertEquals(
+            HarnessCommandAction.ResetSession("/clear", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/new"),
+        )
+        assertEquals(
+            HarnessCommandAction.ResetSession("/clear", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/clear extra-arg"),
+        )
+        assertEquals(
+            HarnessCommandAction.ResetSession("/clear", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/reset"),
+        )
+
+        // Claude: canonicalizes /new and /reset to /clear while preserving optional session label
+        assertEquals(
+            HarnessCommandAction.ResetSession("/clear", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.CLAUDE, "/new"),
+        )
+        assertEquals(
+            HarnessCommandAction.ResetSession("/clear sprint-1", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.CLAUDE, "/new sprint-1"),
+        )
+        assertEquals(
+            HarnessCommandAction.ResetSession("/clear", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.CLAUDE, "/reset"),
+        )
+
+        // Codex: preserves /new vs /clear and optional name, maps /reset to /new
+        assertEquals(
+            HarnessCommandAction.ResetSession("/new bug bash", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.CODEX, "/new bug bash"),
+        )
+        assertEquals(
+            HarnessCommandAction.ResetSession("/clear release prep", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.CODEX, "/clear release prep"),
+        )
+        assertEquals(
+            HarnessCommandAction.ResetSession("/new", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.CODEX, "/reset"),
+        )
+
+        // Cursor: canonicalizes /clear and /reset to bare /new
+        assertEquals(
+            HarnessCommandAction.ResetSession("/new", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.CURSOR, "/new"),
+        )
+        assertEquals(
+            HarnessCommandAction.ResetSession("/new", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.CURSOR, "/clear something"),
+        )
+        assertEquals(
+            HarnessCommandAction.ResetSession("/new", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.CURSOR, "/reset"),
+        )
+
+        // Generic: keeps /new vs /clear, maps /reset to /clear
+        assertEquals(
+            HarnessCommandAction.ResetSession("/new", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.GENERIC, "/new"),
+        )
+        assertEquals(
+            HarnessCommandAction.ResetSession("/clear", "已开启新会话"),
+            HarnessCommandAdapter.resolve(AgentHarness.GENERIC, "/reset"),
+        )
+
+        // Every harness catalog exposes both /new and /clear without duplicates
+        for (harness in AgentHarness.entries) {
+            val cmds = HarnessCommandAdapter.builtinCatalog(harness).map { it.command }
+            assertTrue("${harness.id} missing /new", "/new" in cmds)
+            assertTrue("${harness.id} missing /clear", "/clear" in cmds)
+            assertEquals("${harness.id} has duplicate commands", cmds.size, cmds.toSet().size)
+        }
+    }
 }

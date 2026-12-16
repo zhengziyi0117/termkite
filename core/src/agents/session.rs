@@ -19,6 +19,94 @@ pub struct TranscriptCacheEntry {
     codex_config_model: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TranscriptResetFence {
+    pub locator_key: String,
+    pub resolved_path: String,
+    pub inode: String,
+    pub offset: u64,
+    pub message_count: usize,
+    pub last_message_sig: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ResetFenceOutcome {
+    KeepSuppressed(TranscriptResetFence),
+    Lift,
+}
+
+pub(super) fn message_tail_signature(messages: &[super::ChatMessage]) -> String {
+    let Some(last) = messages.last() else {
+        return String::new();
+    };
+    let head: String = last.text.chars().take(64).collect();
+    format!(
+        "{}:{}:{}:{}",
+        last.role,
+        last.text.len(),
+        last.tools.len(),
+        head
+    )
+}
+
+impl TranscriptCacheEntry {
+    pub(crate) fn to_reset_fence(&self) -> TranscriptResetFence {
+        TranscriptResetFence {
+            locator_key: self.locator_key.clone(),
+            resolved_path: self.resolved_path.clone(),
+            inode: self.inode.clone(),
+            offset: self.offset,
+            message_count: self.parsed.messages.len(),
+            last_message_sig: message_tail_signature(&self.parsed.messages),
+        }
+    }
+}
+
+pub(crate) fn locator_key_for_item(item: &HerdrItem) -> Option<String> {
+    resolve_transcript_locator(item).map(|l| l.cache_key())
+}
+
+pub(crate) fn reset_fence_from_item(item: &HerdrItem) -> Option<TranscriptResetFence> {
+    let locator_key = locator_key_for_item(item)?;
+    Some(TranscriptResetFence {
+        locator_key,
+        resolved_path: String::new(),
+        inode: String::new(),
+        offset: 0,
+        message_count: 0,
+        last_message_sig: String::new(),
+    })
+}
+
+pub(super) fn evaluate_reset_fence(
+    fence: &TranscriptResetFence,
+    entry: &TranscriptCacheEntry,
+) -> ResetFenceOutcome {
+    if fence.locator_key != entry.locator_key {
+        return ResetFenceOutcome::Lift;
+    }
+    if fence.resolved_path.is_empty() {
+        return ResetFenceOutcome::KeepSuppressed(entry.to_reset_fence());
+    }
+    if entry.resolved_path != fence.resolved_path || entry.inode != fence.inode {
+        return ResetFenceOutcome::Lift;
+    }
+    let next_sig = message_tail_signature(&entry.parsed.messages);
+    if entry.offset > fence.offset
+        && (entry.parsed.messages.len() > fence.message_count || next_sig != fence.last_message_sig)
+    {
+        return ResetFenceOutcome::Lift;
+    }
+    ResetFenceOutcome::KeepSuppressed(TranscriptResetFence {
+        locator_key: fence.locator_key.clone(),
+        resolved_path: fence.resolved_path.clone(),
+        inode: fence.inode.clone(),
+        offset: fence.offset.max(entry.offset),
+        message_count: fence.message_count,
+        last_message_sig: fence.last_message_sig.clone(),
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum TranscriptLocatorKind {
     ExactPath(String),
@@ -393,5 +481,136 @@ mod tests {
             ""
         );
         fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn reset_fence_suppresses_stale_transcript_and_lifts_on_rotation_or_new_turn() {
+        let make_entry = |locator_key: &str,
+                          path: &str,
+                          inode: &str,
+                          offset: u64,
+                          messages: Vec<super::super::ChatMessage>| {
+            TranscriptCacheEntry {
+                locator_key: locator_key.to_owned(),
+                resolved_path: path.to_owned(),
+                inode: inode.to_owned(),
+                offset,
+                mtime: "100".to_owned(),
+                partial_line: String::new(),
+                raw_window: String::new(),
+                parsed: ParsedTranscript {
+                    messages,
+                    context: super::super::ChatContextInfo::default(),
+                    activities: Vec::new(),
+                    compacting: false,
+                    compacted_freshly: false,
+                },
+                codex_config_model: None,
+            }
+        };
+        let msg = |id: &str, role: &str, text: &str| super::super::ChatMessage {
+            id: id.to_owned(),
+            role: role.to_owned(),
+            text: text.to_owned(),
+            thinking: String::new(),
+            tools: Vec::new(),
+            ..Default::default()
+        };
+
+        // 1. Cold fence hydrates on first poll while keeping stale history suppressed.
+        let cold = TranscriptResetFence {
+            locator_key: "Codex|id|sess-1".to_owned(),
+            resolved_path: String::new(),
+            inode: String::new(),
+            offset: 0,
+            message_count: 0,
+            last_message_sig: String::new(),
+        };
+        let entry1 = make_entry(
+            "Codex|id|sess-1",
+            "/tmp/sess-1.jsonl",
+            "101",
+            512,
+            vec![msg("u1", "user", "old prompt")],
+        );
+        let hydrated = match evaluate_reset_fence(&cold, &entry1) {
+            ResetFenceOutcome::KeepSuppressed(f) => f,
+            ResetFenceOutcome::Lift => panic!("cold fence should hydrate and suppress"),
+        };
+        assert_eq!(hydrated.resolved_path, "/tmp/sess-1.jsonl");
+        assert_eq!(hydrated.offset, 512);
+        assert_eq!(hydrated.message_count, 1);
+
+        // 2. Unchanged file remains suppressed.
+        assert_eq!(
+            evaluate_reset_fence(&hydrated, &entry1),
+            ResetFenceOutcome::KeepSuppressed(hydrated.clone())
+        );
+
+        // 3. Trailing metadata growth without adding/changing messages stays suppressed & advances offset.
+        let entry_meta = make_entry(
+            "Codex|id|sess-1",
+            "/tmp/sess-1.jsonl",
+            "101",
+            640,
+            vec![msg("u1", "user", "old prompt")],
+        );
+        match evaluate_reset_fence(&hydrated, &entry_meta) {
+            ResetFenceOutcome::KeepSuppressed(f) => assert_eq!(f.offset, 640),
+            ResetFenceOutcome::Lift => panic!("metadata-only growth must remain suppressed"),
+        }
+
+        // 4. Real new conversation turn in same file lifts fence so chat never stays stuck blank.
+        let entry_new_turn = make_entry(
+            "Codex|id|sess-1",
+            "/tmp/sess-1.jsonl",
+            "101",
+            900,
+            vec![
+                msg("u1", "user", "old prompt"),
+                msg("u2", "user", "new prompt"),
+            ],
+        );
+        assert_eq!(
+            evaluate_reset_fence(&hydrated, &entry_new_turn),
+            ResetFenceOutcome::Lift
+        );
+
+        // 5. Different locator_key, resolved_path, or inode lifts fence immediately.
+        let diff_loc = make_entry(
+            "Codex|id|sess-2",
+            "/tmp/sess-1.jsonl",
+            "101",
+            512,
+            vec![msg("u1", "user", "new session")],
+        );
+        assert_eq!(
+            evaluate_reset_fence(&hydrated, &diff_loc),
+            ResetFenceOutcome::Lift
+        );
+
+        let diff_path = make_entry(
+            "Codex|id|sess-1",
+            "/tmp/sess-1-new.jsonl",
+            "101",
+            512,
+            vec![msg("u1", "user", "new file")],
+        );
+        assert_eq!(
+            evaluate_reset_fence(&hydrated, &diff_path),
+            ResetFenceOutcome::Lift
+        );
+
+        let diff_inode = make_entry(
+            "Codex|id|sess-1",
+            "/tmp/sess-1.jsonl",
+            "202",
+            512,
+            vec![msg("u1", "user", "replaced inode")],
+        );
+        assert_eq!(
+            evaluate_reset_fence(&hydrated, &diff_inode),
+            ResetFenceOutcome::Lift
+        );
     }
 }

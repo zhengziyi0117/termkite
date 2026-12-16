@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -191,6 +192,7 @@ fun AgentBrandAvatar(
     isAgent: Boolean = true,
     status: String = "idle",
     isDark: Boolean = isSystemInDarkTheme(),
+    connectionDotColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -237,6 +239,16 @@ fun AgentBrandAvatar(
                 modifier = Modifier.size(size),
                 strokeWidth = 2.dp,
                 color = if (isDark) meta.brandDark else meta.brandLight,
+            )
+        }
+        if (connectionDotColor != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(connectionDotColor)
+                    .border(1.5.dp, cs.background, CircleShape),
             )
         }
     }

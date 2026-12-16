@@ -201,6 +201,10 @@ class SessionManager(private val context: Context) {
     fun getCachedChatSnapshot(hostId: String, targetId: String): HerdrChatSnapshotDto? =
         chatSnapshotCache[ConversationKeys.draftKey(hostId, targetId)]
 
+    fun clearCachedChatSnapshot(hostId: String, targetId: String) {
+        chatSnapshotCache.remove(ConversationKeys.draftKey(hostId, targetId))
+    }
+
     private fun verifyAndRecoverSessionsOnResume() {
         val snapshot = _sessions.value
         if (snapshot.isEmpty()) return
@@ -943,6 +947,10 @@ class SessionManager(private val context: Context) {
     fun sendCodexModelChange(sessionId: Long, targetId: String, change: CodexModelChange) =
         scope.async { sendHerdrInput(sessionId, targetId, change.command) }
 
+    // Keep the single reset command alive if the user leaves the screen before it acknowledges.
+    fun sendSessionReset(sessionId: Long, targetId: String, command: String) =
+        scope.async { sendHerdrInput(sessionId, targetId, command, submit = true) }
+
     fun setActiveHerdrConversation(sessionId: Long?, targetId: String?) {
         conversationStore.setActiveConversation(sessionId, targetId)
     }
@@ -1038,6 +1046,10 @@ class SessionManager(private val context: Context) {
 
     fun dismissOutgoingMessage(sessionId: Long, targetId: String, msgId: String) {
         conversationStore.dismissOutgoing(sessionId, targetId, msgId)
+    }
+
+    fun clearOutgoingMessages(sessionId: Long, targetId: String) {
+        conversationStore.clearOutgoing(sessionId, targetId)
     }
 
     fun reconcileOutgoingMessages(sessionId: Long, targetId: String, remoteMessages: List<ChatMessageDto>) {

@@ -60,6 +60,7 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
                 push_unique(&mut ctx.available_models, model);
             }
         }
+        let mut turn_usage = (0u64, 0u64, 0u64);
         if let Some(usage) = msg_obj.get("usage").and_then(Value::as_object) {
             let inp = usage
                 .get("input_tokens")
@@ -75,6 +76,11 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
                 .unwrap_or(0);
             if inp.saturating_add(cache_r) > 0 {
                 ctx.context_tokens = inp.saturating_add(cache_r);
+            }
+            if role == "assistant" {
+                ctx.total_input_tokens = ctx.total_input_tokens.saturating_add(inp);
+                ctx.cache_read_tokens = ctx.cache_read_tokens.saturating_add(cache_r);
+                turn_usage = (inp, cache_r, out_tok);
             }
             ctx.output_tokens = ctx.output_tokens.saturating_add(out_tok);
         }
@@ -169,7 +175,10 @@ pub(in crate::agents) fn parse(raw: &str) -> ParsedTranscript {
         let text = text_parts.join("\n\n").trim().to_owned();
         let thinking = thinking_parts.join("\n").trim().to_owned();
         match role {
-            "assistant" => r.assistant(text, thinking, tools),
+            "assistant" => {
+                r.assistant(text, thinking, tools);
+                r.record_usage(turn_usage.0, turn_usage.1, turn_usage.2);
+            }
             "user" => r.apply(AgentEvent::User(text)),
             _ => continue,
         }

@@ -1,0 +1,117 @@
+package io.github.zhengziyi0117.termkite.data
+
+import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
+import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
+import io.github.zhengziyi0117.termkite.nativecore.RustBridge
+
+sealed interface SessionResetGuard {
+    data object Allowed : SessionResetGuard
+    data class Blocked(
+        val message: String,
+        val shouldReconnect: Boolean = false,
+    ) : SessionResetGuard
+}
+
+enum class SessionResetSendOutcomeKind {
+    CONFIRMED,
+    AMBIGUOUS,
+    FAILED,
+}
+
+sealed interface SessionResetSendOutcome {
+    val kind: SessionResetSendOutcomeKind
+
+    data object Confirmed : SessionResetSendOutcome {
+        override val kind = SessionResetSendOutcomeKind.CONFIRMED
+    }
+
+    data object Ambiguous : SessionResetSendOutcome {
+        override val kind = SessionResetSendOutcomeKind.AMBIGUOUS
+    }
+
+    data class Failed(val message: String) : SessionResetSendOutcome {
+        override val kind = SessionResetSendOutcomeKind.FAILED
+    }
+}
+
+/**
+ * Pure guards, send outcome classification, and clean reset snapshot builder for `/new` & `/clear`.
+ */
+object SessionResetPolicy {
+    fun checkGuard(
+        connected: Boolean,
+        resetting: Boolean,
+        liveStatus: String,
+        hasPendingApproval: Boolean,
+    ): SessionResetGuard {
+        if (!connected) {
+            return SessionResetGuard.Blocked(
+                message = "连接已断开，正在重连，请稍后再新建会话",
+                shouldReconnect = true,
+            )
+        }
+        if (resetting) {
+            return SessionResetGuard.Blocked("正在新建会话，请稍候…")
+        }
+        return when (liveStatus.trim().lowercase()) {
+            "exited" -> SessionResetGuard.Blocked("会话已结束，请返回列表新建会话")
+            "working" -> SessionResetGuard.Blocked("会话正在运行，请先停止后再新建会话")
+            "waiting" -> SessionResetGuard.Blocked("当前有待处理审批，请先处理后再新建会话")
+            else -> if (hasPendingApproval) {
+                SessionResetGuard.Blocked("当前有待处理审批，请先处理后再新建会话")
+            } else {
+                SessionResetGuard.Allowed
+            }
+        }
+    }
+
+    fun classifySendOutcome(result: Result<Unit>): SessionResetSendOutcome {
+        if (result.isSuccess) return SessionResetSendOutcome.Confirmed
+        val raw = result.exceptionOrNull()?.message.orEmpty().trim()
+        val isAmbiguous = raw.startsWith(RustBridge.SEND_AMBIGUOUS_PREFIX) ||
+            raw.contains("timed out", ignoreCase = true)
+        if (isAmbiguous) return SessionResetSendOutcome.Ambiguous
+        val clean = raw.removePrefix(RustBridge.SEND_AMBIGUOUS_PREFIX).trim()
+        return SessionResetSendOutcome.Failed(clean.ifBlank { "网络或连接异常" })
+    }
+
+    fun buildResetSnapshot(
+        previous: HerdrChatSnapshotDto?,
+        targetId: String,
+        agentKind: String,
+        cwd: String,
+        fallbackPermissionMode: String,
+    ): HerdrChatSnapshotDto {
+        val prevCtx = previous?.context
+        val effectiveCwd = cwd.ifBlank { prevCtx?.cwd.orEmpty() }
+        val effectivePerm = prevCtx?.permissionMode.orEmpty().ifBlank { fallbackPermissionMode }
+        return HerdrChatSnapshotDto(
+            targetId = targetId,
+            source = "awaiting_transcript",
+            agentKind = agentKind.ifBlank { previous?.agentKind.orEmpty() },
+            status = "idle",
+            statusMessage = "",
+            sessionTitle = "",
+            sessionSummary = "",
+            messages = emptyList(),
+            rawTail = previous?.rawTail.orEmpty(),
+            context = ChatContextInfoDto(
+                model = prevCtx?.model.orEmpty(),
+                reasoningEffort = prevCtx?.reasoningEffort,
+                serviceTier = prevCtx?.serviceTier,
+                sessionId = "",
+                cwd = effectiveCwd,
+                contextTokens = 0L,
+                contextWindow = prevCtx?.contextWindow ?: 0L,
+                contextPercent = -1,
+                outputTokens = 0L,
+                turnCount = 0,
+                permissionMode = effectivePerm,
+                availableModels = prevCtx?.availableModels.orEmpty(),
+            ),
+            interactivePrompt = null,
+            pendingApproval = null,
+            activities = emptyList(),
+        )
+    }
+}

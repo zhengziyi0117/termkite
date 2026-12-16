@@ -19,7 +19,7 @@
 - [x] **远端真实能力自动发现（`core/src/agent_meta.rs`）**
   - 自动探测远端真实可用模型列表、CLI 版本与默认配置（`agy` / `claude` / `codex` / `cursor`）。Cursor 在 `cursor-agent models` 只返回 `auto` 时改读账号目录（ACP `cursor/list_available_models`），并用本机登录态查询套餐剩余额度；上下文占用按记录里的 token 计算。自动过滤内部执行 Worker 模型（`*-worker*`）避免覆盖活跃模型或误占列表行；在 `agy >= 1.5.14` 上原生支持 Orchestrator 双模型调度（按账号真实可用模型动态选配 Planner / Executor 及其 Effort 并原子写回远端 `settings.json`，旧版自动回退预设别名），Agy 移除顶部冗余 `/effort` 栏（直接点击模型卡片内联强度胶囊），`Fast` 卡片徽章仅用于 Cursor 显式 `-fast` 模型变体。
   - Codex 的模型、推理强度和速度优先读取当前窗口状态栏，再用已绑定会话的记录和主机默认配置补全。顶栏与模型面板共用会话状态，按模型 ID 高亮。切换使用新版 `/model --reasoning=…` 和 `/model --speed=…`，未确认时提示查看终端，不自动重发。
-  - 自动扫描远端项目级与用户级自定义斜杠命令及 Skills，与内置斜杠命令智能合并（`SlashCommandSheet`）。
+  - 自动扫描远端项目级与用户级自定义斜杠命令及 Skills，与内置斜杠命令智能合并（`SlashCommandSheet`）；`/new`、`/clear` 与 `/reset` 按 Agy / Claude Code / Codex / Cursor 原生命令语义路由，并在重置后进行状态校验与旧记录隔离防回弹。
   - 自动拉取并展示模型配额/用量额度（`QuotaBucket`，含剩余百分比、5h/weekly 窗口与重置时间，支持按当前模型高亮展示）。
 - [x] **类 ChatGPT 原生富文本对话流**
   - **GFM Markdown 渲染** 标题、列表、引用、行内代码、链接，以及**横向可滚动宽表**（`ScrollableMarkdownTable`）。
@@ -29,12 +29,12 @@
   - **GitHub 风格 Diff 卡片** `diff`/`patch` 按 `+`（绿）/ `-`（红）/ `@@`（靛蓝）着色并统计 `+N / -M`，超长自动折叠。
   - **思考过程 & 可点击工具调用详情** 思考过程带字数统计与左侧强调条可折叠展示。连续 `>=2` 个工具调用自动收起为「已执行 N 步」时间线卡片并按 Bash/Edit/Read/Search/Web/MCP 分类配图标。**每一步工具调用均可点击展开详情 Sheet**，查看调用参数、执行输出和状态，支持一键复制或打开文件。无法判断命令是否成功时显示「状态未知」。
   - **严格会话绑定、增量读取与单次防重复发送** 结构化日志仅在精确路径或会话 ID（及 Claude 单文件目录）可核验时绑定，禁止按全局最新文件猜测，未绑定时等待记录，仍可打开原始终端。已绑定日志按 inode/offset 增量读取。Codex 同一消息的两路事件合并显示，用户连续发送的相同提问仍分别保留。草稿按 `hostId::targetId` 持久化、附件与发件队列按 `sessionId|targetId` 隔离，发送运行在独立长生命周期协程且超时后先对账绝不盲目双发，支持「发送中 / 已发送 / 超时待确认 / 失败恢复草稿与重试」状态。
-  - **回复操作栏 & 智能贴底** 每条 AI 回复支持一键复制。新消息到达时处于底部自动跟随，上滑翻阅历史时不抢滚动。
+  - **回复操作栏、用量指标与智能贴底** 每条 AI 回复支持一键复制并在操作栏右侧展示纯模型输出 Token 与生成速度 TPS（点击可展开输入/缓存/耗时明细，缺失可靠时间戳时不伪造速度）。顶栏在正常在线时仅以头像角标绿点指示连接、仅保留单个上下文占用圆环（低额度时附带角标提醒），断开或重连中再显式弹出状态胶囊。新消息到达时处于底部自动跟随，上滑翻阅历史时不抢滚动。
 - [x] **交互菜单、附件与远程文件联动**
   - **原生交互式菜单捕捉（`NativeInteractiveMenuCard`）** 识别远端 CLI 的选择菜单，点选或取消前重新核对会话、菜单和光标。菜单已变化时不发送按键。只有等待提示而没有明确选项或 Hook 请求时，点「在终端确认」查看原文。
-  - **Hook 审批桥接（主分支）** 远端需有 Python 3。按工具启用 Claude、Codex、Antigravity 或 Cursor。Claude / Codex 走 `PermissionRequest`，Antigravity 走 `PreToolUse`，Cursor 走 `beforeShellExecution` / `beforeMCPExecution`。没有租约、超时或交回终端时，各自 CLI 继续自己的确认；`--yolo` 不拦截。Cursor 写文件仍由终端菜单承接。核对请求与会话绑定、过期、断连、终端已处理、禁用与卸载路径。
+  - **Hook 审批桥接** 远端需有 Python 3。按工具启用 Claude、Codex、Antigravity 或 Cursor。Claude / Codex 走 `PermissionRequest`，Antigravity 走 `PreToolUse`，Cursor 走 `beforeShellExecution` / `beforeMCPExecution`。没有租约、超时或交回终端时，各自 CLI 继续自己的确认；`--yolo` 不拦截。Cursor 写文件仍由终端菜单承接。核对请求与会话绑定、过期、断连、终端已处理、禁用与卸载路径。
   - **运行模式实时切换（`ModeControlSheet`）** 对话中随时切换审批模式、中断运行（`Ctrl+C`）或发送快捷控制键。
-  - **会话上下文与额度面板（`ChatContextSheet`）** 以官方 M3E `LinearWavyProgressIndicator` 展示上下文 Token 占比、模型/工作目录元信息、各配额池剩余额度。
+  - **会话上下文与额度面板（`ChatContextSheet`）** 以官方 M3E `LinearWavyProgressIndicator` 展示当前会话上下文占用、累计输入/缓存/输出 Token 与平均生成速度 TPS，并与下方账号配额池剩余额度明确分区。
   - **多类型附件（`AttachmentActionSheet`）** 支持从手机相册选图经 SFTP 上传并自动附加路径（对话气泡中内联加载可点击全屏缩放的缩略图），也支持直接浏览远端目录选取远程文件（`RemoteFilePickerSheet`）引用到对话中。
   - **文件超链接直达编辑器（`ChatRemoteFileViewerSheet`）** 点击消息中的 `file://` 或远程文件路径，直接经 SFTP 用 Rosemoe Sora Editor 打开并跳转高亮指定行号，支持在线编辑保存及 `.md` 预览切换。
 - [ ] **实时事件流升级（规划）** 先验证目标服务的事件订阅能力和重连语义，再逐步替换定时轮询，降低延迟与耗电。

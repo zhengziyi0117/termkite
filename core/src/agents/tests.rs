@@ -601,3 +601,68 @@ fn agy_plan_execution_preserves_selected_model_and_parses_dotted_settings_model(
     let updated_parsed = parse_agy_jsonl_full(&with_settings_change);
     assert_eq!(updated_parsed.context.model, "Claude Opus 5.5 (High)");
 }
+
+#[test]
+fn telemetry_computes_pure_llm_tokens_and_tps_across_harnesses() {
+    // 1. Agy: measures PLANNER_RESPONSE -> GENERIC tool step (ignores user gap & sub-2s final step)
+    let agy_raw = r#"
+{"type":"USER_INPUT","created_at":"2026-12-15T16:57:08Z","content":"<USER_REQUEST>\nInspect\n</USER_REQUEST>"}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-15T16:57:08Z","model":"gemini-4-neon-high","input_tokens":4000,"cache_read_tokens":300000,"output_tokens":1600,"tool_calls":[{"name":"run_command","id":"t1","args":{"CommandLine":"ls"}}]}
+{"type":"GENERIC","created_at":"2026-12-15T16:57:24Z","tool_call_id":"t1","content":"ok","exit_code":0}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-15T16:57:25Z","model":"gemini-4-neon-high","input_tokens":4500,"cache_read_tokens":304000,"output_tokens":200,"content":"Done."}
+{"type":"USER_INPUT","created_at":"2026-12-15T17:10:00Z","content":"<USER_REQUEST>\nLater\n</USER_REQUEST>"}
+"#;
+    let agy = parse_agy_jsonl_full(agy_raw);
+    assert_eq!(agy.context.total_input_tokens, 8500);
+    assert_eq!(agy.context.cache_read_tokens, 604000);
+    assert_eq!(agy.context.output_tokens, 1800);
+    assert_eq!(agy.context.avg_tokens_per_second, 100.0);
+    assert_eq!(agy.messages[1].input_tokens, 8500);
+    assert_eq!(agy.messages[1].output_tokens, 1800);
+    assert_eq!(agy.messages[1].duration_ms, 16000);
+    assert_eq!(agy.messages[1].tokens_per_second, 100.0);
+
+    // 2. Claude: deduplicates multi-block message.id usage, computes ms TPS, parses cost-state
+    let claude_raw = r#"
+{"type":"user","timestamp":"2026-12-15T10:00:00.000Z","message":{"role":"user","content":"Check"}}
+{"type":"assistant","timestamp":"2026-12-15T10:00:02.500Z","message":{"id":"msg_1","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"cache_read_input_tokens":50000,"output_tokens":250},"role":"assistant","content":[{"type":"thinking","thinking":"Plan"}]}}
+{"type":"assistant","timestamp":"2026-12-15T10:00:02.500Z","message":{"id":"msg_1","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"cache_read_input_tokens":50000,"output_tokens":250},"role":"assistant","content":[{"type":"text","text":"All good."}]}}
+{"type":"cost-state","totalAPIDuration":2500,"totalCostUSD":0.42}
+"#;
+    let claude = parse_claude_jsonl_full(claude_raw);
+    assert_eq!(claude.context.total_input_tokens, 10);
+    assert_eq!(claude.context.cache_read_tokens, 50000);
+    assert_eq!(claude.context.output_tokens, 250);
+    assert!((claude.context.total_cost_usd - 0.42).abs() < 1e-6);
+    assert_eq!(claude.context.avg_tokens_per_second, 100.0);
+    assert_eq!(claude.messages[1].output_tokens, 250);
+    assert_eq!(claude.messages[1].tokens_per_second, 100.0);
+
+    // 3. Codex: token_usage_record computes step TPS & avoids double-counting token_count
+    let codex_raw = r#"
+{"type":"event_msg","timestamp":"2026-12-15T02:05:00.000Z","payload":{"type":"user_message","message":"Run test"}}
+{"type":"response_item","timestamp":"2026-12-15T02:05:04.000Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Running."}]}}
+{"type":"token_usage_record","timestamp":"2026-12-15T02:05:04.000Z","payload":{"usage":{"input_tokens":10000,"cached_input_tokens":9500,"output_tokens":400}}}
+{"type":"event_msg","timestamp":"2026-12-15T02:05:04.100Z","payload":{"type":"token_count","info":{"model_context_window":272000,"last_token_usage":{"input_tokens":10000},"total_token_usage":{"input_tokens":10000,"cached_input_tokens":9500,"output_tokens":400}}}}
+"#;
+    let codex = parse_codex_jsonl_full(codex_raw);
+    assert_eq!(codex.context.total_input_tokens, 500);
+    assert_eq!(codex.context.cache_read_tokens, 9500);
+    assert_eq!(codex.context.output_tokens, 400);
+    assert_eq!(codex.context.avg_tokens_per_second, 100.0);
+    assert_eq!(codex.messages[1].output_tokens, 400);
+    assert_eq!(codex.messages[1].tokens_per_second, 100.0);
+
+    // 4. Cursor: tracks tokens without fabricating TPS
+    let cursor_raw = r#"
+{"role":"user","message":{"content":[{"type":"text","text":"Hi"}]}}
+{"role":"assistant","message":{"model":"claude-sonnet-5","usage":{"input_tokens":120,"cache_read_input_tokens":8000,"output_tokens":340},"content":[{"type":"text","text":"Hello"}]}}
+"#;
+    let cursor = parse_cursor_jsonl_full(cursor_raw);
+    assert_eq!(cursor.context.total_input_tokens, 120);
+    assert_eq!(cursor.context.cache_read_tokens, 8000);
+    assert_eq!(cursor.context.output_tokens, 340);
+    assert_eq!(cursor.context.avg_tokens_per_second, 0.0);
+    assert_eq!(cursor.messages[1].output_tokens, 340);
+    assert_eq!(cursor.messages[1].tokens_per_second, 0.0);
+}

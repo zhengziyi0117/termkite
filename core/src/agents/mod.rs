@@ -22,8 +22,11 @@ use fallback::{menu::parse_interactive_prompt_for_status, terminal::parse_termin
 pub(crate) use registry::{is_structured_transcript_agent, Agent};
 use russh::client::Handle;
 use serde::Serialize;
-use session::try_read_jsonl_transcript_cached;
-pub(crate) use session::{title_binding, TranscriptCacheEntry};
+use session::{evaluate_reset_fence, try_read_jsonl_transcript_cached, ResetFenceOutcome};
+pub(crate) use session::{
+    locator_key_for_item, reset_fence_from_item, title_binding, TranscriptCacheEntry,
+    TranscriptResetFence,
+};
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct ChatToolCall {
@@ -37,7 +40,7 @@ pub struct ChatToolCall {
     pub status: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct ChatMessage {
     pub id: String,
     /// "user" | "assistant" | "system"
@@ -45,6 +48,16 @@ pub struct ChatMessage {
     pub text: String,
     pub thinking: String,
     pub tools: Vec<ChatToolCall>,
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub tokens_per_second: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -66,6 +79,16 @@ pub struct ChatContextInfo {
     pub context_percent: i32,
     /// Cumulative output tokens seen in transcript tail
     pub output_tokens: u64,
+    #[serde(default)]
+    pub total_input_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub avg_tokens_per_second: f32,
+    #[serde(default)]
+    pub last_tokens_per_second: f32,
+    #[serde(default)]
+    pub total_cost_usd: f64,
     /// Number of parsed conversation turns
     pub turn_count: u32,
     /// Approval / permission mode if known
@@ -146,7 +169,15 @@ pub async fn fetch_chat_snapshot_cached(
     target_id: &str,
     cached_item: Option<HerdrItem>,
     cached_transcript: Option<TranscriptCacheEntry>,
-) -> Result<(HerdrChatSnapshot, Option<TranscriptCacheEntry>), String> {
+    reset_fence: Option<TranscriptResetFence>,
+) -> Result<
+    (
+        HerdrChatSnapshot,
+        Option<TranscriptCacheEntry>,
+        Option<TranscriptResetFence>,
+    ),
+    String,
+> {
     let raw_tail = herdr_client::read_output(handle, probe, target_id, 200)
         .await
         .map(|o| o.plain_text)
@@ -177,7 +208,7 @@ pub async fn fetch_chat_snapshot_cached(
         .unwrap_or_default();
     let base_cwd = item.as_ref().map(|i| i.cwd.clone()).unwrap_or_default();
     let base_cmd = item.as_ref().map(|i| i.command.clone()).unwrap_or_default();
-    let base_session_id = item
+    let mut base_session_id = item
         .as_ref()
         .and_then(title_binding)
         .map(|(_, _, id)| id)
@@ -186,12 +217,59 @@ pub async fn fetch_chat_snapshot_cached(
         item.as_ref().is_some_and(|i| i.is_agent) && fallback::menu::accepts_input(&status)
     });
 
+    let current_locator_key = item.as_ref().and_then(locator_key_for_item);
+    let active_fence = reset_fence.filter(|f| {
+        current_locator_key
+            .as_deref()
+            .is_some_and(|k| k == f.locator_key.as_str())
+    });
+
     // 1. Try reading strictly bound structured JSONL transcript (incrementally cached by path+offset).
     if let Some(ref info) = item {
         if let Some((source, mut parsed, next_cache)) =
             try_read_jsonl_transcript_cached(handle, info, cached_transcript).await
         {
             if !parsed.messages.is_empty() {
+                if let Some(ref fence) = active_fence {
+                    if let ResetFenceOutcome::KeepSuppressed(updated_fence) =
+                        evaluate_reset_fence(fence, &next_cache)
+                    {
+                        let mut fenced_context = ChatContextInfo {
+                            cwd: base_cwd,
+                            session_id: String::new(),
+                            context_percent: -1,
+                            turn_count: 0,
+                            permission_mode: detect_permission_mode_from_command(&base_cmd),
+                            model: parsed.context.model.clone(),
+                            reasoning_effort: parsed.context.reasoning_effort.clone(),
+                            service_tier: parsed.context.service_tier.clone(),
+                            context_window: parsed.context.context_window,
+                            available_models: parsed.context.available_models.clone(),
+                            ..Default::default()
+                        };
+                        enrich_context_from_status_bar(&mut fenced_context, &raw_tail, &agent_kind);
+                        return Ok((
+                            HerdrChatSnapshot {
+                                target_id: target_id.to_owned(),
+                                source: "awaiting_transcript".to_owned(),
+                                agent_kind,
+                                status,
+                                status_message,
+                                session_title: String::new(),
+                                session_summary: String::new(),
+                                messages: Vec::new(),
+                                raw_tail,
+                                context: fenced_context,
+                                interactive_prompt,
+                                pending_approval: None,
+                                activities: Vec::new(),
+                            },
+                            Some(next_cache),
+                            Some(updated_fence),
+                        ));
+                    }
+                }
+
                 if parsed.context.cwd.is_empty() {
                     parsed.context.cwd = base_cwd;
                 }
@@ -243,6 +321,7 @@ pub async fn fetch_chat_snapshot_cached(
                         activities: parsed.activities,
                     },
                     Some(next_cache),
+                    None,
                 ));
             }
         }
@@ -258,6 +337,14 @@ pub async fn fetch_chat_snapshot_cached(
             parse_terminal_into_chat(&raw_tail),
         )
     };
+    let (session_title, session_summary) = if active_fence.is_some() {
+        base_session_id.clear();
+        (String::new(), String::new())
+    } else {
+        item.as_ref()
+            .map(|i| (i.title.clone(), i.summary.clone()))
+            .unwrap_or_default()
+    };
     let mut context = ChatContextInfo {
         cwd: base_cwd,
         session_id: base_session_id,
@@ -268,10 +355,6 @@ pub async fn fetch_chat_snapshot_cached(
     };
     enrich_context_from_status_bar(&mut context, &raw_tail, &agent_kind);
 
-    let (session_title, session_summary) = item
-        .as_ref()
-        .map(|i| (i.title.clone(), i.summary.clone()))
-        .unwrap_or_default();
     Ok((
         HerdrChatSnapshot {
             target_id: target_id.to_owned(),
@@ -289,5 +372,6 @@ pub async fn fetch_chat_snapshot_cached(
             activities: Vec::new(),
         },
         None,
+        active_fence,
     ))
 }
