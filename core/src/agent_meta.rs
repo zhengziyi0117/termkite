@@ -4,8 +4,7 @@ use russh::client::Handle;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::herdr::shell_quote;
-use crate::ssh::{exec_on_handle, ClientHandler};
+use crate::ssh::{exec_on_handle, shell_quote, ClientHandler};
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct DiscoveredModel {
@@ -56,8 +55,6 @@ pub struct AgentCapabilities {
     pub default_effort: String,
     #[serde(default)]
     pub fast_mode: bool,
-    #[serde(default)]
-    pub credits_summary: String,
     #[serde(default)]
     pub cli_version: String,
     #[serde(default)]
@@ -112,7 +109,7 @@ pub async fn discover_agent_capabilities(
     cwd: &str,
 ) -> Result<AgentCapabilities, String> {
     let lower = crate::agents::Agent::identify(agent_kind)
-        .and_then(|a| a.transcript_id())
+        .map(|a| a.id())
         .unwrap_or_default();
     let mut caps = AgentCapabilities {
         agent_kind: agent_kind.trim().to_owned(),
@@ -187,8 +184,7 @@ pub fn parse_agy_settings_json(raw: &str, caps: &mut AgentCapabilities) {
 }
 
 pub fn parse_agy_version_output(raw: &str) -> String {
-    let cleaned = crate::herdr_client::strip_ansi(raw);
-    for token in cleaned.split_whitespace() {
+    for token in raw.split_whitespace() {
         let trimmed =
             token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-');
         let cand = trimmed
@@ -338,33 +334,16 @@ async fn discover_agy_models(handle: &Handle<ClientHandler>, caps: &mut AgentCap
         parse_agy_settings_json(&settings_raw, caps);
     }
 
-    // Run native `agy models`, `agy -p /usage`, `agy -p /credits`, `agy -p /effort`, and `agy --version` in parallel
-    let models_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy models 2>/dev/null'"#;
-    let usage_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy -p "/usage" 2>/dev/null'"#;
-    let credits_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy -p "/credits" 2>/dev/null'"#;
-    let effort_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy -p "/effort" 2>/dev/null'"#;
-    let version_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.gemini/antigravity-cli/bin:$HOME/.local/bin:/usr/local/bin"; command -v agy >/dev/null 2>&1 && agy --version 2>/dev/null'"#;
-    let (models_res, usage_res, credits_res, effort_res, version_res) = tokio::join!(
-        exec_on_handle(handle, models_cmd, Duration::from_secs(12)),
-        exec_on_handle(handle, usage_cmd, Duration::from_secs(12)),
-        exec_on_handle(handle, credits_cmd, Duration::from_secs(10)),
-        exec_on_handle(handle, effort_cmd, Duration::from_secs(10)),
-        exec_on_handle(handle, version_cmd, Duration::from_secs(4)),
+    // Model choices come from the active ACP session. Query quota as JSON only.
+    let prefix = crate::daemon::daemon_path_prefix();
+    let usage_cmd = format!("{prefix} && agy usage --json 2>/dev/null");
+    let version_cmd = format!("{prefix} && agy --version 2>/dev/null");
+    let (usage_res, version_res) = tokio::join!(
+        exec_on_handle(handle, &usage_cmd, Duration::from_secs(12)),
+        exec_on_handle(handle, &version_cmd, Duration::from_secs(4)),
     );
-    if let Ok(raw) = models_res {
-        caps.models = parse_agy_models_output(&raw);
-    }
     if let Ok(raw) = usage_res {
-        caps.quotas = parse_agy_usage_output(&raw);
-    }
-    if let Ok(raw) = credits_res {
-        caps.credits_summary = parse_agy_credits_output(&raw);
-    }
-    if let Ok(raw) = effort_res {
-        let parsed = parse_agy_effort_output(&raw);
-        if !parsed.is_empty() {
-            caps.default_effort = parsed;
-        }
+        caps.quotas = parse_agy_usage_json(&raw);
     }
     if let Ok(raw) = version_res {
         caps.cli_version = parse_agy_version_output(&raw);
@@ -386,94 +365,40 @@ pub fn normalize_effort_token(raw: &str) -> String {
     }
 }
 
-pub fn parse_agy_effort_output(raw: &str) -> String {
-    let cleaned = crate::herdr_client::strip_ansi(raw);
-    for line in cleaned.lines().rev() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let direct = normalize_effort_token(trimmed);
-        if !direct.is_empty() {
-            return direct;
-        }
-        if let Some((_, rhs)) = trimmed.split_once('\t').or_else(|| trimmed.split_once(':')) {
-            let token = normalize_effort_token(rhs);
-            if !token.is_empty() {
-                return token;
-            }
-        }
-    }
-    String::new()
-}
-
-pub fn parse_agy_credits_output(raw: &str) -> String {
-    let cleaned = crate::herdr_client::strip_ansi(raw);
-    for line in cleaned.lines() {
-        let trimmed = line.trim();
-        let lower = trimmed.to_ascii_lowercase();
-        if lower.starts_with("remaining credits") {
-            let val = trimmed
-                .split('\t')
-                .nth(1)
-                .or_else(|| trimmed.split_whitespace().last())
-                .unwrap_or_default()
-                .trim();
-            if !val.is_empty() {
-                return val.to_owned();
-            }
-        }
-    }
-    String::new()
-}
-
-pub fn parse_agy_usage_output(raw: &str) -> Vec<QuotaBucket> {
+fn parse_agy_usage_json(raw: &str) -> Vec<QuotaBucket> {
+    let Ok(data) = serde_json::from_str::<Value>(raw) else {
+        return vec![];
+    };
+    let Some(groups) = data
+        .pointer("/command/data/groups")
+        .and_then(Value::as_array)
+    else {
+        return vec![];
+    };
     let mut quotas = Vec::new();
-    let cleaned = crate::herdr_client::strip_ansi(raw);
-    for line in cleaned.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("quota:") {
+    for group in groups {
+        let Some(name) = group["name"].as_str() else {
             continue;
+        };
+        let Some(buckets) = group["buckets"].as_array() else {
+            continue;
+        };
+        for bucket in buckets {
+            let Some(fraction) = bucket["remaining_fraction"].as_f64() else {
+                continue;
+            };
+            if !(0.0..=1.0).contains(&fraction) {
+                continue;
+            }
+            quotas.push(QuotaBucket {
+                group: name.to_owned(),
+                window: bucket["window"].as_str().unwrap_or_default().to_owned(),
+                remaining_percent: (fraction * 100.0).round() as i32,
+                reset_at: format_usage_reset_time(
+                    bucket["reset_time"].as_str().unwrap_or_default(),
+                ),
+            });
         }
-        // Expected formats from `agy -p "/usage"`:
-        // Tab-separated ISO-8601: Gemini Models\tWeekly Limit Remaining\t82%\t2026-12-20T05:14:19Z
-        // Space-aligned local:    Gemini Models          Weekly Limit Remaining     90%   2026-12-20 13:14 CST
-        let Some(pct_idx) = trimmed.find('%') else {
-            continue;
-        };
-        let before_pct = trimmed[..pct_idx].trim_end();
-        let after_pct = trimmed[pct_idx + 1..].trim();
-        let num_start = before_pct
-            .rfind(|c: char| !c.is_ascii_digit())
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        let Ok(pct) = before_pct[num_start..].parse::<i32>() else {
-            continue;
-        };
-        let head = before_pct[..num_start].trim();
-        let lower_head = head.to_ascii_lowercase();
-
-        let (group_raw, window) = if let Some(idx) = lower_head.find("five hour") {
-            (&head[..idx], "5h")
-        } else if let Some(idx) = lower_head.find("5 hour") {
-            (&head[..idx], "5h")
-        } else if let Some(idx) = lower_head.find("weekly") {
-            (&head[..idx], "weekly")
-        } else if let Some(idx) = lower_head.find("daily") {
-            (&head[..idx], "daily")
-        } else {
-            (head, "limit")
-        };
-
-        let group = normalize_quota_group(group_raw.trim());
-        let reset_at = format_usage_reset_time(after_pct);
-
-        quotas.push(QuotaBucket {
-            group,
-            window: window.to_owned(),
-            remaining_percent: pct.clamp(0, 100),
-            reset_at,
-        });
     }
     quotas
 }
@@ -495,7 +420,9 @@ fn format_usage_reset_time(raw: &str) -> String {
                 .strip_prefix("20")
                 .and_then(|s| s.get(3..))
                 .unwrap_or(date_part);
-            let hm = &time_part[..5];
+            let Some(hm) = time_part.get(..5) else {
+                return String::new();
+            };
             let suffix = if trimmed.ends_with('Z') { " UTC" } else { "" };
             return format!("{md} {hm}{suffix}");
         }
@@ -510,60 +437,6 @@ fn format_usage_reset_time(raw: &str) -> String {
         .take(2)
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-fn normalize_quota_group(raw: &str) -> String {
-    let lower = raw.to_ascii_lowercase();
-    if lower.contains("gemini") {
-        "Gemini".to_owned()
-    } else if lower.contains("claude") && lower.contains("gpt") {
-        "Claude & GPT".to_owned()
-    } else if lower.contains("claude") {
-        "Claude".to_owned()
-    } else if lower.contains("gpt") || lower.contains("codex") {
-        "GPT / Codex".to_owned()
-    } else if raw.is_empty() {
-        "额度".to_owned()
-    } else {
-        raw.to_owned()
-    }
-}
-
-pub fn parse_agy_models_output(raw: &str) -> Vec<DiscoveredModel> {
-    let mut models = Vec::new();
-    let cleaned = crate::herdr_client::strip_ansi(raw);
-    for line in cleaned.lines() {
-        // Spinner frames get split into lines on `\r`; skip spinner lines.
-        let trimmed = line.trim();
-        if trimmed.is_empty()
-            || trimmed.contains("Fetching available models")
-            || trimmed.starts_with("Available")
-            || trimmed.starts_with("Error")
-        {
-            continue;
-        }
-        let mut parts = trimmed.split_whitespace();
-        let Some(id) = parts.next() else {
-            continue;
-        };
-        // Model IDs look like `gemini-4-neon-high`, `claude-opus-5-5-high`, etc.
-        if id.len() < 3
-            || !id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == ':')
-            || !id.contains('-')
-        {
-            continue;
-        }
-        let label_rest: Vec<&str> = parts.collect();
-        let label = if label_rest.is_empty() {
-            id.to_owned()
-        } else {
-            label_rest.join(" ")
-        };
-        push_model(&mut models, id, &label, "agy_cli");
-    }
-    models
 }
 
 async fn discover_claude_models(handle: &Handle<ClientHandler>, caps: &mut AgentCapabilities) {
@@ -751,14 +624,12 @@ fi
 
 async fn discover_cursor_models(handle: &Handle<ClientHandler>, caps: &mut AgentCapabilities) {
     let config_cmd = r#"cat "$HOME/.cursor/cli-config.json" 2>/dev/null"#;
-    let models_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; if command -v cursor-agent >/dev/null 2>&1; then cursor-agent models 2>/dev/null; elif command -v agent >/dev/null 2>&1; then agent models 2>/dev/null; fi'"#;
     let version_cmd = r#"/bin/sh -c 'PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; if command -v cursor-agent >/dev/null 2>&1; then cursor-agent --version 2>/dev/null; elif command -v agent >/dev/null 2>&1; then agent --version 2>/dev/null; fi'"#;
     let acp_cmd = cursor_acp_catalog_cmd();
     let usage_cmd = cursor_usage_cmd();
 
-    let (config_res, models_res, version_res, acp_res, usage_res) = tokio::join!(
+    let (config_res, version_res, acp_res, usage_res) = tokio::join!(
         exec_on_handle(handle, config_cmd, Duration::from_secs(3)),
-        exec_on_handle(handle, models_cmd, Duration::from_secs(5)),
         exec_on_handle(handle, version_cmd, Duration::from_secs(3)),
         exec_on_handle(handle, &acp_cmd, Duration::from_secs(12)),
         exec_on_handle(handle, &usage_cmd, Duration::from_secs(8)),
@@ -767,27 +638,15 @@ async fn discover_cursor_models(handle: &Handle<ClientHandler>, caps: &mut Agent
     if let Ok(raw) = config_res {
         parse_cursor_cli_config_json(&raw, caps);
     }
-    let text_models = models_res
-        .as_deref()
-        .map(parse_cursor_models_output)
-        .unwrap_or_default();
-    let acp_models = acp_res
+    caps.models = acp_res
         .as_deref()
         .map(parse_cursor_acp_models)
         .unwrap_or_default();
-    // `cursor-agent models` often prints only `auto`. The account catalog comes from ACP.
-    caps.models = if acp_models.len() > 1 || (acp_models.len() == 1 && text_models.is_empty()) {
-        acp_models
-    } else if !acp_models.is_empty() && text_models.iter().all(|m| is_cursor_auto_id(&m.id)) {
-        acp_models
-    } else {
-        text_models
-    };
     if let Ok(raw) = usage_res {
         caps.quotas = parse_cursor_usage_summary(&raw);
     }
     if let Ok(raw) = version_res {
-        let ver = crate::herdr_client::strip_ansi(&raw)
+        let ver = raw
             .lines()
             .map(str::trim)
             .find(|l| !l.is_empty())
@@ -848,39 +707,6 @@ pub fn parse_cursor_cli_config_json(raw: &str, caps: &mut AgentCapabilities) {
     {
         caps.default_permission_mode = mode.to_owned();
     }
-}
-
-pub fn parse_cursor_models_output(raw: &str) -> Vec<DiscoveredModel> {
-    let mut models = Vec::new();
-    let stripped = crate::herdr_client::strip_ansi(raw);
-    let cleaned: String = stripped
-        .chars()
-        .filter(|c| !matches!(c, '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}'))
-        .collect();
-    for line in cleaned.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty()
-            || trimmed.eq_ignore_ascii_case("Available models")
-            || trimmed.starts_with("Loading")
-            || trimmed.starts_with("Error")
-        {
-            continue;
-        }
-        let (id, label) = if let Some((left, right)) = trimmed.split_once(" - ") {
-            (left.trim(), right.trim())
-        } else {
-            let mut parts = trimmed.split_whitespace();
-            let Some(first) = parts.next() else {
-                continue;
-            };
-            (first, first)
-        };
-        if !is_cursor_model_id(id) {
-            continue;
-        }
-        push_model(&mut models, id, label, "cursor_cli");
-    }
-    models
 }
 
 fn is_cursor_auto_id(id: &str) -> bool {
@@ -1554,242 +1380,6 @@ pub fn parse_git_diff_output(raw: &str) -> GitDiffSnapshot {
     }
 }
 
-/// Native `/resume` query: lists recent resumable conversations by harness (`agy` / `claude` / `codex`).
-pub async fn list_history_sessions(
-    handle: &Handle<ClientHandler>,
-    agent_kind: &str,
-    cwd: &str,
-) -> Result<Vec<HistorySessionItem>, String> {
-    let lower = crate::agents::Agent::identify(agent_kind)
-        .and_then(|a| a.transcript_id())
-        .unwrap_or_default();
-    let script = if lower == "agy" {
-        // Read Agy's native SQLite index `conversation_summaries.db` read-only.
-        r#"/bin/sh -c '
-db="$HOME/.gemini/antigravity-cli/conversation_summaries.db"
-if [ -r "$db" ] && command -v python3 >/dev/null 2>&1; then
-  python3 -c "
-import json, os, sqlite3, urllib.parse
-db = os.path.expanduser(\"~/.gemini/antigravity-cli/conversation_summaries.db\")
-con = sqlite3.connect(f\"file:{db}?mode=ro\", uri=True, timeout=2.0)
-cur = con.cursor()
-rows = cur.execute(\"\"\"
-  SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status
-  FROM conversation_summaries
-  WHERE nesting_depth = 0 AND (killed = 0 OR killed IS NULL)
-  ORDER BY last_modified_time DESC
-  LIMIT 30
-\"\"\").fetchall()
-out = []
-for cid, title, preview, steps, lmt, uris, status in rows:
-    ws = \"\"
-    try:
-        arr = json.loads(uris or \"[]\")
-        if arr and isinstance(arr[0], str):
-            u = arr[0]
-            ws = urllib.parse.unquote(u[7:]) if u.startswith(\"file://\") else u
-    except Exception:
-        pass
-    out.append({
-        \"id\": cid or \"\",
-        \"title\": (title or preview or cid or \"\")[:120],
-        \"cwd\": ws,
-        \"updated_at\": str(lmt or \"\")[:19].replace(\"T\", \" \"),
-        \"step_count\": int(steps or 0),
-        \"status\": (status or \"\").replace(\"CASCADE_RUN_STATUS_\", \"\").lower(),
-    })
-print(json.dumps(out, ensure_ascii=False))
-" 2>/dev/null
-fi
-'"#
-        .to_owned()
-    } else if lower == "claude" {
-        let _ = cwd;
-        r#"/bin/sh -c '
-if command -v python3 >/dev/null 2>&1; then
-  python3 -c "
-import glob, json, os, time
-base = os.path.expanduser(\"~/.claude/projects\")
-files = glob.glob(os.path.join(base, \"*\", \"*.jsonl\"))
-files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
-out = []
-for fp in files[:25]:
-    sid = os.path.splitext(os.path.basename(fp))[0]
-    title = sid
-    ws = \"\"
-    steps = 0
-    try:
-        with open(fp, encoding=\"utf-8\", errors=\"ignore\") as f:
-            for line in f:
-                steps += 1
-                if steps > 60 and title != sid and ws:
-                    continue
-                try:
-                    d = json.loads(line)
-                except Exception:
-                    continue
-                if not ws and isinstance(d.get(\"cwd\"), str):
-                    ws = d[\"cwd\"]
-                if title == sid and d.get(\"type\") == \"user\":
-                    msg = d.get(\"message\", {})
-                    c = msg.get(\"content\") if isinstance(msg, dict) else \"\"
-                    if isinstance(c, str) and c.strip() and not c.strip().startswith(\"<\"):
-                        title = c.strip().splitlines()[0][:100]
-    except Exception:
-        pass
-    mt = time.strftime(\"%Y-%m-%d %H:%M\", time.localtime(os.path.getmtime(fp)))
-    out.append({\"id\": sid, \"title\": title, \"cwd\": ws, \"updated_at\": mt, \"step_count\": steps, \"status\": \"idle\"})
-print(json.dumps(out, ensure_ascii=False))
-" 2>/dev/null
-fi
-'"#
-        .to_owned()
-    } else if lower == "codex" {
-        r#"/bin/sh -c '
-if command -v python3 >/dev/null 2>&1; then
-  python3 -c "
-import glob, json, os, time
-base = os.path.expanduser(\"~/.codex/sessions\")
-files = glob.glob(os.path.join(base, \"**\", \"*.jsonl\"), recursive=True)
-files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
-out = []
-for fp in files[:25]:
-    sid = os.path.splitext(os.path.basename(fp))[0]
-    title = sid
-    ws = \"\"
-    steps = 0
-    try:
-        with open(fp, encoding=\"utf-8\", errors=\"ignore\") as f:
-            for line in f:
-                steps += 1
-                if steps > 80 and title != sid and ws:
-                    continue
-                try:
-                    d = json.loads(line)
-                except Exception:
-                    continue
-                p = d.get(\"payload\", {})
-                if d.get(\"type\") == \"session_meta\" and isinstance(p, dict):
-                    if p.get(\"id\"): sid = p[\"id\"]
-                    if p.get(\"cwd\"): ws = p[\"cwd\"]
-                if title == sid and d.get(\"type\") == \"event_msg\" and isinstance(p, dict) and p.get(\"type\") == \"user_message\":
-                    m = (p.get(\"message\") or \"\").strip()
-                    if m: title = m.splitlines()[0][:100]
-    except Exception:
-        pass
-    mt = time.strftime(\"%Y-%m-%d %H:%M\", time.localtime(os.path.getmtime(fp)))
-    out.append({\"id\": sid, \"title\": title, \"cwd\": ws, \"updated_at\": mt, \"step_count\": steps, \"status\": \"idle\"})
-print(json.dumps(out, ensure_ascii=False))
-" 2>/dev/null
-fi
-'"#
-        .to_owned()
-    } else if lower == "cursor" {
-        let _ = cwd;
-        r#"/bin/sh -c '
-if command -v python3 >/dev/null 2>&1; then
-  python3 -c "
-import glob, json, os, re, time
-base = os.path.expanduser(\"~/.cursor/projects\")
-raw_files = glob.glob(os.path.join(base, \"*\", \"agent-transcripts\", \"*\", \"*.jsonl\")) + glob.glob(os.path.join(base, \"*\", \"agent-transcripts\", \"*.jsonl\"))
-files = list(dict.fromkeys(raw_files))
-files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
-def extract_title(t):
-    m = re.search(r\"<user_query>(.*?)</user_query>\", t, re.S)
-    body = m.group(1) if m else re.sub(r\"<(?:timestamp|message_address)>.*?</(?:timestamp|message_address)>\", \" \", t, flags=re.S)
-    body = re.sub(r\"</?[a-zA-Z0-9_:-]+>\", \" \", body)
-    s = \" \".join(body.strip().split())
-    return s[:100]
-out = []
-for fp in files[:25]:
-    sid = os.path.splitext(os.path.basename(fp))[0]
-    title = sid
-    steps = 0
-    try:
-        with open(fp, encoding=\"utf-8\", errors=\"ignore\") as f:
-            for line in f:
-                steps += 1
-                if steps > 80 and title != sid:
-                    continue
-                try:
-                    d = json.loads(line)
-                except Exception:
-                    continue
-                if title == sid and d.get(\"role\") == \"user\":
-                    msg = d.get(\"message\", {})
-                    c = msg.get(\"content\") if isinstance(msg, dict) else \"\"
-                    if isinstance(c, str):
-                        cand = extract_title(c)
-                        if cand: title = cand
-                    elif isinstance(c, list):
-                        for blk in c:
-                            if isinstance(blk, dict) and blk.get(\"type\") == \"text\":
-                                cand = extract_title(blk.get(\"text\") or \"\")
-                                if cand:
-                                    title = cand
-                                    break
-    except Exception:
-        pass
-    mt = time.strftime(\"%Y-%m-%d %H:%M\", time.localtime(os.path.getmtime(fp)))
-    out.append({\"id\": sid, \"title\": title, \"cwd\": \"\", \"updated_at\": mt, \"step_count\": steps, \"status\": \"idle\"})
-print(json.dumps(out, ensure_ascii=False))
-" 2>/dev/null
-fi
-'"#
-        .to_owned()
-    } else {
-        return Ok(Vec::new());
-    };
-
-    let raw = exec_on_handle(handle, &script, Duration::from_secs(6)).await?;
-    Ok(parse_history_sessions_json(&raw))
-}
-
-pub fn parse_history_sessions_json(raw: &str) -> Vec<HistorySessionItem> {
-    let Ok(val) = serde_json::from_str::<Value>(raw.trim()) else {
-        return Vec::new();
-    };
-    let Some(arr) = val.as_array() else {
-        return Vec::new();
-    };
-    arr.iter()
-        .filter_map(|item| {
-            let id = item.get("id").and_then(Value::as_str)?.trim().to_owned();
-            if id.is_empty() {
-                return None;
-            }
-            Some(HistorySessionItem {
-                id,
-                title: item
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
-                cwd: item
-                    .get("cwd")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
-                updated_at: item
-                    .get("updated_at")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
-                step_count: item.get("step_count").and_then(Value::as_u64).unwrap_or(0) as u32,
-                status: item
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
-            })
-        })
-        .collect()
-}
-
 /// Native harness-specific query panels (currently specialized for Agy CLI:
 /// `agents`, `mcp`, `plugins`, `config`, `changelog`).
 pub async fn run_harness_query(
@@ -1799,7 +1389,7 @@ pub async fn run_harness_query(
     _cwd: &str,
 ) -> Result<HarnessQueryResult, String> {
     let lower_agent = crate::agents::Agent::identify(agent_kind)
-        .and_then(|a| a.transcript_id())
+        .map(|a| a.id())
         .unwrap_or_default();
     let lower_query = query_kind.trim().to_ascii_lowercase();
     let is_agy = lower_agent == "agy";
@@ -1912,8 +1502,8 @@ print(json.dumps(redact(d), indent=2, ensure_ascii=False))
         }
     };
 
-    let raw = exec_on_handle(handle, cmd, Duration::from_secs(10)).await?;
-    let cleaned = crate::herdr_client::strip_ansi(&raw).trim().to_owned();
+    let raw = exec_on_handle(handle, &format!("NO_COLOR=1 {cmd}"), Duration::from_secs(10)).await?;
+    let cleaned = raw.trim();
     Ok(HarnessQueryResult {
         kind: lower_query,
         title: title.to_owned(),
@@ -1921,7 +1511,7 @@ print(json.dumps(redact(d), indent=2, ensure_ascii=False))
         content: if cleaned.is_empty() {
             "（无输出）".to_owned()
         } else {
-            truncate_bytes_utf8(&cleaned, 24_000)
+            truncate_bytes_utf8(cleaned, 24_000)
         },
         is_code,
         language: language.to_owned(),
@@ -1956,16 +1546,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_real_agy_models_output() {
-        let sample = "\r⠋ Fetching available models...\r⠙ Fetching available models...\rgemini-4-neon-high             Gemini 4 Neon (High)\ngemini-4-neon-xhigh            Gemini 4 Neon (XHigh)\nclaude-opus-5-5-high           Claude Opus 5.5 (High)\n";
-        let models = parse_agy_models_output(sample);
-        assert_eq!(models.len(), 3);
-        assert_eq!(models[0].id, "gemini-4-neon-high");
-        assert_eq!(models[0].label, "Gemini 4 Neon (High)");
-        assert_eq!(models[2].id, "claude-opus-5-5-high");
-    }
-
-    #[test]
     fn parses_discovered_commands_and_filters_builtin_skills() {
         let raw = "CMD\tproject_command\t/deploy\tDeploy to staging\nCMD\tbuiltin_skill\t/run-workflow\tRun workflow\n";
         let for_claude = parse_discovered_commands(raw, "claude");
@@ -1978,42 +1558,20 @@ mod tests {
     }
 
     #[test]
-    fn parses_real_agy_usage_output() {
-        let sample = "Quota:\nGemini Models          Weekly Limit Remaining     90%   2026-12-20 13:14 CST\nGemini Models          Five Hour Limit Remaining  92%   2026-12-14 14:35 CST\nClaude and GPT models  Weekly Limit Remaining     100%  1970-01-01 08:00 CST\nClaude and GPT models  Five Hour Limit Remaining  100%  1970-01-01 08:00 CST\n";
-        let quotas = parse_agy_usage_output(sample);
-        assert_eq!(quotas.len(), 4);
-        assert_eq!(quotas[0].group, "Gemini");
-        assert_eq!(quotas[0].window, "weekly");
-        assert_eq!(quotas[0].remaining_percent, 90);
-        assert_eq!(quotas[0].reset_at, "12-20 13:14");
-        assert_eq!(quotas[1].window, "5h");
-        assert_eq!(quotas[1].remaining_percent, 92);
-        assert_eq!(quotas[1].reset_at, "12-14 14:35");
-        assert_eq!(quotas[2].group, "Claude & GPT");
-        assert_eq!(quotas[2].remaining_percent, 100);
-        assert!(quotas[2].reset_at.is_empty());
-
-        // Tab-separated ISO-8601 format emitted by Agy CLI 1.5.x
-        let iso_sample = "Gemini Models\tWeekly Limit Remaining\t82%\t2026-12-20T05:14:19Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
-        let iso_quotas = parse_agy_usage_output(iso_sample);
-        assert_eq!(iso_quotas.len(), 2);
-        assert_eq!(iso_quotas[0].remaining_percent, 82);
-        assert_eq!(iso_quotas[0].reset_at, "12-20 05:14 UTC");
-        assert!(iso_quotas[1].reset_at.is_empty());
-
-        assert_eq!(
-            parse_agy_credits_output("Remaining credits\t42\nUpgrade\thttps://example.com\n"),
-            "42"
-        );
-        assert_eq!(parse_agy_effort_output("Reasoning effort\nhigh\n"), "high");
-        assert_eq!(
-            parse_agy_effort_output("Reasoning effort\txhigh\n"),
-            "xhigh"
-        );
+    fn agy_usage_requires_structured_quota_data() {
+        let raw = r#"{"command":{"data":{"groups":[{"name":"Example","buckets":[
+            {"window":"5h","remaining_fraction":0.425,"reset_time":"2026-12-20T05:14:19Z"},
+            {"remaining_fraction":2}, {"name":"absent"}
+        ]}]}}}"#;
+        let quotas = parse_agy_usage_json(raw);
+        assert_eq!(quotas.len(), 1);
+        assert_eq!(quotas[0].remaining_percent, 43);
+        assert_eq!(quotas[0].reset_at, "12-20 05:14 UTC");
+        assert!(parse_agy_usage_json("Example 5h 99%").is_empty());
     }
 
     #[test]
-    fn parses_git_diff_snapshot_and_history_json() {
+    fn parses_git_diff_snapshot() {
         let raw_diff = "\
 TK_BRANCH:main
 TK_STATUS_START
@@ -2040,13 +1598,6 @@ diff --git a/src/main.rs b/src/main.rs
         assert_eq!(snap.files[0].deletions, 1);
         assert_eq!(snap.files[1].path, "notes.md");
         assert_eq!(snap.files[1].status, "??");
-
-        let history_raw = r#"[{"id":"uuid-1","title":"Termkite Fix","cwd":"/work","updated_at":"2026-12-14 07:22:30","step_count":42,"status":"idle"}]"#;
-        let history = parse_history_sessions_json(history_raw);
-        assert_eq!(history.len(), 1);
-        assert_eq!(history[0].id, "uuid-1");
-        assert_eq!(history[0].title, "Termkite Fix");
-        assert_eq!(history[0].step_count, 42);
     }
 
     #[test]
@@ -2117,19 +1668,6 @@ diff --git a/src/main.rs b/src/main.rs
     }
 
     #[test]
-    fn parses_cursor_models_output_and_strips_zero_width_chars() {
-        let sample = "Available models\n\nauto - Auto (default)\ngrok-4.7-low-fast - Grok 4.7 Low Fast\u{200b}\u{200b}\ncomposer-2.5 - Composer 2.5\n";
-        let models = parse_cursor_models_output(sample);
-        assert_eq!(models.len(), 3);
-        assert_eq!(models[0].id, "auto");
-        assert_eq!(models[0].label, "Auto (default)");
-        assert_eq!(models[0].source, "cursor_cli");
-        assert_eq!(models[1].id, "grok-4.7-low-fast");
-        assert_eq!(models[1].label, "Grok 4.7 Low Fast");
-        assert_eq!(models[2].id, "composer-2.5");
-    }
-
-    #[test]
     fn parses_cursor_cli_config_json() {
         let mut caps = AgentCapabilities::default();
         parse_cursor_cli_config_json(
@@ -2178,15 +1716,5 @@ diff --git a/src/main.rs b/src/main.rs
         assert_eq!(quotas[1].group, "Auto");
         assert_eq!(quotas[1].remaining_percent, 83);
         assert_eq!(quotas[2].remaining_percent, 100);
-    }
-
-    #[test]
-    fn parses_parameterized_cursor_model_lines() {
-        let models = parse_cursor_models_output(
-            "grok-4.7[effort=high,fast=true] - Grok 4.7\nTip: use /model\n",
-        );
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].id, "grok-4.7[effort=high,fast=true]");
-        assert_eq!(models[0].label, "Grok 4.7");
     }
 }

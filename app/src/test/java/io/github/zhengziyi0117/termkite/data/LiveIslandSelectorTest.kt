@@ -1,7 +1,7 @@
 package io.github.zhengziyi0117.termkite.data
 
-import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
+import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
+import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
 import io.github.zhengziyi0117.termkite.service.LiveIslandState
 import io.github.zhengziyi0117.termkite.service.SshForegroundService
 import org.junit.Assert.assertEquals
@@ -28,16 +28,16 @@ class LiveIslandSelectorTest {
             address = "dev@host-b",
             connected = true,
         )
-        val dashA = HerdrDashboardDto(
+        val dashA = AiDashboardDto(
             running = true,
             items = listOf(
-                HerdrItemDto(id = "p1", name = "agy", title = "Task A", isAgent = true, agentKind = "Agy", status = "working"),
+                AiItemDto(id = "p1", name = "agy", title = "Task A", isAgent = true, agentKind = "Agy", status = "working"),
             ),
         )
-        val dashB = HerdrDashboardDto(
+        val dashB = AiDashboardDto(
             running = true,
             items = listOf(
-                HerdrItemDto(
+                AiItemDto(
                     id = "p9",
                     name = "claude",
                     title = "Approve Migration",

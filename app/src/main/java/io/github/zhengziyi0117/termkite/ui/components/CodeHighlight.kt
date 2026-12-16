@@ -64,7 +64,7 @@ private val YAML_KEY_REGEX = Regex("""(?m)^(\s*-?\s*)([A-Za-z0-9_.-]+)(\s*:)""")
 private val TOML_SECTION_REGEX = Regex("""(?m)^\s*\[+[^\]]+\]+""")
 private val HASH_COMMENT_REGEX = Regex("""(?m)(?:^|\s)#[^\n]*""")
 private val SHELL_KEYWORD_REGEX = Regex(
-    """\b(?:if|then|else|elif|fi|for|in|do|done|while|until|case|esac|function|local|export|unset|return|exit|set|shift|trap|eval|exec|source|sudo|cd|ls|cat|grep|rg|sed|awk|find|xargs|head|tail|curl|wget|git|gh|cargo|rustc|gradle|gradlew|npm|pnpm|yarn|python3?|pip|docker|kubectl|ssh|scp|rsync|chmod|chown|mkdir|rm|cp|mv|ln|tar|unzip|zip|echo|printf|test|true|false|herdr|hc|adb|sdkmanager)\b""",
+    """\b(?:if|then|else|elif|fi|for|in|do|done|while|until|case|esac|function|local|export|unset|return|exit|set|shift|trap|eval|exec|source|sudo|cd|ls|cat|grep|rg|sed|awk|find|xargs|head|tail|curl|wget|git|gh|cargo|rustc|gradle|gradlew|npm|pnpm|yarn|python3?|pip|docker|kubectl|ssh|scp|rsync|chmod|chown|mkdir|rm|cp|mv|ln|tar|unzip|zip|echo|printf|test|true|false|adb|sdkmanager)\b""",
 )
 private val SHELL_VAR_REGEX = Regex("""\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9?#@*]""")
 private val SHELL_FLAG_REGEX = Regex("""(?<=^|\s)--?[A-Za-z0-9][A-Za-z0-9_.-]*""")

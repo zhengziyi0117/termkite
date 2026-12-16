@@ -557,7 +557,7 @@ fun ExpressivePullToRefreshBox(
 }
 
 /**
- * Shimmering grouped-row skeleton loader for lists (Herdr conversations, SFTP directories, quotas).
+ * Shimmering grouped-row skeleton loader for lists (Ai conversations, SFTP directories, quotas).
  */
 @Composable
 fun ShimmerListSkeleton(

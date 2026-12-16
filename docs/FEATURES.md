@@ -7,20 +7,12 @@
 - [x] **两级底部导航** 首页为 `主机` 和 `设置`。进入主机后为 `AI`、`文件`、`终端`，数量角标只统计当前主机。在 AI 对话流中隐藏底栏；终端内输入法弹起与关闭时底栏稳定停留在键盘后方，`ExtraKeysBar` 随 `imePadding` 顺滑贴合键盘上沿而不闪跳。
 - [x] **多主机多会话管理** 支持同时保持多个 SSH 会话在线、主机卡片一键直达 AI / 文件 / 终端（界面精简，不堆砌无意义的延迟 ms 数值）。
 
-## 2 原生 Herdr Core AI 对话控制台（核心主场景，`HerdrScreen` + `HerdrChatSheets`）
+## 2 AI 工作区（`AiScreen`、`AiSessionSetup`、`AiChatSheets`）
 
-- [x] **轻量总 Daemon 与 Herdr Core 双路径接入**
-  - `TERMKITE_HERDR_PROBE_V5` 优先探测远端 `python3` 与已安装的 AI CLI（`agy` / `cursor-agent` / `codex` / `claude`），命中时自动同步启动 `~/.cache/termkite/termkite_daemon.py`（`0600` Unix Socket、断线事件缓冲与单条 `--subscribe` 增量流），免装 Herdr、免注入 Hook 即可进行结构化对话与原生权限审批（真机 SSH 实连待测）；未命中时仍自动回退探测 `herdr` / `hc`。未检测到可用后端时提供清晰引导与重测入口。
-  - 免进终端直接展示全部 AI 会话列表（下拉刷新 + Shimmer 骨架屏、自动读取 Herdr 元数据及精确绑定的 Agy/Codex/Claude/Cursor 会话标题与简介、自动过滤同 Tab 分屏伴随普通 Shell 窗格）、支持新建会话与关闭/销毁会话。
-- [x] **多 AI CLI 适配、品牌图标与启动控制**
-  - 原生支持 **`agy`（Antigravity）**、**`claude`（Claude Code）**、**`codex`**、**`cursor`（`cursor-agent`）**、**`gemini`**、**`deepseek`** 及自定义命令启动，全链路配备专属矢量品牌图标（会话列表、对话顶栏、AI 回复头像、新建对话、模型列表、设置页与灵动岛通知徽章统一一致）。
-  - **4 种权限/运行模式** `标准安全审批 (DEFAULT)`、`自动放行安全操作 (AUTO)`、`规划模式 (PLAN)`、`权限全放开 (YOLO)`（自动拼装 `--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox` / `--yolo` / `--auto-review` / `--permission-mode` / `-s read-only` 等原生参数）。
-  - 支持开启「续接上次会话（`--continue` / `resume --last`）」、自定义默认 Agent / 默认权限模式 / 默认模型（持久化在设置页）。
-- [x] **远端真实能力自动发现（`core/src/agent_meta.rs`）**
-  - 自动探测远端真实可用模型列表、CLI 版本与默认配置（`agy` / `claude` / `codex` / `cursor`）。Cursor 在 `cursor-agent models` 只返回 `auto` 时改读账号目录（ACP `cursor/list_available_models`），并用本机登录态查询套餐剩余额度；上下文占用按记录里的 token 计算。自动过滤内部执行 Worker 模型（`*-worker*`）避免覆盖活跃模型或误占列表行；在 `agy >= 1.5.14` 上原生支持 Orchestrator 双模型调度（按账号真实可用模型动态选配 Planner / Executor 及其 Effort 并原子写回远端 `settings.json`，旧版自动回退预设别名），Agy 移除顶部冗余 `/effort` 栏（直接点击模型卡片内联强度胶囊），`Fast` 卡片徽章仅用于 Cursor 显式 `-fast` 模型变体。
-  - Codex 的模型、推理强度和速度优先读取当前窗口状态栏，再用已绑定会话的记录和主机默认配置补全。顶栏与模型面板共用会话状态，按模型 ID 高亮。切换使用新版 `/model --reasoning=…` 和 `/model --speed=…`，未确认时提示查看终端，不自动重发。
-  - 自动扫描远端项目级与用户级自定义斜杠命令及 Skills，与内置斜杠命令智能合并（`SlashCommandSheet`）；`/new`、`/clear` 与 `/reset` 按 Agy / Claude Code / Codex / Cursor 原生命令语义路由，并在重置后进行状态校验与旧记录隔离防回弹。
-  - 自动拉取并展示模型配额/用量额度（`QuotaBucket`，含剩余百分比、5h/weekly 窗口与重置时间，支持按当前模型高亮展示）。
+- [x] **会话与连接** 通过 SSH 自动探测并部署远端 Daemon。AI 列表只展示服务管理的会话。普通 SSH 主机保留独立终端与 SFTP。
+- [x] **启动与续接** 支持 Codex App Server、Claude Code stream-json、Antigravity 和 Cursor ACP。可选项目目录、默认工具和权限模式。自动续接限于当前项目，具体能力由协议和 CLI 决定。
+- [x] **模型和配额** 从原生会话、结构化配置和工具接口获取可用模型与用量。Agy 使用 `agy usage --json`，Cursor 模型来自 ACP。能力缺失时不得从终端字符推断。
+- [x] **命令与项目** 可查看 Git diff、选择项目或用户自定义命令，按需打开独立的项目终端。
 - [x] **类 ChatGPT 原生富文本对话流**
   - **GFM Markdown 渲染** 标题、列表、引用、行内代码、链接，以及**横向可滚动宽表**（`ScrollableMarkdownTable`）。
   - **增强代码块** 35+ 语言语法高亮、固定行号栏、行数徽章、超长自动折叠、一键复制、**全屏 Rosemoe Sora Editor 视图**。
@@ -28,16 +20,16 @@
   - **原生 LaTeX 数学公式** 支持 `$$...$$` 块级公式及 `latex`/`math`/`tex` 代码块原生渲染。
   - **GitHub 风格 Diff 卡片** `diff`/`patch` 按 `+`（绿）/ `-`（红）/ `@@`（靛蓝）着色并统计 `+N / -M`，超长自动折叠。
   - **思考过程 & 可点击工具调用详情** 思考过程带字数统计与左侧强调条可折叠展示。连续 `>=2` 个工具调用自动收起为「已执行 N 步」时间线卡片并按 Bash/Edit/Read/Search/Web/MCP 分类配图标。**每一步工具调用均可点击展开详情 Sheet**，查看调用参数、执行输出和状态，支持一键复制或打开文件。无法判断命令是否成功时显示「状态未知」。
-  - **严格会话绑定、增量读取与单次防重复发送** 结构化日志仅在精确路径或会话 ID（及 Claude 单文件目录）可核验时绑定，禁止按全局最新文件猜测，未绑定时等待记录，仍可打开原始终端。已绑定日志按 inode/offset 增量读取。Codex 同一消息的两路事件合并显示，用户连续发送的相同提问仍分别保留。草稿按 `hostId::targetId` 持久化、附件与发件队列按 `sessionId|targetId` 隔离，发送运行在独立长生命周期协程且超时后先对账绝不盲目双发，支持「发送中 / 已发送 / 超时待确认 / 失败恢复草稿与重试」状态。
+  - **会话隔离** 使用服务返回的会话 ID 和事件序号，按主机隔离草稿、发送队列与通知。断线后核对服务快照，超时不得自动重发。
   - **回复操作栏、用量指标与智能贴底** 每条 AI 回复支持一键复制并在操作栏右侧展示纯模型输出 Token 与生成速度 TPS（点击可展开输入/缓存/耗时明细，缺失可靠时间戳时不伪造速度）。顶栏在正常在线时仅以头像角标绿点指示连接、仅保留单个上下文占用圆环（低额度时附带角标提醒），断开或重连中再显式弹出状态胶囊。新消息到达时处于底部自动跟随，上滑翻阅历史时不抢滚动。
 - [x] **交互菜单、附件与远程文件联动**
-  - **统一 ACP 结构化提问卡片（`AcpQuestionCard`）** 支持统一 Daemon 下的 `ask_question`、Codex `requestUserInput` 与 Claude `AskUserQuestion`，原生展示单选、多选、多题切换、推荐徽章与自定义输入；移除旧版终端菜单抓键逻辑，非 Daemon 会话等待时可点「在终端确认」查看原文。
-  - **Hook 审批桥接** 远端需有 Python 3。按工具启用 Claude、Codex、Antigravity 或 Cursor。Claude / Codex 走 `PermissionRequest`，Antigravity 走 `PreToolUse`，Cursor 走 `beforeShellExecution` / `beforeMCPExecution`。没有租约、超时或交回终端时，各自 CLI 继续自己的确认；`--yolo` 不拦截。Cursor 写文件仍由终端菜单承接。核对请求与会话绑定、过期、断连、终端已处理、禁用与卸载路径。
-  - **运行模式实时切换（`ModeControlSheet`）** 对话中随时切换审批模式、中断运行（`Ctrl+C`）或发送快捷控制键。
+  - **结构化提问** `AcpQuestionCard` 支持单选、多选、多题切换和自定义答案。无效答案保留待处理状态。
+  - **单次审批** `ApprovalCard` 展示工具、请求内容和处理结果。拒绝不允许变成授权，超时、永久选项、重复响应和并发请求有单独回归测试。
+  - **中断** 通过 `daemon/cancel_turn` 交给各协议处理。
   - **会话上下文与额度面板（`ChatContextSheet`）** 以官方 M3E `LinearWavyProgressIndicator` 展示当前会话上下文占用、累计输入/缓存/输出 Token 与平均生成速度 TPS，并与下方账号配额池剩余额度明确分区。
   - **多类型附件（`AttachmentActionSheet`）** 支持从手机相册选图经 SFTP 上传并自动附加路径（对话气泡中内联加载可点击全屏缩放的缩略图），也支持直接浏览远端目录选取远程文件（`RemoteFilePickerSheet`）引用到对话中。
   - **文件超链接直达编辑器（`ChatRemoteFileViewerSheet`）** 点击消息中的 `file://` 或远程文件路径，直接经 SFTP 用 Rosemoe Sora Editor 打开并跳转高亮指定行号，支持在线编辑保存及 `.md` 预览切换。
-- [ ] **实时事件流升级（规划）** 先验证目标服务的事件订阅能力和重连语义，再逐步替换定时轮询，降低延迟与耗电。
+- [ ] **真机回归** 验证长任务、网络切换、断线重放、事件延迟及电量消耗。
 - [ ] **通知栏快捷审批（规划）** Agent 等待确认时在实况通知/灵动岛直接提供快捷批准/拒绝操作。
 
 ## 3 原生 SFTP 文件管理与代码编辑器（`SftpScreen`）

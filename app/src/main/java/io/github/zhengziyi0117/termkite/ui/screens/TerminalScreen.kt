@@ -132,7 +132,7 @@ fun TerminalScreen(
     onReconnectSession: (ActiveSession) -> Unit,
     onNewTabOnCurrentHost: () -> Unit,
     onOpenHosts: () -> Unit,
-    onOpenHerdr: () -> Unit,
+    onOpenAi: () -> Unit,
     onUpdateFontSize: (Float) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -364,7 +364,7 @@ fun TerminalScreen(
                     }
                 }
 
-                if (activeSession.herdr.installed) {
+                if (activeSession.ai.installed) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.AutoAwesome,
                         contentDescription = "AI 对话",
@@ -372,7 +372,7 @@ fun TerminalScreen(
                         contentColor = cs.onTertiaryContainer,
                         size = 36.dp,
                         iconSize = 18.dp,
-                        onClick = onOpenHerdr,
+                        onClick = onOpenAi,
                     )
                 }
 

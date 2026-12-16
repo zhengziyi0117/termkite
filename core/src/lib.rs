@@ -1,14 +1,11 @@
 mod agent_meta;
-mod approval_bridge;
+mod agents;
 mod daemon;
-mod herdr;
-mod herdr_client;
 mod keygen;
 mod sftp;
 mod ssh;
 #[allow(dead_code)]
 mod terminal;
-mod agents;
 
 use std::sync::OnceLock;
 
@@ -129,7 +126,10 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
     session_id: jlong,
     max_bytes: jint,
 ) -> jbyteArray {
-    match registry().drain_output(session_id as u64, max_bytes.clamp(1024, 512 * 1024) as usize) {
+    match registry().drain_output(
+        session_id as u64,
+        max_bytes.clamp(1024, 512 * 1024) as usize,
+    ) {
         Ok(bytes) if !bytes.is_empty() => env
             .byte_array_from_slice(&bytes)
             .map(|arr| arr.into_raw())
@@ -152,12 +152,12 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeProbeHerdr(
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeProbeAi(
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
 ) -> jstring {
-    let json = match runtime().block_on(registry().probe_herdr(session_id as u64)) {
+    let json = match runtime().block_on(registry().probe_ai(session_id as u64)) {
         Ok(probe) => ok_json(probe),
         Err(e) => err_json(e),
     };
@@ -201,15 +201,18 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrAgentCapabilities(
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiAgentCapabilities(
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
     agent_kind: JString,
     cwd: JString,
 ) -> jstring {
-    let json = match (get_string(&mut env, &agent_kind), get_string(&mut env, &cwd)) {
-        (Ok(kind), Ok(dir)) => match runtime().block_on(registry().herdr_agent_capabilities(
+    let json = match (
+        get_string(&mut env, &agent_kind),
+        get_string(&mut env, &cwd),
+    ) {
+        (Ok(kind), Ok(dir)) => match runtime().block_on(registry().ai_agent_capabilities(
             session_id as u64,
             &kind,
             &dir,
@@ -223,34 +226,36 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrSetAgyOrchestrator(
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiSetAgyOrchestrator(
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
     planner: JString,
     executor: JString,
 ) -> jstring {
-    let json = match (get_string(&mut env, &planner), get_string(&mut env, &executor)) {
-        (Ok(p), Ok(e)) => match runtime().block_on(registry().herdr_set_agy_orchestrator(
-            session_id as u64,
-            &p,
-            &e,
-        )) {
-            Ok(cfg) => ok_json(cfg),
-            Err(err) => err_json(err),
-        },
+    let json = match (
+        get_string(&mut env, &planner),
+        get_string(&mut env, &executor),
+    ) {
+        (Ok(p), Ok(e)) => {
+            match runtime().block_on(registry().ai_set_agy_orchestrator(session_id as u64, &p, &e))
+            {
+                Ok(cfg) => ok_json(cfg),
+                Err(err) => err_json(err),
+            }
+        }
         (Err(e), _) | (_, Err(e)) => err_json(e),
     };
     to_jstring(&mut env, &json)
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrDashboard(
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiDashboard(
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
 ) -> jstring {
-    let json = match runtime().block_on(registry().herdr_dashboard(session_id as u64)) {
+    let json = match runtime().block_on(registry().ai_dashboard(session_id as u64)) {
         Ok(dash) => ok_json(dash),
         Err(e) => err_json(e),
     };
@@ -258,119 +263,37 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrReadOutput(
-    mut env: JNIEnv,
-    _class: JClass,
-    session_id: jlong,
-    target_id: JString,
-    lines: jint,
-) -> jstring {
-    let json = match get_string(&mut env, &target_id) {
-        Ok(id) => match runtime().block_on(registry().herdr_read_output(
-            session_id as u64,
-            &id,
-            lines.max(20) as u32,
-        )) {
-            Ok(out) => ok_json(out),
-            Err(e) => err_json(e),
-        },
-        Err(e) => err_json(e),
-    };
-    to_jstring(&mut env, &json)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrSendInput(
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiSendInput(
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
     target_id: JString,
     text: JString,
-    submit: jboolean,
 ) -> jstring {
     let json = match (
         get_string(&mut env, &target_id),
         get_string(&mut env, &text),
     ) {
-        (Ok(id), Ok(body)) => match runtime().block_on(registry().herdr_send_input(
-            session_id as u64,
-            &id,
-            &body,
-            submit != 0,
-        )) {
-            Ok(()) => ok_json(true),
-            Err(e) => err_json(e),
-        },
-        (Err(e), _) | (_, Err(e)) => err_json(e),
-    };
-    to_jstring(&mut env, &json)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrSendKeys(
-    mut env: JNIEnv,
-    _class: JClass,
-    session_id: jlong,
-    target_id: JString,
-    keys_json: JString,
-) -> jstring {
-    let json = match (
-        get_string(&mut env, &target_id),
-        get_string(&mut env, &keys_json),
-    ) {
-        (Ok(id), Ok(raw_keys)) => match serde_json::from_str::<Vec<String>>(&raw_keys) {
-            Ok(keys) => match runtime().block_on(registry().herdr_send_keys(
-                session_id as u64,
-                &id,
-                &keys,
-            )) {
+        (Ok(id), Ok(body)) => {
+            match runtime().block_on(registry().ai_send_input(session_id as u64, &id, &body)) {
                 Ok(()) => ok_json(true),
                 Err(e) => err_json(e),
-            },
-            Err(e) => err_json(format!("Invalid keys JSON: {e}")),
-        },
+            }
+        }
         (Err(e), _) | (_, Err(e)) => err_json(e),
     };
     to_jstring(&mut env, &json)
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrRunItem(
-    mut env: JNIEnv,
-    _class: JClass,
-    session_id: jlong,
-    name: JString,
-    command: JString,
-    cwd: JString,
-) -> jstring {
-    let json = match (
-        get_string(&mut env, &name),
-        get_string(&mut env, &command),
-        get_string(&mut env, &cwd),
-    ) {
-        (Ok(n), Ok(cmd), Ok(dir)) => match runtime().block_on(registry().herdr_run_item(
-            session_id as u64,
-            &n,
-            &cmd,
-            &dir,
-        )) {
-            Ok(created_id) => ok_json(created_id),
-            Err(e) => err_json(e),
-        },
-        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => err_json(e),
-    };
-    to_jstring(&mut env, &json)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrKillItem(
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiCancelTurn(
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
     target_id: JString,
 ) -> jstring {
     let json = match get_string(&mut env, &target_id) {
-        Ok(id) => match runtime().block_on(registry().herdr_kill_item(session_id as u64, &id)) {
+        Ok(id) => match runtime().block_on(registry().ai_cancel_turn(session_id as u64, &id)) {
             Ok(()) => ok_json(true),
             Err(e) => err_json(e),
         },
@@ -380,14 +303,48 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrChatSnapshot(
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeCreateAiSession(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    request: JString,
+) -> jstring {
+    let result = get_string(&mut env, &request)
+        .and_then(|raw| serde_json::from_str(&raw).map_err(|e| e.to_string()))
+        .and_then(|req| runtime().block_on(registry().create_ai_session(session_id as u64, req)));
+    let json = match result {
+        Ok(item) => ok_json(item),
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiKillItem(
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
     target_id: JString,
 ) -> jstring {
     let json = match get_string(&mut env, &target_id) {
-        Ok(id) => match runtime().block_on(registry().herdr_chat_snapshot(session_id as u64, &id)) {
+        Ok(id) => match runtime().block_on(registry().ai_kill_item(session_id as u64, &id)) {
+            Ok(()) => ok_json(true),
+            Err(e) => err_json(e),
+        },
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiChatSnapshot(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    target_id: JString,
+) -> jstring {
+    let json = match get_string(&mut env, &target_id) {
+        Ok(id) => match runtime().block_on(registry().ai_chat_snapshot(session_id as u64, &id)) {
             Ok(chat) => ok_json(chat),
             Err(e) => err_json(e),
         },
@@ -397,14 +354,14 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrGitDiff(
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiGitDiff(
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
     cwd: JString,
 ) -> jstring {
     let json = match get_string(&mut env, &cwd) {
-        Ok(c) => match runtime().block_on(registry().herdr_git_diff(session_id as u64, &c)) {
+        Ok(c) => match runtime().block_on(registry().ai_git_diff(session_id as u64, &c)) {
             Ok(diff) => ok_json(diff),
             Err(e) => err_json(e),
         },
@@ -414,7 +371,7 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrListHistory(
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiListHistory(
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
@@ -426,7 +383,7 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
         get_string(&mut env, &cwd),
     ) {
         (Ok(agent), Ok(c)) => {
-            match runtime().block_on(registry().herdr_list_history(session_id as u64, &agent, &c)) {
+            match runtime().block_on(registry().ai_list_history(session_id as u64, &agent, &c)) {
                 Ok(list) => ok_json(list),
                 Err(e) => err_json(e),
             }
@@ -437,7 +394,7 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrHarnessQuery(
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiHarnessQuery(
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
@@ -451,12 +408,8 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
         get_string(&mut env, &cwd),
     ) {
         (Ok(agent), Ok(q), Ok(c)) => {
-            match runtime().block_on(registry().herdr_harness_query(
-                session_id as u64,
-                &agent,
-                &q,
-                &c,
-            )) {
+            match runtime().block_on(registry().ai_harness_query(session_id as u64, &agent, &q, &c))
+            {
                 Ok(res) => ok_json(res),
                 Err(e) => err_json(e),
             }
@@ -467,60 +420,7 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrApprovalBridgeStatus(
-    mut env: JNIEnv,
-    _class: JClass,
-    session_id: jlong,
-) -> jstring {
-    let json = match runtime().block_on(registry().herdr_approval_bridge_status(session_id as u64)) {
-        Ok(st) => ok_json(st),
-        Err(e) => err_json(e),
-    };
-    to_jstring(&mut env, &json)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrInstallApprovalBridge(
-    mut env: JNIEnv,
-    _class: JClass,
-    session_id: jlong,
-    harnesses_json: JString,
-) -> jstring {
-    let json = match get_string(&mut env, &harnesses_json) {
-        Ok(raw) => {
-            let harnesses = approval_bridge::parse_harnesses_json(&raw);
-            match runtime().block_on(registry().herdr_install_approval_bridge(session_id as u64, &harnesses)) {
-                Ok(st) => ok_json(st),
-                Err(e) => err_json(e),
-            }
-        }
-        Err(e) => err_json(e),
-    };
-    to_jstring(&mut env, &json)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrUninstallApprovalBridge(
-    mut env: JNIEnv,
-    _class: JClass,
-    session_id: jlong,
-    harnesses_json: JString,
-) -> jstring {
-    let json = match get_string(&mut env, &harnesses_json) {
-        Ok(raw) => {
-            let harnesses = approval_bridge::parse_harnesses_json(&raw);
-            match runtime().block_on(registry().herdr_uninstall_approval_bridge(session_id as u64, &harnesses)) {
-                Ok(st) => ok_json(st),
-                Err(e) => err_json(e),
-            }
-        }
-        Err(e) => err_json(e),
-    };
-    to_jstring(&mut env, &json)
-}
-
-#[no_mangle]
-pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeHerdrRespondApproval(
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiRespondApproval(
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
@@ -534,7 +434,7 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
         get_string(&mut env, &message),
     ) {
         (Ok(req_id), Ok(dec), Ok(msg)) => {
-            match runtime().block_on(registry().herdr_respond_approval(
+            match runtime().block_on(registry().ai_respond_approval(
                 session_id as u64,
                 &req_id,
                 &dec,
@@ -636,14 +536,12 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
         get_string(&mut env, &remote_path),
         get_string(&mut env, &local_path),
     ) {
-        (Ok(r), Ok(l)) => match runtime().block_on(registry().sftp_download_file(
-            session_id as u64,
-            &r,
-            &l,
-        )) {
-            Ok(bytes) => ok_json(bytes),
-            Err(e) => err_json(e),
-        },
+        (Ok(r), Ok(l)) => {
+            match runtime().block_on(registry().sftp_download_file(session_id as u64, &r, &l)) {
+                Ok(bytes) => ok_json(bytes),
+                Err(e) => err_json(e),
+            }
+        }
         (Err(e), _) | (_, Err(e)) => err_json(e),
     };
     to_jstring(&mut env, &json)
@@ -661,14 +559,12 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
         get_string(&mut env, &local_path),
         get_string(&mut env, &remote_path),
     ) {
-        (Ok(l), Ok(r)) => match runtime().block_on(registry().sftp_upload_file(
-            session_id as u64,
-            &l,
-            &r,
-        )) {
-            Ok(bytes) => ok_json(bytes),
-            Err(e) => err_json(e),
-        },
+        (Ok(l), Ok(r)) => {
+            match runtime().block_on(registry().sftp_upload_file(session_id as u64, &l, &r)) {
+                Ok(bytes) => ok_json(bytes),
+                Err(e) => err_json(e),
+            }
+        }
         (Err(e), _) | (_, Err(e)) => err_json(e),
     };
     to_jstring(&mut env, &json)
@@ -723,14 +619,12 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
     is_dir: jboolean,
 ) -> jstring {
     let json = match get_string(&mut env, &path) {
-        Ok(p) => match runtime().block_on(registry().sftp_delete(
-            session_id as u64,
-            &p,
-            is_dir != 0,
-        )) {
-            Ok(()) => ok_json(true),
-            Err(e) => err_json(e),
-        },
+        Ok(p) => {
+            match runtime().block_on(registry().sftp_delete(session_id as u64, &p, is_dir != 0)) {
+                Ok(()) => ok_json(true),
+                Err(e) => err_json(e),
+            }
+        }
         Err(e) => err_json(e),
     };
     to_jstring(&mut env, &json)

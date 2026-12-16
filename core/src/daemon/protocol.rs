@@ -5,11 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_meta::HistorySessionItem;
 use crate::agents::{
-    Agent, BackgroundActivity, ChatContextInfo, ChatMessage, ChatToolCall, HerdrChatSnapshot,
-    PendingQuestion,
+    AiChatSnapshot, AiDashboard, AiItem, BackgroundActivity, ChatContextInfo, ChatMessage,
+    ChatToolCall, PendingApproval, PendingQuestion,
 };
-use crate::approval_bridge::PendingApproval;
-use crate::herdr_client::{HerdrDashboard, HerdrItem};
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct DaemonHealth {
@@ -29,8 +27,6 @@ pub struct DaemonItemDto {
     pub summary: String,
     #[serde(default)]
     pub workspace: String,
-    #[serde(default)]
-    pub command: String,
     #[serde(default)]
     pub cwd: String,
     #[serde(default)]
@@ -53,7 +49,7 @@ pub struct DaemonItemDto {
     pub labels: BTreeMap<String, String>,
 }
 
-impl From<DaemonItemDto> for HerdrItem {
+impl From<DaemonItemDto> for AiItem {
     fn from(d: DaemonItemDto) -> Self {
         Self {
             id: d.id,
@@ -61,11 +57,10 @@ impl From<DaemonItemDto> for HerdrItem {
             title: d.title,
             summary: d.summary,
             workspace: if d.workspace.is_empty() {
-                "Direct ACP".to_owned()
+                "TermKite".to_owned()
             } else {
                 d.workspace
             },
-            command: d.command,
             cwd: d.cwd,
             pid: d.pid,
             is_agent: d.is_agent,
@@ -80,7 +75,6 @@ impl From<DaemonItemDto> for HerdrItem {
             exit_code: d.exit_code,
             created_ms: d.created_ms,
             labels: d.labels,
-            has_explicit_title: false,
         }
     }
 }
@@ -99,13 +93,13 @@ pub struct DaemonDashboardDto {
     pub note: String,
 }
 
-impl From<DaemonDashboardDto> for HerdrDashboard {
+impl From<DaemonDashboardDto> for AiDashboard {
     fn from(d: DaemonDashboardDto) -> Self {
         Self {
             version: d.version,
             running: d.running,
             workspaces: d.workspaces,
-            items: d.items.into_iter().map(HerdrItem::from).collect(),
+            items: d.items.into_iter().map(AiItem::from).collect(),
             note: d.note,
         }
     }
@@ -302,8 +296,6 @@ pub struct DaemonSnapshotDto {
     #[serde(default)]
     pub messages: Vec<DaemonMessageDto>,
     #[serde(default)]
-    pub raw_tail: String,
-    #[serde(default)]
     pub context: DaemonContextDto,
     #[serde(default)]
     pub pending_approval: Option<PendingApproval>,
@@ -313,15 +305,11 @@ pub struct DaemonSnapshotDto {
     pub activities: Vec<DaemonActivityDto>,
 }
 
-impl From<DaemonSnapshotDto> for HerdrChatSnapshot {
+impl From<DaemonSnapshotDto> for AiChatSnapshot {
     fn from(d: DaemonSnapshotDto) -> Self {
         Self {
             target_id: d.target_id,
-            source: if d.source.is_empty() {
-                "acp_daemon".to_owned()
-            } else {
-                d.source
-            },
+            source: d.source,
             agent_kind: d.agent_kind,
             status: if d.status.is_empty() {
                 "idle".to_owned()
@@ -332,11 +320,14 @@ impl From<DaemonSnapshotDto> for HerdrChatSnapshot {
             session_title: d.session_title,
             session_summary: d.session_summary,
             messages: d.messages.into_iter().map(ChatMessage::from).collect(),
-            raw_tail: d.raw_tail,
             context: ChatContextInfo::from(d.context),
             pending_question: d.pending_question,
             pending_approval: d.pending_approval,
-            activities: d.activities.into_iter().map(BackgroundActivity::from).collect(),
+            activities: d
+                .activities
+                .into_iter()
+                .map(BackgroundActivity::from)
+                .collect(),
         }
     }
 }
@@ -411,117 +402,29 @@ pub struct DaemonRpcError {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ParsedLaunchSpec {
+#[serde(deny_unknown_fields)]
+pub struct LaunchRequest {
     pub harness: String,
-    pub permission_mode: String,
-    pub model: String,
+    pub permission_mode: PermissionMode,
+    pub cwd: String,
     pub resume_session_id: String,
     pub continue_last: bool,
 }
 
-pub fn parse_launch_command(name: &str, command: &str) -> ParsedLaunchSpec {
-    let tokens: Vec<&str> = command.split_whitespace().collect();
-    let harness = Agent::identify(command)
-        .or_else(|| Agent::identify(name))
-        .and_then(|a| a.transcript_id())
-        .unwrap_or("agy")
-        .to_owned();
-
-    let mut permission_mode = "default".to_owned();
-    let mut model = String::new();
-    let mut resume_session_id = String::new();
-    let mut continue_last = false;
-
-    let mut i = 0;
-    while i < tokens.len() {
-        let tok = tokens[i];
-        match tok {
-            "--dangerously-skip-permissions"
-            | "--dangerously-bypass-approvals-and-sandbox"
-            | "--yolo"
-            | "-f"
-            | "--force" => {
-                permission_mode = "yolo".to_owned();
-            }
-            "--full-auto" | "--auto-review" => {
-                permission_mode = "auto".to_owned();
-            }
-            "--plan" => {
-                permission_mode = "plan".to_owned();
-            }
-            "--permission-mode" | "--mode" => {
-                if let Some(&next) = tokens.get(i + 1) {
-                    let low = next.to_ascii_lowercase();
-                    permission_mode = match low.as_str() {
-                        "yolo" | "bypasspermissions" => "yolo",
-                        "accept-edits" | "accept_edits" => "accept-edits",
-                        "auto" => "auto",
-                        "plan" => "plan",
-                        _ => "default",
-                    }
-                    .to_owned();
-                    i += 1;
-                }
-            }
-            "-s" => {
-                if let Some(&next) = tokens.get(i + 1) {
-                    if next == "read-only" {
-                        permission_mode = "plan".to_owned();
-                    }
-                    i += 1;
-                }
-            }
-            "--model" | "-m" => {
-                if let Some(&next) = tokens.get(i + 1) {
-                    model = next.to_owned();
-                    i += 1;
-                }
-            }
-            "--continue" | "-c" => {
-                continue_last = true;
-            }
-            "--conversation" | "--resume" | "-r" => {
-                if let Some(&next) = tokens.get(i + 1) {
-                    if !next.starts_with('-') {
-                        resume_session_id = next.to_owned();
-                        i += 1;
-                    } else {
-                        continue_last = true;
-                    }
-                } else {
-                    continue_last = true;
-                }
-            }
-            "resume" if i == 1 && harness == "codex" => {
-                if let Some(&next) = tokens.get(i + 1) {
-                    if next == "--last" {
-                        continue_last = true;
-                        i += 1;
-                    } else if !next.starts_with('-') {
-                        resume_session_id = next.to_owned();
-                        i += 1;
-                    }
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-
-    ParsedLaunchSpec {
-        harness,
-        permission_mode,
-        model,
-        resume_session_id,
-        continue_last,
-    }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PermissionMode {
+    Default,
+    Plan,
+    Auto,
+    Yolo,
 }
 
 #[derive(Debug, Default)]
 pub struct DaemonLiveCache {
     pub latest_seq: u64,
-    pub dashboard: Option<(Instant, HerdrDashboard)>,
-    pub snapshots: HashMap<String, (Instant, HerdrChatSnapshot)>,
+    pub dashboard: Option<(Instant, AiDashboard)>,
+    pub snapshots: HashMap<String, (Instant, AiChatSnapshot)>,
     pub subscription_alive_at: Option<Instant>,
 }
 
@@ -530,15 +433,15 @@ impl DaemonLiveCache {
         let now = Instant::now();
         self.subscription_alive_at = Some(now);
         self.latest_seq = self.latest_seq.max(frame.latest_seq);
-        let items: Vec<HerdrItem> = frame.items.into_iter().map(HerdrItem::from).collect();
+        let items: Vec<AiItem> = frame.items.into_iter().map(AiItem::from).collect();
         let workspaces = if items.is_empty() {
             Vec::new()
         } else {
-            vec!["Direct ACP".to_owned()]
+            vec!["TermKite".to_owned()]
         };
         self.dashboard = Some((
             now,
-            HerdrDashboard {
+            AiDashboard {
                 version: format!("daemon-{}", super::DAEMON_VERSION),
                 running: true,
                 workspaces,
@@ -568,14 +471,14 @@ impl DaemonLiveCache {
         }
 
         if let Some(item_dto) = ev.item {
-            let item = HerdrItem::from(item_dto);
+            let item = AiItem::from(item_dto);
             let dash_entry = self.dashboard.get_or_insert_with(|| {
                 (
                     now,
-                    HerdrDashboard {
+                    AiDashboard {
                         version: format!("daemon-{}", super::DAEMON_VERSION),
                         running: true,
-                        workspaces: vec!["Direct ACP".to_owned()],
+                        workspaces: vec!["TermKite".to_owned()],
                         items: Vec::new(),
                         note: String::new(),
                     },
@@ -588,7 +491,7 @@ impl DaemonLiveCache {
                 dash_entry.1.items.insert(0, item);
             }
             if dash_entry.1.workspaces.is_empty() {
-                dash_entry.1.workspaces.push("Direct ACP".to_owned());
+                dash_entry.1.workspaces.push("TermKite".to_owned());
             }
         }
 
@@ -599,14 +502,15 @@ impl DaemonLiveCache {
                 snap_dto.target_id.clone()
             };
             if !tid.is_empty() {
-                self.snapshots.insert(tid, (now, HerdrChatSnapshot::from(snap_dto)));
+                self.snapshots
+                    .insert(tid, (now, AiChatSnapshot::from(snap_dto)));
             }
         }
 
         true
     }
 
-    pub fn fresh_snapshot(&self, target_id: &str, max_age: Duration) -> Option<HerdrChatSnapshot> {
+    pub fn fresh_snapshot(&self, target_id: &str, max_age: Duration) -> Option<AiChatSnapshot> {
         let alive = self
             .subscription_alive_at
             .is_some_and(|ts| ts.elapsed() <= max_age);
@@ -619,7 +523,7 @@ impl DaemonLiveCache {
             .map(|(_, s)| s.clone())
     }
 
-    pub fn fresh_dashboard(&self, max_age: Duration) -> Option<HerdrDashboard> {
+    pub fn fresh_dashboard(&self, max_age: Duration) -> Option<AiDashboard> {
         let alive = self
             .subscription_alive_at
             .is_some_and(|ts| ts.elapsed() <= max_age);
@@ -638,69 +542,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_launch_commands_across_all_harnesses() {
-        assert_eq!(
-            parse_launch_command("agy", "agy --dangerously-skip-permissions --continue --model gemini-4-neon"),
-            ParsedLaunchSpec {
-                harness: "agy".to_owned(),
-                permission_mode: "yolo".to_owned(),
-                model: "gemini-4-neon".to_owned(),
-                resume_session_id: String::new(),
-                continue_last: true,
-            }
-        );
-        assert_eq!(
-            parse_launch_command("codex", "codex resume th-123 --full-auto -m gpt-5.4"),
-            ParsedLaunchSpec {
-                harness: "codex".to_owned(),
-                permission_mode: "auto".to_owned(),
-                model: "gpt-5.4".to_owned(),
-                resume_session_id: "th-123".to_owned(),
-                continue_last: false,
-            }
-        );
-        assert_eq!(
-            parse_launch_command("codex", "codex resume --last -s read-only"),
-            ParsedLaunchSpec {
-                harness: "codex".to_owned(),
-                permission_mode: "plan".to_owned(),
-                model: String::new(),
-                resume_session_id: String::new(),
-                continue_last: true,
-            }
-        );
-        assert_eq!(
-            parse_launch_command("claude", "claude --permission-mode plan --resume sess-9"),
-            ParsedLaunchSpec {
-                harness: "claude".to_owned(),
-                permission_mode: "plan".to_owned(),
-                model: String::new(),
-                resume_session_id: "sess-9".to_owned(),
-                continue_last: false,
-            }
-        );
-        assert_eq!(
-            parse_launch_command("cursor", "cursor-agent --auto-review --resume c-42"),
-            ParsedLaunchSpec {
-                harness: "cursor".to_owned(),
-                permission_mode: "auto".to_owned(),
-                model: String::new(),
-                resume_session_id: "c-42".to_owned(),
-                continue_last: false,
-            }
-        );
-        assert_eq!(
-            parse_launch_command("agy", "agy --mode accept-edits --continue").permission_mode,
-            "accept-edits"
-        );
-        assert_eq!(
-            parse_launch_command("agy", "agy --mode auto").permission_mode,
-            "auto"
-        );
-        assert_eq!(
-            parse_launch_command("agy", "agy --mode plan").permission_mode,
-            "plan"
-        );
+    fn launch_request_preserves_opaque_ids() {
+        let raw = r#"{"harness":"codex","cwd":"/work space","permission_mode":"plan",
+            "resume_session_id":"abc --yolo","continue_last":false}"#;
+        let launch: LaunchRequest = serde_json::from_str(raw).unwrap();
+        assert_eq!(launch.permission_mode, PermissionMode::Plan);
+        assert_eq!(launch.resume_session_id, "abc --yolo");
+        assert_eq!(launch.cwd, "/work space");
+    }
+
+    #[test]
+    fn launch_rejects_command_strings_and_unknown_modes() {
+        let raw = r#"{"harness":"agy","cwd":"~","permission_mode":"always",
+            "resume_session_id":"","continue_last":false}"#;
+        assert!(serde_json::from_str::<LaunchRequest>(raw).is_err());
+        assert!(serde_json::from_str::<LaunchRequest>(r#"{"command":"agy --yolo"}"#).is_err());
     }
 
     #[test]
@@ -712,9 +568,9 @@ mod tests {
             "context": {"model": "gemini-4", "unknown_ctx": "x"}
         }"#;
         let snap_dto: DaemonSnapshotDto = serde_json::from_str(raw_snap).unwrap();
-        let snap = HerdrChatSnapshot::from(snap_dto);
+        let snap = AiChatSnapshot::from(snap_dto);
         assert_eq!(snap.target_id, "agy-1");
-        assert_eq!(snap.source, "acp_daemon");
+        assert!(snap.source.is_empty());
         assert_eq!(snap.status, "idle");
         assert_eq!(snap.messages.len(), 1);
         assert_eq!(snap.context.model, "gemini-4");
@@ -748,8 +604,10 @@ mod tests {
             }
         }"#;
         let q_dto: DaemonSnapshotDto = serde_json::from_str(raw_q_snap).unwrap();
-        let q_snap = HerdrChatSnapshot::from(q_dto);
-        let pq = q_snap.pending_question.expect("pending_question should decode");
+        let q_snap = AiChatSnapshot::from(q_dto);
+        let pq = q_snap
+            .pending_question
+            .expect("pending_question should decode");
         assert_eq!(pq.request_id, "acp:q:agy-1:c1");
         assert_eq!(pq.questions.len(), 2);
         assert!(pq.questions[0].options[0].recommended);
@@ -757,9 +615,9 @@ mod tests {
 
         let raw_dash = r#"{"running": true, "items": [{"id": "agy-1", "is_agent": true}]}"#;
         let dash_dto: DaemonDashboardDto = serde_json::from_str(raw_dash).unwrap();
-        let dash = HerdrDashboard::from(dash_dto);
+        let dash = AiDashboard::from(dash_dto);
         assert!(dash.running);
-        assert_eq!(dash.items[0].workspace, "Direct ACP");
+        assert_eq!(dash.items[0].workspace, "TermKite");
         assert_eq!(dash.items[0].status, "idle");
     }
 
@@ -776,7 +634,14 @@ mod tests {
             }],
         });
         assert_eq!(cache.latest_seq, 5);
-        assert_eq!(cache.fresh_dashboard(Duration::from_secs(5)).unwrap().items.len(), 1);
+        assert_eq!(
+            cache
+                .fresh_dashboard(Duration::from_secs(5))
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
 
         // Stale seq <= 5 must be ignored
         assert!(!cache.apply_event(DaemonEventFrame {
@@ -804,7 +669,13 @@ mod tests {
             }),
         }));
         assert_eq!(cache.latest_seq, 6);
-        assert_eq!(cache.fresh_snapshot("agy-1", Duration::from_secs(5)).unwrap().status, "done");
+        assert_eq!(
+            cache
+                .fresh_snapshot("agy-1", Duration::from_secs(5))
+                .unwrap()
+                .status,
+            "done"
+        );
 
         // Close removes snapshot & item
         assert!(cache.apply_event(DaemonEventFrame {
@@ -813,7 +684,13 @@ mod tests {
             target_id: "agy-1".to_owned(),
             ..Default::default()
         }));
-        assert!(cache.fresh_snapshot("agy-1", Duration::from_secs(5)).is_none());
-        assert!(cache.fresh_dashboard(Duration::from_secs(5)).unwrap().items.is_empty());
+        assert!(cache
+            .fresh_snapshot("agy-1", Duration::from_secs(5))
+            .is_none());
+        assert!(cache
+            .fresh_dashboard(Duration::from_secs(5))
+            .unwrap()
+            .items
+            .is_empty());
     }
 }

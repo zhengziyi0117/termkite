@@ -19,7 +19,7 @@
   <a href="LICENSE"><img alt="AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-42576a"></a>
 </p>
 
-离开电脑时，Codex 刚好改完了代码。你可以在手机上展开它的改动，点进对应文件核对那一行，再切到终端跑测试。整个过程用的是同一台远程主机，项目和开发环境都留在原处。
+在 TermKite 启动的 Codex 任务刚刚完成。你可以在手机上展开它的改动，点进对应文件核对那一行，再切到终端跑测试。整个过程用的是同一台远程主机，项目和开发环境都留在原处。
 
 [![工作区示意图。左侧在 Codex 对话里查看超时参数的改动，中间打开 config.ts，右侧运行测试。](website/assets/workspace.png)](https://zhengziyi0117.github.io/termkite/)
 
@@ -27,28 +27,32 @@
 
 ## 快速上手
 
+以下 AI 接入说明对应当前开发分支。正式版支持的功能和环境要求请查看对应版本的发布说明。
+
 先在 [GitHub Releases](https://github.com/zhengziyi0117/termkite/releases/latest) 下载 `TermKite-arm64.apk`，用 Android 8.0 及以上的 ARM64 设备安装。按使用场景准备远端环境。
 
 | 想做什么 | 远端需要什么 |
 | --- | --- |
 | 登录服务器、查日志、跑命令 | 一台手机能访问的 SSH 主机，以及密码或 SSH 私钥 |
 | 收发文件、在线改代码 | 同一账号可使用 SFTP，编辑时还要有目标目录的写入权限 |
-| 在手机上继续 AI 对话 | 远端已安装 [Herdr](https://herdr.dev/) 和要使用的 AI 命令行工具，并完成工具登录 |
+| 在手机上继续 AI 对话 | 远端 Linux 或 macOS 主机，Python 3.8+，以及已安装并登录的 Codex、Claude Code、Antigravity 或 Cursor CLI |
 
 1. **添加主机。** 在「主机」点 ＋，填写 IP 或域名、端口（通常是 `22`）和用户名。选择密码或私钥，点「保存并连接」。如果已经在用 Tailscale，也可以填手机能访问的 MagicDNS 名称或地址。
 2. **确认连接的是自己的机器。** 首次连接时，把应用显示的 SSH 主机指纹与可信控制台或管理员提供的指纹核对。以后遇到指纹变化提示时，先查清原因。
-3. **打开工作区。** 检测到 Herdr 后会进入「AI」，普通 SSH 主机直接进入「终端」。输入 `pwd` 确认当前目录。工作区底部可以切换「AI」「文件」「终端」，返回主机列表后还能切换到其他在线主机。
+3. **打开工作区。** 检测到支持的 AI 环境 后会进入「AI」，普通 SSH 主机直接进入「终端」。输入 `pwd` 确认当前目录。工作区底部可以切换「AI」「文件」「终端」，返回主机列表后还能切换到其他在线主机。
 
 ## 在手机上完成一次改动
 
-### 1. 从已有的 AI 会话接着做
+### 1. 新建或继续 AI 会话
 
-进入「AI」，打开一个正在运行的会话。需要从头开始时，点「新建对话」，选择工具和远端项目目录，再点「启动」。如果漏选目录，新会话可能从主目录开始，先确认工具看到的是正确的项目。
+进入「AI」，点「新建对话」，选择工具和项目目录，再点「启动」。TermKite 通过 SSH 在远端用户目录 `~/.cache/termkite/v3/` 部署会话服务。手机断开后，只要远端进程仍在运行，重新连接同一账号即可回到会话。
 
-- **选择工具。** 支持 Codex、Claude Code、Antigravity（`agy`）和 Cursor（`cursor-agent`）。其他 CLI 可以填写自定义启动命令。可用模型、推理强度、配额与续接选项取决于远端工具版本和账号。
+列表显示当前版本服务管理的会话。电脑上单独打开的终端窗口不会出现在这里。要查文件或运行测试，点「打开项目终端」即可在同一目录新开一个 SSH 标签页。
+
+- **选择工具。** Codex 通过 App Server 接入，Claude Code 使用 stream-json，Antigravity（`agy`）和 Cursor（`cursor-agent`）使用 ACP。可用模型、配额与历史会话取决于工具版本和账号。其他 CLI 可在「终端」中运行。
 - **补充上下文。** 从远端目录选文件，或从手机相册选图。手机图片会通过 SFTP 上传到远端，再把路径附到对话。
 - **核对执行过程。** 展开工具调用查看命令、输出和错误。代码块可以复制或全屏阅读，Diff 用颜色区分增删行，长表格可以横向滚动。还支持 Mermaid 图表和数学公式。
-- **处理确认请求。** 遇到可识别的选择或审批菜单，可以在对话中操作；可选的 Hook 审批桥接支持 Claude Code、Codex、Antigravity 和 Cursor（需远端 Python 3，并会修改对应工具的 Hook 配置，仅在信任主机按需启用）。先查看目标与命令，信息不完整时回到对应终端核对。
+- **处理确认请求。** 工具发来审批时，先核对具体命令和目录，再点「允许一次」或「拒绝」。不提供对应单次选项的 ACP 请求会取消。审批超过 10 分钟会拒绝或取消。工具直接执行的操作不会触发卡片，使用自动模式前请确认权限范围。
 
 ### 2. 打开文件，核对具体修改
 
@@ -104,7 +108,7 @@ apksigner verify --print-certs TermKite-arm64.apk
 
 **能打开终端，为什么看不到 AI 会话？**
 
-确认 Herdr 安装在远端，并且当前 SSH 用户能找到 `hc` 或 `herdr`，也能运行对应 CLI。回到「AI」点「重测」或刷新会话列表。未安装时可从「安装 Herdr」查看安装方式。
+用同一个 SSH 账号检查 `python3 --version` 和目标 CLI，例如 `command -v codex`，确认工具已登录，再到「AI」点「重测」。如果使用过旧版本，请在原来的环境中完成旧任务。新版不会接管旧进程，也不会修改已有的 CLI Hook 配置。
 
 **SSH 登录成功，文件页却打不开？**
 
@@ -112,17 +116,18 @@ apksigner verify --print-certs TermKite-arm64.apk
 
 **审批或消息发送后没有立即更新？**
 
-先在对应会话或终端确认请求是否已执行。遇到网络中断时，反复点击可能重复提交同一条命令。
+先刷新当前会话，核对消息和任务状态。网络中断时重复提交可能让命令执行两次。
 
 ## 本地构建
 
-Android 界面采用 Kotlin 和 Jetpack Compose Material 3，终端仿真使用 ConnectBot `termlib`（libvterm）。Rust 通过 JNI 提供 SSH、PTY 数据流、SFTP 和 Herdr 协议支持。
+Android 界面使用 Kotlin 和 Jetpack Compose Material 3，终端仿真使用 ConnectBot `termlib`（libvterm）。Rust 通过 JNI 提供 SSH、PTY、SFTP 和 AI 会话通信。远端服务只依赖 Python 标准库，详见[数据流与模块边界](docs/ARCHITECTURE.md)。
 
 按 [Android CI](.github/workflows/android.yml) 准备 JDK 21、Android SDK 37.1、Build Tools 36.0.0、NDK 27.1.12297006 和 Rust stable。将 `ANDROID_HOME` 指向 SDK 根目录，在 Linux x86_64 或 macOS 的仓库根目录运行以下命令。
 
 ```bash
 rustup target add aarch64-linux-android
 cargo test --locked --manifest-path core/Cargo.toml
+(cd core/tests && TMPDIR=/tmp python3 -m unittest -v test_daemon.DaemonMockIntegrationTests test_approvals)
 
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006"
 export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
@@ -144,6 +149,6 @@ cp core/target/aarch64-linux-android/release/libtermkite_core.so app/src/main/jn
 
 ## 参与项目
 
-- [报告问题](https://github.com/zhengziyi0117/termkite/issues)时请附应用版本、Android 版本、复现步骤、实际结果和期望结果。涉及 AI 会话时，请同时提供 Herdr 与 CLI 版本。
+- [报告问题](https://github.com/zhengziyi0117/termkite/issues)时请附应用版本、Android 版本、复现步骤、实际结果和期望结果。涉及 AI 会话时，请同时提供 Python 与 CLI 版本。
 - 开发前先看 [开发约定](AGENTS.md)、[架构与数据流](docs/ARCHITECTURE.md)、[工具选型](docs/TOOLS.md)和[功能回归清单](docs/FEATURES.md)。后续计划见[路线图](ROADMAP.md)。
 - 项目采用 [AGPL-3.0-or-later](LICENSE) 许可证。

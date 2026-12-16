@@ -1,5 +1,7 @@
 package io.github.zhengziyi0117.termkite.data
 
+import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
+import io.github.zhengziyi0117.termkite.nativecore.AiLaunchRequest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -10,15 +12,13 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import org.connectbot.terminal.TerminalEmulator
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
-import io.github.zhengziyi0117.termkite.nativecore.ApprovalBridgeStatusDto
 import io.github.zhengziyi0117.termkite.nativecore.ApprovalDecisionResultDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import io.github.zhengziyi0117.termkite.nativecore.ConnectRequestDto
 import io.github.zhengziyi0117.termkite.nativecore.GitDiffSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HarnessQueryResultDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrOutputDto
+import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
+import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
 import io.github.zhengziyi0117.termkite.nativecore.HostKeyVerifyPayloadDto
 import io.github.zhengziyi0117.termkite.nativecore.RustBridge
@@ -59,7 +59,6 @@ data class ChatAttachment(
 data class PendingHostKeyPrompt(
     val profile: HostProfile,
     val initialCommand: String?,
-    val isHerdrTab: Boolean,
     val onConnected: (ActiveSession) -> Unit,
     val payload: HostKeyVerifyPayloadDto,
 ) {
@@ -93,15 +92,7 @@ class SessionManager(private val context: Context) {
     private val _trustedHostKeys = MutableStateFlow(store.loadTrustedHostKeys())
     val trustedHostKeys: StateFlow<Map<String, TrustedHostKey>> = _trustedHostKeys.asStateFlow()
 
-    private val _preferences = MutableStateFlow(
-        store.loadPreferences().let { loaded ->
-            if (loaded.defaultAiAgent.equals("opencode", ignoreCase = true)) {
-                loaded.copy(defaultAiAgent = "agy")
-            } else {
-                loaded
-            }
-        },
-    )
+    private val _preferences = MutableStateFlow(store.loadPreferences())
     val preferences: StateFlow<AppPreferences> = _preferences.asStateFlow()
 
     private val _sessions = MutableStateFlow<List<ActiveSession>>(emptyList())
@@ -143,8 +134,8 @@ class SessionManager(private val context: Context) {
     private val _pendingNotificationNav = MutableStateFlow<NotificationNavTarget?>(null)
     val pendingNotificationNav: StateFlow<NotificationNavTarget?> = _pendingNotificationNav.asStateFlow()
 
-    private val _herdrDashboards = MutableStateFlow<Map<Long, HerdrDashboardDto>>(emptyMap())
-    val herdrDashboards: StateFlow<Map<Long, HerdrDashboardDto>> = _herdrDashboards.asStateFlow()
+    private val _aiDashboards = MutableStateFlow<Map<Long, AiDashboardDto>>(emptyMap())
+    val aiDashboards: StateFlow<Map<Long, AiDashboardDto>> = _aiDashboards.asStateFlow()
 
     private val updateManager = AppUpdateManager(
         context = context,
@@ -155,17 +146,17 @@ class SessionManager(private val context: Context) {
     val updateStatus: StateFlow<AppUpdateStatus> = updateManager.status
     val pendingUpdatePrompt: StateFlow<AppReleaseInfo?> = updateManager.pendingAutoPrompt
 
-    val activeHerdrConversationKey: StateFlow<String?> = conversationStore.activeConversationKey
+    val activeAiConversationKey: StateFlow<String?> = conversationStore.activeConversationKey
     val chatDrafts: StateFlow<Map<String, String>> = conversationStore.chatDrafts
     val chatPendingAttachments: StateFlow<Map<String, List<ChatAttachment>>> = conversationStore.pendingAttachments
     val outgoingMessages: StateFlow<Map<String, List<PendingOutgoingMessage>>> = conversationStore.outgoingMessages
 
     private val capabilitiesCache = ConcurrentHashMap<String, AgentCapabilitiesDto>()
-    private val chatSnapshotCache = ConcurrentHashMap<String, HerdrChatSnapshotDto>()
+    private val chatSnapshotCache = ConcurrentHashMap<String, AiChatSnapshotDto>()
     private val lastAutoReconnectMs = ConcurrentHashMap<String, Long>()
 
     // Single-flight deduplication & monotonic sequence protection for dashboard refreshes
-    private val inFlightDashboards = ConcurrentHashMap<Long, Deferred<Result<HerdrDashboardDto>>>()
+    private val inFlightDashboards = ConcurrentHashMap<Long, Deferred<Result<AiDashboardDto>>>()
     private val lastDashboardFetchMs = ConcurrentHashMap<Long, Long>()
     private val dashboardSeq = AtomicLong(0L)
     private val appliedDashboardSeq = ConcurrentHashMap<Long, Long>()
@@ -198,7 +189,7 @@ class SessionManager(private val context: Context) {
         }
     }
 
-    fun getCachedChatSnapshot(hostId: String, targetId: String): HerdrChatSnapshotDto? =
+    fun getCachedChatSnapshot(hostId: String, targetId: String): AiChatSnapshotDto? =
         chatSnapshotCache[ConversationKeys.draftKey(hostId, targetId)]
 
     fun clearCachedChatSnapshot(hostId: String, targetId: String) {
@@ -341,7 +332,7 @@ class SessionManager(private val context: Context) {
         if (!target.openAi || target.itemId.isBlank()) {
             return session.sessionId to null
         }
-        val dash = _herdrDashboards.value[session.sessionId]
+        val dash = _aiDashboards.value[session.sessionId]
         val itemStillExists = dash == null || dash.items.any { it.id == target.itemId }
         return session.sessionId to if (itemStillExists) target.itemId else null
     }
@@ -380,12 +371,12 @@ class SessionManager(private val context: Context) {
                         }
                     }
                 }
-                // Only run background Herdr summary sync when live notifications are enabled,
+                // Only run background Ai summary sync when live notifications are enabled,
                 // app is in background (foreground screens already drive shared single-flight refreshes),
                 // and system FGS quota has not timed out.
                 if (!appInForeground && !fgsTimedOutInBackground && tick % 2 == 0 && _preferences.value.liveNotificationEnabled) {
-                    updated.filter { it.connected && it.herdr.installed }.distinctBy { it.hostId }.forEach { s ->
-                        runCatching { refreshHerdrDashboard(s.sessionId, force = false) }
+                    updated.filter { it.connected && it.ai.installed }.distinctBy { it.hostId }.forEach { s ->
+                        runCatching { refreshAiDashboard(s.sessionId, force = false) }
                     }
                 }
             }
@@ -512,7 +503,6 @@ class SessionManager(private val context: Context) {
         connectInternal(
             profile = pending.profile,
             initialCommand = pending.initialCommand,
-            isHerdrTab = pending.isHerdrTab,
             approvedFingerprint = pending.payload.fingerprint,
             onConnected = pending.onConnected,
         )
@@ -525,13 +515,11 @@ class SessionManager(private val context: Context) {
     fun connect(
         profile: HostProfile,
         initialCommand: String? = null,
-        isHerdrTab: Boolean = false,
         onConnected: (ActiveSession) -> Unit = {},
     ) {
         connectInternal(
             profile = profile,
             initialCommand = initialCommand,
-            isHerdrTab = isHerdrTab,
             approvedFingerprint = null,
             onConnected = onConnected,
         )
@@ -545,7 +533,6 @@ class SessionManager(private val context: Context) {
         connectInternal(
             profile = profile,
             initialCommand = null,
-            isHerdrTab = false,
             approvedFingerprint = null,
             onConnected = onConnected,
         )
@@ -625,14 +612,14 @@ class SessionManager(private val context: Context) {
                     connected = true,
                     latencyMs = resp.latencyMs,
                     error = null,
-                    herdr = if (resp.herdr.installed || resp.herdr.running) resp.herdr else deadSession.herdr,
+                    ai = resp.ai,
                 )
 
                 // Migrate dashboard, capabilities, conversation store, and active session atomically
-                val oldDash = _herdrDashboards.value[deadSessionId]
-                _herdrDashboards.update { map ->
+                val oldDash = _aiDashboards.value[deadSessionId]
+                _aiDashboards.update { map ->
                     val withoutOld = map - deadSessionId
-                    if (oldDash != null) withoutOld + (newSessionId to oldDash) else withoutOld
+                    if (resp.ai.installed && oldDash != null) withoutOld + (newSessionId to oldDash) else withoutOld
                 }
                 val oldCapPrefix = "$deadSessionId|"
                 val newCapPrefix = "$newSessionId|"
@@ -673,8 +660,8 @@ class SessionManager(private val context: Context) {
                 _fgsTimeoutNotice.value = null
                 syncLiveService()
 
-                if (replacement.herdr.installed || oldDash != null) {
-                    scope.launch { refreshHerdrDashboard(newSessionId, force = true) }
+                if (replacement.ai.installed) {
+                    scope.launch { refreshAiDashboard(newSessionId, force = true) }
                 }
             }.onFailure { err ->
                 val hostKeyPrompt = RustBridge.parseHostKeyVerifyError(err.message)
@@ -682,7 +669,6 @@ class SessionManager(private val context: Context) {
                     _pendingHostKeyPrompt.value = PendingHostKeyPrompt(
                         profile = profile,
                         initialCommand = null,
-                        isHerdrTab = deadSession.isHerdrTab,
                         onConnected = {},
                         payload = hostKeyPrompt,
                     )
@@ -700,7 +686,6 @@ class SessionManager(private val context: Context) {
     private fun connectInternal(
         profile: HostProfile,
         initialCommand: String?,
-        isHerdrTab: Boolean,
         approvedFingerprint: String?,
         onConnected: (ActiveSession) -> Unit,
     ) {
@@ -752,28 +737,27 @@ class SessionManager(private val context: Context) {
                 val updatedHost = profile.copy(lastConnectedAt = System.currentTimeMillis())
                 saveHost(updatedHost)
 
-                val liveShellCount = _sessions.value.count { it.hostId == profile.id && it.connected && !it.isHerdrTab }
+                val liveShellCount = _sessions.value.count { it.hostId == profile.id && it.connected }
                 val session = ActiveSession(
                     sessionId = resp.sessionId,
                     hostId = profile.id,
                     label = when {
-                        isHerdrTab -> "${profile.displayTitle} · Herdr"
                         liveShellCount > 0 -> "${profile.displayTitle} · ${liveShellCount + 1}"
                         else -> profile.displayTitle
                     },
                     address = profile.addressLine,
                     connected = true,
                     latencyMs = resp.latencyMs,
-                    herdr = resp.herdr,
-                    isHerdrTab = isHerdrTab,
+                    ai = resp.ai,
                 )
                 val staleDeadIds = _sessions.value
                     .filter { it.hostId == profile.id && !it.connected }
                     .map { it.sessionId }
                 staleDeadIds.forEach { oldId ->
-                    val oldDash = _herdrDashboards.value[oldId]
-                    if (oldDash != null) {
-                        _herdrDashboards.update { (it - oldId) + (session.sessionId to oldDash) }
+                    val oldDash = _aiDashboards.value[oldId]
+                    _aiDashboards.update { map ->
+                        val remaining = map - oldId
+                        if (resp.ai.installed && oldDash != null) remaining + (session.sessionId to oldDash) else remaining
                     }
                     conversationStore.migrateSessionId(oldId, session.sessionId)
                     terminalHost.disposeSession(oldId)
@@ -788,8 +772,8 @@ class SessionManager(private val context: Context) {
                 _fgsTimeoutNotice.value = null
                 syncLiveService()
 
-                if (resp.herdr.installed) {
-                    scope.launch { refreshHerdrDashboard(session.sessionId, force = true) }
+                if (resp.ai.installed) {
+                    scope.launch { refreshAiDashboard(session.sessionId, force = true) }
                 }
 
                 withContext(Dispatchers.Main) { onConnected(session) }
@@ -799,7 +783,6 @@ class SessionManager(private val context: Context) {
                     _pendingHostKeyPrompt.value = PendingHostKeyPrompt(
                         profile = profile,
                         initialCommand = initialCommand,
-                        isHerdrTab = isHerdrTab,
                         onConnected = onConnected,
                         payload = hostKeyPrompt,
                     )
@@ -810,15 +793,15 @@ class SessionManager(private val context: Context) {
         }
     }
 
-    fun refreshHerdr(sessionId: Long) {
-        scope.launch {
-            RustBridge.probeHerdr(sessionId).onSuccess { probe ->
-                _sessions.update { list ->
-                    list.map { if (it.sessionId == sessionId) it.copy(herdr = probe) else it }
-                }
-                if (probe.installed) {
-                    refreshHerdrDashboard(sessionId, force = true)
-                }
+    suspend fun refreshAi(sessionId: Long) {
+        RustBridge.probeAi(sessionId).onSuccess { probe ->
+            _sessions.update { list ->
+                list.map { if (it.sessionId == sessionId) it.copy(ai = probe) else it }
+            }
+            if (probe.installed) {
+                refreshAiDashboard(sessionId, force = true)
+            } else {
+                _aiDashboards.update { it - sessionId }
             }
         }
     }
@@ -828,14 +811,14 @@ class SessionManager(private val context: Context) {
      * manual refresh, list polling, chat view, and live notifications reuse one request and
      * older in-flight responses can never overwrite newer state.
      */
-    suspend fun refreshHerdrDashboard(
+    suspend fun refreshAiDashboard(
         sessionId: Long,
         force: Boolean = false,
-    ): Result<HerdrDashboardDto> {
+    ): Result<AiDashboardDto> {
         val now = System.currentTimeMillis()
         if (!force) {
             val lastMs = lastDashboardFetchMs[sessionId] ?: 0L
-            val existingDash = _herdrDashboards.value[sessionId]
+            val existingDash = _aiDashboards.value[sessionId]
             if (existingDash != null && (now - lastMs) < 1_200L) {
                 return Result.success(existingDash)
             }
@@ -844,7 +827,7 @@ class SessionManager(private val context: Context) {
             }
         }
 
-        val deferred = CompletableDeferred<Result<HerdrDashboardDto>>()
+        val deferred = CompletableDeferred<Result<AiDashboardDto>>()
         val previous = inFlightDashboards.putIfAbsent(sessionId, deferred)
         if (previous != null && !force) {
             return previous.await()
@@ -856,7 +839,7 @@ class SessionManager(private val context: Context) {
 
         val seq = dashboardSeq.incrementAndGet()
         val result = withContext(Dispatchers.IO) {
-            RustBridge.herdrDashboard(sessionId)
+            RustBridge.aiDashboard(sessionId)
         }
         try {
             result.onSuccess { dash ->
@@ -865,11 +848,11 @@ class SessionManager(private val context: Context) {
                 if (stillAlive && seq >= prevApplied) {
                     appliedDashboardSeq[sessionId] = seq
                     lastDashboardFetchMs[sessionId] = System.currentTimeMillis()
-                    _herdrDashboards.update { it + (sessionId to dash) }
+                    _aiDashboards.update { it + (sessionId to dash) }
                     _sessions.update { list ->
                         list.map { s ->
                             if (s.sessionId == sessionId && dash.running) {
-                                s.copy(herdr = s.herdr.copy(installed = true, running = true))
+                                s.copy(ai = s.ai.copy(installed = true))
                             } else s
                         }
                     }
@@ -885,9 +868,9 @@ class SessionManager(private val context: Context) {
         return result
     }
 
-    suspend fun fetchHerdrChatSnapshot(sessionId: Long, targetId: String): Result<HerdrChatSnapshotDto> =
+    suspend fun fetchAiChatSnapshot(sessionId: Long, targetId: String): Result<AiChatSnapshotDto> =
         withContext(Dispatchers.IO) {
-            val res = RustBridge.herdrChatSnapshot(sessionId, targetId)
+            val res = RustBridge.aiChatSnapshot(sessionId, targetId)
             res.onSuccess { snap ->
                 val hostId = _sessions.value.find { it.sessionId == sessionId }?.hostId
                 if (!hostId.isNullOrBlank()) {
@@ -899,7 +882,7 @@ class SessionManager(private val context: Context) {
             res
         }
 
-    suspend fun discoverHerdrAgentCapabilities(
+    suspend fun discoverAiAgentCapabilities(
         sessionId: Long,
         agentKind: String,
         cwd: String,
@@ -909,7 +892,7 @@ class SessionManager(private val context: Context) {
         if (!forceRefresh) {
             capabilitiesCache[key]?.let { return@withContext Result.success(it) }
         }
-        val res = RustBridge.herdrAgentCapabilities(sessionId, agentKind, cwd)
+        val res = RustBridge.aiAgentCapabilities(sessionId, agentKind, cwd)
         res.onSuccess { caps -> capabilitiesCache[key] = caps }
         res
     }
@@ -919,7 +902,7 @@ class SessionManager(private val context: Context) {
         planner: String,
         executor: String,
     ): Result<io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto> = withContext(Dispatchers.IO) {
-        val res = RustBridge.herdrSetAgyOrchestrator(sessionId, planner, executor)
+        val res = RustBridge.aiSetAgyOrchestrator(sessionId, planner, executor)
         res.onSuccess { saved ->
             val prefix = "$sessionId|"
             capabilitiesCache.keys.toList().forEach { k ->
@@ -933,25 +916,20 @@ class SessionManager(private val context: Context) {
         res
     }
 
-    suspend fun readHerdrOutput(sessionId: Long, targetId: String, lines: Int = 250): Result<HerdrOutputDto> =
+    suspend fun sendAiInput(sessionId: Long, targetId: String, text: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            RustBridge.herdrReadOutput(sessionId, targetId, lines)
-        }
-
-    suspend fun sendHerdrInput(sessionId: Long, targetId: String, text: String, submit: Boolean = true): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            RustBridge.herdrSendInput(sessionId, targetId, text, submit)
+            RustBridge.aiSendInput(sessionId, targetId, text)
         }
 
     // Keep the one write alive if the chat closes. Only its UI acknowledgement is cancellable.
     fun sendCodexModelChange(sessionId: Long, targetId: String, change: CodexModelChange) =
-        scope.async { sendHerdrInput(sessionId, targetId, change.command) }
+        scope.async { sendAiInput(sessionId, targetId, change.command) }
 
     // Keep the single reset command alive if the user leaves the screen before it acknowledges.
     fun sendSessionReset(sessionId: Long, targetId: String, command: String) =
-        scope.async { sendHerdrInput(sessionId, targetId, command, submit = true) }
+        scope.async { sendAiInput(sessionId, targetId, command) }
 
-    fun setActiveHerdrConversation(sessionId: Long?, targetId: String?) {
+    fun setActiveAiConversation(sessionId: Long?, targetId: String?) {
         conversationStore.setActiveConversation(sessionId, targetId)
     }
 
@@ -983,7 +961,7 @@ class SessionManager(private val context: Context) {
      * Dispatches a prompt ONCE inside SessionManager's long-lived IO scope so switching tabs
      * never cancels an in-flight SSH RPC, and timeouts NEVER trigger blind double-submits.
      */
-    fun sendHerdrPromptReliable(
+    fun sendAiPromptReliable(
         sessionId: Long,
         hostId: String,
         targetId: String,
@@ -997,14 +975,14 @@ class SessionManager(private val context: Context) {
             targetId = targetId,
             text = text,
             trackOptimistic = trackOptimistic,
-            sendAction = { sid, tid, body -> RustBridge.herdrSendInput(sid, tid, body, true) },
+            sendAction = { sid, tid, body -> RustBridge.aiSendInput(sid, tid, body) },
             onAccepted = {
                 delay(550)
-                runCatching { refreshHerdrDashboard(sessionId, force = true) }
+                runCatching { refreshAiDashboard(sessionId, force = true) }
             },
             onReconcileRequested = {
                 delay(650)
-                RustBridge.herdrChatSnapshot(sessionId, targetId).onSuccess { snap ->
+                RustBridge.aiChatSnapshot(sessionId, targetId).onSuccess { snap ->
                     conversationStore.reconcileWithRemote(sessionId, targetId, snap.messages)
                 }
             },
@@ -1012,7 +990,7 @@ class SessionManager(private val context: Context) {
         )
     }
 
-    fun sendHerdrPromptAfterDelay(
+    fun sendAiPromptAfterDelay(
         sessionId: Long,
         hostId: String,
         targetId: String,
@@ -1023,7 +1001,7 @@ class SessionManager(private val context: Context) {
         if (clean.isEmpty()) return
         scope.launch {
             delay(delayMs.coerceAtLeast(0L))
-            sendHerdrPromptReliable(
+            sendAiPromptReliable(
                 sessionId = sessionId,
                 hostId = hostId,
                 targetId = targetId,
@@ -1037,7 +1015,7 @@ class SessionManager(private val context: Context) {
         val memKey = ConversationKeys.memoryKey(sessionId, targetId)
         val targetMsg = outgoingMessages.value[memKey].orEmpty().find { it.id == msgId } ?: return
         conversationStore.dismissOutgoing(sessionId, targetId, msgId)
-        sendHerdrPromptReliable(sessionId, hostId, targetId, targetMsg.text, trackOptimistic = true)
+        sendAiPromptReliable(sessionId, hostId, targetId, targetMsg.text, trackOptimistic = true)
     }
 
     fun restoreOutgoingToDraft(sessionId: Long, hostId: String, targetId: String, msgId: String) {
@@ -1056,107 +1034,71 @@ class SessionManager(private val context: Context) {
         conversationStore.reconcileWithRemote(sessionId, targetId, remoteMessages)
     }
 
-    suspend fun sendHerdrKeys(sessionId: Long, targetId: String, keys: List<String>): Result<Unit> =
+    suspend fun cancelAiTurn(sessionId: Long, targetId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            RustBridge.herdrSendKeys(sessionId, targetId, keys)
+            RustBridge.aiCancelTurn(sessionId, targetId)
         }
 
-    suspend fun runHerdrItem(sessionId: Long, name: String, command: String, cwd: String): Result<String> =
+    suspend fun createAiSession(sessionId: Long, request: AiLaunchRequest): Result<AiItemDto> =
         withContext(Dispatchers.IO) {
-            val res = RustBridge.herdrRunItem(sessionId, name, command, cwd)
+            val res = RustBridge.createAiSession(sessionId, request)
             if (res.isSuccess) {
-                refreshHerdrDashboard(sessionId, force = true)
+                refreshAiDashboard(sessionId, force = true)
             }
             res
         }
 
-    suspend fun killHerdrItem(sessionId: Long, targetId: String): Result<Unit> =
+    suspend fun killAiItem(sessionId: Long, targetId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            val res = RustBridge.herdrKillItem(sessionId, targetId)
+            val res = RustBridge.aiKillItem(sessionId, targetId)
             if (res.isSuccess) {
-                refreshHerdrDashboard(sessionId, force = true)
+                refreshAiDashboard(sessionId, force = true)
             }
             res
         }
 
-    fun attachHerdrInNewTab(session: ActiveSession, targetId: String? = null, onOpened: () -> Unit) {
+    fun openProjectTerminal(session: ActiveSession, targetId: String? = null, onOpened: () -> Unit) {
         val host = _hosts.value.find { it.id == session.hostId } ?: return
-        if (session.herdr.backend == "daemon") {
-            val targetCwd = targetId?.let { tid ->
-                _herdrDashboards.value[session.sessionId]?.items?.find { it.id == tid }?.cwd
-            }?.trim().orEmpty()
-            val cmd = if (targetCwd.isNotEmpty() && targetCwd != "~") {
-                "cd ${shellQuote(targetCwd)} && exec \"\${SHELL:-/bin/sh}\" -l"
-            } else {
-                null
-            }
-            connect(host, initialCommand = cmd, isHerdrTab = false) { onOpened() }
-            return
-        }
-        val isHerdrServer = session.herdr.backend == "herdr" || session.herdr.binaryPath.endsWith("/herdr")
-        val bin = shellQuote(session.herdr.binaryPath.ifBlank { if (isHerdrServer) "herdr" else "hc" })
-        val cmd = if (isHerdrServer) {
-            if (!targetId.isNullOrBlank()) "$bin agent attach ${shellQuote(targetId)} || $bin" else bin
+        val targetCwd = targetId?.let { tid ->
+            _aiDashboards.value[session.sessionId]?.items?.find { it.id == tid }?.cwd
+        }?.trim().orEmpty()
+        val cmd = if (targetCwd.isNotEmpty() && targetCwd != "~") {
+            "cd ${shellQuote(targetCwd)} && exec \"\${SHELL:-/bin/sh}\" -l"
         } else {
-            if (!targetId.isNullOrBlank()) "$bin attach ${shellQuote(targetId)}" else "$bin attach"
+            null
         }
-        connect(host, initialCommand = cmd, isHerdrTab = true) { onOpened() }
+        connect(host, initialCommand = cmd) { onOpened() }
     }
 
-    suspend fun fetchHerdrGitDiff(sessionId: Long, cwd: String): Result<GitDiffSnapshotDto> =
+    suspend fun fetchAiGitDiff(sessionId: Long, cwd: String): Result<GitDiffSnapshotDto> =
         withContext(Dispatchers.IO) {
-            RustBridge.herdrGitDiff(sessionId, cwd)
+            RustBridge.aiGitDiff(sessionId, cwd)
         }
 
-    suspend fun listHerdrHistorySessions(
+    suspend fun listAiHistorySessions(
         sessionId: Long,
         agentKind: String,
         cwd: String,
     ): Result<List<HistorySessionDto>> = withContext(Dispatchers.IO) {
-        RustBridge.herdrListHistory(sessionId, agentKind, cwd)
+        RustBridge.aiListHistory(sessionId, agentKind, cwd)
     }
 
-    suspend fun runHerdrHarnessQuery(
+    suspend fun runAiHarnessQuery(
         sessionId: Long,
         agentKind: String,
         queryKind: String,
         cwd: String,
     ): Result<HarnessQueryResultDto> = withContext(Dispatchers.IO) {
-        RustBridge.herdrHarnessQuery(sessionId, agentKind, queryKind, cwd)
+        RustBridge.aiHarnessQuery(sessionId, agentKind, queryKind, cwd)
     }
 
-    suspend fun fetchHerdrApprovalBridgeStatus(sessionId: Long): Result<ApprovalBridgeStatusDto> =
-        withContext(Dispatchers.IO) {
-            val res = RustBridge.herdrApprovalBridgeStatus(sessionId)
-            res.onFailure { err -> inspectSessionAfterRpcFailure(sessionId, err.message) }
-            res
-        }
-
-    suspend fun installHerdrApprovalBridge(
-        sessionId: Long,
-        harnesses: List<String>,
-    ): Result<ApprovalBridgeStatusDto> = withContext(Dispatchers.IO) {
-        val res = RustBridge.herdrInstallApprovalBridge(sessionId, harnesses)
-        res.onFailure { err -> inspectSessionAfterRpcFailure(sessionId, err.message) }
-        res
-    }
-
-    suspend fun uninstallHerdrApprovalBridge(
-        sessionId: Long,
-        harnesses: List<String>,
-    ): Result<ApprovalBridgeStatusDto> = withContext(Dispatchers.IO) {
-        val res = RustBridge.herdrUninstallApprovalBridge(sessionId, harnesses)
-        res.onFailure { err -> inspectSessionAfterRpcFailure(sessionId, err.message) }
-        res
-    }
-
-    suspend fun respondHerdrApproval(
+    suspend fun respondAiApproval(
         sessionId: Long,
         requestId: String,
         decision: String,
         message: String = "",
     ): Result<ApprovalDecisionResultDto> = withContext(Dispatchers.IO) {
-        val res = RustBridge.herdrRespondApproval(sessionId, requestId, decision, message)
+        val res = RustBridge.aiRespondApproval(sessionId, requestId, decision, message)
         res.onFailure { err -> inspectSessionAfterRpcFailure(sessionId, err.message) }
         res
     }
@@ -1344,7 +1286,7 @@ class SessionManager(private val context: Context) {
             RustBridge.disconnect(sessionId)
         }
         _sessions.update { list -> list.filterNot { it.sessionId == sessionId } }
-        _herdrDashboards.update { it - sessionId }
+        _aiDashboards.update { it - sessionId }
         lastDashboardFetchMs.remove(sessionId)
         appliedDashboardSeq.remove(sessionId)
         inFlightDashboards.remove(sessionId)
@@ -1362,7 +1304,7 @@ class SessionManager(private val context: Context) {
         val ids = _sessions.value.map { it.sessionId }
         terminalHost.disposeAll()
         _sessions.value = emptyList()
-        _herdrDashboards.value = emptyMap()
+        _aiDashboards.value = emptyMap()
         lastDashboardFetchMs.clear()
         appliedDashboardSeq.clear()
         inFlightDashboards.clear()
@@ -1425,7 +1367,7 @@ class SessionManager(private val context: Context) {
         val state = LiveIslandSelector.select(
             liveSessions = _sessions.value,
             activeSessionId = _activeSessionId.value,
-            dashboards = _herdrDashboards.value,
+            dashboards = _aiDashboards.value,
             activeChat = activeChatTelemetry,
         )
         if (state == null) {

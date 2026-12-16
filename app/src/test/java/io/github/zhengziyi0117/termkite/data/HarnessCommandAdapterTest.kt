@@ -91,27 +91,18 @@ class HarnessCommandAdapterTest {
     }
 
     @Test
-    fun buildsHarnessSpecificResumeCommands() {
-        assertEquals(
-            "agy --dangerously-skip-permissions --conversation abc-123",
-            HarnessCommandAdapter.buildResumeCommand(AgentHarness.AGY, "abc-123", AiPermissionMode.YOLO),
-        )
-        assertEquals(
-            "agy --mode auto --conversation abc-123",
-            HarnessCommandAdapter.buildResumeCommand(AgentHarness.AGY, "abc-123", AiPermissionMode.AUTO),
-        )
-        assertEquals(
-            "agy --mode plan --conversation abc-123",
-            HarnessCommandAdapter.buildResumeCommand(AgentHarness.AGY, "abc-123", AiPermissionMode.PLAN),
-        )
-        assertEquals(
-            "claude --permission-mode auto --resume sess-9",
-            HarnessCommandAdapter.buildResumeCommand(AgentHarness.CLAUDE, "sess-9", AiPermissionMode.AUTO),
-        )
-        assertEquals(
-            "codex resume codex-42 --full-auto",
-            HarnessCommandAdapter.buildResumeCommand(AgentHarness.CODEX, "codex-42", AiPermissionMode.AUTO),
-        )
+    fun resumePreservesModeAndOpaqueSessionId() {
+        for (harness in AgentHarness.entries.filterNot { it == AgentHarness.GENERIC }) {
+            for (mode in AiPermissionMode.entries) {
+                val request = HarnessCommandAdapter.resumeRequest(harness, "abc --yolo", "/work space", mode)!!
+                assertEquals(harness.id, request.harness)
+                assertEquals("abc --yolo", request.resumeSessionId)
+                assertEquals(mode.name.lowercase(), request.permissionMode)
+                assertEquals("/work space", request.cwd)
+                assertEquals(false, request.continueLast)
+            }
+        }
+        assertEquals(null, HarnessCommandAdapter.resumeRequest(AgentHarness.CODEX, "", "/work", AiPermissionMode.DEFAULT))
     }
 
     @Test
@@ -168,14 +159,6 @@ class HarnessCommandAdapterTest {
         assertEquals(
             HarnessCommandAction.PrefillComposer("/plan "),
             HarnessCommandAdapter.resolve(AgentHarness.CURSOR, "/plan", fromMenuClick = true),
-        )
-        assertEquals(
-            "cursor-agent --yolo --resume cur-99",
-            HarnessCommandAdapter.buildResumeCommand(AgentHarness.CURSOR, "cur-99", AiPermissionMode.YOLO),
-        )
-        assertEquals(
-            "cursor-agent --auto-review --resume cur-99",
-            HarnessCommandAdapter.buildResumeCommand(AgentHarness.CURSOR, "cur-99", AiPermissionMode.AUTO),
         )
     }
 

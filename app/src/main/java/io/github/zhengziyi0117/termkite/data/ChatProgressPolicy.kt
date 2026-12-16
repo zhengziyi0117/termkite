@@ -8,7 +8,7 @@ data class ChatProgressUiState(
 )
 
 /**
- * Resolves which progress indicator should appear in the Herdr AI chat view so
+ * Resolves which progress indicator should appear in the AI chat view so
  * compaction and generic working/feedback banners never duplicate each other.
  */
 fun resolveChatProgressUiState(

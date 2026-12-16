@@ -1,10 +1,14 @@
 package io.github.zhengziyi0117.termkite.data
 
-import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrProbeDto
+import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
+import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
+import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
+import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
+import io.github.zhengziyi0117.termkite.nativecore.AiLaunchRequest
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -16,25 +20,25 @@ class DaemonDtoTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
+    fun sessionLaunchKeepsPermissionSeparateFromSessionId() {
+        val request = AiLaunchRequest("codex", "/work space", "plan", "abc --yolo", false)
+        val payload = json.parseToJsonElement(json.encodeToString(request)).jsonObject
+        assertEquals("abc --yolo", payload.getValue("resume_session_id").jsonPrimitive.content)
+        assertEquals("plan", payload.getValue("permission_mode").jsonPrimitive.content)
+        assertEquals("false", payload.getValue("continue_last").jsonPrimitive.content)
+        assertEquals("/work space", payload.getValue("cwd").jsonPrimitive.content)
+        assertFalse(payload.containsKey("command"))
+    }
+
+    @Test
     fun decodesDaemonProbeDto() {
         val raw = """
             {
-              "installed": true,
-              "backend": "daemon",
-              "binary_path": "/usr/bin/python3",
-              "version": "daemon-1 (agy,codex)",
-              "running": true,
-              "sessions": ["agy", "codex"],
-              "attach_command": "",
-              "socket_path": "/home/u/.cache/termkite/daemon.sock"
+              "installed": true
             }
         """.trimIndent()
-        val dto = json.decodeFromString<HerdrProbeDto>(raw)
+        val dto = json.decodeFromString<AiProbeDto>(raw)
         assertTrue(dto.installed)
-        assertEquals("daemon", dto.backend)
-        assertTrue(dto.running)
-        assertEquals(listOf("agy", "codex"), dto.sessions)
-        assertEquals("", dto.attachCommand)
     }
 
     @Test
@@ -62,7 +66,7 @@ class DaemonDtoTest {
               "pending_approval": {
                 "request_id": "acp:agy-1-abc123:perm-1",
                 "harness": "agy",
-                "pane_id": "agy-1-abc123",
+                "target_id": "agy-1-abc123",
                 "session_id": "conv-1",
                 "cwd": "/tmp/proj",
                 "tool_name": "Bash",
@@ -73,7 +77,7 @@ class DaemonDtoTest {
               }
             }
         """.trimIndent()
-        val snap = json.decodeFromString<HerdrChatSnapshotDto>(raw)
+        val snap = json.decodeFromString<AiChatSnapshotDto>(raw)
         assertEquals("acp_daemon", snap.source)
         assertEquals("waiting", snap.status)
         assertEquals(2, snap.messages.size)
@@ -120,7 +124,7 @@ class DaemonDtoTest {
               }
             }
         """.trimIndent()
-        val snap = json.decodeFromString<HerdrChatSnapshotDto>(raw)
+        val snap = json.decodeFromString<AiChatSnapshotDto>(raw)
         val pq = snap.pendingQuestion
         assertNotNull(pq)
         assertEquals("acp:q:agy-1-abc123:call-1", pq?.requestId)
@@ -139,17 +143,17 @@ class DaemonDtoTest {
             label = "devbox",
             address = "u@devbox",
             connected = true,
-            herdr = HerdrProbeDto(installed = true, backend = "daemon", running = true),
+            ai = AiProbeDto(installed = true),
         )
-        val dash = HerdrDashboardDto(
-            version = "daemon-1",
+        val dash = AiDashboardDto(
+            version = "daemon-3",
             running = true,
             items = listOf(
-                HerdrItemDto(
+                AiItemDto(
                     id = "agy-1-abc123",
                     name = "agy",
                     title = "Stage 1 Test",
-                    workspace = "Direct ACP",
+                    workspace = "TermKite",
                     cwd = "/tmp/proj",
                     isAgent = true,
                     agentKind = "Agy",

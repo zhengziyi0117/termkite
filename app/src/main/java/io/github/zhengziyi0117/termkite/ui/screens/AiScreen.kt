@@ -2,6 +2,7 @@ package io.github.zhengziyi0117.termkite.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,14 +10,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,30 +30,24 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
@@ -62,40 +55,27 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -127,7 +107,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.data.CodexChangeResult
@@ -157,9 +136,9 @@ import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatToolCallDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
+import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
+import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
+import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
 import io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
@@ -182,44 +161,36 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveLoadingIndicator
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveMiniStat
 import io.github.zhengziyi0117.termkite.ui.components.ExpressivePullToRefreshBox
-import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSegmentedGroup
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveWavyProgress
 import io.github.zhengziyi0117.termkite.ui.components.FullScreenImagePreviewDialog
 import io.github.zhengziyi0117.termkite.ui.components.GitDiffSheet
 import io.github.zhengziyi0117.termkite.ui.components.HarnessInfoSheet
-import io.github.zhengziyi0117.termkite.ui.components.HostApprovalBridgeSheet
 import io.github.zhengziyi0117.termkite.ui.components.ImagePreviewRequest
 import io.github.zhengziyi0117.termkite.ui.components.LiveContextQuotaGauge
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
 import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
-import io.github.zhengziyi0117.termkite.ui.components.NativeHookApprovalCard
+import io.github.zhengziyi0117.termkite.ui.components.ApprovalCard
 import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
-import io.github.zhengziyi0117.termkite.ui.components.RemoteDirectoryPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.RemoteFilePickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ResumeHistorySheet
-import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
 import io.github.zhengziyi0117.termkite.ui.components.ShimmerChatSkeleton
 import io.github.zhengziyi0117.termkite.ui.components.ShimmerListSkeleton
 import io.github.zhengziyi0117.termkite.ui.components.SlashCommandSheet
 import io.github.zhengziyi0117.termkite.ui.components.ToolCallDetailSheet
 import io.github.zhengziyi0117.termkite.ui.components.TurnQuickJumpSheet
 import io.github.zhengziyi0117.termkite.ui.components.UserMessageAttachmentParser
-import io.github.zhengziyi0117.termkite.ui.components.buildAgentLaunchCommand
-import io.github.zhengziyi0117.termkite.ui.components.formatByteSize
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.looksLikeFilePath
 import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
 import io.github.zhengziyi0117.termkite.ui.components.permissionModeShortBadge
 import io.github.zhengziyi0117.termkite.ui.components.modelOptionsForAgent
-import io.github.zhengziyi0117.termkite.ui.components.parseFileLinkTarget
 import io.github.zhengziyi0117.termkite.ui.components.pickHeadlineQuota
 import io.github.zhengziyi0117.termkite.ui.components.resolveAgentBrand
 import io.github.zhengziyi0117.termkite.ui.components.stripLeadingHarnessPrefix
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
-import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -227,18 +198,17 @@ import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HerdrScreen(
+fun AiScreen(
     sessions: List<ActiveSession>,
     selectedSessionId: Long?,
-    dashboards: Map<Long, HerdrDashboardDto>,
+    dashboards: Map<Long, AiDashboardDto>,
     reconnectingHostIds: Set<String>,
     preferences: AppPreferences,
     sessionManager: SessionManager,
     onSelectHostSession: (Long) -> Unit,
     onReconnectSession: (ActiveSession) -> Unit,
-    onAttachRawTerminal: (ActiveSession, targetId: String?) -> Unit,
+    onOpenProjectTerminal: (ActiveSession, targetId: String?) -> Unit,
     onOpenHostFiles: () -> Unit,
-    onInstallHerdr: (ActiveSession) -> Unit,
     onOpenHosts: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -257,16 +227,15 @@ fun HerdrScreen(
             ?: sessionsByHost.firstOrNull()
     }
 
-    val activeConversationKey by sessionManager.activeHerdrConversationKey.collectAsStateWithLifecycle()
-    var cachedOpenedItem by remember(currentSession?.hostId) { mutableStateOf<HerdrItemDto?>(null) }
+    val activeConversationKey by sessionManager.activeAiConversationKey.collectAsStateWithLifecycle()
+    var cachedOpenedItem by remember(currentSession?.hostId) { mutableStateOf<AiItemDto?>(null) }
     var loading by remember { mutableStateOf(false) }
-    var filterMode by remember { mutableStateOf("agents") }
     var hostMenuOpen by remember { mutableStateOf(false) }
     var showNewChatSheet by remember { mutableStateOf(false) }
-    var showApprovalBridgeSheet by remember { mutableStateOf(false) }
     var prefillNewChatCwd by remember { mutableStateOf("") }
     var prefillNewChatAgent by remember { mutableStateOf<String?>(null) }
     var prefillNewChatPerm by remember { mutableStateOf<AiPermissionMode?>(null) }
+    val context = LocalContext.current
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
     val expectedPrefix = currentSession?.let { "${it.sessionId}|" }.orEmpty()
@@ -284,21 +253,21 @@ fun HerdrScreen(
     LaunchedEffect(persistedItemId, currentSession?.sessionId, currentSession?.connected, dashboards, openedItem) {
         val sess = currentSession ?: return@LaunchedEffect
         if (sess.connected && persistedItemId != null && dashboards[sess.sessionId] != null && openedItem == null) {
-            sessionManager.setActiveHerdrConversation(null, null)
+            sessionManager.setActiveAiConversation(null, null)
         }
     }
 
     // Only poll the session list while connected and the list view itself is visible.
-    LaunchedEffect(currentSession?.sessionId, currentSession?.connected, openedItem != null) {
+    LaunchedEffect(currentSession?.sessionId, currentSession?.connected, currentSession?.ai?.installed, openedItem != null) {
         val sess = currentSession ?: return@LaunchedEffect
-        if (!sess.connected || openedItem != null) return@LaunchedEffect
+        if (!sess.connected || !sess.ai.installed || openedItem != null) return@LaunchedEffect
         val sid = sess.sessionId
         loading = dashboards[sid] == null
-        sessionManager.refreshHerdrDashboard(sid, force = false)
+        sessionManager.refreshAiDashboard(sid, force = false)
         loading = false
         while (isActive) {
             delay(3_500)
-            sessionManager.refreshHerdrDashboard(sid, force = false)
+            sessionManager.refreshAiDashboard(sid, force = false)
         }
     }
 
@@ -320,16 +289,16 @@ fun HerdrScreen(
         return
     }
 
-    val currentHostLabel = currentSession.label.removeSuffix(" · Herdr")
+    val currentHostLabel = currentSession.label
     val isCurrentReconnecting = reconnectingHostIds.contains(currentSession.hostId)
 
     if (openedItem != null) {
         val latestItem = dashboards[currentSession.sessionId]?.items?.find { it.id == openedItem.id } ?: openedItem
         BackHandler {
             cachedOpenedItem = null
-            sessionManager.setActiveHerdrConversation(null, null)
+            sessionManager.setActiveAiConversation(null, null)
         }
-        HerdrAiChatView(
+        AiChatView(
             session = currentSession,
             isReconnecting = isCurrentReconnecting,
             item = latestItem,
@@ -338,55 +307,40 @@ fun HerdrScreen(
             onReconnect = { onReconnectSession(currentSession) },
             onBack = {
                 cachedOpenedItem = null
-                sessionManager.setActiveHerdrConversation(null, null)
+                sessionManager.setActiveAiConversation(null, null)
             },
             onOpenHostFiles = onOpenHostFiles,
-            onOpenRawTerminal = { onAttachRawTerminal(currentSession, latestItem.id) },
+            onOpenProjectTerminal = { onOpenProjectTerminal(currentSession, latestItem.id) },
             onKillConversation = {
                 scope.launch {
-                    sessionManager.killHerdrItem(currentSession.sessionId, latestItem.id)
+                    sessionManager.killAiItem(currentSession.sessionId, latestItem.id)
                     cachedOpenedItem = null
-                    sessionManager.setActiveHerdrConversation(null, null)
+                    sessionManager.setActiveAiConversation(null, null)
                 }
             },
             onStartNewSessionWithMode = { agentId, cwd, mode ->
                 cachedOpenedItem = null
-                sessionManager.setActiveHerdrConversation(null, null)
+                sessionManager.setActiveAiConversation(null, null)
                 prefillNewChatAgent = agentId
                 prefillNewChatCwd = cwd
                 prefillNewChatPerm = mode
                 showNewChatSheet = true
             },
             onResumeHistorySession = { harness, historyItem ->
-                val resumeCmd = HarnessCommandAdapter.buildResumeCommand(
-                    harness = harness,
-                    sessionId = historyItem.id,
-                    permissionMode = preferences.defaultAiPermissionMode,
+                val request = HarnessCommandAdapter.resumeRequest(
+                    harness, historyItem.id, historyItem.cwd, preferences.defaultAiPermissionMode,
                 )
-                if (resumeCmd.isNotBlank()) {
-                    val targetCwd = historyItem.cwd.ifBlank { latestItem.cwd }.ifBlank { "~" }
-                    val tabName = harness.id
+                if (request == null) {
+                    Toast.makeText(context, "缺少会话 ID 或项目目录，无法续接", Toast.LENGTH_LONG).show()
+                } else {
                     scope.launch {
-                        sessionManager.runHerdrItem(currentSession.sessionId, tabName, resumeCmd, targetCwd)
-                            .onSuccess { createdId ->
-                                val fresh = sessionManager.refreshHerdrDashboard(currentSession.sessionId, force = true).getOrNull()
-                                val found = fresh?.items?.find { it.id == createdId }
-                                    ?: createdId.takeIf { it.isNotBlank() }?.let { id ->
-                                        HerdrItemDto(
-                                            id = id,
-                                            name = tabName,
-                                            title = historyItem.title.ifBlank { harness.displayName },
-                                            command = resumeCmd,
-                                            cwd = targetCwd,
-                                            isAgent = true,
-                                            agentKind = harness.displayName,
-                                            status = "idle",
-                                        )
-                                    }
-                                if (found != null) {
-                                    cachedOpenedItem = found
-                                    sessionManager.setActiveHerdrConversation(currentSession.sessionId, found.id)
-                                }
+                        sessionManager.createAiSession(currentSession.sessionId, request)
+                            .onSuccess { created ->
+                                cachedOpenedItem = created
+                                sessionManager.setActiveAiConversation(currentSession.sessionId, created.id)
+                            }
+                            .onFailure { err ->
+                                Toast.makeText(context, err.message ?: "续接失败", Toast.LENGTH_LONG).show()
                             }
                     }
                 }
@@ -396,21 +350,10 @@ fun HerdrScreen(
     }
 
     val dashboard = dashboards[currentSession.sessionId]
-    val probe = currentSession.herdr
+    val probe = currentSession.ai
     val allItems = dashboard?.items.orEmpty()
-    val agentItems = remember(allItems) { allItems.filter { it.isAgent } }
-    val otherItems = remember(allItems) { allItems.filter { !it.isAgent } }
-    val agentCount = agentItems.size
-    val workingCount = agentItems.count { it.status == "working" }
-    val waitingCount = agentItems.count { it.status == "waiting" }
-
-    val visibleItems = remember(agentItems, otherItems, filterMode) {
-        when (filterMode) {
-            "agents", "all" -> agentItems
-            "other" -> otherItems
-            else -> agentItems.filter { it.workspace == filterMode }
-        }
-    }
+    val workingCount = allItems.count { it.status == "working" }
+    val waitingCount = allItems.count { it.status == "waiting" }
 
     Column(
         modifier = Modifier
@@ -456,13 +399,6 @@ fun HerdrScreen(
                 },
                 onTitleClick = if (sessionsByHost.size > 1) ({ hostMenuOpen = true }) else null,
                 actions = {
-                    if (currentSession.connected && probe.backend != "daemon") {
-                        ExpressiveIconButton(
-                            icon = Icons.Rounded.Security,
-                            contentDescription = "审批桥接",
-                            onClick = { showApprovalBridgeSheet = true },
-                        )
-                    }
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Refresh,
                         contentDescription = if (currentSession.connected) "刷新" else "重连",
@@ -472,8 +408,7 @@ fun HerdrScreen(
                             } else {
                                 scope.launch {
                                     loading = true
-                                    sessionManager.refreshHerdr(currentSession.sessionId)
-                                    sessionManager.refreshHerdrDashboard(currentSession.sessionId, force = true)
+                                    sessionManager.refreshAi(currentSession.sessionId)
                                     loading = false
                                 }
                             }
@@ -510,7 +445,7 @@ fun HerdrScreen(
                                 s.connected -> ""
                                 else -> " · 已断开"
                             }
-                            Text("${s.label.removeSuffix(" · Herdr")}$stateSuffix")
+                            Text("${s.label}$stateSuffix")
                         },
                         trailingIcon = {
                             if (s.sessionId == currentSession.sessionId) {
@@ -519,7 +454,6 @@ fun HerdrScreen(
                         },
                         onClick = {
                             hostMenuOpen = false
-                            filterMode = "agents"
                             onSelectHostSession(s.sessionId)
                         },
                     )
@@ -569,14 +503,12 @@ fun HerdrScreen(
         }
 
         if (!probe.installed && dashboard?.running != true) {
-            HerdrCoreInstallCard(
+            AiSetupCard(
                 session = currentSession,
-                onInstall = { onInstallHerdr(currentSession) },
                 onRetry = {
                     scope.launch {
                         loading = true
-                        sessionManager.refreshHerdr(currentSession.sessionId)
-                        sessionManager.refreshHerdrDashboard(currentSession.sessionId)
+                        sessionManager.refreshAi(currentSession.sessionId)
                         loading = false
                     }
                 },
@@ -584,48 +516,12 @@ fun HerdrScreen(
             return
         }
 
-        // Compact borderless filter pills (only when multiple workspaces or non-agent panes exist)
-        val workspaces = remember(agentItems) {
-            agentItems.map { it.workspace }.filter { it.isNotBlank() }.distinct()
-        }
-        if (workspaces.size > 1 || otherItems.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = ExpressiveTokens.ScreenPadding, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CompactPillChip(
-                    label = "AI $agentCount",
-                    selected = filterMode == "agents",
-                    onClick = { filterMode = "agents" },
-                )
-                workspaces.forEach { ws ->
-                    CompactPillChip(
-                        label = ws,
-                        selected = filterMode == ws,
-                        onClick = { filterMode = ws },
-                    )
-                }
-                if (otherItems.isNotEmpty()) {
-                    CompactPillChip(
-                        label = "普通终端 ${otherItems.size}",
-                        selected = filterMode == "other",
-                        onClick = { filterMode = "other" },
-                    )
-                }
-            }
-        }
-
         ExpressivePullToRefreshBox(
             isRefreshing = loading,
             onRefresh = {
                 scope.launch {
                     loading = true
-                    sessionManager.refreshHerdr(currentSession.sessionId)
-                    sessionManager.refreshHerdrDashboard(currentSession.sessionId)
+                    sessionManager.refreshAi(currentSession.sessionId)
                     loading = false
                 }
             },
@@ -635,7 +531,7 @@ fun HerdrScreen(
         ) {
             if (loading && allItems.isEmpty()) {
                 ShimmerListSkeleton(rowCount = 6, showAvatar = true)
-            } else if (visibleItems.isEmpty()) {
+            } else if (allItems.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
@@ -657,14 +553,14 @@ fun HerdrScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
                 ) {
-                    itemsIndexed(visibleItems, key = { _, it -> it.id }) { idx, item ->
+                    itemsIndexed(allItems, key = { _, it -> it.id }) { idx, item ->
                         ConversationRowItem(
                             item = item,
                             isDark = isDark,
-                            shape = groupedItemShape(idx, visibleItems.size),
+                            shape = groupedItemShape(idx, allItems.size),
                             onOpenChat = {
                                 cachedOpenedItem = item
-                                sessionManager.setActiveHerdrConversation(currentSession.sessionId, item.id)
+                                sessionManager.setActiveAiConversation(currentSession.sessionId, item.id)
                             },
                         )
                     }
@@ -691,36 +587,18 @@ fun HerdrScreen(
                     prefillNewChatPerm = null
                     prefillNewChatCwd = ""
                 },
-                onStart = { name, cmd, cwd ->
+                onStart = { request ->
                     showNewChatSheet = false
                     prefillNewChatAgent = null
                     prefillNewChatPerm = null
                     prefillNewChatCwd = ""
-                    statusBanner = "正在启动 $name…"
+                    statusBanner = "正在启动 ${request.harness}…"
                     scope.launch {
-                        sessionManager.runHerdrItem(currentSession.sessionId, name, cmd, cwd)
-                            .onSuccess { createdId ->
+                        sessionManager.createAiSession(currentSession.sessionId, request)
+                            .onSuccess { created ->
                                 statusBanner = null
-                                val fresh = sessionManager.refreshHerdrDashboard(currentSession.sessionId, force = true).getOrNull()
-                                val found = fresh?.items?.find { it.id == createdId }
-                                    ?: createdId.takeIf { it.isNotBlank() }?.let { id ->
-                                        HerdrItemDto(
-                                            id = id,
-                                            name = name,
-                                            title = name,
-                                            command = cmd,
-                                            cwd = cwd,
-                                            isAgent = true,
-                                            agentKind = name,
-                                            status = "working",
-                                        )
-                                    }
-                                if (found != null) {
-                                    cachedOpenedItem = found
-                                    sessionManager.setActiveHerdrConversation(currentSession.sessionId, found.id)
-                                } else {
-                                    statusBanner = "已启动 $name"
-                                }
+                                cachedOpenedItem = created
+                                sessionManager.setActiveAiConversation(currentSession.sessionId, created.id)
                             }
                             .onFailure { err ->
                                 statusBanner = "启动失败：${err.message}"
@@ -730,43 +608,12 @@ fun HerdrScreen(
             )
         }
 
-        if (showApprovalBridgeSheet && currentSession.connected) {
-            HostApprovalBridgeSheet(
-                sessionId = currentSession.sessionId,
-                sessionManager = sessionManager,
-                onDismiss = { showApprovalBridgeSheet = false },
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactPillChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
-            maxLines = 1,
-        )
     }
 }
 
 @Composable
 private fun ConversationRowItem(
-    item: HerdrItemDto,
+    item: AiItemDto,
     isDark: Boolean,
     shape: Shape,
     onOpenChat: () -> Unit,
@@ -872,16 +719,16 @@ private fun ConversationRowItem(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HerdrAiChatView(
+private fun AiChatView(
     session: ActiveSession,
     isReconnecting: Boolean,
-    item: HerdrItemDto,
+    item: AiItemDto,
     preferences: AppPreferences,
     sessionManager: SessionManager,
     onReconnect: () -> Unit,
     onBack: () -> Unit,
     onOpenHostFiles: () -> Unit,
-    onOpenRawTerminal: () -> Unit,
+    onOpenProjectTerminal: () -> Unit,
     onKillConversation: () -> Unit,
     onStartNewSessionWithMode: (agentId: String, cwd: String, mode: AiPermissionMode) -> Unit,
     onResumeHistorySession: (AgentHarness, HistorySessionDto) -> Unit,
@@ -907,7 +754,7 @@ private fun HerdrAiChatView(
     // Key chat state by (hostId, item.id) and seed from SessionManager cache so SSH reconnects
     // with a fresh sessionId NEVER clear or flicker the transcript.
     var chatSnapshot by remember(session.hostId, item.id) {
-        mutableStateOf<HerdrChatSnapshotDto?>(sessionManager.getCachedChatSnapshot(session.hostId, item.id))
+        mutableStateOf<AiChatSnapshotDto?>(sessionManager.getCachedChatSnapshot(session.hostId, item.id))
     }
     var capabilities by remember(session.hostId, item.id) { mutableStateOf<AgentCapabilitiesDto?>(null) }
     var loadingCapabilities by remember(session.hostId, item.id) { mutableStateOf(false) }
@@ -928,12 +775,10 @@ private fun HerdrAiChatView(
     var mentionLoadingDir by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
 
     var showControlSheet by remember { mutableStateOf(false) }
-    var showRawPeek by remember { mutableStateOf(false) }
     var showContextSheet by remember { mutableStateOf(false) }
     var showModelSheet by remember { mutableStateOf(false) }
     var showEffortSheet by remember { mutableStateOf(false) }
     var showModeSheet by remember { mutableStateOf(false) }
-    var showApprovalBridgeSheet by remember { mutableStateOf(false) }
     var submittingApprovalId by remember(item.id) { mutableStateOf<String?>(null) }
     var submittingApprovalDecision by remember(item.id) { mutableStateOf<String?>(null) }
     var showSlashSheet by remember { mutableStateOf(false) }
@@ -977,20 +822,7 @@ private fun HerdrAiChatView(
         resetClearedItemMeta -> ""
         else -> item.summary
     }
-    val commandInferredMode = remember(item.command) {
-        val cmd = item.command.lowercase()
-        when {
-            cmd.contains("--dangerously-skip-permissions") ||
-                cmd.contains("--dangerously-bypass-approvals-and-sandbox") ||
-                cmd.contains("--yolo") -> "yolo"
-            cmd.contains("--mode plan") || cmd.contains("--permission-mode plan") || cmd.contains("--plan") -> "plan"
-            cmd.contains("--mode accept-edits") -> "accept-edits"
-            cmd.contains("--mode auto") || cmd.contains("--permission-mode auto") || cmd.contains("--full-auto") || cmd.contains("--auto-review") -> "auto"
-            else -> ""
-        }
-    }
     val effectivePermissionMode = contextInfo.permissionMode
-        .ifBlank { commandInferredMode }
         .ifBlank { capabilities?.defaultPermissionMode.orEmpty() }
     val codexModel = if (harness == AgentHarness.CODEX) CodexModelState.resolve(contextInfo, capabilities) else null
     val safeContextModel = contextInfo.model.takeUnless { ModelCatalogGrouper.isInternalWorkerModel(it) }.orEmpty()
@@ -1023,7 +855,7 @@ private fun HerdrAiChatView(
         if (!session.connected) return
         val prevModel = chatSnapshot?.context?.model.orEmpty()
         val prevMsgCount = chatSnapshot?.messages?.size ?: 0
-        sessionManager.fetchHerdrChatSnapshot(session.sessionId, item.id)
+        sessionManager.fetchAiChatSnapshot(session.sessionId, item.id)
             .onSuccess { snap ->
                 chatSnapshot = snap
                 if (snap.messages.isNotEmpty() || snap.sessionTitle.isNotBlank()) {
@@ -1044,7 +876,7 @@ private fun HerdrAiChatView(
         if (!session.connected) return
         scope.launch {
             loadingCapabilities = true
-            sessionManager.discoverHerdrAgentCapabilities(
+            sessionManager.discoverAiAgentCapabilities(
                 sessionId = session.sessionId,
                 agentKind = agentName,
                 cwd = effectiveCwd,
@@ -1057,7 +889,7 @@ private fun HerdrAiChatView(
     fun dispatchPrompt(promptText: String, showOptimistic: Boolean = true) {
         val clean = promptText.trim()
         if (clean.isEmpty()) return
-        sessionManager.sendHerdrPromptReliable(
+        sessionManager.sendAiPromptReliable(
             sessionId = session.sessionId,
             hostId = session.hostId,
             targetId = item.id,
@@ -1126,7 +958,7 @@ private fun HerdrAiChatView(
                         val updates = snapshotFlow { chatSnapshot?.context }
                         commandFeedback = when (action.checkResult(sent.await(), contextInfo, updates)) {
                             CodexChangeResult.CONFIRMED -> "Codex 设置已更新"
-                            CodexChangeResult.UNCONFIRMED -> "Codex 未确认设置，请查看终端"
+                            CodexChangeResult.UNCONFIRMED -> "Codex 未确认设置，请刷新会话"
                             CodexChangeResult.FAILED -> "Codex 设置发送失败，请检查连接"
                         }
                     } finally {
@@ -1235,14 +1067,14 @@ private fun HerdrAiChatView(
                                     fallbackPermissionMode = effectivePermissionMode,
                                 )
                                 commandFeedback = action.feedbackText
-                                sessionManager.refreshHerdrDashboard(session.sessionId, force = true)
+                                sessionManager.refreshAiDashboard(session.sessionId, force = true)
                                 pollChat()
                                 delay(700)
                                 pollChat()
                             }
                             SessionResetSendOutcome.Ambiguous -> {
-                                commandFeedback = "新建会话结果待确认，请稍候或查看终端"
-                                sessionManager.refreshHerdrDashboard(session.sessionId, force = true)
+                                commandFeedback = "新建会话结果待确认，请稍候再刷新"
+                                sessionManager.refreshAiDashboard(session.sessionId, force = true)
                                 pollChat()
                             }
                             is SessionResetSendOutcome.Failed -> {
@@ -1303,12 +1135,7 @@ private fun HerdrAiChatView(
         if (!session.connected) return@LaunchedEffect
         pollChat()
         while (isActive) {
-            val pollDelayMs = if (session.herdr.backend == "daemon") {
-                if (currentLiveStatus == "working") 450L else 1_500L
-            } else {
-                1_800L
-            }
-            delay(pollDelayMs)
+            delay(if (currentLiveStatus == "working") 450L else 1_500L)
             pollChat()
         }
     }
@@ -1345,7 +1172,7 @@ private fun HerdrAiChatView(
         if (!session.connected) return@LaunchedEffect
         if (capabilities == null) {
             loadingCapabilities = true
-            sessionManager.discoverHerdrAgentCapabilities(
+            sessionManager.discoverAiAgentCapabilities(
                 sessionId = session.sessionId,
                 agentKind = agentName,
                 cwd = effectiveCwd,
@@ -1552,7 +1379,7 @@ private fun HerdrAiChatView(
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         if (!session.connected || isReconnecting) {
-                            val hostShortLabel = session.label.removeSuffix(" · Herdr")
+                            val hostShortLabel = session.label
                             ConnectionStatusPill(
                                 connected = session.connected,
                                 reconnecting = isReconnecting,
@@ -1607,7 +1434,7 @@ private fun HerdrAiChatView(
         // Non-destructive SSH connection state banner (keeps cached chat readable during screen-off reconnect)
         ConnectionStateBanner(
             hostId = session.hostId,
-            hostLabel = session.label.removeSuffix(" · Herdr"),
+            hostLabel = session.label,
             connected = session.connected,
             reconnecting = isReconnecting,
             errorMessage = session.error,
@@ -1698,7 +1525,7 @@ private fun HerdrAiChatView(
                                 )
                                 Text(
                                     text = when {
-                                        liveStatus == "exited" -> "可查看原始输出或新开会话"
+                                        liveStatus == "exited" -> "请新开会话"
                                         liveStatus == "working" -> "请稍候，首轮消息就绪后将自动同步"
                                         else -> "直接发送消息开始对话，输入 / 调起命令"
                                     },
@@ -1715,21 +1542,6 @@ private fun HerdrAiChatView(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                }
-                                if (liveStatus == "exited") {
-                                    Spacer(Modifier.height(4.dp))
-                                    FilledTonalButton(
-                                        onClick = { showRawPeek = true },
-                                        shape = CircleShape,
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Terminal,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("查看原始输出")
-                                    }
                                 }
                             }
                         }
@@ -1836,9 +1648,8 @@ private fun HerdrAiChatView(
             }
         }
 
-        // Native Hook Approval Bridge Card (takes priority over terminal-scraped menus/strips)
-        val activeHookApproval = chatSnapshot?.pendingApproval
-        fun submitHookApproval(
+        val activeApproval = chatSnapshot?.pendingApproval
+        fun submitApproval(
             requestId: String,
             decision: String,
             message: String = "",
@@ -1848,7 +1659,7 @@ private fun HerdrAiChatView(
             submittingApprovalId = requestId
             submittingApprovalDecision = decision
             scope.launch {
-                sessionManager.respondHerdrApproval(
+                sessionManager.respondAiApproval(
                     session.sessionId,
                     requestId,
                     decision,
@@ -1857,7 +1668,7 @@ private fun HerdrAiChatView(
                     commandFeedback = if (res.delivered) {
                         successFeedback
                     } else {
-                        res.message.ifBlank { "审批请求已过期或已在终端处理" }
+                        res.message.ifBlank { "审批请求已过期或已处理" }
                     }
                 }.onFailure { err ->
                     commandFeedback = err.message ?: "发送审批失败"
@@ -1868,37 +1679,26 @@ private fun HerdrAiChatView(
                 pollChat()
             }
         }
-        AnimatedVisibility(visible = activeHookApproval != null) {
-            if (activeHookApproval != null) {
-                val isSubmittingThis = submittingApprovalId == activeHookApproval.requestId
-                NativeHookApprovalCard(
-                    approval = activeHookApproval,
+        AnimatedVisibility(visible = activeApproval != null) {
+            if (activeApproval != null) {
+                val isSubmittingThis = submittingApprovalId == activeApproval.requestId
+                ApprovalCard(
+                    approval = activeApproval,
                     submittingDecision = if (isSubmittingThis) submittingApprovalDecision else null,
                     onAllow = {
-                        submitHookApproval(
-                            requestId = activeHookApproval.requestId,
+                        submitApproval(
+                            requestId = activeApproval.requestId,
                             decision = "allow",
-                            successFeedback = "已允许 ${activeHookApproval.toolName}",
+                            successFeedback = "已提交单次允许 · ${activeApproval.toolName}",
                         )
                     },
                     onDeny = {
-                        submitHookApproval(
-                            requestId = activeHookApproval.requestId,
+                        submitApproval(
+                            requestId = activeApproval.requestId,
                             decision = "deny",
                             message = "Denied from TermKite",
-                            successFeedback = "已拒绝 ${activeHookApproval.toolName}",
+                            successFeedback = "已提交拒绝 · ${activeApproval.toolName}",
                         )
-                    },
-                    onPassthrough = if (session.herdr.backend == "daemon") {
-                        null
-                    } else {
-                        {
-                            submitHookApproval(
-                                requestId = activeHookApproval.requestId,
-                                decision = "passthrough",
-                                successFeedback = "已转交电脑终端处理",
-                            )
-                        }
                     },
                 )
             }
@@ -1906,13 +1706,13 @@ private fun HerdrAiChatView(
 
         val displayed = chatSnapshot
         val activeQuestion = displayed?.pendingQuestion
-        AnimatedVisibility(visible = activeHookApproval == null && activeQuestion != null) {
+        AnimatedVisibility(visible = activeApproval == null && activeQuestion != null) {
             if (activeQuestion != null) {
                 AcpQuestionCard(
                     question = activeQuestion,
                     submitting = submittingApprovalId == activeQuestion.requestId,
                     onSubmit = { answersJson ->
-                        submitHookApproval(
+                        submitApproval(
                             requestId = activeQuestion.requestId,
                             decision = "answer",
                             message = answersJson,
@@ -1920,7 +1720,7 @@ private fun HerdrAiChatView(
                         )
                     },
                     onDismiss = {
-                        submitHookApproval(
+                        submitApproval(
                             requestId = activeQuestion.requestId,
                             decision = "cancel",
                             successFeedback = "已关闭提问卡片",
@@ -1929,7 +1729,7 @@ private fun HerdrAiChatView(
                 )
             }
         }
-        if (activeHookApproval == null && activeQuestion == null && (liveStatus == "waiting" || liveStatus == "blocked")) {
+        if (activeApproval == null && activeQuestion == null && (liveStatus == "waiting" || liveStatus == "blocked")) {
             // A waiting state alone does not tell us which input the CLI expects.
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -1942,11 +1742,6 @@ private fun HerdrAiChatView(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (session.herdr.backend != "daemon") {
-                    TextButton(onClick = onOpenRawTerminal, enabled = session.connected) {
-                        Text("在终端确认")
-                    }
-                }
             }
         }
 
@@ -2371,7 +2166,8 @@ private fun HerdrAiChatView(
                             iconSize = 18.dp,
                             onClick = {
                                 scope.launch {
-                                    sessionManager.sendHerdrKeys(session.sessionId, item.id, listOf("C-c"))
+                                    sessionManager.cancelAiTurn(session.sessionId, item.id)
+                                        .onFailure { commandFeedback = it.message ?: "取消任务失败" }
                                     delay(300)
                                     pollChat()
                                 }
@@ -2440,7 +2236,7 @@ private fun HerdrAiChatView(
             agentName = agentName,
             sessionTitle = effectiveTitle.ifBlank { shortPath(effectiveCwd).ifBlank { "对话" } },
             sessionSummary = effectiveSummary,
-            hostLabel = session.label.removeSuffix(" · Herdr"),
+            hostLabel = session.label,
             hostAddress = session.address,
             connected = session.connected,
             reconnecting = isReconnecting,
@@ -2461,8 +2257,7 @@ private fun HerdrAiChatView(
             onOpenGitDiff = { showGitDiffSheet = true },
             onOpenResumeHistory = { showResumeSheet = true },
             onOpenHostFiles = onOpenHostFiles,
-            onOpenRawTerminal = onOpenRawTerminal,
-            onOpenRawOutput = { showRawPeek = true },
+            onOpenProjectTerminal = onOpenProjectTerminal,
             onKillConversation = onKillConversation,
         )
     }
@@ -2482,10 +2277,9 @@ private fun HerdrAiChatView(
     if (showContextSheet) {
         ChatContextSheet(
             agentName = agentName,
-            source = chatSnapshot?.source ?: "herdr",
+            source = chatSnapshot?.source ?: "ai",
             contextInfo = if (codexModel != null) contextInfo.copy(model = modelSummary) else contextInfo,
             quotas = capabilities?.quotas.orEmpty(),
-            creditsSummary = capabilities?.creditsSummary.orEmpty(),
             loadingQuotas = loadingCapabilities,
             onRefreshQuotas = { refreshCapabilities(force = true) },
             onDismiss = { showContextSheet = false },
@@ -2596,7 +2390,6 @@ private fun HerdrAiChatView(
         ModeControlSheet(
             agentName = agentName,
             currentPermissionMode = effectivePermissionMode,
-            isDaemonBackend = session.herdr.backend == "daemon",
             onDismiss = { showModeSheet = false },
             onSendCommand = { cmd -> executeHarnessInput(cmd, fromMenuClick = false) },
             onPrefillCommand = { prefill ->
@@ -2611,15 +2404,6 @@ private fun HerdrAiChatView(
                 }
                 onStartNewSessionWithMode(normalized, effectiveCwd, mode)
             },
-            onOpenApprovalBridge = if (session.herdr.backend == "daemon") null else ({ showApprovalBridgeSheet = true }),
-        )
-    }
-
-    if (showApprovalBridgeSheet) {
-        HostApprovalBridgeSheet(
-            sessionId = session.sessionId,
-            sessionManager = sessionManager,
-            onDismiss = { showApprovalBridgeSheet = false },
         )
     }
 
@@ -2733,67 +2517,6 @@ private fun HerdrAiChatView(
             onDismiss = { selectedToolDetail = null },
             onOpenFileLink = { link -> previewFileLink = link },
         )
-    }
-
-    if (showRawPeek) {
-        val termTheme = remember(preferences.terminalThemeId) { TerminalThemes.byId(preferences.terminalThemeId) }
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showRawPeek = false },
-            sheetState = sheetState,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.8f)
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("原始输出", style = MaterialTheme.typography.titleMedium)
-                    OutlinedButton(
-                        onClick = {
-                            showRawPeek = false
-                            onOpenRawTerminal()
-                        },
-                        shape = CircleShape,
-                    ) {
-                        Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("终端", fontSize = 12.sp)
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(termTheme.background),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(bottom = 16.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(12.dp),
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                text = chatSnapshot?.rawTail?.ifBlank { "(暂无输出)" } ?: "(暂无输出)",
-                                fontFamily = codeFont,
-                                fontSize = 11.5.sp,
-                                lineHeight = 17.sp,
-                                color = Color(termTheme.foreground),
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -3560,350 +3283,7 @@ private fun toolVisualMeta(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun NewAiChatSheet(
-    sessionId: Long,
-    preferences: AppPreferences,
-    sessionManager: SessionManager,
-    initialAgent: String?,
-    initialPermissionMode: AiPermissionMode?,
-    initialCwd: String,
-    recentCwds: List<String>,
-    onDismiss: () -> Unit,
-    onStart: (name: String, command: String, cwd: String) -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedAgent by remember { mutableStateOf(initialAgent ?: preferences.defaultAiAgent) }
-    var permissionMode by remember { mutableStateOf(initialPermissionMode ?: preferences.defaultAiPermissionMode) }
-    var customCmd by remember { mutableStateOf("") }
-    var continueLast by remember { mutableStateOf(preferences.defaultAiContinueLast) }
-    var cwd by remember { mutableStateOf(initialCwd) }
-    var showDirPicker by remember { mutableStateOf(false) }
-    var submitting by remember { mutableStateOf(false) }
-
-    val launchCmd = remember(selectedAgent, permissionMode, continueLast, customCmd) {
-        buildAgentLaunchCommand(
-            agent = selectedAgent,
-            permissionMode = permissionMode,
-            model = "",
-            continueLast = continueLast,
-            customCmd = customCmd,
-        )
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("新建对话", style = MaterialTheme.typography.titleLarge)
-                Button(
-                    enabled = !submitting && launchCmd.isNotBlank(),
-                    shape = CircleShape,
-                    onClick = {
-                        if (submitting) return@Button
-                        submitting = true
-                        val title = if (selectedAgent == "custom") launchCmd.ifBlank { "AI" } else selectedAgent
-                        onStart(title, launchCmd, cwd.trim())
-                    },
-                ) {
-                    Text("启动")
-                }
-            }
-
-            // Horizontal scrollable agent pills (never truncates Claude / OpenCode)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val agents = listOf(
-                    Triple("agy", "Agy", R.drawable.ic_agent_agy_color),
-                    Triple("claude", "Claude", R.drawable.ic_agent_claude),
-                    Triple("codex", "Codex", R.drawable.ic_agent_codex),
-                    Triple("cursor", "Cursor", R.drawable.ic_agent_cursor),
-                    Triple("custom", "自定义", null),
-                )
-                agents.forEach { (id, label, resId) ->
-                    val selected = selectedAgent == id
-                    val bg = if (selected) cs.primaryContainer else cs.surfaceContainerHigh
-                    val fg = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
-                    Surface(
-                        shape = CircleShape,
-                        color = bg,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { selectedAgent = id },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            if (resId != null) {
-                                Icon(
-                                    painter = androidx.compose.ui.res.painterResource(resId),
-                                    contentDescription = null,
-                                    tint = if (id == "agy") Color.Unspecified else fg,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Terminal,
-                                    contentDescription = null,
-                                    tint = fg,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = fg,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (selectedAgent == "custom") {
-                OutlinedTextField(
-                    value = customCmd,
-                    onValueChange = { customCmd = it },
-                    placeholder = { Text("自定义启动命令…") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                ExpressiveSegmentedGroup(
-                    options = listOf(
-                        SegmentedOption(AiPermissionMode.DEFAULT, "默认", Icons.Rounded.Security),
-                        SegmentedOption(AiPermissionMode.AUTO, "自动", Icons.Rounded.AutoAwesome),
-                        SegmentedOption(AiPermissionMode.PLAN, "规划", Icons.Rounded.Map),
-                        SegmentedOption(AiPermissionMode.YOLO, "YOLO", Icons.Rounded.Bolt),
-                    ),
-                    selected = permissionMode,
-                    onSelect = { permissionMode = it },
-                )
-            }
-
-            // SFTP Directory Picker Row (1-tap remote folder browser, aligned to 14dp + 36dp + 12dp grid)
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = cs.surfaceContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable { showDirPicker = true },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(cs.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FolderOpen,
-                            contentDescription = null,
-                            tint = cs.onPrimaryContainer,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "项目目录",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = cs.onSurfaceVariant,
-                        )
-                        Text(
-                            text = cwd.trim().ifBlank { "~（默认主目录）" },
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (cwd.isNotBlank()) {
-                        IconButton(
-                            onClick = { cwd = "" },
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "恢复默认目录",
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = "选择目录",
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-
-            if (recentCwds.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    recentCwds.forEach { recent ->
-                        CompactPillChip(
-                            label = shortPath(recent),
-                            selected = cwd.trim() == recent,
-                            onClick = { cwd = recent },
-                        )
-                    }
-                }
-            }
-
-            if (selectedAgent == "agy" || selectedAgent == "claude" || selectedAgent == "codex" || selectedAgent == "cursor") {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = cs.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { continueLast = !continueLast },
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(cs.surfaceContainerHighest),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.History,
-                                contentDescription = null,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        Text(
-                            text = "续接上次会话",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Switch(checked = continueLast, onCheckedChange = { continueLast = it })
-                    }
-                }
-            }
-        }
-    }
-
-    if (showDirPicker) {
-        RemoteDirectoryPickerSheet(
-            sessionId = sessionId,
-            initialPath = cwd.trim().ifBlank { "~" },
-            sessionManager = sessionManager,
-            onDismiss = { showDirPicker = false },
-            onSelectDirectory = { selectedPath -> cwd = selectedPath },
-        )
-    }
-}
-
-@Composable
-private fun HerdrCoreInstallCard(
-    session: ActiveSession,
-    onInstall: () -> Unit,
-    onRetry: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(cs.tertiaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = cs.onTertiaryContainer,
-                    modifier = Modifier.size(30.dp),
-                )
-            }
-            Text(
-                text = "${session.label.removeSuffix(" · Herdr")} 未检测到可用的 AI CLI 或 Herdr",
-                style = MaterialTheme.typography.titleMedium,
-                color = cs.onSurface,
-            )
-            Text(
-                text = "在远端安装 agy、codex、claude 或 cursor-agent（需 Python 3），或安装 Herdr 后点击重测。",
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onInstall, shape = CircleShape) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("安装 Herdr")
-                }
-                OutlinedButton(onClick = onRetry, shape = CircleShape) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("重测")
-                }
-            }
-        }
-    }
-}
-
-private fun shortPath(path: String): String {
+internal fun shortPath(path: String): String {
     if (path.isBlank()) return ""
     val homeNorm = path.replace(Regex("^/home/[^/]+"), "~")
     return if (homeNorm.length <= 36) homeNorm else "…/" + homeNorm.trimEnd('/').substringAfterLast('/')

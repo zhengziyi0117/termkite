@@ -277,7 +277,7 @@ fun SftpScreen(
         // Unified single-line 56dp M3E Top Bar (host switcher in title, all tools as icons)
         Box {
             ExpressiveTopBar(
-                title = currentSession?.label?.removeSuffix(" · Herdr") ?: "文件",
+                title = currentSession?.label ?: "文件",
                 leading = {
                     ExpressiveIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -380,7 +380,7 @@ fun SftpScreen(
                                 s.connected -> ""
                                 else -> " · 已断开"
                             }
-                            Text("${s.label.removeSuffix(" · Herdr")}$suffix")
+                            Text("${s.label}$suffix")
                         },
                         trailingIcon = {
                             if (s.sessionId == currentSession?.sessionId) {
@@ -399,7 +399,7 @@ fun SftpScreen(
         if (currentSession != null) {
             ConnectionStateBanner(
                 hostId = currentSession.hostId,
-                hostLabel = currentSession.label.removeSuffix(" · Herdr"),
+                hostLabel = currentSession.label,
                 connected = currentSession.connected,
                 reconnecting = reconnectingHostIds.contains(currentSession.hostId),
                 errorMessage = currentSession.error,

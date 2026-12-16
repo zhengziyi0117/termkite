@@ -1,6 +1,6 @@
 package io.github.zhengziyi0117.termkite.data
 
-import io.github.zhengziyi0117.termkite.nativecore.HerdrProbeDto
+import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
@@ -116,7 +116,7 @@ data class ActiveSession(
     val address: String,
     val connected: Boolean = true,
     val latencyMs: Long? = null,
-    val herdr: HerdrProbeDto = HerdrProbeDto(),
+    val ai: AiProbeDto = AiProbeDto(),
     val error: String? = null,
-    val isHerdrTab: Boolean = false,
+
 )

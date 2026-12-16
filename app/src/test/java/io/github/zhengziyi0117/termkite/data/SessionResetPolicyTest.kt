@@ -3,7 +3,7 @@ package io.github.zhengziyi0117.termkite.data
 import io.github.zhengziyi0117.termkite.nativecore.BackgroundActivityDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
+import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.PendingApprovalDto
 import io.github.zhengziyi0117.termkite.nativecore.PendingQuestionDto
 import io.github.zhengziyi0117.termkite.nativecore.RustBridge
@@ -93,7 +93,7 @@ class SessionResetPolicyTest {
         assertEquals(
             SessionResetSendOutcome.Ambiguous,
             SessionResetPolicy.classifySendOutcome(
-                Result.failure(IllegalStateException("${RustBridge.SEND_AMBIGUOUS_PREFIX}Herdr RPC `agent.prompt` timed out")),
+                Result.failure(IllegalStateException("${RustBridge.SEND_AMBIGUOUS_PREFIX}Ai RPC `agent.prompt` timed out")),
             ),
         )
         assertEquals(
@@ -110,16 +110,16 @@ class SessionResetPolicyTest {
 
     @Test
     fun buildResetSnapshotClearsMessagesTokensAndTitlesWhilePreservingModelAndMode() {
-        val previous = HerdrChatSnapshotDto(
+        val previous = AiChatSnapshotDto(
             targetId = "w1:p1",
-            source = "codex_jsonl",
+            source = "codex_app_server",
             agentKind = "Codex",
             status = "done",
             statusMessage = "完成",
             sessionTitle = "Old conversation",
             sessionSummary = "Old summary",
             messages = listOf(ChatMessageDto(id = "u1", role = "user", text = "hello")),
-            rawTail = "footer",
+
             context = ChatContextInfoDto(
                 model = "gpt-5.4",
                 reasoningEffort = "high",
@@ -152,7 +152,7 @@ class SessionResetPolicyTest {
             fallbackPermissionMode = "default",
         )
 
-        assertEquals("awaiting_transcript", reset.source)
+        assertEquals("new_session", reset.source)
         assertEquals("idle", reset.status)
         assertEquals("", reset.statusMessage)
         assertEquals("", reset.sessionTitle)

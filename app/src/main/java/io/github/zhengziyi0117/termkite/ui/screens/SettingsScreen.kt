@@ -197,7 +197,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Herdr AI Defaults (compact segmented controls)
+            // 2. AI Defaults (compact segmented controls)
             item(key = "sec_ai") {
                 Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
                 ExpressiveSectionHeader("AI 对话")
@@ -273,7 +273,7 @@ fun SettingsScreen(
                                     append("~/app")
                                 }
                                 withStyle(SpanStyle(color = Color(selectedTerminalTheme.foreground))) {
-                                    append("$ herdr ")
+                                    append("$ ")
                                 }
                                 withStyle(SpanStyle(color = Color(selectedTerminalTheme.cursor))) {
                                     append(

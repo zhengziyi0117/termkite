@@ -132,7 +132,7 @@ fun looksLikeFilePath(candidate: String): Boolean {
 }
 
 /**
- * Converts bare `file:///...` URLs and standalone inline code file references (e.g. `` `core/src/herdr.rs:42` ``)
+ * Converts bare `file:///...` URLs and standalone inline code file references (e.g. `` `core/src/ssh.rs:42` ``)
  * outside fenced code blocks into clean clickable Markdown links so JetBrains GFM renders them natively.
  */
 private fun preprocessMarkdownFileLinks(raw: String, enableFileLinks: Boolean): String {

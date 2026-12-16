@@ -15,14 +15,10 @@ use crate::agent_meta::{
     self, AgentCapabilities, GitDiffSnapshot, HarnessQueryResult, HistorySessionItem,
     OrchestratorConfig,
 };
-use crate::approval_bridge::{
-    self, ApprovalBridgeStatus, ApprovalDecisionResult, PendingApproval,
-};
+use crate::agents::{AiChatSnapshot, AiDashboard, ApprovalDecisionResult};
+use crate::daemon::probe::{parse_probe_output, probe_script, AiProbeResult};
 use crate::daemon::{self, protocol::DaemonLiveCache};
-use crate::herdr::{parse_probe_output, probe_script, HerdrProbeResult};
-use crate::herdr_client::{self, HerdrDashboard, HerdrOutput};
 use crate::sftp::{self, SftpDirListing, SftpFileContent, SftpWriteResult};
-use crate::agents::{self, HerdrChatSnapshot, TranscriptCacheEntry};
 
 const MAX_RAW_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -98,7 +94,7 @@ pub struct SessionStatus {
 pub struct ConnectResponse {
     pub session_id: u64,
     pub latency_ms: u64,
-    pub herdr: HerdrProbeResult,
+    pub ai: AiProbeResult,
     pub host_key_fingerprint: String,
     pub host_key_type: String,
 }
@@ -127,8 +123,12 @@ pub(crate) fn evaluate_host_key(
     approved_fingerprint: Option<&str>,
     actual_fingerprint: &str,
 ) -> HostKeyDecision {
-    let expected = expected_fingerprint.map(str::trim).filter(|s| !s.is_empty());
-    let approved = approved_fingerprint.map(str::trim).filter(|s| !s.is_empty());
+    let expected = expected_fingerprint
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let approved = approved_fingerprint
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     if approved == Some(actual_fingerprint) {
         return HostKeyDecision::Trusted;
     }
@@ -216,12 +216,7 @@ struct ActiveSession {
     raw_output: Arc<Mutex<VecDeque<u8>>>,
     control_tx: mpsc::UnboundedSender<ShellControl>,
     status: Arc<Mutex<SessionStatus>>,
-    herdr_probe: Mutex<HerdrProbeResult>,
-    herdr_dashboard_cache: Mutex<Option<(Instant, HerdrDashboard)>>,
-    session_title_cache: Mutex<HashMap<String, (Instant, herdr_client::SessionTitleMeta)>>,
-    transcript_cache: Mutex<HashMap<String, TranscriptCacheEntry>>,
-    reset_fences: Mutex<HashMap<String, agents::TranscriptResetFence>>,
-    approval_bridge_installed: Mutex<Option<(Instant, bool)>>,
+    ai_probe: Mutex<AiProbeResult>,
     sftp: tokio::sync::Mutex<Option<Arc<SftpSession>>>,
     daemon_live: Arc<Mutex<DaemonLiveCache>>,
     daemon_ensured: Arc<tokio::sync::Mutex<Option<Instant>>>,
@@ -345,7 +340,15 @@ impl SessionRegistry {
         let rows = req.rows.max(8);
         let cols = req.cols.max(20);
         channel
-            .request_pty(false, "xterm-256color", u32::from(cols), u32::from(rows), 0, 0, &[])
+            .request_pty(
+                false,
+                "xterm-256color",
+                u32::from(cols),
+                u32::from(rows),
+                0,
+                0,
+                &[],
+            )
             .await
             .map_err(|e| format!("Failed to request PTY: {e}"))?;
         channel
@@ -353,7 +356,12 @@ impl SessionRegistry {
             .await
             .map_err(|e| format!("Failed to start login shell: {e}"))?;
 
-        if let Some(cmd) = req.initial_command.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        if let Some(cmd) = req
+            .initial_command
+            .as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+        {
             let line = format!("{cmd}\n");
             let _ = channel.data(line.as_bytes()).await;
         }
@@ -422,8 +430,8 @@ impl SessionRegistry {
             }
         });
 
-        // Probe Herdr right away over a separate exec channel (non-fatal if probe fails).
-        let herdr = match exec_on_handle(&handle, probe_script(), Duration::from_secs(6)).await {
+        // Probe Ai right away over a separate exec channel (non-fatal if probe fails).
+        let ai = match exec_on_handle(&handle, &probe_script(), Duration::from_secs(6)).await {
             Ok(out) => parse_probe_output(&out),
             Err(_) => parse_probe_output(""),
         };
@@ -433,18 +441,13 @@ impl SessionRegistry {
             raw_output,
             control_tx,
             status,
-            herdr_probe: Mutex::new(herdr.clone()),
-            herdr_dashboard_cache: Mutex::new(None),
-            session_title_cache: Mutex::new(HashMap::new()),
-            transcript_cache: Mutex::new(HashMap::new()),
-            reset_fences: Mutex::new(HashMap::new()),
-            approval_bridge_installed: Mutex::new(None),
+            ai_probe: Mutex::new(ai.clone()),
             sftp: tokio::sync::Mutex::new(None),
             daemon_live: Arc::new(Mutex::new(DaemonLiveCache::default())),
             daemon_ensured: Arc::new(tokio::sync::Mutex::new(None)),
             daemon_sub_cancel: Mutex::new(None),
         });
-        if herdr.backend == "daemon" {
+        if ai.installed {
             self.ensure_daemon_subscriber(&session);
         }
         self.sessions.lock().insert(session_id, session);
@@ -452,7 +455,7 @@ impl SessionRegistry {
         Ok(ConnectResponse {
             session_id,
             latency_ms,
-            herdr,
+            ai,
             host_key_fingerprint: verified_fingerprint,
             host_key_type: verified_key_type,
         })
@@ -508,476 +511,109 @@ impl SessionRegistry {
         );
     }
 
-    pub async fn probe_herdr(&self, session_id: u64) -> Result<HerdrProbeResult, String> {
+    pub async fn probe_ai(&self, session_id: u64) -> Result<AiProbeResult, String> {
         let session = self.get(session_id)?;
         let started = Instant::now();
-        let out = exec_on_handle(&session.handle, probe_script(), Duration::from_secs(8)).await?;
+        let out = exec_on_handle(&session.handle, &probe_script(), Duration::from_secs(8)).await?;
         let rtt = started.elapsed().as_millis() as u64;
         session.status.lock().latency_ms = Some(rtt);
         let probe = parse_probe_output(&out);
-        *session.herdr_probe.lock() = probe.clone();
-        if probe.backend == "daemon" {
+        *session.ai_probe.lock() = probe.clone();
+        if probe.installed {
             self.ensure_daemon_subscriber(&session);
         }
         Ok(probe)
     }
 
-    async fn enrich_session_titles(
-        &self,
-        session: &ActiveSession,
-        items: &mut [herdr_client::HerdrItem],
-    ) {
-        const TITLE_HIT_TTL: Duration = Duration::from_secs(60);
-        const TITLE_MISS_TTL: Duration = Duration::from_secs(8);
-
-        let item_fenced: Vec<bool> = {
-            let mut fences = session.reset_fences.lock();
-            items
-                .iter()
-                .map(|item| {
-                    let Some(fence) = fences.get(&item.id) else {
-                        return false;
-                    };
-                    if agents::locator_key_for_item(item).as_deref()
-                        == Some(fence.locator_key.as_str())
-                    {
-                        true
-                    } else {
-                        fences.remove(&item.id);
-                        false
-                    }
-                })
-                .collect()
-        };
-
-        let mut pending_queries: Vec<herdr_client::SessionTitleQuery> = Vec::new();
-        let mut seen_keys = std::collections::HashSet::new();
-        let item_queries: Vec<Option<herdr_client::SessionTitleQuery>> = items
-            .iter()
-            .zip(item_fenced.iter())
-            .map(|(item, &fenced)| {
-                if fenced {
-                    None
-                } else {
-                    herdr_client::session_title_query_for_item(item)
-                }
-            })
-            .collect();
-
-        {
-            let cache = session.session_title_cache.lock();
-            for q in item_queries.iter().flatten() {
-                let fresh = cache.get(&q.cache_key).is_some_and(|(ts, meta)| {
-                    let ttl = if !meta.title.is_empty() || !meta.summary.is_empty() {
-                        TITLE_HIT_TTL
-                    } else {
-                        TITLE_MISS_TTL
-                    };
-                    ts.elapsed() < ttl
-                });
-                if !fresh && seen_keys.insert(q.cache_key.clone()) {
-                    pending_queries.push(q.clone());
-                }
-            }
-        }
-
-        if !pending_queries.is_empty() {
-            let fetched =
-                herdr_client::fetch_session_titles_batch(&session.handle, &pending_queries).await;
-            let now = Instant::now();
-            let mut cache = session.session_title_cache.lock();
-            for q in &pending_queries {
-                let meta = fetched.get(&q.cache_key).cloned().unwrap_or_default();
-                cache.insert(q.cache_key.clone(), (now, meta));
-            }
-        }
-
-        let cache = session.session_title_cache.lock();
-        for ((item, q_opt), &fenced) in items
-            .iter_mut()
-            .zip(item_queries.iter())
-            .zip(item_fenced.iter())
-        {
-            if fenced {
-                item.summary.clear();
-                continue;
-            }
-            if let Some(q) = q_opt {
-                if let Some((_, meta)) = cache.get(&q.cache_key) {
-                    herdr_client::apply_session_title_meta(item, meta);
-                }
-            }
-        }
-    }
-
-    async fn poll_pending_approvals_if_installed(
-        &self,
-        session: &ActiveSession,
-    ) -> Vec<PendingApproval> {
-        const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(30);
-        if let Some((ts, false)) = *session.approval_bridge_installed.lock() {
-            if ts.elapsed() < NEGATIVE_CACHE_TTL {
-                return Vec::new();
-            }
-        }
-        match approval_bridge::refresh_lease_and_list_pending(&session.handle).await {
-            Ok((installed, list)) => {
-                *session.approval_bridge_installed.lock() = Some((Instant::now(), installed));
-                list
-            }
-            Err(_) => Vec::new(),
-        }
-    }
-
-    pub async fn herdr_dashboard(&self, session_id: u64) -> Result<HerdrDashboard, String> {
+    fn ai_session(&self, session_id: u64) -> Result<Arc<ActiveSession>, String> {
         let session = self.get(session_id)?;
-        let mut probe = session.herdr_probe.lock().clone();
-        if !probe.installed {
-            if let Ok(out) =
-                exec_on_handle(&session.handle, probe_script(), Duration::from_secs(6)).await
-            {
-                probe = parse_probe_output(&out);
-                *session.herdr_probe.lock() = probe.clone();
-            }
+        if !session.ai_probe.lock().installed {
+            return Err("未检测到 Python 3.8+ 或受支持的 AI 工具".into());
         }
-        if probe.backend == "daemon" {
-            self.ensure_daemon_subscriber(&session);
-            let dash = daemon::fetch_dashboard(
-                &session.handle,
-                &session.daemon_ensured,
-                &session.daemon_live,
-            )
-            .await?;
-            *session.herdr_dashboard_cache.lock() = Some((Instant::now(), dash.clone()));
-            return Ok(dash);
-        }
-        let mut dash = herdr_client::fetch_dashboard(&session.handle, &probe).await?;
-        self.enrich_session_titles(&session, &mut dash.items).await;
-        let pending = self.poll_pending_approvals_if_installed(&session).await;
-        if !pending.is_empty() {
-            for item in &mut dash.items {
-                let bound_sid = item
-                    .labels
-                    .get("herdr.transcript.value")
-                    .or_else(|| item.labels.get("whip.transcript.value"))
-                    .map(String::as_str)
-                    .unwrap_or_default();
-                if let Some(req) =
-                    approval_bridge::match_pending_approval_for_target(&pending, &item.id, bound_sid)
-                {
-                    item.status = "waiting".to_owned();
-                    item.status_message = format!("等待审批 · {}", req.tool_name);
-                }
-            }
-        }
-        *session.herdr_dashboard_cache.lock() = Some((Instant::now(), dash.clone()));
-        Ok(dash)
+        self.ensure_daemon_subscriber(&session);
+        Ok(session)
     }
 
-    pub async fn herdr_read_output(
-        &self,
-        session_id: u64,
-        target_id: &str,
-        lines: u32,
-    ) -> Result<HerdrOutput, String> {
-        let session = self.get(session_id)?;
-        let probe = session.herdr_probe.lock().clone();
-        if probe.backend == "daemon" {
-            return daemon::read_output(
-                &session.handle,
-                &session.daemon_ensured,
-                &session.daemon_live,
-                target_id,
-            )
-            .await;
-        }
-        herdr_client::read_output(&session.handle, &probe, target_id, lines).await
+    pub async fn ai_dashboard(&self, session_id: u64) -> Result<AiDashboard, String> {
+        let session = self.ai_session(session_id)?;
+        daemon::fetch_dashboard(
+            &session.handle,
+            &session.daemon_ensured,
+            &session.daemon_live,
+        )
+        .await
     }
 
-    pub async fn herdr_send_input(
+    pub async fn ai_send_input(
         &self,
         session_id: u64,
         target_id: &str,
         text: &str,
-        submit: bool,
     ) -> Result<(), String> {
-        let session = self.get(session_id)?;
-        let probe = session.herdr_probe.lock().clone();
-        if probe.backend == "daemon" {
-            return daemon::send_input(
-                &session.handle,
-                &session.daemon_ensured,
-                &session.daemon_live,
-                target_id,
-                text,
-                submit,
-            )
-            .await;
-        }
-        let trimmed = text.trim();
-        let is_reset = submit && is_session_reset_command(trimmed);
-        let (pre_reset_fence, old_title_key) = if is_reset {
-            let dash_item = session.herdr_dashboard_cache.lock().as_ref().and_then(|(_, d)| {
-                d.items.iter().find(|i| i.id == target_id).cloned()
-            });
-            let fence = session
-                .transcript_cache
-                .lock()
-                .get(target_id)
-                .map(|e| e.to_reset_fence())
-                .or_else(|| dash_item.as_ref().and_then(agents::reset_fence_from_item));
-            let title_key = dash_item
-                .as_ref()
-                .and_then(herdr_client::session_title_query_for_item)
-                .map(|q| q.cache_key);
-            (fence, title_key)
-        } else {
-            (None, None)
-        };
-
-        let res = herdr_client::send_input(&session.handle, &probe, target_id, text, submit).await;
-        if res.is_ok() {
-            if is_reset {
-                *session.herdr_dashboard_cache.lock() = None;
-                if let Some(key) = old_title_key {
-                    session.session_title_cache.lock().remove(&key);
-                }
-                if let Some(fence) = pre_reset_fence {
-                    session.reset_fences.lock().insert(target_id.to_owned(), fence);
-                } else {
-                    session.transcript_cache.lock().remove(target_id);
-                }
-            } else if should_invalidate_transcript_cache(trimmed) {
-                session.transcript_cache.lock().remove(target_id);
-            }
-        }
-        res
-    }
-
-    pub async fn herdr_send_keys(
-        &self,
-        session_id: u64,
-        target_id: &str,
-        keys: &[String],
-    ) -> Result<(), String> {
-        let session = self.get(session_id)?;
-        let probe = session.herdr_probe.lock().clone();
-        if probe.backend == "daemon" {
-            return daemon::send_keys(
-                &session.handle,
-                &session.daemon_ensured,
-                &session.daemon_live,
-                target_id,
-                keys,
-            )
-            .await;
-        }
-        herdr_client::send_keys(&session.handle, &probe, target_id, keys).await
-    }
-
-    pub async fn herdr_run_item(
-        &self,
-        session_id: u64,
-        name: &str,
-        command: &str,
-        cwd: &str,
-    ) -> Result<String, String> {
-        let session = self.get(session_id)?;
-        let probe = session.herdr_probe.lock().clone();
-        if probe.backend == "daemon" {
-            self.ensure_daemon_subscriber(&session);
-            return daemon::create_session(
-                &session.handle,
-                &session.daemon_ensured,
-                &session.daemon_live,
-                name,
-                command,
-                cwd,
-            )
-            .await;
-        }
-        herdr_client::run_item(&session.handle, &probe, name, command, cwd).await
-    }
-
-    pub async fn herdr_kill_item(&self, session_id: u64, target_id: &str) -> Result<(), String> {
-        let session = self.get(session_id)?;
-        let probe = session.herdr_probe.lock().clone();
-        if probe.backend == "daemon" {
-            let res = daemon::kill_item(
-                &session.handle,
-                &session.daemon_ensured,
-                &session.daemon_live,
-                target_id,
-            )
-            .await;
-            if res.is_ok() {
-                *session.herdr_dashboard_cache.lock() = None;
-            }
-            return res;
-        }
-        let res = herdr_client::kill_item(&session.handle, &probe, target_id).await;
-        if res.is_ok() {
-            session.transcript_cache.lock().remove(target_id);
-            session.reset_fences.lock().remove(target_id);
-            *session.herdr_dashboard_cache.lock() = None;
-        }
-        res
-    }
-
-    pub async fn herdr_chat_snapshot(
-        &self,
-        session_id: u64,
-        target_id: &str,
-    ) -> Result<HerdrChatSnapshot, String> {
-        let session = self.get(session_id)?;
-        let probe = session.herdr_probe.lock().clone();
-        if probe.backend == "daemon" {
-            self.ensure_daemon_subscriber(&session);
-            return daemon::fetch_chat_snapshot(
-                &session.handle,
-                &session.daemon_ensured,
-                &session.daemon_live,
-                target_id,
-            )
-            .await;
-        }
-        let current_fence = session.reset_fences.lock().get(target_id).cloned();
-        // Reuse recent dashboard item (<= 4s) to avoid redundant full session.snapshot RPCs,
-        // EXCEPT when a reset fence is active or a structured agent hasn't bound its `agent_session` yet —
-        // always query fresh metadata so session rotation or first turn picks up immediately.
-        let cached_item = if current_fence.is_some() {
-            None
-        } else {
-            session.herdr_dashboard_cache.lock().as_ref().and_then(|(ts, dash)| {
-                if ts.elapsed() <= Duration::from_secs(4) {
-                    dash.items
-                        .iter()
-                        .find(|i| i.id == target_id)
-                        .filter(|i| {
-                            !agents::is_structured_transcript_agent(&i.agent_kind)
-                                || i.labels.contains_key("herdr.transcript.value")
-                                || i.labels.contains_key("whip.transcript.value")
-                        })
-                        .cloned()
-                } else {
-                    None
-                }
-            })
-        };
-        let cached_transcript = session.transcript_cache.lock().get(target_id).cloned();
-        let (mut snapshot, updated_cache, updated_fence) = agents::fetch_chat_snapshot_cached(
+        let session = self.ai_session(session_id)?;
+        daemon::send_input(
             &session.handle,
-            &probe,
+            &session.daemon_ensured,
+            &session.daemon_live,
             target_id,
-            cached_item.clone(),
-            cached_transcript,
-            current_fence,
+            text,
         )
-        .await?;
-        if let Some(entry) = updated_cache {
-            session
-                .transcript_cache
-                .lock()
-                .insert(target_id.to_owned(), entry);
-        } else {
-            session.transcript_cache.lock().remove(target_id);
-        }
-        let is_fenced = updated_fence.is_some();
-        if let Some(fence) = updated_fence {
-            session.reset_fences.lock().insert(target_id.to_owned(), fence);
-        } else {
-            session.reset_fences.lock().remove(target_id);
-        }
-
-        // Enrich open chat snapshot with exact bound session title/summary (TTL-cached).
-        let live_query = if is_fenced {
-            None
-        } else {
-            cached_item
-                .as_ref()
-                .and_then(herdr_client::session_title_query_for_item)
-                .or_else(|| {
-                    let sid = snapshot.context.session_id.trim();
-                    if sid.is_empty() {
-                        return None;
-                    }
-                    let agent = agents::Agent::identify(&snapshot.agent_kind)?.transcript_id()?;
-                    let kind = if sid.contains('/') { "path" } else { "id" };
-                    Some(herdr_client::SessionTitleQuery {
-                        cache_key: format!("{agent}|{kind}|{sid}"),
-                        agent: agent.to_owned(),
-                        kind: kind.to_owned(),
-                        value: sid.to_owned(),
-                    })
-                })
-        };
-        if let Some(q) = live_query {
-            const TITLE_HIT_TTL: Duration = Duration::from_secs(60);
-            const TITLE_MISS_TTL: Duration = Duration::from_secs(8);
-            let cached_meta = {
-                let cache = session.session_title_cache.lock();
-                cache.get(&q.cache_key).and_then(|(ts, meta)| {
-                    let ttl = if !meta.title.is_empty() || !meta.summary.is_empty() {
-                        TITLE_HIT_TTL
-                    } else {
-                        TITLE_MISS_TTL
-                    };
-                    if ts.elapsed() < ttl {
-                        Some(meta.clone())
-                    } else {
-                        None
-                    }
-                })
-            };
-            let meta = match cached_meta {
-                Some(m) => m,
-                None => {
-                    let fetched = herdr_client::fetch_session_titles_batch(
-                        &session.handle,
-                        std::slice::from_ref(&q),
-                    )
-                    .await;
-                    let m = fetched.get(&q.cache_key).cloned().unwrap_or_default();
-                    session
-                        .session_title_cache
-                        .lock()
-                        .insert(q.cache_key.clone(), (Instant::now(), m.clone()));
-                    m
-                }
-            };
-            let explicit = cached_item.as_ref().is_some_and(|i| i.has_explicit_title);
-            if !explicit && !meta.title.is_empty() {
-                snapshot.session_title = meta.title.clone();
-                snapshot.session_summary = if !meta.summary.is_empty() && meta.summary != meta.title {
-                    meta.summary
-                } else {
-                    String::new()
-                };
-            } else if explicit {
-                if !meta.title.is_empty() && meta.title != snapshot.session_title {
-                    snapshot.session_summary = meta.title;
-                } else if !meta.summary.is_empty() && meta.summary != snapshot.session_title {
-                    snapshot.session_summary = meta.summary;
-                }
-            }
-        }
-
-        let pending = self.poll_pending_approvals_if_installed(&session).await;
-        if let Some(req) = approval_bridge::match_pending_approval_for_target(
-            &pending,
-            target_id,
-            &snapshot.context.session_id,
-        ) {
-            snapshot.status = "waiting".to_owned();
-            snapshot.status_message = format!("等待审批 · {}", req.tool_name);
-            snapshot.pending_question = None;
-            snapshot.pending_approval = Some(req);
-        }
-
-        Ok(snapshot)
+        .await
     }
 
-    pub async fn herdr_agent_capabilities(
+    pub async fn ai_cancel_turn(&self, session_id: u64, target_id: &str) -> Result<(), String> {
+        let session = self.ai_session(session_id)?;
+        daemon::cancel_turn(
+            &session.handle,
+            &session.daemon_ensured,
+            &session.daemon_live,
+            target_id,
+        )
+        .await
+    }
+
+    pub async fn create_ai_session(
+        &self,
+        session_id: u64,
+        request: daemon::protocol::LaunchRequest,
+    ) -> Result<crate::agents::AiItem, String> {
+        let session = self.ai_session(session_id)?;
+        daemon::create_session(
+            &session.handle,
+            &session.daemon_ensured,
+            &session.daemon_live,
+            request,
+        )
+        .await
+    }
+
+    pub async fn ai_kill_item(&self, session_id: u64, target_id: &str) -> Result<(), String> {
+        let session = self.ai_session(session_id)?;
+        daemon::kill_item(
+            &session.handle,
+            &session.daemon_ensured,
+            &session.daemon_live,
+            target_id,
+        )
+        .await
+    }
+
+    pub async fn ai_chat_snapshot(
+        &self,
+        session_id: u64,
+        target_id: &str,
+    ) -> Result<AiChatSnapshot, String> {
+        let session = self.ai_session(session_id)?;
+        daemon::fetch_chat_snapshot(
+            &session.handle,
+            &session.daemon_ensured,
+            &session.daemon_live,
+            target_id,
+        )
+        .await
+    }
+
+    pub async fn ai_agent_capabilities(
         &self,
         session_id: u64,
         agent_kind: &str,
@@ -987,7 +623,7 @@ impl SessionRegistry {
         agent_meta::discover_agent_capabilities(&session.handle, agent_kind, cwd).await
     }
 
-    pub async fn herdr_set_agy_orchestrator(
+    pub async fn ai_set_agy_orchestrator(
         &self,
         session_id: u64,
         planner: &str,
@@ -997,31 +633,22 @@ impl SessionRegistry {
         agent_meta::update_agy_orchestrator_config(&session.handle, planner, executor).await
     }
 
-    pub async fn herdr_git_diff(
-        &self,
-        session_id: u64,
-        cwd: &str,
-    ) -> Result<GitDiffSnapshot, String> {
+    pub async fn ai_git_diff(&self, session_id: u64, cwd: &str) -> Result<GitDiffSnapshot, String> {
         let session = self.get(session_id)?;
         agent_meta::fetch_git_diff(&session.handle, cwd).await
     }
 
-    pub async fn herdr_list_history(
+    pub async fn ai_list_history(
         &self,
         session_id: u64,
         agent_kind: &str,
         cwd: &str,
     ) -> Result<Vec<HistorySessionItem>, String> {
-        let session = self.get(session_id)?;
-        let probe = session.herdr_probe.lock().clone();
-        if probe.backend == "daemon" {
-            return daemon::list_history(&session.handle, &session.daemon_ensured, agent_kind, cwd)
-                .await;
-        }
-        agent_meta::list_history_sessions(&session.handle, agent_kind, cwd).await
+        let session = self.ai_session(session_id)?;
+        daemon::list_history(&session.handle, &session.daemon_ensured, agent_kind, cwd).await
     }
 
-    pub async fn herdr_harness_query(
+    pub async fn ai_harness_query(
         &self,
         session_id: u64,
         agent_kind: &str,
@@ -1032,60 +659,23 @@ impl SessionRegistry {
         agent_meta::run_harness_query(&session.handle, agent_kind, query_kind, cwd).await
     }
 
-    pub async fn herdr_approval_bridge_status(
-        &self,
-        session_id: u64,
-    ) -> Result<ApprovalBridgeStatus, String> {
-        let session = self.get(session_id)?;
-        let st = approval_bridge::get_bridge_status(&session.handle).await?;
-        *session.approval_bridge_installed.lock() = Some((Instant::now(), st.script_installed));
-        Ok(st)
-    }
-
-    pub async fn herdr_install_approval_bridge(
-        &self,
-        session_id: u64,
-        harnesses: &[String],
-    ) -> Result<ApprovalBridgeStatus, String> {
-        let session = self.get(session_id)?;
-        let st = approval_bridge::install_bridge(&session.handle, harnesses).await?;
-        *session.approval_bridge_installed.lock() = Some((Instant::now(), st.script_installed));
-        Ok(st)
-    }
-
-    pub async fn herdr_uninstall_approval_bridge(
-        &self,
-        session_id: u64,
-        harnesses: &[String],
-    ) -> Result<ApprovalBridgeStatus, String> {
-        let session = self.get(session_id)?;
-        let st = approval_bridge::uninstall_bridge(&session.handle, harnesses).await?;
-        *session.approval_bridge_installed.lock() = Some((Instant::now(), st.script_installed));
-        Ok(st)
-    }
-
-    pub async fn herdr_respond_approval(
+    pub async fn ai_respond_approval(
         &self,
         session_id: u64,
         request_id: &str,
         decision: &str,
         message: &str,
     ) -> Result<ApprovalDecisionResult, String> {
-        let session = self.get(session_id)?;
-        let is_daemon = session.herdr_probe.lock().backend == "daemon"
-            || daemon::is_daemon_request_id(request_id);
-        if is_daemon {
-            return daemon::respond_approval(
-                &session.handle,
-                &session.daemon_ensured,
-                &session.daemon_live,
-                request_id,
-                decision,
-                message,
-            )
-            .await;
-        }
-        approval_bridge::respond_approval(&session.handle, request_id, decision, message).await
+        let session = self.ai_session(session_id)?;
+        daemon::respond_approval(
+            &session.handle,
+            &session.daemon_ensured,
+            &session.daemon_live,
+            request_id,
+            decision,
+            message,
+        )
+        .await
     }
 
     async fn get_sftp(&self, session: &ActiveSession) -> Result<Arc<SftpSession>, String> {
@@ -1102,7 +692,11 @@ impl SessionRegistry {
         *session.sftp.lock().await = None;
     }
 
-    pub async fn sftp_list_dir(&self, session_id: u64, path: &str) -> Result<SftpDirListing, String> {
+    pub async fn sftp_list_dir(
+        &self,
+        session_id: u64,
+        path: &str,
+    ) -> Result<SftpDirListing, String> {
         let session = self.get(session_id)?;
         let client = self.get_sftp(&session).await?;
         match sftp::list_dir(&client, path).await {
@@ -1298,9 +892,7 @@ impl ExecChannelAccumulator {
     }
 }
 
-async fn read_exec_channel_output(
-    channel: &mut russh::Channel<russh::client::Msg>,
-) -> ExecOutput {
+async fn read_exec_channel_output(channel: &mut russh::Channel<russh::client::Msg>) -> ExecOutput {
     let mut acc = ExecChannelAccumulator::default();
     loop {
         let next = if acc.eof_seen {
@@ -1385,27 +977,8 @@ pub(crate) async fn exec_on_handle(
         .map(|o| o.stdout)
 }
 
-pub(crate) fn is_session_reset_command(trimmed: &str) -> bool {
-    let Some(cmd) = trimmed.split_whitespace().next() else {
-        return false;
-    };
-    cmd.eq_ignore_ascii_case("/new")
-        || cmd.eq_ignore_ascii_case("/clear")
-        || cmd.eq_ignore_ascii_case("/reset")
-}
-
-pub(crate) fn should_invalidate_transcript_cache(trimmed: &str) -> bool {
-    if is_session_reset_command(trimmed) {
-        return true;
-    }
-    let Some(cmd) = trimmed.split_whitespace().next() else {
-        return false;
-    };
-    cmd.eq_ignore_ascii_case("/compact")
-        || cmd.eq_ignore_ascii_case("/compress")
-        || cmd.eq_ignore_ascii_case("/fast")
-        || cmd.eq_ignore_ascii_case("/model")
-        || cmd.eq_ignore_ascii_case("/effort")
+pub fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
 #[cfg(test)]
@@ -1461,25 +1034,6 @@ mod tests {
         // Single oversized chunk > cap keeps only tail cap bytes
         push_bounded_bytes(&mut buf, b"0123456789abcdef", 6);
         assert_eq!(drain_bounded_bytes(&mut buf, 16), b"abcdef");
-    }
-
-    #[test]
-    fn reset_and_cache_invalidation_commands_match_with_or_without_args() {
-        for reset_cmd in ["/new", "/NEW", "/new bug-bash", "/clear", "/clear prep", "/reset"] {
-            assert!(is_session_reset_command(reset_cmd), "expected reset: {reset_cmd}");
-            assert!(
-                should_invalidate_transcript_cache(reset_cmd),
-                "expected invalidation: {reset_cmd}"
-            );
-        }
-        for other_invalidate in ["/compact", "/compact focus", "/compress", "/fast", "/fast on", "/model gpt-5.4", "/effort high"] {
-            assert!(!is_session_reset_command(other_invalidate));
-            assert!(should_invalidate_transcript_cache(other_invalidate));
-        }
-        for normal in ["/new-feature", "/clearing", "hello /new", "/plan fix bug", ""] {
-            assert!(!is_session_reset_command(normal), "unexpected reset: {normal}");
-            assert!(!should_invalidate_transcript_cache(normal), "unexpected invalidation: {normal}");
-        }
     }
 
     #[test]

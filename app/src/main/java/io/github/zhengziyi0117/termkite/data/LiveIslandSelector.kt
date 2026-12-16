@@ -1,7 +1,7 @@
 package io.github.zhengziyi0117.termkite.data
 
-import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
+import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
+import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
 import io.github.zhengziyi0117.termkite.service.LiveIslandState
 
 data class ActiveChatLiveTelemetry(
@@ -17,7 +17,7 @@ data class ActiveChatLiveTelemetry(
 
 private data class ScopedAgentItem(
     val session: ActiveSession,
-    val item: HerdrItemDto,
+    val item: AiItemDto,
 )
 
 /**
@@ -28,7 +28,7 @@ object LiveIslandSelector {
     fun select(
         liveSessions: List<ActiveSession>,
         activeSessionId: Long?,
-        dashboards: Map<Long, HerdrDashboardDto>,
+        dashboards: Map<Long, AiDashboardDto>,
         activeChat: ActiveChatLiveTelemetry?,
     ): LiveIslandState? {
         val connected = liveSessions.filter { it.connected }

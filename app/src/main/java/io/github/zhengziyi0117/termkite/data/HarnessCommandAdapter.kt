@@ -1,5 +1,6 @@
 package io.github.zhengziyi0117.termkite.data
 
+import io.github.zhengziyi0117.termkite.nativecore.AiLaunchRequest
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredCommandDto
 
 enum class AgentHarness(val id: String, val displayName: String) {
@@ -36,7 +37,7 @@ enum class CommandExecutionMode {
     /** Prefills `/cmd ` into the composer so the user can type their task before sending. */
     PROMPT_TEMPLATE,
 
-    /** Sends as a normal AI turn that writes into the structured JSONL transcript. */
+    /** Sends a user prompt through the active adapter. */
     AI_PROMPT,
 }
 
@@ -325,62 +326,19 @@ object HarnessCommandAdapter {
         }
     }
 
-    fun buildResumeCommand(
+    fun resumeRequest(
         harness: AgentHarness,
         sessionId: String,
+        cwd: String,
         permissionMode: AiPermissionMode,
-    ): String {
-        val safeId = sessionId.trim().replace("'", "").replace("\"", "")
-        return when (harness) {
-            AgentHarness.AGY -> buildString {
-                append("agy")
-                when (permissionMode) {
-                    AiPermissionMode.YOLO -> append(" --dangerously-skip-permissions")
-                    AiPermissionMode.AUTO -> append(" --mode auto")
-                    AiPermissionMode.PLAN -> append(" --mode plan")
-                    AiPermissionMode.DEFAULT -> Unit
-                }
-                append(" --conversation ")
-                append(safeId)
-            }
-            AgentHarness.CLAUDE -> buildString {
-                append("claude")
-                when (permissionMode) {
-                    AiPermissionMode.YOLO -> append(" --dangerously-skip-permissions")
-                    AiPermissionMode.AUTO -> append(" --permission-mode auto")
-                    AiPermissionMode.PLAN -> append(" --permission-mode plan")
-                    AiPermissionMode.DEFAULT -> Unit
-                }
-                append(" --resume ")
-                append(safeId)
-            }
-            AgentHarness.CODEX -> buildString {
-                append("codex resume ")
-                append(safeId)
-                when (permissionMode) {
-                    AiPermissionMode.YOLO -> append(" --dangerously-bypass-approvals-and-sandbox")
-                    AiPermissionMode.AUTO -> append(" --full-auto")
-                    AiPermissionMode.PLAN, AiPermissionMode.DEFAULT -> Unit
-                }
-            }
-            AgentHarness.CURSOR -> buildString {
-                append("cursor-agent")
-                when (permissionMode) {
-                    AiPermissionMode.YOLO -> append(" --yolo")
-                    AiPermissionMode.AUTO -> append(" --auto-review")
-                    AiPermissionMode.PLAN -> append(" --plan")
-                    AiPermissionMode.DEFAULT -> Unit
-                }
-                append(" --resume ")
-                append(safeId)
-            }
-            AgentHarness.GENERIC -> ""
-        }
+    ): AiLaunchRequest? {
+        if (harness == AgentHarness.GENERIC || sessionId.isBlank() || cwd.isBlank()) return null
+        return AiLaunchRequest(harness.id, cwd, permissionMode.name.lowercase(), sessionId, false)
     }
 
     fun builtinCatalog(harness: AgentHarness): List<HarnessSlashSpec> = when (harness) {
         AgentHarness.AGY -> listOf(
-            HarnessSlashSpec("/usage", "额度与积分", "查看 5 小时 / 周剩余额度与 G1 积分", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/usage", "用量与额度", "查看模型用量和剩余额度", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/context", "上下文占用", "查看 Token 占比、模型与会话信息", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/model", "切换模型", "打开 Agy 实时模型列表与推理强度", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/effort", "推理强度", "原生切换 Low / Med / High / xHigh / Max", "原生面板", CommandExecutionMode.NATIVE_PANEL),
@@ -411,7 +369,6 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/effort", "推理强度", "切换 Low / Med / High / xHigh / Max", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/fast", "Fast 模式", "静默开关 Claude Fast 极速输出", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看工作区改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/resume", "恢复会话", "从 Claude 历史记录一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/permissions", "权限策略", "查看或切换审批模式", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/config", "Claude 配置", "查看脱敏后的 settings.json", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/compact", "压缩上下文", "静默摘要历史节省 Token", "会话控制", CommandExecutionMode.SILENT_CONTROL),
@@ -431,7 +388,7 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/config", "Codex 配置", "查看脱敏后的 config.toml", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/compact", "压缩上下文", "静默压缩对话释放窗口", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/new", "新建会话", "开启全新对话，可选附带会话名称", "会话控制", CommandExecutionMode.SILENT_CONTROL),
-            HarnessSlashSpec("/clear", "清屏并新建", "清空终端视图并开启新对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/clear", "新建对话", "在当前项目开启新对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/review", "代码审查", "执行自动化 Code Review", "AI 技能", CommandExecutionMode.PROMPT_TEMPLATE),
         )
 

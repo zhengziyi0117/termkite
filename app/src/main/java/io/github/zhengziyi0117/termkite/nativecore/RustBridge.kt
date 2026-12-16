@@ -32,25 +32,26 @@ data class HostKeyVerifyPayloadDto(
 )
 
 @Serializable
-data class HerdrProbeDto(
-    val installed: Boolean = false,
-    val backend: String = "",
-    @SerialName("binary_path") val binaryPath: String = "",
-    val version: String = "",
-    val running: Boolean = false,
-    val sessions: List<String> = emptyList(),
-    @SerialName("attach_command") val attachCommand: String = "",
-    @SerialName("socket_path") val socketPath: String = "",
+data class AiLaunchRequest(
+    val harness: String,
+    val cwd: String,
+    @SerialName("permission_mode") val permissionMode: String,
+    @SerialName("resume_session_id") val resumeSessionId: String,
+    @SerialName("continue_last") val continueLast: Boolean,
 )
 
 @Serializable
-data class HerdrItemDto(
+data class AiProbeDto(
+    val installed: Boolean = false,
+)
+
+@Serializable
+data class AiItemDto(
     val id: String,
     val name: String = "",
     val title: String = "",
     val summary: String = "",
     val workspace: String = "Default",
-    val command: String = "",
     val cwd: String = "",
     val pid: Int? = null,
     @SerialName("is_agent") val isAgent: Boolean = false,
@@ -63,19 +64,12 @@ data class HerdrItemDto(
 )
 
 @Serializable
-data class HerdrDashboardDto(
+data class AiDashboardDto(
     val version: String = "",
     val running: Boolean = false,
     val workspaces: List<String> = emptyList(),
-    val items: List<HerdrItemDto> = emptyList(),
+    val items: List<AiItemDto> = emptyList(),
     val note: String = "",
-)
-
-@Serializable
-data class HerdrOutputDto(
-    val id: String,
-    @SerialName("plain_text") val plainText: String = "",
-    val complete: Boolean = true,
 )
 
 @Serializable
@@ -186,7 +180,6 @@ data class AgentCapabilitiesDto(
     @SerialName("default_permission_mode") val defaultPermissionMode: String = "",
     @SerialName("default_effort") val defaultEffort: String = "",
     @SerialName("fast_mode") val fastMode: Boolean = false,
-    @SerialName("credits_summary") val creditsSummary: String = "",
     @SerialName("cli_version") val cliVersion: String = "",
     val orchestrator: OrchestratorConfigDto = OrchestratorConfigDto(),
     val models: List<DiscoveredModelDto> = emptyList(),
@@ -248,7 +241,7 @@ data class BackgroundActivityDto(
 data class PendingApprovalDto(
     @SerialName("request_id") val requestId: String = "",
     val harness: String = "",
-    @SerialName("pane_id") val paneId: String = "",
+    @SerialName("target_id") val targetId: String = "",
     @SerialName("session_id") val sessionId: String = "",
     val cwd: String = "",
     @SerialName("tool_name") val toolName: String = "",
@@ -259,26 +252,6 @@ data class PendingApprovalDto(
 )
 
 @Serializable
-data class ApprovalHookHarnessStatusDto(
-    val harness: String = "",
-    @SerialName("display_name") val displayName: String = "",
-    @SerialName("cli_detected") val cliDetected: Boolean = false,
-    val installed: Boolean = false,
-    @SerialName("config_path") val configPath: String = "",
-    @SerialName("hook_version") val hookVersion: Int = 0,
-    val note: String = "",
-)
-
-@Serializable
-data class ApprovalBridgeStatusDto(
-    @SerialName("script_installed") val scriptInstalled: Boolean = false,
-    @SerialName("script_path") val scriptPath: String = "",
-    @SerialName("script_version") val scriptVersion: Int = 0,
-    @SerialName("python3_available") val python3Available: Boolean = true,
-    val harnesses: List<ApprovalHookHarnessStatusDto> = emptyList(),
-)
-
-@Serializable
 data class ApprovalDecisionResultDto(
     val delivered: Boolean = false,
     val status: String = "",
@@ -286,16 +259,15 @@ data class ApprovalDecisionResultDto(
 )
 
 @Serializable
-data class HerdrChatSnapshotDto(
+data class AiChatSnapshotDto(
     @SerialName("target_id") val targetId: String = "",
-    val source: String = "terminal_parsed",
+    val source: String = "new_session",
     @SerialName("agent_kind") val agentKind: String = "",
     val status: String = "idle",
     @SerialName("status_message") val statusMessage: String = "",
     @SerialName("session_title") val sessionTitle: String = "",
     @SerialName("session_summary") val sessionSummary: String = "",
     val messages: List<ChatMessageDto> = emptyList(),
-    @SerialName("raw_tail") val rawTail: String = "",
     val context: ChatContextInfoDto = ChatContextInfoDto(),
     @SerialName("pending_question") val pendingQuestion: PendingQuestionDto? = null,
     @SerialName("pending_approval") val pendingApproval: PendingApprovalDto? = null,
@@ -342,7 +314,7 @@ data class SftpWriteResultDto(
 data class ConnectResponseDto(
     @SerialName("session_id") val sessionId: Long,
     @SerialName("latency_ms") val latencyMs: Long,
-    val herdr: HerdrProbeDto = HerdrProbeDto(),
+    val ai: AiProbeDto = AiProbeDto(),
     @SerialName("host_key_fingerprint") val hostKeyFingerprint: String = "",
     @SerialName("host_key_type") val hostKeyType: String = "",
 )
@@ -395,7 +367,7 @@ object RustBridge {
     private external fun nativeGetStatus(sessionId: Long): String
 
     @JvmStatic
-    private external fun nativeProbeHerdr(sessionId: Long): String
+    private external fun nativeProbeAi(sessionId: Long): String
 
     @JvmStatic
     private external fun nativePing(sessionId: Long): String
@@ -407,40 +379,37 @@ object RustBridge {
     private external fun nativeGenerateEd25519Key(comment: String): String
 
     @JvmStatic
-    private external fun nativeHerdrDashboard(sessionId: Long): String
+    private external fun nativeAiDashboard(sessionId: Long): String
 
     @JvmStatic
-    private external fun nativeHerdrReadOutput(sessionId: Long, targetId: String, lines: Int): String
+    private external fun nativeAiSendInput(sessionId: Long, targetId: String, text: String): String
 
     @JvmStatic
-    private external fun nativeHerdrSendInput(sessionId: Long, targetId: String, text: String, submit: Boolean): String
+    private external fun nativeAiCancelTurn(sessionId: Long, targetId: String): String
 
     @JvmStatic
-    private external fun nativeHerdrSendKeys(sessionId: Long, targetId: String, keysJson: String): String
+    private external fun nativeCreateAiSession(sessionId: Long, request: String): String
 
     @JvmStatic
-    private external fun nativeHerdrRunItem(sessionId: Long, name: String, command: String, cwd: String): String
+    private external fun nativeAiKillItem(sessionId: Long, targetId: String): String
 
     @JvmStatic
-    private external fun nativeHerdrKillItem(sessionId: Long, targetId: String): String
+    private external fun nativeAiChatSnapshot(sessionId: Long, targetId: String): String
 
     @JvmStatic
-    private external fun nativeHerdrChatSnapshot(sessionId: Long, targetId: String): String
+    private external fun nativeAiAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): String
 
     @JvmStatic
-    private external fun nativeHerdrAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): String
+    private external fun nativeAiSetAgyOrchestrator(sessionId: Long, planner: String, executor: String): String
 
     @JvmStatic
-    private external fun nativeHerdrSetAgyOrchestrator(sessionId: Long, planner: String, executor: String): String
+    private external fun nativeAiGitDiff(sessionId: Long, cwd: String): String
 
     @JvmStatic
-    private external fun nativeHerdrGitDiff(sessionId: Long, cwd: String): String
+    private external fun nativeAiListHistory(sessionId: Long, agentKind: String, cwd: String): String
 
     @JvmStatic
-    private external fun nativeHerdrListHistory(sessionId: Long, agentKind: String, cwd: String): String
-
-    @JvmStatic
-    private external fun nativeHerdrHarnessQuery(
+    private external fun nativeAiHarnessQuery(
         sessionId: Long,
         agentKind: String,
         queryKind: String,
@@ -448,16 +417,7 @@ object RustBridge {
     ): String
 
     @JvmStatic
-    private external fun nativeHerdrApprovalBridgeStatus(sessionId: Long): String
-
-    @JvmStatic
-    private external fun nativeHerdrInstallApprovalBridge(sessionId: Long, harnessesJson: String): String
-
-    @JvmStatic
-    private external fun nativeHerdrUninstallApprovalBridge(sessionId: Long, harnessesJson: String): String
-
-    @JvmStatic
-    private external fun nativeHerdrRespondApproval(
+    private external fun nativeAiRespondApproval(
         sessionId: Long,
         requestId: String,
         decision: String,
@@ -527,8 +487,8 @@ object RustBridge {
         if (envelope.ok) envelope.data else null
     }.getOrNull()
 
-    fun probeHerdr(sessionId: Long): Result<HerdrProbeDto> =
-        decodeResult(nativeProbeHerdr(sessionId), "Herdr probe failed")
+    fun probeAi(sessionId: Long): Result<AiProbeDto> =
+        decodeResult(nativeProbeAi(sessionId), "Ai probe failed")
 
     fun ping(sessionId: Long): Long? = runCatching {
         val raw = nativePing(sessionId)
@@ -543,72 +503,54 @@ object RustBridge {
     fun generateEd25519Key(comment: String): Result<GeneratedKeypairDto> =
         decodeResult(nativeGenerateEd25519Key(comment), "Key generation failed")
 
-    // --- Native Herdr Data Capture & Control ---
+    // --- Native Ai Data Capture & Control ---
 
-    fun herdrDashboard(sessionId: Long): Result<HerdrDashboardDto> =
-        decodeResult(nativeHerdrDashboard(sessionId), "Failed to capture Herdr data")
+    fun aiDashboard(sessionId: Long): Result<AiDashboardDto> =
+        decodeResult(nativeAiDashboard(sessionId), "Failed to capture Ai data")
 
-    fun herdrReadOutput(sessionId: Long, targetId: String, lines: Int = 250): Result<HerdrOutputDto> =
-        decodeResult(nativeHerdrReadOutput(sessionId, targetId, lines), "Failed to read Herdr output")
+    fun aiSendInput(sessionId: Long, targetId: String, text: String): Result<Unit> =
+        decodeResult<Boolean>(nativeAiSendInput(sessionId, targetId, text), "Failed to send input").map { }
 
-    fun herdrSendInput(sessionId: Long, targetId: String, text: String, submit: Boolean = true): Result<Unit> =
-        decodeResult<Boolean>(nativeHerdrSendInput(sessionId, targetId, text, submit), "Failed to send input").map { }
+    fun aiCancelTurn(sessionId: Long, targetId: String): Result<Unit> =
+        decodeResult<Boolean>(nativeAiCancelTurn(sessionId, targetId), "Failed to cancel turn").map { }
 
-    fun herdrSendKeys(sessionId: Long, targetId: String, keys: List<String>): Result<Unit> =
-        decodeResult<Boolean>(nativeHerdrSendKeys(sessionId, targetId, json.encodeToString(keys)), "Failed to send keys").map { }
+    fun createAiSession(sessionId: Long, request: AiLaunchRequest): Result<AiItemDto> =
+        decodeResult(nativeCreateAiSession(sessionId, json.encodeToString(request)), "Failed to start AI session")
 
-    fun herdrRunItem(sessionId: Long, name: String, command: String, cwd: String): Result<String> =
-        decodeResult(nativeHerdrRunItem(sessionId, name, command, cwd), "Failed to start Herdr item")
+    fun aiKillItem(sessionId: Long, targetId: String): Result<Unit> =
+        decodeResult<Boolean>(nativeAiKillItem(sessionId, targetId), "Failed to stop Ai item").map { }
 
-    fun herdrKillItem(sessionId: Long, targetId: String): Result<Unit> =
-        decodeResult<Boolean>(nativeHerdrKillItem(sessionId, targetId), "Failed to stop Herdr item").map { }
+    fun aiChatSnapshot(sessionId: Long, targetId: String): Result<AiChatSnapshotDto> =
+        decodeResult(nativeAiChatSnapshot(sessionId, targetId), "Failed to fetch AI chat transcript")
 
-    fun herdrChatSnapshot(sessionId: Long, targetId: String): Result<HerdrChatSnapshotDto> =
-        decodeResult(nativeHerdrChatSnapshot(sessionId, targetId), "Failed to fetch AI chat transcript")
+    fun aiAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): Result<AgentCapabilitiesDto> =
+        decodeResult(nativeAiAgentCapabilities(sessionId, agentKind, cwd), "Failed to discover remote agent capabilities")
 
-    fun herdrAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): Result<AgentCapabilitiesDto> =
-        decodeResult(nativeHerdrAgentCapabilities(sessionId, agentKind, cwd), "Failed to discover remote agent capabilities")
+    fun aiSetAgyOrchestrator(sessionId: Long, planner: String, executor: String): Result<OrchestratorConfigDto> =
+        decodeResult(nativeAiSetAgyOrchestrator(sessionId, planner, executor), "Failed to save Agy orchestrator settings")
 
-    fun herdrSetAgyOrchestrator(sessionId: Long, planner: String, executor: String): Result<OrchestratorConfigDto> =
-        decodeResult(nativeHerdrSetAgyOrchestrator(sessionId, planner, executor), "Failed to save Agy orchestrator settings")
+    fun aiGitDiff(sessionId: Long, cwd: String): Result<GitDiffSnapshotDto> =
+        decodeResult(nativeAiGitDiff(sessionId, cwd), "Failed to read remote Git diff")
 
-    fun herdrGitDiff(sessionId: Long, cwd: String): Result<GitDiffSnapshotDto> =
-        decodeResult(nativeHerdrGitDiff(sessionId, cwd), "Failed to read remote Git diff")
+    fun aiListHistory(sessionId: Long, agentKind: String, cwd: String): Result<List<HistorySessionDto>> =
+        decodeResult(nativeAiListHistory(sessionId, agentKind, cwd), "Failed to list history sessions")
 
-    fun herdrListHistory(sessionId: Long, agentKind: String, cwd: String): Result<List<HistorySessionDto>> =
-        decodeResult(nativeHerdrListHistory(sessionId, agentKind, cwd), "Failed to list history sessions")
-
-    fun herdrHarnessQuery(
+    fun aiHarnessQuery(
         sessionId: Long,
         agentKind: String,
         queryKind: String,
         cwd: String,
     ): Result<HarnessQueryResultDto> =
-        decodeResult(nativeHerdrHarnessQuery(sessionId, agentKind, queryKind, cwd), "Failed to run harness query")
+        decodeResult(nativeAiHarnessQuery(sessionId, agentKind, queryKind, cwd), "Failed to run harness query")
 
-    fun herdrApprovalBridgeStatus(sessionId: Long): Result<ApprovalBridgeStatusDto> =
-        decodeResult(nativeHerdrApprovalBridgeStatus(sessionId), "Failed to inspect approval bridge status")
-
-    fun herdrInstallApprovalBridge(sessionId: Long, harnesses: List<String>): Result<ApprovalBridgeStatusDto> =
-        decodeResult(
-            nativeHerdrInstallApprovalBridge(sessionId, json.encodeToString(harnesses)),
-            "Failed to install approval bridge",
-        )
-
-    fun herdrUninstallApprovalBridge(sessionId: Long, harnesses: List<String>): Result<ApprovalBridgeStatusDto> =
-        decodeResult(
-            nativeHerdrUninstallApprovalBridge(sessionId, json.encodeToString(harnesses)),
-            "Failed to uninstall approval bridge",
-        )
-
-    fun herdrRespondApproval(
+    fun aiRespondApproval(
         sessionId: Long,
         requestId: String,
         decision: String,
         message: String = "",
     ): Result<ApprovalDecisionResultDto> =
         decodeResult(
-            nativeHerdrRespondApproval(sessionId, requestId, decision, message),
+            nativeAiRespondApproval(sessionId, requestId, decision, message),
             "Failed to send approval decision",
         )
 

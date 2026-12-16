@@ -66,7 +66,7 @@ import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AuthMode
 import io.github.zhengziyi0117.termkite.data.HostProfile
-import io.github.zhengziyi0117.termkite.nativecore.HerdrDashboardDto
+import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
@@ -81,7 +81,7 @@ import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 fun HostsScreen(
     hosts: List<HostProfile>,
     sessions: List<ActiveSession>,
-    herdrDashboards: Map<Long, HerdrDashboardDto>,
+    aiDashboards: Map<Long, AiDashboardDto>,
     connectingHostIds: Set<String>,
     bannerError: String?,
     onClearError: () -> Unit,
@@ -90,7 +90,7 @@ fun HostsScreen(
     onDeleteHost: (HostProfile) -> Unit,
     onConnectHost: (HostProfile) -> Unit,
     onDisconnectHost: (String) -> Unit,
-    onOpenHerdr: (Long) -> Unit,
+    onOpenAi: (Long) -> Unit,
     onOpenSftp: (Long) -> Unit,
     onOpenTerminal: (Long) -> Unit,
     onOpenKeychain: () -> Unit,
@@ -304,23 +304,23 @@ fun HostsScreen(
                     }
                     itemsIndexed(onlineHosts, key = { _, h -> h.id }) { idx, host ->
                         val firstLive = liveSessionsByHost[host.id]?.firstOrNull()
-                        val herdrCount = firstLive?.let { herdrDashboards[it.sessionId]?.items?.count { item -> item.isAgent } } ?: 0
+                        val aiCount = firstLive?.let { aiDashboards[it.sessionId]?.items?.count { item -> item.isAgent } } ?: 0
                         HostRowItem(
                             host = host,
                             liveSession = firstLive,
-                            herdrItemCount = herdrCount,
+                            aiItemCount = aiCount,
                             connecting = connectingHostIds.contains(host.id),
                             isDark = isDark,
                             shape = groupedItemShape(idx, onlineHosts.size),
                             onPrimaryTap = {
                                 if (firstLive != null) {
-                                    if (firstLive.herdr.installed) onOpenHerdr(firstLive.sessionId)
+                                    if (firstLive.ai.installed) onOpenAi(firstLive.sessionId)
                                     else onOpenTerminal(firstLive.sessionId)
                                 } else {
                                     onConnectHost(host)
                                 }
                             },
-                            onOpenHerdr = { firstLive?.let { onOpenHerdr(it.sessionId) } },
+                            onOpenAi = { firstLive?.let { onOpenAi(it.sessionId) } },
                             onOpenSftp = { firstLive?.let { onOpenSftp(it.sessionId) } },
                             onOpenTerminal = { firstLive?.let { onOpenTerminal(it.sessionId) } },
                             onNewShell = { onConnectHost(host) },
@@ -345,12 +345,12 @@ fun HostsScreen(
                         HostRowItem(
                             host = host,
                             liveSession = null,
-                            herdrItemCount = 0,
+                            aiItemCount = 0,
                             connecting = connectingHostIds.contains(host.id),
                             isDark = isDark,
                             shape = groupedItemShape(idx, offlineHosts.size),
                             onPrimaryTap = { onConnectHost(host) },
-                            onOpenHerdr = {},
+                            onOpenAi = {},
                             onOpenSftp = {},
                             onOpenTerminal = {},
                             onNewShell = { onConnectHost(host) },
@@ -371,12 +371,12 @@ fun HostsScreen(
 private fun HostRowItem(
     host: HostProfile,
     liveSession: ActiveSession?,
-    herdrItemCount: Int,
+    aiItemCount: Int,
     connecting: Boolean,
     isDark: Boolean,
     shape: Shape,
     onPrimaryTap: () -> Unit,
-    onOpenHerdr: () -> Unit,
+    onOpenAi: () -> Unit,
     onOpenSftp: () -> Unit,
     onOpenTerminal: () -> Unit,
     onNewShell: () -> Unit,
@@ -423,7 +423,7 @@ private fun HostRowItem(
                     } else {
                         Icon(
                             imageVector = when {
-                                liveSession?.herdr?.installed == true -> Icons.Rounded.AutoAwesome
+                                liveSession?.ai?.installed == true -> Icons.Rounded.AutoAwesome
                                 host.isTailscale -> Icons.Rounded.Hub
                                 else -> Icons.Rounded.Dns
                             },
@@ -512,13 +512,13 @@ private fun HostRowItem(
                         ExpressiveIconButton(
                             icon = Icons.Rounded.AutoAwesome,
                             contentDescription = "AI 对话",
-                            containerColor = if (liveSession?.herdr?.installed == true) cs.tertiaryContainer else cs.surfaceContainerHighest,
-                            contentColor = if (liveSession?.herdr?.installed == true) cs.onTertiaryContainer else cs.onSurfaceVariant,
+                            containerColor = if (liveSession?.ai?.installed == true) cs.tertiaryContainer else cs.surfaceContainerHighest,
+                            contentColor = if (liveSession?.ai?.installed == true) cs.onTertiaryContainer else cs.onSurfaceVariant,
                             size = 34.dp,
                             iconSize = 17.dp,
-                            onClick = onOpenHerdr,
+                            onClick = onOpenAi,
                         )
-                        if (herdrItemCount > 0) {
+                        if (aiItemCount > 0) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
@@ -527,7 +527,7 @@ private fun HostRowItem(
                                     .padding(horizontal = 4.dp),
                             ) {
                                 Text(
-                                    text = "$herdrItemCount",
+                                    text = "$aiItemCount",
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = cs.onPrimary,

@@ -96,7 +96,7 @@ fun GitDiffSheet(
         scope.launch {
             loading = true
             errorMsg = null
-            sessionManager.fetchHerdrGitDiff(sessionId, cwd)
+            sessionManager.fetchAiGitDiff(sessionId, cwd)
                 .onSuccess { snap ->
                     snapshot = snap
                     selectedFileIndex = selectedFileIndex.coerceIn(0, (snap.files.size - 1).coerceAtLeast(0))
@@ -357,7 +357,7 @@ fun ResumeHistorySheet(
         scope.launch {
             loading = true
             errorMsg = null
-            sessionManager.listHerdrHistorySessions(sessionId, agentName, currentCwd)
+            sessionManager.listAiHistorySessions(sessionId, agentName, currentCwd)
                 .onSuccess { sessions = it }
                 .onFailure { errorMsg = it.message ?: "读取历史会话失败" }
             loading = false
@@ -600,7 +600,7 @@ fun HarnessInfoSheet(
         scope.launch {
             loading = true
             errorMsg = null
-            sessionManager.runHerdrHarnessQuery(sessionId, agentName, kind.queryKey, cwd)
+            sessionManager.runAiHarnessQuery(sessionId, agentName, kind.queryKey, cwd)
                 .onSuccess { result = it }
                 .onFailure { errorMsg = it.message ?: "查询失败" }
             loading = false

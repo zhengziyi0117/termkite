@@ -57,7 +57,7 @@ class ConversationStateStoreTest {
             trackOptimistic = true,
             sendAction = { _, _, _ ->
                 sendCount += 1
-                Result.failure(IllegalStateException("${RustBridge.SEND_AMBIGUOUS_PREFIX}Herdr RPC `agent.prompt` timed out"))
+                Result.failure(IllegalStateException("${RustBridge.SEND_AMBIGUOUS_PREFIX}Ai RPC `agent.prompt` timed out"))
             },
             onReconcileRequested = { reconcileTriggered += 1 },
         )

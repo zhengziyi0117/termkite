@@ -77,6 +77,10 @@ jobs:
             ~/.cargo/git
             core/target
 
+      - name: Test packaged AI daemon with mock clients
+        working-directory: core/tests
+        run: python3 -m unittest -v test_daemon.DaemonMockIntegrationTests test_approvals
+
       - name: Run Rust unit tests
         run: cargo test --locked --manifest-path core/Cargo.toml
 

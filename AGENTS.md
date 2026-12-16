@@ -18,14 +18,14 @@
 ## 固定边界
 
 - 仅 Android `arm64-v8a`，固定包名 `io.github.zhengziyi0117.termkite`。保留 Kotlin、Compose Material 3 Expressive、Rust 和直接 JNI。SDK、版本和 ABI 以 [app/build.gradle.kts](app/build.gradle.kts) 为准。
-- 产品聚焦新版 Herdr Core，不扩展 Legacy 兼容。现存 `hc` 与 `herdr` 分支的报文不同，改动前核对实际服务版本和协议。保留普通 SSH 主机的终端与 SFTP。
+- AI 会话只走 SSH 内的 TermKite Daemon。使用 Codex App Server、Claude Code stream-json 或 ACP 的原生事件。禁止抓屏、模拟按键、匹配会话日志、安装 Hook 或在协议失败时切换后端。普通终端与 SFTP 独立工作。
 - 不引入 iOS、RN、Expo、Flutter、UniFFI、Whip 品牌、语音通话、内购或额外中文字体包。系统字体用于界面，终端字体设置仅作用于终端及沿用等宽配置的代码内容。
 - 新功能优先复用 Jetpack、M3E、项目依赖和现有组件。需要自写时说明现成方案缺少什么，保留薄封装与最小回归用例。不要为单个页面引入第二套状态管理或渲染框架。
 
 ## 架构与数据保护
 
 - Compose 展示状态并发出用户意图。跨页面任务由数据层持有，Rust 负责连接、协议、解析和 PTY 字节流，终端仿真归 Android 端的 ConnectBot `termlib`。新增阻塞式 JNI 调用放在主线程之外。改 DTO 时同时检查 Rust 序列化与 Kotlin 解码。
-- 草稿、附件、消息、通知和审批必须绑定来源主机及会话。无法核实记录归属时退回当前窗口，禁止按全局最新文件猜测。状态不明的写操作先核对结果，避免重复发送或覆盖原件。
+- 草稿、附件、消息、通知和审批必须绑定来源主机及会话。无法核实会话归属时停止操作，禁止按全局最新记录猜测。状态不明的写操作先核对结果，避免重复发送或覆盖原件。
 - 不把凭据、私钥、聊天内容或签名材料写入日志、示例和测试夹具。加密不可用时禁止新增明文回退。远端 Markdown、路径与工具输出按不可信输入处理。
 - 相同能力有多个入口时复用底层操作和错误处理。优先提取可独立测试的逻辑，保留调用方接口并逐步迁移。避免同时重写 UI、状态和传输协议。
 
@@ -33,8 +33,8 @@
 
 - 新功能先明确状态归属、取消时机和回到哪个页面。按主机与会话隔离任务，切换连接后丢弃迟到结果。刷新前查已有循环，避免页面、后台和弹层各起一份轮询。
 - `SessionManager` 协调跨页面状态。草稿和发送队列归 `ConversationStateStore`，终端实例由 `TerminalSessionHost` 持有。输入、快捷键、鼠标和路径识别各自维护，页面不直接解析 PTY 数据。
-- `HerdrScreen`、`HerdrChatSheets` 已有多项职责。新增聊天能力时拆出独立组件、动作和状态，协议解析与审批桥接放在 Rust 对应模块。文件页和聊天文件链接共用编辑与保存策略。
-- 新增 AI CLI 先在 `core/src/agents/registry.rs` 声明日志和 Hook 能力。会话定位归 `session.rs`，各家格式放进独立适配器，通用消息合并归 `reducer.rs`。添加脱敏样例验证失败、重复和串会话风险，避免从等待状态推断审批按键。
+- `AiScreen` 负责会话导航与展示，`AiSessionSetup` 负责创建会话，`ApprovalCard` 展示待审批请求。审批必须绑定当前主机、会话和一次性请求 ID，拒绝、过期或缺少匹配选项时不能授权。保留文件页和聊天链接共用的编辑与保存策略。
+- 新增 AI CLI 时同步检查 `agents/registry.rs`、`daemon/probe.rs` 和 `tk_server.py`。适配器只处理本协议，公共状态归 `tk_session.py`。模块须加入 `daemon_bundle()`，更新远端代码时同步递增 Rust 和 Python 的 `DAEMON_VERSION`。用模拟进程验证请求失败、重放、过期和项目隔离。
 - 检查和下载更新沿用 `AppUpdateManager` 与 `AppUpdateCoordinator`，更新交互归 `AppUpdateSheet` 和系统安装入口。保持更新流程独立于 SSH，检查版本、下载异常、校验失败、取消和安装授权返回。
 - 修改手写文件接近 500 行或函数接近 100 行时复查职责，超过 1,000 行的文件优先抽离本次涉及的独立逻辑。行数仅用来提醒，避免机械分段。新解析规则和状态迁移要有独立测试，拆分后更新[架构索引](docs/ARCHITECTURE.md)。
 - README 与官网按实际入口说明前置条件，区分已发布版本、主分支与计划。示例使用虚构数据并注明示意。官网保留静态正式版链接，接口失败时不得降级到 Preview。检查中英文、深浅色、窄屏与安装包校验入口。
@@ -51,6 +51,7 @@
 | 改动 | 在仓库根目录执行 | 补充验证 |
 | --- | --- | --- |
 | 文档 | `git diff --check`，暂存后再跑 `git diff --cached --check` | 相对链接、示例命令、实际路径和声明 |
+| Daemon | `(cd core/tests && TMPDIR=/tmp python3 -m unittest -v test_daemon.DaemonMockIntegrationTests test_approvals)` | 只运行模拟测试。真实 CLI 冒烟会创建会话，按需单独运行。 |
 | Rust | `cargo test --locked --manifest-path core/Cargo.toml` | 失败、超时、边界数据及新增编译警告 |
 | Kotlin / Compose | `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest` | 确认测试实际执行，`NO-SOURCE` 表示没有测试。交互改动按功能清单验证 |
 | JNI、依赖、R8 或发布 | 两端检查，加 [ARM64 构建](README.md#本地构建) | 检查 APK 内的原生库、包名、签名及受影响入口 |

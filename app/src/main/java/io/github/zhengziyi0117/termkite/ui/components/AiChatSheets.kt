@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,16 +36,12 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -66,7 +61,6 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -74,7 +68,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -92,7 +85,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -118,13 +110,11 @@ import io.github.zhengziyi0117.termkite.data.MessageTelemetryFormatter
 import io.github.zhengziyi0117.termkite.data.ModelCatalogGrouper
 import io.github.zhengziyi0117.termkite.data.RemoteFileEditorController
 import io.github.zhengziyi0117.termkite.data.SessionManager
-import io.github.zhengziyi0117.termkite.nativecore.ApprovalBridgeStatusDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatToolCallDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredCommandDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredModelDto
 import io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto
-import io.github.zhengziyi0117.termkite.nativecore.PendingApprovalDto
 import io.github.zhengziyi0117.termkite.nativecore.QuotaBucketDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
@@ -138,67 +128,6 @@ data class ModelOption(
     val hint: String,
     val commandValue: String = id,
 )
-
-fun buildAgentLaunchCommand(
-    agent: String,
-    permissionMode: AiPermissionMode,
-    model: String,
-    continueLast: Boolean,
-    customCmd: String,
-): String {
-    val m = model.trim()
-    return when (agent) {
-        "custom" -> customCmd.trim()
-        "agy" -> buildString {
-            append("agy")
-            when (permissionMode) {
-                AiPermissionMode.YOLO -> append(" --dangerously-skip-permissions")
-                AiPermissionMode.AUTO -> append(" --mode auto")
-                AiPermissionMode.PLAN -> append(" --mode plan")
-                AiPermissionMode.DEFAULT -> Unit
-            }
-            if (continueLast) append(" --continue")
-            if (m.isNotEmpty()) append(" --model $m")
-        }
-        "claude" -> buildString {
-            append("claude")
-            when (permissionMode) {
-                AiPermissionMode.YOLO -> append(" --dangerously-skip-permissions")
-                AiPermissionMode.AUTO -> append(" --permission-mode auto")
-                AiPermissionMode.PLAN -> append(" --permission-mode plan")
-                AiPermissionMode.DEFAULT -> Unit
-            }
-            if (continueLast) append(" --continue")
-            if (m.isNotEmpty()) append(" --model $m")
-        }
-        "codex" -> buildString {
-            append("codex")
-            if (continueLast) append(" resume --last")
-            when (permissionMode) {
-                AiPermissionMode.YOLO -> append(" --dangerously-bypass-approvals-and-sandbox")
-                AiPermissionMode.AUTO -> append(" --full-auto")
-                AiPermissionMode.PLAN -> append(" -s read-only")
-                AiPermissionMode.DEFAULT -> Unit
-            }
-            if (m.isNotEmpty()) append(" -m $m")
-        }
-        "cursor" -> buildString {
-            append("cursor-agent")
-            when (permissionMode) {
-                AiPermissionMode.YOLO -> append(" --yolo")
-                AiPermissionMode.AUTO -> append(" --auto-review")
-                AiPermissionMode.PLAN -> append(" --plan")
-                AiPermissionMode.DEFAULT -> Unit
-            }
-            if (continueLast) append(" --continue")
-            if (m.isNotEmpty()) append(" --model $m")
-        }
-        else -> buildString {
-            append(agent)
-            if (m.isNotEmpty()) append(" --model $m")
-        }
-    }
-}
 
 fun normalizePermissionModeKey(rawMode: String): String =
     when (rawMode.trim().lowercase().replace("_", "-")) {
@@ -362,564 +291,15 @@ fun pickHeadlineQuota(quotas: List<QuotaBucketDto>, activeModel: String): QuotaB
     } ?: quotas.firstOrNull()
 }
 
-@Composable
-fun NativeHookApprovalCard(
-    approval: PendingApprovalDto,
-    submittingDecision: String?,
-    onAllow: () -> Unit,
-    onDeny: () -> Unit,
-    onPassthrough: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-) {
-    val cs = MaterialTheme.colorScheme
-    var detailExpanded by remember(approval.requestId) { mutableStateOf(false) }
-    val harnessLabel = when (approval.harness.lowercase()) {
-        "claude" -> "Claude Code"
-        "codex" -> "Codex"
-        "agy" -> "Antigravity"
-        "cursor" -> "Cursor"
-        else -> approval.harness.ifBlank { "Agent" }
-    }
-    val busy = submittingDecision != null
-
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = cs.surfaceContainerHigh,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SheetLeadingIconBadge(
-                    icon = Icons.Rounded.Security,
-                    containerColor = cs.primaryContainer,
-                    contentColor = cs.onPrimaryContainer,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "权限审批 · ${approval.toolName.ifBlank { "Tool" }}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(cs.secondaryContainer)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Text(
-                                text = harnessLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSecondaryContainer,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    if (approval.cwd.isNotBlank()) {
-                        Text(
-                            text = approval.cwd,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (onPassthrough != null) {
-                    ExpressiveIconButton(
-                        icon = Icons.Rounded.Terminal,
-                        contentDescription = "交给终端处理",
-                        size = 36.dp,
-                        iconSize = 18.dp,
-                        enabled = !busy,
-                        onClick = onPassthrough,
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = cs.surfaceContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = approval.summary.ifBlank { approval.toolName },
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp,
-                        color = cs.onSurface,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (approval.inputDetail.isNotBlank() && approval.inputDetail != approval.summary) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { detailExpanded = !detailExpanded }
-                                .padding(vertical = 2.dp, horizontal = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (detailExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                tint = cs.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = if (detailExpanded) "收起参数详情" else "展开参数详情",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.primary,
-                            )
-                        }
-                        if (detailExpanded) {
-                            SelectionContainer {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(max = 180.dp)
-                                        .verticalScroll(rememberScrollState()),
-                                ) {
-                                    Text(
-                                        text = approval.inputDetail,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 16.sp,
-                                        color = cs.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedButton(
-                    onClick = onDeny,
-                    enabled = !busy,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.error),
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (submittingDecision == "deny") "拒绝中…" else "拒绝", maxLines = 1)
-                }
-                Button(
-                    onClick = onAllow,
-                    enabled = !busy,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp),
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (submittingDecision == "allow") "发送中…" else "允许执行", maxLines = 1)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun HostApprovalBridgeSheet(
-    sessionId: Long,
-    sessionManager: SessionManager,
-    onDismiss: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var status by remember(sessionId) { mutableStateOf<ApprovalBridgeStatusDto?>(null) }
-    var loading by remember(sessionId) { mutableStateOf(true) }
-    var mutatingHarness by remember(sessionId) { mutableStateOf<String?>(null) }
-    var errorMessage by remember(sessionId) { mutableStateOf<String?>(null) }
-
-    fun refreshStatus() {
-        scope.launch {
-            loading = true
-            errorMessage = null
-            sessionManager.fetchHerdrApprovalBridgeStatus(sessionId)
-                .onSuccess { status = it }
-                .onFailure { errorMessage = it.message ?: "读取审批桥接状态失败" }
-            loading = false
-        }
-    }
-
-    LaunchedEffect(sessionId) {
-        refreshStatus()
-    }
-
-    ApprovalBridgeSheet(
-        status = status,
-        loading = loading,
-        mutatingHarness = mutatingHarness,
-        errorMessage = errorMessage,
-        onDismiss = onDismiss,
-        onRefresh = { refreshStatus() },
-        onToggleHarness = { harness, enable ->
-            if (mutatingHarness != null) return@ApprovalBridgeSheet
-            mutatingHarness = harness
-            errorMessage = null
-            scope.launch {
-                val res = if (enable) {
-                    sessionManager.installHerdrApprovalBridge(sessionId, listOf(harness))
-                } else {
-                    sessionManager.uninstallHerdrApprovalBridge(sessionId, listOf(harness))
-                }
-                res.onSuccess { status = it }
-                    .onFailure { errorMessage = it.message ?: "更新审批桥接失败" }
-                mutatingHarness = null
-            }
-        },
-        onInstallAllDetected = {
-            val detected = status?.harnesses.orEmpty()
-                .filter { it.cliDetected && !it.installed }
-                .map { it.harness }
-                .ifEmpty { listOf("claude", "codex", "agy", "cursor") }
-            if (mutatingHarness != null) return@ApprovalBridgeSheet
-            mutatingHarness = "all"
-            errorMessage = null
-            scope.launch {
-                sessionManager.installHerdrApprovalBridge(sessionId, detected)
-                    .onSuccess { status = it }
-                    .onFailure { errorMessage = it.message ?: "安装审批桥接失败" }
-                mutatingHarness = null
-            }
-        },
-        onUninstallAll = {
-            if (mutatingHarness != null) return@ApprovalBridgeSheet
-            mutatingHarness = "all"
-            errorMessage = null
-            scope.launch {
-                val targets = status?.harnesses
-                    ?.map { it.harness }
-                    ?.filter { it.isNotBlank() }
-                    ?.ifEmpty { null }
-                    ?: listOf("claude", "codex", "agy", "cursor")
-                sessionManager.uninstallHerdrApprovalBridge(sessionId, targets)
-                    .onSuccess { status = it }
-                    .onFailure { errorMessage = it.message ?: "卸载审批桥接失败" }
-                mutatingHarness = null
-            }
-        },
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ApprovalBridgeSheet(
-    status: ApprovalBridgeStatusDto?,
-    loading: Boolean,
-    mutatingHarness: String?,
-    errorMessage: String?,
-    onDismiss: () -> Unit,
-    onRefresh: () -> Unit,
-    onToggleHarness: (harness: String, enable: Boolean) -> Unit,
-    onInstallAllDetected: () -> Unit,
-    onUninstallAll: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = ExpressiveTokens.ScreenPadding)
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                SheetLeadingIconBadge(
-                    icon = Icons.Rounded.Security,
-                    containerColor = cs.primaryContainer,
-                    contentColor = cs.onPrimaryContainer,
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Hook 审批桥接",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = cs.onSurface,
-                    )
-                    Text(
-                        text = "手机连接时拦截权限审批；断开或超时自动 0 延迟回退电脑终端，保留现有 Herdr 钩子。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-                ExpressiveIconButton(
-                    icon = Icons.Rounded.Refresh,
-                    contentDescription = "刷新状态",
-                    size = 36.dp,
-                    enabled = !loading && mutatingHarness == null,
-                    onClick = onRefresh,
-                )
-            }
-
-            if (loading && status == null) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ExpressiveLoadingIndicator(size = 36.dp)
-                    ExpressiveWavyProgress()
-                    Text(
-                        text = "正在检查远端 Hook 配置…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-            } else {
-                if (!errorMessage.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = cs.errorContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = errorMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = onRefresh) {
-                                Text("重试")
-                            }
-                        }
-                    }
-                }
-
-                if (status != null && !status.python3Available) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = cs.errorContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "远端主机未检测到 python3，无法启用 Hook 审批桥接。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        )
-                    }
-                }
-
-                val harnesses = status?.harnesses.orEmpty()
-                if (harnesses.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
-                        harnesses.forEachIndexed { idx, item ->
-                            val rowBusy = mutatingHarness != null || status?.python3Available == false
-                            ExpressiveGroupedRow(
-                                shape = groupedItemShape(idx, harnesses.size),
-                                containerColor = cs.surfaceContainer,
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    AgentBrandAvatar(
-                                        agentKind = item.harness,
-                                        size = 36.dp,
-                                        isAgent = true,
-                                    )
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Text(
-                                                text = item.displayName.ifBlank { item.harness },
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = cs.onSurface,
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (item.cliDetected) cs.secondaryContainer
-                                                        else cs.surfaceContainerHighest,
-                                                    )
-                                                    .padding(horizontal = 7.dp, vertical = 1.dp),
-                                            ) {
-                                                Text(
-                                                    text = if (item.cliDetected) "已检测 CLI" else "未检测",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (item.cliDetected) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
-                                        if (item.configPath.isNotBlank()) {
-                                            Text(
-                                                text = item.configPath,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontFamily = FontFamily.Monospace,
-                                                color = cs.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        if (item.harness == "agy") {
-                                            Text(
-                                                text = "PreToolUse · 拦截命令与写文件（YOLO 自动跳过）",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = cs.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        if (item.harness == "cursor") {
-                                            Text(
-                                                text = "命令与 MCP 审批（--yolo 自动放行，写文件仍走终端）",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = cs.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        if (item.note.isNotBlank()) {
-                                            Text(
-                                                text = item.note,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = cs.error,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                    Switch(
-                                        checked = item.installed,
-                                        enabled = !rowBusy,
-                                        onCheckedChange = { next -> onToggleHarness(item.harness, next) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (status != null && status.python3Available) {
-                    val anyInstalled = harnesses.any { it.installed }
-                    val allDetectedInstalled = harnesses.filter { it.cliDetected }.all { it.installed } && anyInstalled
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (anyInstalled) {
-                            OutlinedButton(
-                                onClick = onUninstallAll,
-                                enabled = mutatingHarness == null,
-                                shape = CircleShape,
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text("全部卸载", maxLines = 1)
-                            }
-                        }
-                        if (!allDetectedInstalled) {
-                            Button(
-                                onClick = onInstallAllDetected,
-                                enabled = mutatingHarness == null,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp),
-                            ) {
-                                Text(
-                                    text = if (mutatingHarness != null) "正在配置…" else "一键启用已检测项",
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = cs.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "手机在线时转到这里批准或拒绝。没有租约、超时或交回终端时，仍由各自 CLI 确认。Cursor 的写文件继续用终端菜单。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModeControlSheet(
     agentName: String,
     currentPermissionMode: String,
-    isDaemonBackend: Boolean = true,
     onDismiss: () -> Unit,
     onSendCommand: (String) -> Unit,
     onPrefillCommand: (String) -> Unit,
     onStartNewSessionWithMode: (AiPermissionMode) -> Unit,
-    onOpenApprovalBridge: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
@@ -993,7 +373,7 @@ fun ModeControlSheet(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     )
                 }
-            } else if (isDaemonBackend && (lower.contains("agy") || lower.contains("antigravity") || lower.contains("cursor"))) {
+            } else if ((lower.contains("agy") || lower.contains("antigravity") || lower.contains("cursor"))) {
                 val choices = buildList {
                     add(
                         ModeChoiceRow(
@@ -1087,52 +467,6 @@ fun ModeControlSheet(
                         }
                     }
                 }
-            } else if (!isDaemonBackend && lower.contains("claude")) {
-                ExpressiveGroupedRow(
-                    shape = groupedItemShape(0, 1),
-                    onClick = {
-                        onDismiss()
-                        onSendCommand("/permissions")
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SheetLeadingIconBadge(
-                            icon = Icons.Rounded.Security,
-                            containerColor = cs.primaryContainer,
-                            contentColor = cs.onPrimaryContainer,
-                        )
-                        Text("/permissions 权限菜单", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    }
-                }
-            } else if (!isDaemonBackend && lower.contains("codex")) {
-                ExpressiveGroupedRow(
-                    shape = groupedItemShape(0, 1),
-                    onClick = {
-                        onDismiss()
-                        onSendCommand("/approvals")
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SheetLeadingIconBadge(
-                            icon = Icons.Rounded.Security,
-                            containerColor = cs.primaryContainer,
-                            contentColor = cs.onPrimaryContainer,
-                        )
-                        Text("/approvals 审批与沙箱模式", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    }
-                }
             }
 
             if (lower.contains("agy") || lower.contains("antigravity")) {
@@ -1188,46 +522,6 @@ fun ModeControlSheet(
                         },
                         modifier = Modifier.weight(1f),
                     )
-                }
-            }
-
-            // Optional Hook Approval Bridge entry (legacy non-daemon only)
-            if (onOpenApprovalBridge != null) {
-                ExpressiveGroupedRow(
-                    shape = groupedItemShape(0, 1),
-                    onClick = {
-                        onDismiss()
-                        onOpenApprovalBridge()
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SheetLeadingIconBadge(
-                            icon = Icons.Rounded.Security,
-                            containerColor = cs.secondaryContainer,
-                            contentColor = cs.onSecondaryContainer,
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Hook 审批桥接", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            Text(
-                                text = "结构化远程审批（Claude / Codex / Agy）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
                 }
             }
 
@@ -1358,7 +652,6 @@ fun ChatContextSheet(
     source: String,
     contextInfo: ChatContextInfoDto,
     quotas: List<QuotaBucketDto>,
-    creditsSummary: String = "",
     loadingQuotas: Boolean,
     onRefreshQuotas: () -> Unit,
     onDismiss: () -> Unit,
@@ -1570,9 +863,6 @@ fun ChatContextSheet(
                             QuotaProgressRow(q)
                         }
                     }
-                    if (creditsSummary.isNotBlank()) {
-                        ContextMetaRow("积分", "$creditsSummary G1 Credits")
-                    }
                 }
             }
 
@@ -1585,12 +875,10 @@ fun ChatContextSheet(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     ContextMetaRow("权限", permBadge)
                     val sourceLabel = when (source) {
-                        "agy_jsonl" -> "Agy 结构化记录"
-                        "claude_jsonl" -> "Claude 结构化记录"
-                        "codex_jsonl" -> "Codex 结构化记录"
-                        "cursor_jsonl" -> "Cursor 结构化记录"
-                        "awaiting_transcript" -> "新会话 · 等待首条对话"
-                        "terminal_parsed" -> "终端输出"
+                        "acp_daemon" -> "ACP"
+                        "codex_app_server" -> "Codex App Server"
+                        "claude_stream_json" -> "Claude Code"
+                        "new_session" -> "等待首条消息"
                         else -> source
                     }
                     ContextMetaRow("消息", "${contextInfo.turnCount} 条 · $sourceLabel")

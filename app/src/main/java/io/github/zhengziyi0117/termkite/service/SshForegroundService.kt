@@ -208,7 +208,7 @@ class SshForegroundService : Service() {
                 "TermKite 实况与灵动岛",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "SSH 后台保活、Herdr AI 运行进度与等待确认实况通知"
+                description = "SSH 后台保活、AI 运行进度与等待确认实况通知"
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)

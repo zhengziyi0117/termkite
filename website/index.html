@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TermKite 纸鸢 · Android SSH 终端与远程 AI 工作区</title>
-  <meta name="description" content="通过 SSH 连接你的开发机，在 Android 上继续 Codex、Claude Code 等 Herdr 会话，用 SFTP 编辑远程文件，在原生终端运行命令。开源，支持 Android 8.0+ ARM64。">
+  <meta name="description" content="通过 SSH 连接你的开发机，在 Android 上继续 Codex、Claude Code 等 AI 会话，用 SFTP 编辑远程文件，在原生终端运行命令。开源，支持 Android 8.0+ ARM64。">
   <meta name="theme-color" content="#f9faf2">
   <meta property="og:title" content="TermKite 纸鸢 · 把开发机装进口袋">
-  <meta property="og:description" content="Android SSH 终端、Herdr AI 对话和 SFTP 文件编辑。">
+  <meta property="og:description" content="Android SSH 终端、AI 对话和 SFTP 文件编辑。">
   <meta property="og:image" content="https://zhengziyi0117.github.io/termkite/assets/workspace.png">
   <meta property="og:image:alt" content="TermKite 工作区示意图，包含 AI 对话、远程文件和终端">
   <meta name="twitter:card" content="summary_large_image">
@@ -110,8 +110,8 @@
         <article>
           <svg><use href="#spark"/></svg>
           <h3 data-en="Resume an AI session">接着聊，再看它改了什么</h3>
-          <p data-en="Open a Herdr session or start Codex, Claude Code, Cursor or Antigravity. Expand a tool call to inspect its output, review a diff or respond to an approval request.">打开已有的 Herdr 会话，或在远端启动 Codex、Claude Code、Cursor 或 Antigravity。展开工具调用看输出，对照红绿差异检查改动，在对话里处理审批。</p>
-          <small>Herdr · Markdown · Git diff</small>
+          <p data-en="Start Codex, Claude Code, Cursor or Antigravity in a project folder. Return to a running TermKite session, inspect tool output and review approvals.">选择项目目录，启动 Codex、Claude Code、Cursor 或 Antigravity。重新连接后，回到仍在运行的纸鸢会话，查看工具输出、核对改动并处理审批。</p>
+          <small>ACP · App Server · stream-json</small>
         </article>
         <article>
           <svg><use href="#folder"/></svg>
@@ -132,13 +132,13 @@
         <div>
           <div class="eyebrow">02 / QUICK START</div>
           <h2 data-en="Connect your first host.">连上第一台主机</h2>
-          <p data-en="All you need for the terminal is an SSH account and a host reachable from your phone. Herdr is optional.">手机能访问主机，并且有可登录的 SSH 账号，就能用终端。只在使用 AI 工作区时需要 Herdr。</p>
+          <p data-en="For a terminal, all you need is an SSH account and a reachable host.">手机能访问主机，并且有可登录的 SSH 账号，就能用终端。</p>
           <a class="more" href="https://github.com/zhengziyi0117/termkite#readme" data-en="Read the project guide ↗">阅读项目指南 ↗</a>
         </div>
         <ol>
           <li><h3 data-en="Add the SSH connection">在「主机」点 ＋</h3><p data-en="Enter the host address, port (usually 22) and user. Select a password or SSH key, then save and connect.">填写 IP 或域名、端口（通常为 22）和用户名，选择密码或 SSH 私钥，点「保存并连接」。</p></li>
           <li><h3 data-en="Verify the host fingerprint">核对主机指纹</h3><p data-en="Compare the SHA-256 fingerprint with one from a trusted console or your administrator. Once connected, open Terminal and run pwd to see your working directory.">通过可信控制台或管理员核对 SSH 主机密钥的 SHA-256 指纹。确认一致后进入「终端」，输入 pwd 查看当前目录。</p></li>
-          <li><h3 data-en="Optional · Connect an AI tool">可选 · 接入 AI 会话</h3><p data-en="Install Herdr on the host and sign in to the CLI you use there. Open AI, refresh the session list and choose a session or start a conversation in your project folder.">在远端准备好 Herdr，并登录要用的 AI 命令行工具。打开「AI」刷新会话，选一个已有对话，或指定项目目录后新建对话。</p></li>
+          <li><h3 data-en="Optional · Connect an AI tool">可选 · 接入 AI 会话</h3><p data-en="For the current development build, install Python 3.8+ on the host and sign in to a supported CLI. TermKite sets up its session service over SSH.">当前开发版需要远端安装 Python 3.8+ 并登录支持的 AI 工具。纸鸢会通过 SSH 部署会话服务。打开「AI」选择项目目录即可开始。</p></li>
         </ol>
       </div>
     </section>
@@ -183,8 +183,8 @@
       <div><div class="eyebrow">04 / FAQ</div><h2 data-en="Common questions">常见问题</h2></div>
       <div>
         <details>
-          <summary data-en="Can I use SSH without Herdr?">没有 Herdr 也能用吗？</summary>
-          <p data-en="Yes. The terminal works over SSH, and file access requires the SFTP subsystem on your server. Herdr manages remote AI sessions. If none appear, check that the same SSH user can run Herdr and the AI CLI, then retry detection.">可以。终端只需 SSH，文件管理还需服务端启用 SFTP。Herdr 用来管理远端 AI 会话。找不到会话时，确认当前 SSH 用户能运行 Herdr 和对应的 AI 工具，再回到「AI」点「重测」。</p>
+          <summary data-en="Can I open an existing terminal session in AI?">能在 AI 里接管电脑上已有的终端吗？</summary>
+          <p data-en="The AI workspace lists sessions managed by the TermKite service. Open a project terminal for a separate SSH shell in the same folder. SSH and SFTP work independently of AI.">AI 工作区只列出纸鸢服务管理的会话。「打开项目终端」会在同一目录新建独立的 SSH 终端。没有 AI 环境也可以使用 SSH 和 SFTP。</p>
         </details>
         <details>
           <summary data-en="Where do my credentials and code go?">凭据和代码存放在哪里？</summary>

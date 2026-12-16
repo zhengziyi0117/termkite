@@ -1,3 +1,4 @@
+pub mod probe;
 pub mod protocol;
 
 use std::sync::Arc;
@@ -11,28 +12,38 @@ use serde_json::{json, Value};
 use tokio::sync::{watch, Mutex as AsyncMutex};
 
 use crate::agent_meta::HistorySessionItem;
-use crate::agents::HerdrChatSnapshot;
-use crate::approval_bridge::ApprovalDecisionResult;
-use crate::herdr_client::{HerdrDashboard, HerdrItem, HerdrOutput};
+use crate::agents::{AiChatSnapshot, AiDashboard, AiItem, ApprovalDecisionResult};
 use crate::ssh::{exec_on_handle, exec_on_handle_with_stdin, ClientHandler};
 
 use protocol::{
-    parse_launch_command, DaemonAttachedFrame, DaemonDashboardDto, DaemonEventFrame, DaemonHealth,
-    DaemonHistoryListDto, DaemonItemDto, DaemonLiveCache, DaemonRpcEnvelope, DaemonSnapshotDto,
+    DaemonAttachedFrame, DaemonDashboardDto, DaemonEventFrame, DaemonHealth, DaemonHistoryListDto,
+    DaemonItemDto, DaemonLiveCache, DaemonRpcEnvelope, DaemonSnapshotDto, LaunchRequest,
 };
 
-pub const DAEMON_VERSION: u32 = 2;
-pub const DAEMON_SCRIPT: &str = include_str!("script.py");
+pub const DAEMON_VERSION: u32 = 3;
+
+fn daemon_bundle() -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "__main__.py": include_str!("script.py"),
+        "tk_acp.py": include_str!("tk_acp.py"),
+        "tk_claude.py": include_str!("tk_claude.py"),
+        "tk_codex.py": include_str!("tk_codex.py"),
+        "tk_common.py": include_str!("tk_common.py"),
+        "tk_server.py": include_str!("tk_server.py"),
+        "tk_session.py": include_str!("tk_session.py"),
+    }))
+    .expect("daemon sources are UTF-8")
+}
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(35);
 const LIVE_CACHE_MAX_AGE: Duration = Duration::from_secs(8);
 
-fn daemon_path_prefix() -> &'static str {
-    r#"PATH="$PATH:/usr/bin:/usr/local/bin:/opt/homebrew/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.npm-global/bin:$HOME/bin:/snap/bin""#
+pub(crate) fn daemon_path_prefix() -> &'static str {
+    r#"PATH="$PATH:/usr/bin:/usr/local/bin:/opt/homebrew/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.npm-global/bin:$HOME/bin:$HOME/.gemini/antigravity-cli/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/snap/bin""#
 }
 
-fn daemon_script_path_expr() -> &'static str {
-    r#""$HOME/.cache/termkite/termkite_daemon.py""#
+fn daemon_script_path_expr() -> String {
+    format!(r#""$HOME/.cache/termkite/v{DAEMON_VERSION}/daemon.pyz""#)
 }
 
 pub(crate) async fn ensure_daemon_running(
@@ -43,53 +54,33 @@ pub(crate) async fn ensure_daemon_running(
     if guard.is_some_and(|ts| ts.elapsed() < Duration::from_secs(20)) {
         // Fast socket check only
         let check_cmd = format!(
-            "/bin/sh -c '{} && [ -S \"$HOME/.cache/termkite/daemon.sock\" ] && python3 {} --health >/dev/null 2>&1'",
+            "/bin/sh -c '{} && python3 {} --health >/dev/null 2>&1'",
             daemon_path_prefix(),
             daemon_script_path_expr(),
         );
-        if let Ok(out) = crate::ssh::exec_on_handle_status(handle, &check_cmd, Duration::from_secs(4)).await {
+        if let Ok(out) =
+            crate::ssh::exec_on_handle_status(handle, &check_cmd, Duration::from_secs(4)).await
+        {
             if out.exit_code == Some(0) {
                 return Ok(());
             }
         }
     }
 
-    let inspect_cmd = format!(
-        "/bin/sh -c 's={}; v=0; if [ -r \"$s\" ]; then v=$(sed -n \"s/^# TERMKITE_DAEMON_VERSION=//p\" \"$s\" | head -n 1); fi; printf \"VER=%s\\n\" \"${{v:-0}}\"'",
-        daemon_script_path_expr()
-    );
-    let installed_ver: u32 = exec_on_handle(handle, &inspect_cmd, Duration::from_secs(5))
-        .await
-        .ok()
-        .and_then(|out| {
-            out.lines()
-                .find_map(|l| l.trim().strip_prefix("VER="))
-                .and_then(|v| v.trim().parse::<u32>().ok())
-        })
-        .unwrap_or(0);
-
-    if installed_ver != DAEMON_VERSION {
-        // Best-effort graceful shutdown of older daemon before overwriting
-        if installed_ver > 0 {
-            let stop_req = br#"{"jsonrpc":"2.0","id":1,"method":"daemon/shutdown","params":{}}"#;
-            let stop_cmd = format!(
-                "/bin/sh -c '{} && [ -S \"$HOME/.cache/termkite/daemon.sock\" ] && python3 {} --rpc >/dev/null 2>&1 || true'",
-                daemon_path_prefix(),
-                daemon_script_path_expr(),
-            );
-            let _ = exec_on_handle_with_stdin(handle, &stop_cmd, stop_req, Duration::from_secs(3)).await;
-        }
-
-        let install_cmd = concat!(
-            r#"/bin/sh -c 'set -eu; "#,
-            r#"mkdir -p "$HOME/.cache/termkite" && chmod 700 "$HOME/.cache/termkite" && "#,
-            r#"umask 077 && tmp="$HOME/.cache/termkite/termkite_daemon.py.tmp.$$" && "#,
-            r#"cat > "$tmp" && chmod 700 "$tmp" && mv -f "$tmp" "$HOME/.cache/termkite/termkite_daemon.py"'"#
+    let inspect_cmd = format!("test -r {}", daemon_script_path_expr());
+    let installed =
+        crate::ssh::exec_on_handle_status(handle, &inspect_cmd, Duration::from_secs(5)).await?;
+    if installed.exit_code != Some(0) {
+        let install_cmd = format!(
+            "{} && python3 -c {} {}",
+            daemon_path_prefix(),
+            crate::ssh::shell_quote(include_str!("install.py")),
+            daemon_script_path_expr()
         );
         let res = exec_on_handle_with_stdin(
             handle,
-            install_cmd,
-            DAEMON_SCRIPT.as_bytes(),
+            &install_cmd,
+            &daemon_bundle(),
             Duration::from_secs(12),
         )
         .await?;
@@ -108,7 +99,8 @@ pub(crate) async fn ensure_daemon_running(
         daemon_path_prefix(),
         daemon_script_path_expr(),
     );
-    let started = crate::ssh::exec_on_handle_status(handle, &start_cmd, Duration::from_secs(8)).await?;
+    let started =
+        crate::ssh::exec_on_handle_status(handle, &start_cmd, Duration::from_secs(8)).await?;
     if let Some(code) = started.exit_code {
         if code != 0 {
             return Err(format!(
@@ -298,14 +290,19 @@ pub(crate) async fn fetch_dashboard(
     handle: &Handle<ClientHandler>,
     ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
-) -> Result<HerdrDashboard, String> {
+) -> Result<AiDashboard, String> {
     if let Some(cached) = live_cache.lock().fresh_dashboard(LIVE_CACHE_MAX_AGE) {
         return Ok(cached);
     }
-    let dto: DaemonDashboardDto =
-        daemon_rpc(handle, ensured_flag, "daemon/list_sessions", json!({}), Duration::from_secs(12))
-            .await?;
-    let dash = HerdrDashboard::from(dto);
+    let dto: DaemonDashboardDto = daemon_rpc(
+        handle,
+        ensured_flag,
+        "daemon/list_sessions",
+        json!({}),
+        Duration::from_secs(12),
+    )
+    .await?;
+    let dash = AiDashboard::from(dto);
     let now = Instant::now();
     live_cache.lock().dashboard = Some((now, dash.clone()));
     Ok(dash)
@@ -316,8 +313,11 @@ pub(crate) async fn fetch_chat_snapshot(
     ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
-) -> Result<HerdrChatSnapshot, String> {
-    if let Some(cached) = live_cache.lock().fresh_snapshot(target_id, LIVE_CACHE_MAX_AGE) {
+) -> Result<AiChatSnapshot, String> {
+    if let Some(cached) = live_cache
+        .lock()
+        .fresh_snapshot(target_id, LIVE_CACHE_MAX_AGE)
+    {
         return Ok(cached);
     }
     let dto: DaemonSnapshotDto = daemon_rpc(
@@ -328,7 +328,7 @@ pub(crate) async fn fetch_chat_snapshot(
         Duration::from_secs(12),
     )
     .await?;
-    let snap = HerdrChatSnapshot::from(dto);
+    let snap = AiChatSnapshot::from(dto);
     live_cache
         .lock()
         .snapshots
@@ -340,49 +340,44 @@ pub(crate) async fn create_session(
     handle: &Handle<ClientHandler>,
     ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
-    name: &str,
-    command: &str,
-    cwd: &str,
-) -> Result<String, String> {
-    let spec = parse_launch_command(name, command);
+    request: LaunchRequest,
+) -> Result<AiItem, String> {
+    if !matches!(
+        request.harness.as_str(),
+        "agy" | "claude" | "codex" | "cursor"
+    ) {
+        return Err("不支持该 AI 客户端".into());
+    }
     let dto: DaemonItemDto = daemon_rpc(
         handle,
         ensured_flag,
         "daemon/create_session",
-        json!({
-            "harness": spec.harness,
-            "permission_mode": spec.permission_mode,
-            "model": spec.model,
-            "resume_session_id": spec.resume_session_id,
-            "continue_last": spec.continue_last,
-            "name": name,
-            "title": name,
-            "command": command,
-            "cwd": cwd,
-        }),
+        json!(request),
         RPC_TIMEOUT,
     )
     .await?;
-    let item = HerdrItem::from(dto);
-    let created_id = item.id.clone();
+    let item = AiItem::from(dto);
+    if item.id.is_empty() {
+        return Err("会话缺少 ID".into());
+    }
     let now = Instant::now();
     let mut cache = live_cache.lock();
     let dash = cache.dashboard.get_or_insert_with(|| {
         (
             now,
-            HerdrDashboard {
+            AiDashboard {
                 version: format!("daemon-{DAEMON_VERSION}"),
                 running: true,
-                workspaces: vec!["Direct ACP".to_owned()],
+                workspaces: vec!["TermKite".to_owned()],
                 items: Vec::new(),
                 note: String::new(),
             },
         )
     });
     dash.0 = now;
-    dash.1.items.retain(|i| i.id != created_id);
-    dash.1.items.insert(0, item);
-    Ok(created_id)
+    dash.1.items.retain(|i| i.id != item.id);
+    dash.1.items.insert(0, item.clone());
+    Ok(item)
 }
 
 pub(crate) async fn send_input(
@@ -391,11 +386,7 @@ pub(crate) async fn send_input(
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
     text: &str,
-    submit: bool,
 ) -> Result<(), String> {
-    if !submit {
-        return Ok(());
-    }
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Ok(());
@@ -423,27 +414,21 @@ pub(crate) async fn send_input(
     Ok(())
 }
 
-pub(crate) async fn send_keys(
+pub(crate) async fn cancel_turn(
     handle: &Handle<ClientHandler>,
     ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
-    keys: &[String],
 ) -> Result<(), String> {
-    let wants_cancel = keys
-        .iter()
-        .any(|k| matches!(k.as_str(), "C-c" | "SIGINT" | "Escape" | "Esc"));
-    if wants_cancel {
-        let _: Value = daemon_rpc(
-            handle,
-            ensured_flag,
-            "daemon/cancel_turn",
-            json!({ "target_id": target_id }),
-            Duration::from_secs(8),
-        )
-        .await?;
-        live_cache.lock().snapshots.remove(target_id);
-    }
+    let _: Value = daemon_rpc(
+        handle,
+        ensured_flag,
+        "daemon/cancel_turn",
+        json!({ "target_id": target_id }),
+        Duration::from_secs(8),
+    )
+    .await?;
+    live_cache.lock().snapshots.remove(target_id);
     Ok(())
 }
 
@@ -517,29 +502,25 @@ pub(crate) async fn list_history(
         .collect())
 }
 
-pub(crate) async fn read_output(
-    handle: &Handle<ClientHandler>,
-    ensured_flag: &AsyncMutex<Option<Instant>>,
-    live_cache: &Mutex<DaemonLiveCache>,
-    target_id: &str,
-) -> Result<HerdrOutput, String> {
-    let snap = fetch_chat_snapshot(handle, ensured_flag, live_cache, target_id).await?;
-    let plain_text = snap
-        .messages
-        .iter()
-        .rev()
-        .find(|m| !m.text.is_empty())
-        .map(|m| m.text.clone())
-        .unwrap_or(snap.raw_tail);
-    Ok(HerdrOutput {
-        id: target_id.to_owned(),
-        plain_text,
-        complete: snap.status != "working",
-    })
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub(crate) fn is_daemon_request_id(request_id: &str) -> bool {
-    request_id.starts_with("acp:")
-        || request_id.starts_with("codex:")
-        || request_id.starts_with("claude:")
+    #[test]
+    fn embedded_daemon_includes_all_modules_and_matches_runtime_version() {
+        let bundle: Value = serde_json::from_slice(&daemon_bundle()).unwrap();
+        assert!(bundle["__main__.py"].is_string());
+        assert!(bundle["tk_common.py"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|line| line == format!("DAEMON_VERSION = {DAEMON_VERSION}")));
+        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/daemon")).unwrap() {
+            let name = file.unwrap().file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("tk_") && name.ends_with(".py") {
+                assert!(bundle[name.as_ref()].is_string(), "Missing module: {name}");
+            }
+        }
+    }
 }

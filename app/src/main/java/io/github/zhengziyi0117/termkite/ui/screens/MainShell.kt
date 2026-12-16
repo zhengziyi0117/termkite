@@ -96,8 +96,8 @@ fun MainShell(
     val fgsTimeoutNotice by sessionManager.fgsTimeoutNotice.collectAsStateWithLifecycle()
     val pendingHostKeyPrompt by sessionManager.pendingHostKeyPrompt.collectAsStateWithLifecycle()
     val pendingNotificationNav by sessionManager.pendingNotificationNav.collectAsStateWithLifecycle()
-    val herdrDashboards by sessionManager.herdrDashboards.collectAsStateWithLifecycle()
-    val activeConversationKey by sessionManager.activeHerdrConversationKey.collectAsStateWithLifecycle()
+    val aiDashboards by sessionManager.aiDashboards.collectAsStateWithLifecycle()
+    val activeConversationKey by sessionManager.activeAiConversationKey.collectAsStateWithLifecycle()
     val updateStatus by sessionManager.updateStatus.collectAsStateWithLifecycle()
     val pendingUpdatePrompt by sessionManager.pendingUpdatePrompt.collectAsStateWithLifecycle()
 
@@ -180,7 +180,7 @@ fun MainShell(
     }
 
     fun exitHostWorkspace() {
-        sessionManager.setActiveHerdrConversation(null, null)
+        sessionManager.setActiveAiConversation(null, null)
         workspaceHostId = null
         rootTab = RootTab.HOSTS
     }
@@ -189,12 +189,12 @@ fun MainShell(
     LaunchedEffect(workspaceHostId, sessions) {
         val hid = workspaceHostId ?: return@LaunchedEffect
         if (sessions.none { it.hostId == hid }) {
-            sessionManager.setActiveHerdrConversation(null, null)
+            sessionManager.setActiveAiConversation(null, null)
             workspaceHostId = null
         }
     }
 
-    LaunchedEffect(pendingNotificationNav, sessions, herdrDashboards) {
+    LaunchedEffect(pendingNotificationNav, sessions, aiDashboards) {
         val nav = pendingNotificationNav ?: return@LaunchedEffect
         val resolved = sessionManager.resolveValidNotificationTarget(nav)
         if (resolved != null) {
@@ -206,7 +206,7 @@ fun MainShell(
                 if (nav.openAi) {
                     hostTab = HostWorkspaceTab.AI
                     if (!targetItemId.isNullOrBlank()) {
-                        sessionManager.setActiveHerdrConversation(targetSessionId, targetItemId)
+                        sessionManager.setActiveAiConversation(targetSessionId, targetItemId)
                     }
                 } else {
                     hostTab = HostWorkspaceTab.TERMINAL
@@ -233,10 +233,10 @@ fun MainShell(
     val workspaceActiveSessionId = remember(workspacePrimarySession) {
         workspacePrimarySession?.sessionId
     }
-    val workspaceHerdrBadge = remember(workspacePrimarySession, herdrDashboards) {
+    val workspaceAiBadge = remember(workspacePrimarySession, aiDashboards) {
         val s = workspacePrimarySession ?: return@remember 0
-        val count = herdrDashboards[s.sessionId]?.items?.count { it.isAgent } ?: 0
-        if (count > 0) count else if (s.herdr.installed) 1 else 0
+        val count = aiDashboards[s.sessionId]?.items?.count { it.isAgent } ?: 0
+        if (count > 0) count else if (s.ai.installed) 1 else 0
     }
     val workspaceTerminalBadge = remember(workspaceSessions) {
         workspaceSessions.count { it.connected }
@@ -337,8 +337,8 @@ fun MainShell(
                             icon = {
                                 BadgedBox(
                                     badge = {
-                                        if (workspaceHerdrBadge > 0) {
-                                            Badge { Text("$workspaceHerdrBadge") }
+                                        if (workspaceAiBadge > 0) {
+                                            Badge { Text("$workspaceAiBadge") }
                                         }
                                     },
                                 ) {
@@ -473,7 +473,7 @@ fun MainShell(
                             RootTab.HOSTS -> HostsScreen(
                                 hosts = hosts,
                                 sessions = sessions,
-                                herdrDashboards = herdrDashboards,
+                                aiDashboards = aiDashboards,
                                 connectingHostIds = connectingHostIds,
                                 bannerError = bannerError,
                                 onClearError = sessionManager::clearError,
@@ -488,7 +488,7 @@ fun MainShell(
                                 onConnectHost = { host ->
                                     sessionManager.connect(host) { connected ->
                                         workspaceHostId = connected.hostId
-                                        hostTab = if (connected.herdr.installed) HostWorkspaceTab.AI else HostWorkspaceTab.TERMINAL
+                                        hostTab = if (connected.ai.installed) HostWorkspaceTab.AI else HostWorkspaceTab.TERMINAL
                                     }
                                 },
                                 onDisconnectHost = { hostId ->
@@ -496,7 +496,7 @@ fun MainShell(
                                         sessionManager.disconnect(it.sessionId)
                                     }
                                 },
-                                onOpenHerdr = { sessionId ->
+                                onOpenAi = { sessionId ->
                                     enterHostWorkspace(sessionId, HostWorkspaceTab.AI)
                                 },
                                 onOpenSftp = { sessionId ->
@@ -524,10 +524,10 @@ fun MainShell(
                         }
 
                         is ShellRoute.HostWorkspace -> when (route.tab) {
-                            HostWorkspaceTab.AI -> HerdrScreen(
+                            HostWorkspaceTab.AI -> AiScreen(
                                 sessions = sessions,
                                 selectedSessionId = workspaceActiveSessionId,
-                                dashboards = herdrDashboards,
+                                dashboards = aiDashboards,
                                 reconnectingHostIds = reconnectingHostIds,
                                 preferences = preferences,
                                 sessionManager = sessionManager,
@@ -538,24 +538,16 @@ fun MainShell(
                                 onReconnectSession = { deadSession ->
                                     sessionManager.reconnectSession(deadSession.sessionId, silent = false, isAuto = false)
                                 },
-                                onAttachRawTerminal = { session, targetId ->
-                                    sessionManager.setActiveHerdrConversation(null, null)
-                                    sessionManager.attachHerdrInNewTab(session, targetId) {
+                                onOpenProjectTerminal = { session, targetId ->
+                                    sessionManager.setActiveAiConversation(null, null)
+                                    sessionManager.openProjectTerminal(session, targetId) {
                                         workspaceHostId = session.hostId
                                         hostTab = HostWorkspaceTab.TERMINAL
                                     }
                                 },
                                 onOpenHostFiles = {
-                                    sessionManager.setActiveHerdrConversation(null, null)
+                                    sessionManager.setActiveAiConversation(null, null)
                                     hostTab = HostWorkspaceTab.FILES
-                                },
-                                onInstallHerdr = { session ->
-                                    val cmd = session.herdr.attachCommand.ifBlank {
-                                        "curl -fsSL https://herdr.dev/install.sh | sh"
-                                    }
-                                    sessionManager.selectSession(session.sessionId)
-                                    sessionManager.runCommandInSession(session.sessionId, cmd)
-                                    hostTab = HostWorkspaceTab.TERMINAL
                                 },
                                 onOpenHosts = ::exitHostWorkspace,
                             )
@@ -597,7 +589,7 @@ fun MainShell(
                                     }
                                 },
                                 onOpenHosts = ::exitHostWorkspace,
-                                onOpenHerdr = { hostTab = HostWorkspaceTab.AI },
+                                onOpenAi = { hostTab = HostWorkspaceTab.AI },
                                 onUpdateFontSize = { nextSize ->
                                     sessionManager.updatePreferences { it.copy(terminalFontSizeSp = nextSize) }
                                 },
@@ -628,7 +620,7 @@ fun MainShell(
                 if (connectNow) {
                     sessionManager.connect(saved) { connected ->
                         workspaceHostId = connected.hostId
-                        hostTab = if (connected.herdr.installed) HostWorkspaceTab.AI else HostWorkspaceTab.TERMINAL
+                        hostTab = if (connected.ai.installed) HostWorkspaceTab.AI else HostWorkspaceTab.TERMINAL
                     }
                 }
             },

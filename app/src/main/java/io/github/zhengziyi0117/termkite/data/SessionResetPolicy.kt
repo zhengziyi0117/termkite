@@ -1,7 +1,7 @@
 package io.github.zhengziyi0117.termkite.data
 
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
-import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
+import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.RustBridge
 
 sealed interface SessionResetGuard {
@@ -76,25 +76,25 @@ object SessionResetPolicy {
     }
 
     fun buildResetSnapshot(
-        previous: HerdrChatSnapshotDto?,
+        previous: AiChatSnapshotDto?,
         targetId: String,
         agentKind: String,
         cwd: String,
         fallbackPermissionMode: String,
-    ): HerdrChatSnapshotDto {
+    ): AiChatSnapshotDto {
         val prevCtx = previous?.context
         val effectiveCwd = cwd.ifBlank { prevCtx?.cwd.orEmpty() }
         val effectivePerm = prevCtx?.permissionMode.orEmpty().ifBlank { fallbackPermissionMode }
-        return HerdrChatSnapshotDto(
+        return AiChatSnapshotDto(
             targetId = targetId,
-            source = "awaiting_transcript",
+            source = "new_session",
             agentKind = agentKind.ifBlank { previous?.agentKind.orEmpty() },
             status = "idle",
             statusMessage = "",
             sessionTitle = "",
             sessionSummary = "",
             messages = emptyList(),
-            rawTail = previous?.rawTail.orEmpty(),
+
             context = ChatContextInfoDto(
                 model = prevCtx?.model.orEmpty(),
                 reasoningEffort = prevCtx?.reasoningEffort,

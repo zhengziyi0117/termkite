@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import py_compile
 import shutil
 import socket
@@ -222,8 +223,14 @@ class DaemonMockIntegrationTests(unittest.TestCase):
         env["TERMKITE_ACP_CMD_AGY"] = f"{sys.executable} {self.acp_py}"
         env["TERMKITE_CODEX_CMD"] = f"{sys.executable} {self.codex_py}"
         env["TERMKITE_CLAUDE_CMD"] = f"{sys.executable} {self.claude_py}"
+        src = Path(DAEMON_SCRIPT).parent
+        bundle = Path(self.tmp) / "deploy" / "daemon.pyz"
+        sources = {path.name: path.read_text() for path in src.glob("tk_*.py")}
+        sources["__main__.py"] = Path(DAEMON_SCRIPT).read_text()
+        subprocess.run([sys.executable, str(src / "install.py"), str(bundle)],
+                       input=json.dumps(sources), text=True, check=True, timeout=10)
         subprocess.check_call(
-            [sys.executable, DAEMON_SCRIPT, "--serve", "--daemonize", "--root", self.root_dir],
+            [sys.executable, str(bundle), "--serve", "--daemonize", "--root", self.root_dir],
             env=env,
             timeout=10,
         )
@@ -249,7 +256,22 @@ class DaemonMockIntegrationTests(unittest.TestCase):
         self.assertTrue(os.path.exists(sock_path))
         self.assertEqual(os.stat(sock_path).st_mode & 0o777, 0o600)
         health = rpc(self.root_dir, "daemon/health")
-        self.assertEqual(health["version"], 2)
+        self.assertEqual(health["version"], 3)
+
+    def test_scope_mismatch_does_not_resume_another_project(self):
+        for harness in ("agy", "codex"):
+            with self.subTest(harness=harness):
+                with self.assertRaisesRegex(RuntimeError, "当前项目"):
+                    rpc(self.root_dir, "daemon/create_session", {
+                        "harness": harness, "cwd": self.tmp, "continue_last": True,
+                    })
+        with self.assertRaisesRegex(RuntimeError, "目录不可用"):
+            rpc(self.root_dir, "daemon/create_session", {
+                "harness": "claude", "cwd": os.path.join(self.tmp, "missing"),
+            })
+        with self.assertRaisesRegex(RuntimeError, "Unsupported harness"):
+            rpc(self.root_dir, "daemon/create_session", {"harness": "other"})
+        self.assertEqual(rpc(self.root_dir, "daemon/list_sessions")["items"], [])
 
     def test_02_acp_streaming_disconnect_contiguous_replay_and_permissions(self):
         item = rpc(

@@ -14,11 +14,11 @@ class InlineMentionHelperTest {
         assertEquals("", root.subDirRel)
         assertEquals("Main", root.nameFilter)
 
-        val nested = InlineMentionHelper.findActiveMention("@app/src/Herdr")
+        val nested = InlineMentionHelper.findActiveMention("@app/src/Ai")
         assertNotNull(nested)
         assertEquals(0, nested!!.startIndex)
         assertEquals("app/src", nested.subDirRel)
-        assertEquals("Herdr", nested.nameFilter)
+        assertEquals("Ai", nested.nameFilter)
 
         // Email address without whitespace before '@' must not trigger file mention
         assertNull(InlineMentionHelper.findActiveMention("contact user@example.com"))
@@ -28,9 +28,9 @@ class InlineMentionHelperTest {
 
     @Test
     fun appliesFileAndDirectoryCompletionsCleanly() {
-        val m1 = InlineMentionHelper.findActiveMention("检查 @app/Her")!!
-        val appliedFile = InlineMentionHelper.applySelection("检查 @app/Her", m1, "HerdrScreen.kt", isDir = false)
-        assertEquals("检查 @app/HerdrScreen.kt ", appliedFile)
+        val m1 = InlineMentionHelper.findActiveMention("检查 @app/Ai")!!
+        val appliedFile = InlineMentionHelper.applySelection("检查 @app/Ai", m1, "AiScreen.kt", isDir = false)
+        assertEquals("检查 @app/AiScreen.kt ", appliedFile)
 
         val m2 = InlineMentionHelper.findActiveMention("@app")!!
         val appliedDir = InlineMentionHelper.applySelection("@app", m2, "app", isDir = true)

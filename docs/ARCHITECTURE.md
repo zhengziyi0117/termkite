@@ -17,33 +17,37 @@ TerminalSessionHost ⇄ RustBridge.kt（原始 PTY 字节流 drainOutput、输�
 
 RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有界原始字节缓冲）
                                               ├── SFTP
-                                              ├── 轻量总 Daemon（Unix Socket + 事件订阅）
-                                              ├── Hook 审批桥接（Herdr 回退）
-                                              └── Herdr RPC / JSONL（回退）
+                                              └── SSH exec ⇄ daemon.pyz ⇄ Unix socket
+                                                                   ├── Codex App Server
+                                                                   ├── Claude Code stream-json
+                                                                   └── ACP (agy / cursor-agent)
 ```
 
 | 工作内容 | Android 入口 | Rust 入口 |
 | --- | --- | --- |
 | 连接、主机与密钥 | [SessionManager](../app/src/main/java/io/github/zhengziyi0117/termkite/data/SessionManager.kt)、[SecureStore](../app/src/main/java/io/github/zhengziyi0117/termkite/data/SecureStore.kt) | [ssh.rs](../core/src/ssh.rs)、[keygen.rs](../core/src/keygen.rs) |
-| 聊天、工具详情、模型与额度 | [HerdrScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/HerdrScreen.kt)、[HerdrChatSheets](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/HerdrChatSheets.kt) | [探测](../core/src/herdr.rs)、[轻量总 Daemon](../core/src/daemon/mod.rs)、[Daemon 脚本](../core/src/daemon/script.py)、[RPC](../core/src/herdr_client.rs)、[记录解析](../core/src/agents/mod.rs)、[能力发现](../core/src/agent_meta.rs) |
+| 聊天、工具详情、模型与额度 | [AiScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/AiScreen.kt)、[AiChatSheets](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AiChatSheets.kt) | [探测](../core/src/daemon/probe.rs)、[部署与订阅](../core/src/daemon/mod.rs)、[协议](../core/src/daemon/protocol.rs)、[能力发现](../core/src/agent_meta.rs) |
 | 文件浏览、聊天中的文件链接 | [SftpScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SftpScreen.kt)、[Sora 编辑器](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/SoraCodeEditorView.kt) | [sftp.rs](../core/src/sftp.rs) |
 | 终端、快捷键栏、修饰键与链接识别 | [TermlibTerminalSurface](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/NativeTerminalView.kt)、[TerminalSessionHost](../app/src/main/java/io/github/zhengziyi0117/termkite/data/TerminalSessionHost.kt)、[ExtraKeysBar](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ExtraKeysBar.kt) | [ssh.rs](../core/src/ssh.rs) |
-| Hook 审批桥接 | [审批卡片和配置](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/HerdrChatSheets.kt) | [approval_bridge.rs](../core/src/approval_bridge.rs) |
+| 审批与提问 | [审批卡片](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ApprovalCard.kt)、[提问卡片](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AcpQuestionCard.kt) | [请求路由与过期处理](../core/src/daemon/tk_server.py) |
 | 应用更新 | [AppUpdateManager](../app/src/main/java/io/github/zhengziyi0117/termkite/data/AppUpdateManager.kt)、[AppUpdateSheet](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AppUpdateSheet.kt) | 仅 Android 端 |
 | 实况通知 | [SshForegroundService](../app/src/main/java/io/github/zhengziyi0117/termkite/service/SshForegroundService.kt)、[SettingsScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SettingsScreen.kt) | 复用会话状态和面板快照 |
 
 **跨语言变更** 同时核对 [RustBridge.kt](../app/src/main/java/io/github/zhengziyi0117/termkite/nativecore/RustBridge.kt) 的方法签名、DTO、序列化字段名和 [lib.rs](../core/src/lib.rs) 的 JNI 导出、返回值与错误封装。多数操作使用 JSON 响应，终端输入与 PTY 原始输出走字节数组（`drainOutput` 无输出时返回空值）。新增字段需测试缺失、空值和未知字段。用同一份脱敏样例覆盖两端。
 
-**协议边界** 先看探测结果的 backend。当远端存在 `python3` 与受支持的 AI CLI 时，`V5` 探测优先选中 `daemon`（通过 SSH stdin 向 `~/.cache/termkite/termkite_daemon.py` 发送 JSON-RPC 并维持单条 `--subscribe` 事件流，对外统一归一化 `agy` / `cursor-agent` / `codex` / `claude`）；未命中时回退 `herdr`（逐行 JSON）或 `core`（握手分帧 + `hc connect`）。新增事件订阅前先核对断线序号续读与快照校验。
+## AI 会话如何运行
 
-**演进说明** [轻量总 Daemon 与统一 ACP 架构规划](DIRECT_AGENT_PLAN.md) 已完成本地编码与单元测试验证，待 Android 真机 SSH 实连验证；过渡期已有 Herdr 窗口接管参考见 [Herdr 跨端会话与审批试验](HERDR_PLAN.md)。
+1. 新建和续接共用结构化请求，工具、权限模式、目录、续接 ID 与继续上次的标志分别传递。会话 ID 按原值处理，不拼成 CLI 命令。SSH 连接时探测 Python 3.8+ 和受支持的 CLI。普通 SSH 主机可独立使用终端与文件。AI 工作区不会读取 PTY、会话日志或终端菜单。
+2. Rust 将 [入口](../core/src/daemon/script.py) 和各模块嵌入原生库，按需通过 SSH stdin 交给[安装器](../core/src/daemon/install.py)。安装器原子替换 `~/.cache/termkite/v3/daemon.pyz`。服务监听同目录下权限为 `0600` 的 Unix socket，不开放 TCP 端口。不同版本隔离运行，旧任务不会被自动迁移或终止。
+3. [服务](../core/src/daemon/tk_server.py) 通过 JSON-RPC 处理会话操作，按 `target_id` 路由到对应适配器。订阅按序号重放内存中的近期事件，Rust 合并面板与快照，Android 在重连和刷新时核对状态。进程退出后内存快照消失。
+4. [公共会话](../core/src/daemon/tk_session.py) 统一消息、工具、用量、提问和审批数据。各适配器分别处理 [ACP](../core/src/daemon/tk_acp.py)、[Codex](../core/src/daemon/tk_codex.py) 和 [Claude](../core/src/daemon/tk_claude.py)。自动续接必须限定在指定目录，禁止跨项目猜测。打开项目终端会新建 SSH 标签页。
+5. 审批只接受当前请求的一次性 ID。并发工具请求按顺序呈现，提交前原子认领，10 分钟后拒绝或取消。ACP 只选明确匹配的 `allow_once` 或 `reject_once`。未知、重复或永久选项不能替代单次选择。Codex 权限配置请求暂时返回空授权，命令和文件变更走单次审批。
 
 ## 接入一个新的 AI CLI
 
-1. 在 [registry.rs](../core/src/agents/registry.rs) 登记可执行文件名、别名和能力。日志读取与 Hook 审批分别启用。Android 的 [HarnessCommandAdapter](../app/src/main/java/io/github/zhengziyi0117/termkite/data/HarnessCommandAdapter.kt) 负责启动命令和界面入口，两端用相同的正反例验证别名。
-2. 在 [session.rs](../core/src/agents/session.rs) 指定如何根据路径或会话 ID 定位日志。Claude 还允许当前项目目录下仅有一个候选文件的情况，每次读取都重新检查。匹配有歧义时等待绑定，禁止按修改时间猜测。
-3. 在 [adapters](../core/src/agents/adapters) 实现专用解码器。Claude、Codex、Agy 和 Cursor 分别处理自己的 JSONL 字段，把消息、工具结果和上下文压缩转换为 [事件](../core/src/agents/events.rs)。[Reducer](../core/src/agents/reducer.rs) 负责合并消息并关联调用和结果。退出码和失败标志优先，缺少可信结果时保留未知状态。用脱敏日志覆盖乱序、重复、失败、半行与会话切换。
-4. Gemini、Pi 和未注册的工具可走[终端文本解析](../core/src/agents/fallback/terminal.rs)。结构化提问（`pending_question`）统一经远端 Daemon（ACP `ask_question`、Codex `requestUserInput`、Claude `AskUserQuestion`）透出到 [AcpQuestionCard](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AcpQuestionCard.kt)；非 Daemon 会话遇到未支持的交互等待时，交给用户在终端确认。
+1. 在 [注册表](../core/src/agents/registry.rs) 与探测逻辑中声明可执行文件，并同步 Android 的启动选项和 Python 服务的路由。
+2. 使用 CLI 的结构化协议，明确支持的操作和失败状态。复用现有适配器或新增独立模块，将文件加入 `daemon_bundle()`。同步更新两端版本号和安装目录说明。
+3. 在 [模拟集成测试](../core/tests/test_daemon.py) 提供无外部依赖的进程样例，覆盖打包、断线重放和项目隔离。在[审批测试](../core/tests/test_approvals.py)覆盖错误决定、过期和重复提交。
 
 ## 选择状态的生命周期
 
@@ -58,14 +62,12 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 
 **多主机示例** A 和 B 都可能有名为 `pane-1` 的窗口。v3.10.0 已通过 `ConversationKeys.memoryKey(sessionId, targetId)` 隔离内存操作（附件、发件队列、活动会话），并通过 `ConversationKeys.draftKey(hostId, targetId)` 隔离持久化草稿；旧版无 `hostId::` 前缀的遗留草稿不会自动附着到错误会话。无法核实结构化日志归属时，聊天视图等待记录，用户仍可打开对应窗口的原始终端。
 
-## 模块拆分进度
+## 模块职责
 
-v3.10.0 已完成下列 4 个核心可单测模块的提取与迁移（覆盖 `app/src/test` JVM 回归测试与 `core` Rust 单元测试）：
-
-1. **统一文件编辑（已完成）。** 提取 `RemoteFileEditorController`，合并 `SftpScreen` 与 `ChatRemoteFileViewerSheet` 的加载、草稿、保存和失败重试逻辑，分离 `readError`/`saveError`，Rust 侧实现临时文件写入 + 完整性校验 + 权限保留 + `posix-rename@openssh.com` 原子替换及符号链接/非 UTF-8 只读保护。
-2. **隔离会话状态（已完成）。** 提取 `ConversationStateStore` 与 `SecureStorageCoordinator`，隔离多主机草稿/附件/发件队列，单次提交并在超时返回 `SEND_AMBIGUOUS` 时先对账不双发；凭据存储禁止明文降级回退并支持 SSH 主机指纹 TOFU/变更拦截。
-3. **合并面板刷新与通知路由（已完成）。** `SessionManager` 实现每主机 single-flight 面板请求去重与单调序号防覆盖，Rust `agents/session.rs` 实现按 inode/offset 的增量读取缓存；提取 `LiveIslandSelector` 保留跨主机真实来源、分离真实任务进度与上下文占用，预览改用独立通知 ID 并覆盖 Android 15 `onTimeout`。
-4. **隔离终端帧与收紧富文本沙箱（已完成）。** Rust `terminal.rs` 合并相邻同样式中文/宽字符 span（32×80 满屏中文由 1,280 降至 32 个 span），`NativeTerminalView` 将快照获取与 JSON 解码移出主线程并将 `sessionId` 纳入 PTY 尺寸缓存键；Mermaid 迁移至官方 `WebViewAssetLoader` + `securityLevel: 'strict'` 并禁止外部请求与导航。
+- `RemoteFileEditorController` 统一处理文件页和聊天链接的读取、草稿、保存与重试。
+- `ConversationStateStore` 按来源隔离草稿、附件和发送队列。结果不明时先对账，避免重复发送。
+- `SessionManager` 合并并发刷新。`LiveIslandSelector` 将通知路由到来源会话。
+- `TerminalSessionHost` 管理终端实例，`termlib` 负责仿真与渲染。AI 消息不经过这条路径。
 
 ## 对应的回归场景
 

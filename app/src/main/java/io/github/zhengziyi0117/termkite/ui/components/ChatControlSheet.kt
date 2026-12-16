@@ -86,8 +86,7 @@ fun ChatControlSheet(
     onOpenGitDiff: () -> Unit,
     onOpenResumeHistory: () -> Unit,
     onOpenHostFiles: () -> Unit,
-    onOpenRawTerminal: () -> Unit,
-    onOpenRawOutput: () -> Unit,
+    onOpenProjectTerminal: () -> Unit,
     onKillConversation: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -306,7 +305,7 @@ fun ChatControlSheet(
                         connected -> "SSH 已连接 · $hostAddress（点此重连）"
                         else -> "SSH 已断开 · 点此立即重新连接"
                     },
-                    shape = groupedItemShape(0, 4),
+                    shape = groupedItemShape(0, 3),
                     onClick = {
                         onDismiss()
                         onReconnectHost()
@@ -318,7 +317,7 @@ fun ChatControlSheet(
                     badgeTint = cs.onSecondaryContainer,
                     title = "浏览主机文件",
                     subtitle = "打开当前主机的 SFTP 文件管理器",
-                    shape = groupedItemShape(1, 4),
+                    shape = groupedItemShape(1, 3),
                     onClick = {
                         onDismiss()
                         onOpenHostFiles()
@@ -328,24 +327,12 @@ fun ChatControlSheet(
                     icon = Icons.Rounded.Terminal,
                     badgeBg = if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg,
                     badgeTint = SemanticColors.Violet,
-                    title = "打开原始终端",
-                    subtitle = "以 TTY 终端附着当前会话",
-                    shape = groupedItemShape(2, 4),
+                    title = "打开项目终端",
+                    subtitle = "在项目目录新建独立的 SSH 终端",
+                    shape = groupedItemShape(2, 3),
                     onClick = {
                         onDismiss()
-                        onOpenRawTerminal()
-                    },
-                )
-                ControlSheetRow(
-                    icon = Icons.Rounded.Description,
-                    badgeBg = cs.primaryContainer,
-                    badgeTint = cs.onPrimaryContainer,
-                    title = "查看原始输出",
-                    subtitle = "检查底层终端尾部输出日志",
-                    shape = groupedItemShape(3, 4),
-                    onClick = {
-                        onDismiss()
-                        onOpenRawOutput()
+                        onOpenProjectTerminal()
                     },
                 )
             }
