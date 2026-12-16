@@ -59,6 +59,6 @@
 ## 提交与发布
 
 - 保留 [Google Maven Central 镜像](settings.gradle.kts)。版本升级先检查依赖元数据和实际解析结果。保持 Release 的 R8 与资源压缩，按需添加最小保留规则。
-- 面向用户发布时递增 `versionCode` 和 `versionName`，同步相应功能清单、README、路线图与网站。提交前核对 `git diff --cached --stat`。
+- 打包默认是预览版：`./gradlew :app:assembleRelease` 使用 `3.14.1-preview`（`versionCode` 334，高于当前正式版 333）。只有用户明确说「正式包」时才加 `-Ptermkite.channel=stable`，并先把正式版 `versionCode` 加到高于已经发出的预览包。`main` 推送只更新滚动 Preview；`v*` tag 才发布正式版。面向正式版发布时同步功能清单、README、路线图与网站。提交前核对 `git diff --cached --stat`。
 - 按授权推送。先查看 [Android 工作流](.github/workflows/android.yml) 和 [Pages 工作流](.github/workflows/pages.yml) 的路径过滤。根目录 `AGENTS.md` 可能触发预览发布。只在确认纯文档且需要跳过构建时使用 `[skip ci]`，不要混入代码、构建或工作流变更。
 - 触发 Android 发布后跟踪该提交的 Actions 至成功，失败时排查失败步骤并修复。核实产物版本、实际字节数和签名，提供对应下载链接。滚动 [Preview APK](https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk) 会被后续构建替换。

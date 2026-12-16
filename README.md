@@ -145,6 +145,12 @@ cp core/target/aarch64-linux-android/release/libtermkite_core.so app/src/main/jn
 ./gradlew :app:testDebugUnitTest :app:assembleRelease
 ```
 
+这条命令打出的是预览版（版本名带 `-preview`，`versionCode` 高于当前正式版）。正式包需要明确指定渠道：
+
+```bash
+./gradlew :app:assembleRelease -Ptermkite.channel=stable
+```
+
 产物位于 `app/build/outputs/apk/release/app-release.apk`。本地默认使用调试签名，不能直接覆盖官方包。只修改官网时，可运行 `python3 -m http.server 8000 --directory website --bind 127.0.0.1`，访问 [本地预览](http://127.0.0.1:8000/)。
 
 ## 参与项目

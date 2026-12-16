@@ -102,7 +102,11 @@ jobs:
       - name: Run Android unit tests & Build Release APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
+          channel=preview
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            channel=stable
+          fi
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace -Ptermkite.channel="$channel"
 
       - name: Sign APK with TermKite preview keystore
         env:
@@ -142,7 +146,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          app_version="$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)"
+          app_version="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging TermKite-arm64.apk | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          app_code="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging TermKite-arm64.apk | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
           apk_size="$(du -h TermKite-arm64.apk | awk '{print $1}')"
           sha256="$(awk '{print $1}' TermKite-arm64.apk.sha256)"
           short_sha="${GITHUB_SHA::7}"
@@ -170,7 +175,7 @@ jobs:
           else
             tag="preview"
             notes="$(cat <<EOF
-          Rolling native Android ARM64 preview built from \`main\` (v${app_version}, commit \`${short_sha}\`, build #${GITHUB_RUN_NUMBER}).
+          Rolling native Android ARM64 preview built from \`main\` (v${app_version}, versionCode ${app_code}, commit \`${short_sha}\`, build #${GITHUB_RUN_NUMBER}).
 
           - **Architecture**: Pure Kotlin + Jetpack Compose Material 3 + ConnectBot \`termlib\` + Rust (\`russh\`)
           - **APK Size**: \`${apk_size}\`

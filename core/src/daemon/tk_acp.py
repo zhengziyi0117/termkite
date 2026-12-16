@@ -22,6 +22,29 @@ from tk_common import (
 from tk_session import JsonRpcStdioMixin, ManagedSession
 
 
+def cursor_acp_argv(exe: str, permission_mode: str, model: str = "") -> List[str]:
+    """Launch argv for `cursor-agent acp`.
+
+    cursor-agent 2026.12's ACP server only honors the parent `--force` flag
+    (Run Everything). `--yolo` is a separate option and still asks for every
+    tool, including reads. Parent flags must come before the `acp` subcommand.
+    `--auto-review` is accepted by the CLI but this ACP build does not read it.
+    """
+    cmd = [exe]
+    mode = (permission_mode or "default").strip().lower().replace("_", "-")
+    if mode == "yolo":
+        cmd.append("--force")
+    elif mode == "auto":
+        cmd.append("--auto-review")
+    elif mode == "plan":
+        cmd.append("--plan")
+    chosen = (model or "").strip()
+    if chosen:
+        cmd.extend(["--model", chosen])
+    cmd.append("acp")
+    return cmd
+
+
 class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
     """Standard ACP stdio adapter (agy acp, cursor-agent acp, and compatible CLIs)."""
 
@@ -71,10 +94,7 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             return cmd
         if self.harness == "cursor":
             exe = find_executable(("cursor-agent", "agent")) or "cursor-agent"
-            cmd = [exe, "acp"]
-            if self.permission_mode == "yolo":
-                cmd.append("--yolo")
-            return cmd
+            return cursor_acp_argv(exe, self.permission_mode, self._requested_model)
         raise ValueError(f"Unknown ACP harness: {self.harness}")
 
     def start(self, resume_session_id: str = "", continue_last: bool = False) -> None:

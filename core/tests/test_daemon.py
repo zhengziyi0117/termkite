@@ -704,5 +704,34 @@ class DaemonLiveSmokeTests(unittest.TestCase):
         rpc(self.root_dir, "daemon/close_session", {"target_id": item["id"]})
 
 
+class CursorAcpArgvTests(unittest.TestCase):
+    def test_yolo_uses_force_before_acp_subcommand(self):
+        import importlib.util
+
+        daemon_dir = os.path.dirname(DAEMON_SCRIPT)
+        sys.path.insert(0, daemon_dir)
+        acp_path = os.path.join(daemon_dir, "tk_acp.py")
+        spec = importlib.util.spec_from_file_location("tk_acp", acp_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(
+            mod.cursor_acp_argv("/usr/bin/cursor-agent", "yolo"),
+            ["/usr/bin/cursor-agent", "--force", "acp"],
+        )
+        self.assertEqual(
+            mod.cursor_acp_argv("agent", "auto", "gpt-5"),
+            ["agent", "--auto-review", "--model", "gpt-5", "acp"],
+        )
+        self.assertEqual(
+            mod.cursor_acp_argv("cursor-agent", "plan"),
+            ["cursor-agent", "--plan", "acp"],
+        )
+        self.assertEqual(
+            mod.cursor_acp_argv("cursor-agent", "default"),
+            ["cursor-agent", "acp"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

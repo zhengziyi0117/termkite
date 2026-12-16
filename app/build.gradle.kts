@@ -4,6 +4,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// preview: day-to-day packages. stable: only `-Ptermkite.channel=stable` (正式包).
+// The next stable versionCode must be higher than every preview already shipped.
+val termkiteChannel = (findProperty("termkite.channel") as String?)
+    ?.trim()
+    ?.lowercase()
+    ?.ifEmpty { null }
+    ?: "preview"
+val termkiteStable = termkiteChannel == "stable"
+
 android {
     namespace = "io.github.zhengziyi0117.termkite"
     compileSdk {
@@ -16,8 +25,13 @@ android {
         applicationId = "io.github.zhengziyi0117.termkite"
         minSdk = 26
         targetSdk = 35
-        versionCode = 333
-        versionName = "3.14.0"
+        if (termkiteStable) {
+            versionCode = 333
+            versionName = "3.14.0"
+        } else {
+            versionCode = 334
+            versionName = "3.14.1-preview"
+        }
 
         ndk {
             abiFilters += listOf("arm64-v8a")

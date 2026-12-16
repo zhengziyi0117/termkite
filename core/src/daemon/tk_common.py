@@ -7,7 +7,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
-DAEMON_VERSION = 3
+DAEMON_VERSION = 4
 RING_CAPACITY = 2000
 DEFAULT_ROOT = os.path.join(os.path.expanduser("~"), ".cache", "termkite", f"v{DAEMON_VERSION}")
 KNOWN_CONTEXT_WINDOWS = (
