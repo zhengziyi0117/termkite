@@ -200,7 +200,7 @@ fun SettingsScreen(
             // 2. Herdr AI Defaults (compact segmented controls)
             item(key = "sec_ai") {
                 Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-                ExpressiveSectionHeader("Herdr AI")
+                ExpressiveSectionHeader("AI 对话")
             }
             item(key = "ai_agent_mode") {
                 ExpressiveGroupedRow(shape = groupedItemShape(0, 2)) {

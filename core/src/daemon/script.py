@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# TERMKITE_DAEMON_VERSION=1
+# TERMKITE_DAEMON_VERSION=2
 """TermKite lightweight remote AI daemon.
 
 Exposes a unified local Unix domain socket (0600, zero TCP ports) speaking
@@ -35,7 +35,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
-DAEMON_VERSION = 1
+DAEMON_VERSION = 2
 RING_CAPACITY = 2000
 DEFAULT_ROOT = os.path.join(os.path.expanduser("~"), ".cache", "termkite")
 KNOWN_CONTEXT_WINDOWS = (
@@ -169,6 +169,127 @@ def normalize_tool_status(raw: Any) -> str:
     return "running" if not low else low
 
 
+def _strip_recommended_prefix(label: str) -> Tuple[str, bool]:
+    clean = label.strip()
+    if clean.lower().startswith("(recommended)"):
+        rest = clean[len("(recommended)"):].strip()
+        return (rest or clean, True)
+    return (clean, False)
+
+
+def normalize_pending_question(
+    request_id: str,
+    harness: str,
+    raw_questions: Any,
+    title: str = "",
+) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw_questions, list):
+        return None
+    items: List[Dict[str, Any]] = []
+    for idx, q in enumerate(raw_questions):
+        if not isinstance(q, dict):
+            continue
+        qtext = str(q.get("question") or "").strip()
+        if not qtext:
+            continue
+        qid = str(q.get("id") or f"q{idx + 1}")
+        header = str(q.get("header") or "").strip()
+        norm_opts: List[Dict[str, Any]] = []
+        raw_opts = q.get("options")
+        if isinstance(raw_opts, list):
+            for opt in raw_opts:
+                if isinstance(opt, str):
+                    lbl, rec = _strip_recommended_prefix(opt)
+                    if lbl:
+                        norm_opts.append({"label": lbl, "description": "", "recommended": rec})
+                elif isinstance(opt, dict):
+                    raw_lbl = str(opt.get("label") or opt.get("name") or "")
+                    lbl, rec_prefix = _strip_recommended_prefix(raw_lbl)
+                    if not lbl:
+                        continue
+                    desc = str(opt.get("description") or "").strip()
+                    rec = bool(opt.get("recommended")) or rec_prefix
+                    norm_opts.append({"label": lbl, "description": desc, "recommended": rec})
+        multi_select = bool(
+            q.get("is_multi_select") or q.get("multiSelect") or q.get("multi_select")
+        )
+        is_secret = bool(q.get("isSecret") or q.get("is_secret"))
+        if harness == "codex":
+            allow_other = bool(q.get("isOther") or q.get("is_other")) or len(norm_opts) == 0
+        else:
+            explicit_other = q.get("allow_other")
+            if explicit_other is False and norm_opts:
+                allow_other = False
+            else:
+                allow_other = True
+        items.append(
+            {
+                "id": qid,
+                "header": header,
+                "question": qtext,
+                "options": norm_opts,
+                "multi_select": multi_select,
+                "allow_other": allow_other,
+                "is_secret": is_secret,
+            }
+        )
+    if not items:
+        return None
+    return {
+        "request_id": request_id,
+        "harness": harness,
+        "title": title or ("请回答以下问题" if len(items) > 1 else "请选择或输入回复"),
+        "questions": items,
+    }
+
+
+def parse_question_answers(message: str, question_dto: Dict[str, Any]) -> Dict[str, List[str]]:
+    raw = (message or "").strip()
+    questions = question_dto.get("questions") or []
+    out: Dict[str, List[str]] = {}
+    if raw:
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict):
+            ans_obj = parsed.get("answers")
+            if isinstance(ans_obj, dict):
+                for k, v in ans_obj.items():
+                    key = str(k)
+                    if isinstance(v, list):
+                        vals = [str(item).strip() for item in v if str(item).strip()]
+                    elif isinstance(v, str) and v.strip():
+                        vals = [v.strip()]
+                    else:
+                        vals = []
+                    if vals:
+                        out[key] = vals
+            return out
+        for q in questions:
+            qid = str(q.get("id") or "")
+            if qid:
+                out[qid] = [raw]
+    return out
+
+
+def format_answers_for_prompt(answers_by_id: Dict[str, List[str]], question_dto: Dict[str, Any]) -> str:
+    questions = question_dto.get("questions") or []
+    if not questions:
+        return ""
+    if len(questions) == 1:
+        qid = str(questions[0].get("id") or "")
+        vals = [v.strip() for v in (answers_by_id.get(qid) or []) if v.strip()]
+        return ", ".join(vals)
+    lines: List[str] = []
+    for idx, q in enumerate(questions):
+        qid = str(q.get("id") or f"q{idx + 1}")
+        vals = [v.strip() for v in (answers_by_id.get(qid) or []) if v.strip()]
+        if vals:
+            lines.append(f"Q{idx + 1}: {', '.join(vals)}")
+    return "\n".join(lines)
+
+
 def compute_tps(output_tokens: int, duration_ms: int) -> float:
     if output_tokens < 4 or duration_ms < 200 or duration_ms > 600_000:
         return 0.0
@@ -288,6 +409,7 @@ class ManagedSession:
         self._turn_started_ms: Optional[int] = None
         self._msg_seq = 0
         self._active_approval: Optional[Dict[str, Any]] = None
+        self._active_question: Optional[Dict[str, Any]] = None
 
     def next_msg_id(self, prefix: str = "m") -> str:
         self._msg_seq += 1
@@ -357,7 +479,6 @@ class ManagedSession:
         status: str = "running",
     ) -> None:
         with self.lock:
-            msg = self.ensure_assistant_message()
             pos = self.tool_positions.get(call_id) if call_id else None
             if pos is not None:
                 m_idx, t_idx = pos
@@ -374,6 +495,7 @@ class ManagedSession:
                     if status:
                         tc["status"] = normalize_tool_status(status)
                     return
+            msg = self.ensure_assistant_message()
             idx = len(self.messages) - 1
             t_idx = len(msg["tools"])
             msg["tools"].append(
@@ -444,11 +566,21 @@ class ManagedSession:
                         if avg > 0:
                             self.context["avg_tokens_per_second"] = avg
 
+    def _effective_status_unlocked(self) -> Tuple[str, str]:
+        pending = self._active_approval
+        question = self._active_question
+        if pending:
+            return "waiting", f"等待审批 · {pending.get('tool_name', 'Tool')}"
+        if question:
+            return "waiting", "等待回答问题"
+        return self.status, self.status_message
+
     def to_item_dto(self) -> Dict[str, Any]:
         with self.lock:
             labels = {}
             if self.native_session_id:
                 labels["termkite.native_session_id"] = self.native_session_id
+            effective_status, effective_msg = self._effective_status_unlocked()
             return {
                 "id": self.target_id,
                 "name": self.harness,
@@ -460,8 +592,8 @@ class ManagedSession:
                 "pid": self.pid,
                 "is_agent": True,
                 "agent_kind": display_agent_name(self.harness),
-                "status": self.status,
-                "status_message": self.status_message,
+                "status": effective_status,
+                "status_message": effective_msg,
                 "progress": None,
                 "exit_code": self.exit_code,
                 "created_ms": self.created_ms,
@@ -471,10 +603,8 @@ class ManagedSession:
     def to_snapshot_dto(self) -> Dict[str, Any]:
         with self.lock:
             pending = self._active_approval
-            effective_status = "waiting" if pending else self.status
-            effective_msg = (
-                f"等待审批 · {pending.get('tool_name', 'Tool')}" if pending else self.status_message
-            )
+            question = self._active_question
+            effective_status, effective_msg = self._effective_status_unlocked()
             return {
                 "target_id": self.target_id,
                 "source": "acp_daemon",
@@ -486,8 +616,8 @@ class ManagedSession:
                 "messages": list(self.messages[-120:]),
                 "raw_tail": "",
                 "context": dict(self.context),
-                "interactive_prompt": None,
                 "pending_approval": dict(pending) if pending else None,
+                "pending_question": dict(question) if question else None,
                 "activities": [],
             }
 
@@ -612,6 +742,21 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
         self._available_modes: List[Dict[str, Any]] = []
         self._config_options: List[Dict[str, Any]] = []
         self._prompt_in_flight = False
+        self._pending_ask_tool_id = ""
+        self._tool_inputs: Dict[str, Any] = {}
+        self._turn_saw_usage_update = False
+        self._turn_tool_calls = 0
+        self._yolo_process = (self.permission_mode == "yolo")
+
+    def _clear_active_question(self) -> None:
+        req_id = ""
+        with self.lock:
+            if self._active_question:
+                req_id = str(self._active_question.get("request_id") or "")
+            self._active_question = None
+            self._pending_ask_tool_id = ""
+        if req_id:
+            self.daemon.remove_pending_by_id(req_id)
 
     def _spawn_cmd(self) -> List[str]:
         override_env = f"TERMKITE_ACP_CMD_{self.harness.upper()}"
@@ -626,7 +771,10 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             return cmd
         if self.harness == "cursor":
             exe = find_executable(("cursor-agent", "agent")) or "cursor-agent"
-            return [exe, "acp"]
+            cmd = [exe, "acp"]
+            if self.permission_mode == "yolo":
+                cmd.append("--yolo")
+            return cmd
         exe = find_executable((self.harness,)) or self.harness
         return [exe, "acp"]
 
@@ -737,7 +885,9 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             if isinstance(modes, dict):
                 self._available_modes = list(modes.get("availableModes") or [])
                 cur_mode = str(modes.get("currentModeId") or "")
-                if cur_mode:
+                if self._yolo_process:
+                    self.context["permission_mode"] = "yolo"
+                elif cur_mode:
                     self.context["permission_mode"] = cur_mode
             cfg = res.get("configOptions")
             if isinstance(cfg, list):
@@ -759,12 +909,18 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             elif cat in ("thought_level", "reasoning_effort") or "effort" in oid:
                 self.context["reasoning_effort"] = str(val)
             elif cat == "mode" or oid == "mode":
-                self.context["permission_mode"] = str(val)
+                if self._yolo_process:
+                    self.context["permission_mode"] = "yolo"
+                else:
+                    self.context["permission_mode"] = str(val)
 
     def _apply_initial_settings(self) -> None:
         if self._requested_model:
             self._try_set_model(self._requested_model)
-        if self.permission_mode and self.permission_mode != "default":
+        if self._yolo_process:
+            with self.lock:
+                self.context["permission_mode"] = "yolo"
+        elif self.permission_mode and self.permission_mode != "default":
             self._try_set_mode_by_intent(self.permission_mode)
 
     def _try_set_model(self, model_id: str) -> bool:
@@ -788,28 +944,37 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
     def _try_set_mode_by_intent(self, intent: str) -> bool:
         if not self.native_session_id:
             return False
-        low = intent.strip().lower()
-        candidates = []
+        low = intent.strip().lower().replace("_", "-")
+        exact: List[str] = []
+        partial: List[str] = []
         for m in self._available_modes:
             mid = str(m.get("id") or "")
-            mname = str(m.get("name") or "").lower()
-            if mid.lower() == low or low in mid.lower() or low in mname:
-                candidates.append(mid)
-            elif low == "yolo" and ("bypass" in mid.lower() or "skip" in mid.lower() or "yolo" in mname):
-                candidates.append(mid)
-            elif low == "auto" and ("auto" in mid.lower() or "accept" in mid.lower()):
-                candidates.append(mid)
+            mname = str(m.get("name") or "").lower().replace("_", "-")
+            mid_low = mid.lower()
+            if mid_low == low:
+                exact.append(mid)
+            elif low in mid_low or low in mname:
+                partial.append(mid)
+            elif low == "yolo" and ("bypass" in mid_low or "skip" in mid_low or "yolo" in mname):
+                partial.append(mid)
+            elif low == "auto" and ("auto" in mid_low and "accept" not in mid_low):
+                partial.append(mid)
+        candidates = exact + [c for c in partial if c not in exact]
         if not candidates:
             candidates = [low]
         for cand in candidates:
-            try:
-                self._call_rpc("session/set_mode", {"sessionId": self.native_session_id, "modeId": cand}, timeout=10.0)
-                with self.lock:
-                    self.context["permission_mode"] = cand
-                self.emit_update()
-                return True
-            except Exception:
-                continue
+            for method, params in (
+                ("session/set_mode", {"sessionId": self.native_session_id, "modeId": cand}),
+                ("session/set_config_option", {"sessionId": self.native_session_id, "configId": "mode", "value": cand}),
+            ):
+                try:
+                    self._call_rpc(method, params, timeout=10.0)
+                    with self.lock:
+                        self.context["permission_mode"] = cand
+                    self.emit_update()
+                    return True
+                except Exception:
+                    continue
         return False
 
     def _try_set_effort(self, effort: str) -> bool:
@@ -843,9 +1008,13 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
     def _reset_conversation(self) -> None:
         eff_cwd = self.cwd
         res = self._call_rpc("session/new", {"cwd": eff_cwd, "mcpServers": []}, timeout=20.0)
+        self._clear_active_question()
         with self.lock:
             self.messages.clear()
             self.tool_positions.clear()
+            self._tool_inputs.clear()
+            self._turn_saw_usage_update = False
+            self._turn_tool_calls = 0
             self._active_approval = None
             self.status = "idle"
             self.status_message = "已开启新会话"
@@ -888,12 +1057,15 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             threading.Thread(target=lambda: self._try_set_mode_by_intent(arg.lower()), daemon=True).start()
             return {"accepted": True, "control": "set_mode"}
 
+        self._clear_active_question()
         with self.lock:
             self.append_user_message(clean)
             self.status = "working"
             self.status_message = "正在思考…"
             self._turn_started_ms = now_ms()
             self._prompt_in_flight = True
+            self._turn_saw_usage_update = False
+            self._turn_tool_calls = 0
         self.emit_update("prompt_accepted")
 
         threading.Thread(target=self._run_prompt_turn, args=(clean,), daemon=True).start()
@@ -917,23 +1089,48 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
                 cw = int(usage.get("cachedWriteTokens") or 0)
                 out_tok = int(usage.get("outputTokens") or 0)
                 thought = int(usage.get("thoughtTokens") or 0)
+                total_tok = int(usage.get("totalTokens") or 0)
+                eff_out = (
+                    out_tok
+                    if (total_tok > 0 and (inp + cr + cw + out_tok) == total_tok)
+                    else (out_tok + thought)
+                )
                 total_ctx = inp + cr + cw
+                with self.lock:
+                    use_fallback_ctx = (
+                        not self._turn_saw_usage_update
+                        and self._turn_tool_calls == 0
+                        and total_ctx > 0
+                    )
                 self.update_usage(
-                    context_tokens=total_ctx if total_ctx > 0 else None,
+                    context_tokens=total_ctx if use_fallback_ctx else None,
                     turn_input=inp + cw,
                     turn_cache_read=cr,
-                    turn_output=out_tok + thought,
+                    turn_output=eff_out,
                     duration_ms=dur_ms,
                 )
             with self.lock:
                 self._prompt_in_flight = False
                 self._turn_started_ms = None
-                self.status = "done" if self.messages else "idle"
-                self.status_message = ""
-                for msg in self.messages[-2:]:
-                    for tc in msg.get("tools", []):
+                ask_pos = (
+                    self.tool_positions.get(self._pending_ask_tool_id)
+                    if self._pending_ask_tool_id
+                    else None
+                )
+                msg_count = len(self.messages)
+                start_m = max(0, msg_count - 2)
+                for m_idx in range(start_m, msg_count):
+                    for t_idx, tc in enumerate(self.messages[m_idx].get("tools", [])):
+                        if (m_idx, t_idx) == ask_pos:
+                            continue
                         if tc.get("status") == "running":
                             tc["status"] = "done"
+                if self._active_question is not None:
+                    self.status = "waiting"
+                    self.status_message = "等待回答问题"
+                else:
+                    self.status = "done" if self.messages else "idle"
+                    self.status_message = ""
             self.emit_update("turn_completed")
         except Exception as exc:
             with self.lock:
@@ -950,6 +1147,7 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             self._send_notification("session/cancel", {"sessionId": self.native_session_id})
         except Exception:
             pass
+        self._clear_active_question()
         with self.lock:
             self._prompt_in_flight = False
             self.status = "idle"
@@ -959,6 +1157,39 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
     def resolve_permission(
         self, req_record: Dict[str, Any], decision: str, message: str = ""
     ) -> Dict[str, Any]:
+        if req_record.get("kind") == "acp_ask_question":
+            dec = (decision or "answer").strip().lower()
+            if dec in ("deny", "cancel", "reject", "dismiss"):
+                with self.lock:
+                    self._active_question = None
+                    self._pending_ask_tool_id = ""
+                    if not self._prompt_in_flight:
+                        self.status = "done" if self.messages else "idle"
+                        self.status_message = ""
+                self.emit_update("question_dismissed")
+                return {
+                    "delivered": True,
+                    "status": "delivered",
+                    "message": "已关闭提问卡片，可在输入框回复",
+                }
+            q_dto = req_record.get("question") or {}
+            answers_by_id = parse_question_answers(message, q_dto)
+            prompt_text = format_answers_for_prompt(answers_by_id, q_dto)
+            if not prompt_text:
+                return {
+                    "delivered": False,
+                    "status": "invalid",
+                    "message": "回答内容不能为空",
+                }
+            with self.lock:
+                self._active_question = None
+                self._pending_ask_tool_id = ""
+            self.send_prompt(prompt_text)
+            return {
+                "delivered": True,
+                "status": "delivered",
+                "message": "已提交回答",
+            }
         rpc_id = req_record["rpc_id"]
         options = req_record.get("options") or []
         dec = (decision or "allow").strip().lower()
@@ -1035,6 +1266,7 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
                 self.proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        self._clear_active_question()
         with self.lock:
             self.status = "exited"
             self.exit_code = self.proc.returncode if self.proc else 0
@@ -1068,6 +1300,7 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
         rc = self.proc.poll()
         self._fail_all_pending_calls(f"ACP process exited ({rc})")
         if not self._closed:
+            self._clear_active_question()
             with self.lock:
                 self.status = "exited"
                 self.exit_code = rc
@@ -1097,20 +1330,69 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             name = str(upd.get("name") or upd.get("kind") or upd.get("title") or "Tool")
             title_sum = str(upd.get("title") or "")
             raw_in = upd.get("rawInput") or upd.get("args")
+            if kind == "tool_call":
+                with self.lock:
+                    self._turn_tool_calls += 1
+            if cid and isinstance(raw_in, dict):
+                with self.lock:
+                    self._tool_inputs[cid] = raw_in
             summary = title_sum or summarize_args(raw_in)
             in_detail = format_detail(raw_in) if raw_in is not None else ""
             raw_out = upd.get("rawOutput") if "rawOutput" in upd else upd.get("content")
             out_detail = format_detail(raw_out) if raw_out is not None else ""
             status = str(upd.get("status") or ("running" if kind == "tool_call" else ""))
             self.upsert_tool_call(cid, name, summary, in_detail, out_detail, status)
+
+            if name.strip().lower() in ("ask_question", "askuserquestion", "ask_user_question"):
+                raw_status = status.strip().lower()
+                if raw_status == "pending":
+                    with self.lock:
+                        q_source = raw_in if isinstance(raw_in, dict) else self._tool_inputs.get(cid)
+                    raw_qs = q_source.get("questions") if isinstance(q_source, dict) else None
+                    req_id = f"acp:q:{self.target_id}:{cid or uuid.uuid4().hex[:8]}"
+                    q_dto = normalize_pending_question(req_id, self.harness, raw_qs)
+                    if q_dto is not None:
+                        self._clear_active_question()
+                        with self.lock:
+                            self._active_question = q_dto
+                            self._pending_ask_tool_id = cid
+                            self.status = "waiting"
+                            self.status_message = "等待回答问题"
+                        self.daemon.register_pending_permission(
+                            req_id,
+                            {
+                                "target_id": self.target_id,
+                                "kind": "acp_ask_question",
+                                "tool_call_id": cid,
+                                "question": q_dto,
+                            },
+                        )
+                elif raw_status in ("completed", "done", "error", "failed", "cancelled", "canceled"):
+                    with self.lock:
+                        matches_active = self._active_question is not None and (
+                            not cid or self._pending_ask_tool_id in ("", cid)
+                        )
+                    if matches_active:
+                        self._clear_active_question()
             changed = True
         elif kind == "usage_update":
             used = upd.get("used")
             size = upd.get("size")
             cost = (upd.get("cost") or {}).get("amount") if isinstance(upd.get("cost"), dict) else None
+            ctx_tok: Optional[int] = None
+            if isinstance(used, (int, float)):
+                used_int = int(used)
+                if used_int > 0:
+                    with self.lock:
+                        self._turn_saw_usage_update = True
+                    ctx_tok = used_int
+                elif used_int == 0:
+                    with self.lock:
+                        if len(self.messages) == 0:
+                            ctx_tok = 0
             self.update_usage(
-                context_tokens=int(used) if isinstance(used, (int, float)) else None,
-                context_window=int(size) if isinstance(size, (int, float)) else None,
+                context_tokens=ctx_tok,
+                context_window=int(size) if isinstance(size, (int, float)) and int(size) > 0 else None,
                 cost_usd=float(cost) if isinstance(cost, (int, float)) else None,
             )
             changed = True
@@ -1122,7 +1404,7 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
                 changed = True
         elif kind == "current_mode_update":
             mid = str(upd.get("currentModeId") or "").strip()
-            if mid:
+            if mid and not self._yolo_process:
                 with self.lock:
                     self.context["permission_mode"] = mid
                 changed = True
@@ -1206,6 +1488,15 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
         self._requested_model = model
         self._active_turn_id = ""
         self._agent_item_ids: set[str] = set()
+
+    def _clear_active_question(self) -> None:
+        req_id = ""
+        with self.lock:
+            if self._active_question:
+                req_id = str(self._active_question.get("request_id") or "")
+            self._active_question = None
+        if req_id:
+            self.daemon.remove_pending_by_id(req_id)
 
     def _spawn_cmd(self) -> List[str]:
         override = os.environ.get("TERMKITE_CODEX_CMD", "").strip()
@@ -1342,7 +1633,16 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
                         self.context["context_window"] = infer_context_window(token)
             self.emit_update()
             return {"accepted": True, "control": "set_model"}
+        if cmd == "/mode" and arg:
+            mode_val = arg.split()[0].strip().lower().replace("_", "-")
+            if mode_val in ("default", "auto", "plan", "yolo"):
+                with self.lock:
+                    self.permission_mode = mode_val
+                    self.context["permission_mode"] = mode_val
+                self.emit_update()
+            return {"accepted": True, "control": "set_mode"}
 
+        self._clear_active_question()
         with self.lock:
             self.append_user_message(clean)
             self.status = "working"
@@ -1363,6 +1663,7 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
             },
             timeout=20.0,
         )
+        self._clear_active_question()
         with self.lock:
             thread = res.get("thread") or {}
             tid = str(thread.get("id") or "")
@@ -1411,6 +1712,7 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
                 self._call_rpc("turn/interrupt", {"threadId": tid, "turnId": turn_id}, timeout=8.0)
             except Exception:
                 pass
+        self._clear_active_question()
         with self.lock:
             self.status = "idle"
             self.status_message = "已发送中断"
@@ -1420,6 +1722,26 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
         self, req_record: Dict[str, Any], decision: str, message: str = ""
     ) -> Dict[str, Any]:
         rpc_id = req_record["rpc_id"]
+        if req_record.get("kind") == "codex_user_input":
+            dec = (decision or "answer").strip().lower()
+            q_dto = req_record.get("question") or {}
+            if dec in ("deny", "cancel", "reject", "dismiss"):
+                self._send_response(rpc_id, {"answers": {}})
+            else:
+                answers_by_id = parse_question_answers(message, q_dto)
+                mapped = {
+                    str(q.get("id") or ""): {"answers": answers_by_id.get(str(q.get("id") or ""), [])}
+                    for q in (q_dto.get("questions") or [])
+                    if q.get("id")
+                }
+                self._send_response(rpc_id, {"answers": mapped})
+            with self.lock:
+                self._active_question = None
+                self.status = "working"
+                self.status_message = "正在执行…"
+            self.emit_update("question_resolved")
+            return {"delivered": True, "status": "delivered", "message": "已提交回答"}
+
         dec = (decision or "allow").strip().lower()
         codex_dec = (
             "acceptForSession"
@@ -1464,6 +1786,7 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
                 self.proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        self._clear_active_question()
         with self.lock:
             self.status = "exited"
             self.exit_code = self.proc.returncode if self.proc else 0
@@ -1498,6 +1821,7 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
         rc = self.proc.poll()
         self._fail_all_pending_calls(f"Codex app-server exited ({rc})")
         if not self._closed:
+            self._clear_active_question()
             with self.lock:
                 self.status = "exited"
                 self.exit_code = rc
@@ -1579,12 +1903,14 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
             )
             changed = True
         elif method == "turn/completed":
+            self._clear_active_question()
             with self.lock:
                 self._turn_started_ms = None
                 self.status = "done" if self.messages else "idle"
                 self.status_message = ""
             changed = True
         elif method == "serverRequest/resolved":
+            self._clear_active_question()
             with self.lock:
                 self._active_approval = None
             changed = True
@@ -1639,6 +1965,29 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
             self.emit_update("permission_requested")
             return
 
+        if method == "item/tool/requestUserInput":
+            req_id = f"codex:q:{self.target_id}:{rpc_id}"
+            q_dto = normalize_pending_question(req_id, "codex", params.get("questions"))
+            if q_dto is None:
+                self._send_response(rpc_id, {"answers": {}})
+                return
+            self._clear_active_question()
+            with self.lock:
+                self._active_question = q_dto
+                self.status = "waiting"
+                self.status_message = "等待回答问题"
+            self.daemon.register_pending_permission(
+                req_id,
+                {
+                    "target_id": self.target_id,
+                    "kind": "codex_user_input",
+                    "rpc_id": rpc_id,
+                    "question": q_dto,
+                },
+            )
+            self.emit_update("question_requested")
+            return
+
         self._write_json_line(
             {
                 "jsonrpc": "2.0",
@@ -1669,6 +2018,16 @@ class ClaudeStreamAdapter(ManagedSession):
         self._closed = False
         self._resume_sid = ""
         self._continue_last = False
+        self._turn_last_step_ctx: Optional[int] = None
+
+    def _clear_active_question(self) -> None:
+        req_id = ""
+        with self.lock:
+            if self._active_question:
+                req_id = str(self._active_question.get("request_id") or "")
+            self._active_question = None
+        if req_id:
+            self.daemon.remove_pending_by_id(req_id)
 
     def _spawn_cmd(self) -> List[str]:
         override = os.environ.get("TERMKITE_CLAUDE_CMD", "").strip()
@@ -1745,11 +2104,13 @@ class ClaudeStreamAdapter(ManagedSession):
             threading.Thread(target=self._restart_clean, daemon=True).start()
             return {"accepted": True, "control": "reset"}
 
+        self._clear_active_question()
         with self.lock:
             self.append_user_message(clean)
             self.status = "working"
             self.status_message = "正在思考…"
             self._turn_started_ms = now_ms()
+            self._turn_last_step_ctx = None
         self.emit_update("prompt_accepted")
 
         self._write_line({"type": "user", "message": {"role": "user", "content": clean}})
@@ -1762,10 +2123,12 @@ class ClaudeStreamAdapter(ManagedSession):
                 self.proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        self._clear_active_question()
         with self.lock:
             self.messages.clear()
             self.tool_positions.clear()
             self._active_approval = None
+            self._turn_last_step_ctx = None
             self.native_session_id = ""
             self.context["session_id"] = ""
             self.status = "idle"
@@ -1778,7 +2141,9 @@ class ClaudeStreamAdapter(ManagedSession):
                 self.proc.send_signal(signal.SIGINT)
             except OSError:
                 pass
+        self._clear_active_question()
         with self.lock:
+            self._turn_last_step_ctx = None
             self.status = "idle"
             self.status_message = "已发送中断"
         self.emit_update("turn_cancelled")
@@ -1788,6 +2153,41 @@ class ClaudeStreamAdapter(ManagedSession):
     ) -> Dict[str, Any]:
         req_id = req_record["control_id"]
         dec = (decision or "allow").strip().lower()
+        if req_record.get("kind") == "claude_ask_question":
+            q_dto = req_record.get("question") or {}
+            if dec in ("deny", "cancel", "reject", "dismiss"):
+                resp_body: Dict[str, Any] = {
+                    "behavior": "deny",
+                    "message": message or "User cancelled question",
+                }
+            else:
+                answers_by_id = parse_question_answers(message, q_dto)
+                answers_map: Dict[str, str] = {}
+                for q in q_dto.get("questions") or []:
+                    qid = str(q.get("id") or "")
+                    qtext = str(q.get("question") or "")
+                    vals = answers_by_id.get(qid) or []
+                    if qtext and vals:
+                        answers_map[qtext] = ", ".join(vals)
+                updated_in = dict(req_record.get("tool_input") or {})
+                updated_in["answers"] = answers_map
+                resp_body = {"behavior": "allow", "updatedInput": updated_in}
+            self._write_line(
+                {
+                    "type": "control_response",
+                    "response": {
+                        "subtype": "success",
+                        "request_id": req_id,
+                        "response": resp_body,
+                    },
+                }
+            )
+            with self.lock:
+                self._active_question = None
+                self.status = "working"
+                self.status_message = "正在执行…"
+            self.emit_update("question_resolved")
+            return {"delivered": True, "status": "delivered", "message": "已提交回答"}
         allow = dec in ("allow", "allow_always", "accept", "approve", "always")
         payload = {
             "type": "control_response",
@@ -1817,6 +2217,7 @@ class ClaudeStreamAdapter(ManagedSession):
                 self.proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        self._clear_active_question()
         with self.lock:
             self.status = "exited"
             self.exit_code = self.proc.returncode if self.proc else 0
@@ -1842,11 +2243,13 @@ class ClaudeStreamAdapter(ManagedSession):
 
         rc = self.proc.poll()
         if not self._closed:
+            self._clear_active_question()
             with self.lock:
                 self.status = "exited"
                 self.exit_code = rc
                 self.status_message = f"进程已退出 ({rc})" if rc is not None else "进程已退出"
                 self._active_approval = None
+                self._turn_last_step_ctx = None
             self.daemon.remove_pending_for_target(self.target_id)
             self.emit_update("session_exited")
 
@@ -1892,6 +2295,17 @@ class ClaudeStreamAdapter(ManagedSession):
                         m = str(msg["model"])
                         self.context["model"] = m
                         self.context["context_window"] = infer_context_window(m)
+                usage = msg.get("usage")
+                if isinstance(usage, dict):
+                    step_ctx = (
+                        int(usage.get("input_tokens") or 0)
+                        + int(usage.get("cache_read_input_tokens") or 0)
+                        + int(usage.get("cache_creation_input_tokens") or 0)
+                    )
+                    if step_ctx > 0:
+                        with self.lock:
+                            self._turn_last_step_ctx = step_ctx
+                        self.update_usage(context_tokens=step_ctx)
                 for block in msg.get("content") or []:
                     if not isinstance(block, dict):
                         continue
@@ -1931,6 +2345,31 @@ class ClaudeStreamAdapter(ManagedSession):
             req = ev.get("request") or {}
             tool_name = str(req.get("tool_name") or "Tool")
             tool_input = req.get("input") or {}
+            if (
+                tool_name == "AskUserQuestion"
+                and isinstance(tool_input, dict)
+                and isinstance(tool_input.get("questions"), list)
+            ):
+                q_req_id = f"claude:q:{self.target_id}:{req_id}"
+                q_dto = normalize_pending_question(q_req_id, "claude", tool_input.get("questions"))
+                if q_dto is not None:
+                    self._clear_active_question()
+                    with self.lock:
+                        self._active_question = q_dto
+                        self.status = "waiting"
+                        self.status_message = "等待回答问题"
+                    self.daemon.register_pending_permission(
+                        q_req_id,
+                        {
+                            "target_id": self.target_id,
+                            "kind": "claude_ask_question",
+                            "control_id": req_id,
+                            "tool_input": tool_input,
+                            "question": q_dto,
+                        },
+                    )
+                    self.emit_update("question_requested")
+                    return
             request_id = f"claude:{self.target_id}:{req_id}"
             now = now_ms()
             approval_dto = {
@@ -1970,14 +2409,23 @@ class ClaudeStreamAdapter(ManagedSession):
             dur = int(ev.get("duration_ms") or 0) or (
                 max(0, now_ms() - self._turn_started_ms) if self._turn_started_ms else 0
             )
+            with self.lock:
+                last_step_ctx = self._turn_last_step_ctx
+                self._turn_last_step_ctx = None
+            ctx_tok = (
+                last_step_ctx
+                if last_step_ctx is not None
+                else ((inp + cr + cw) if (inp + cr + cw) > 0 else None)
+            )
             self.update_usage(
-                context_tokens=(inp + cr + cw) if (inp + cr + cw) > 0 else None,
+                context_tokens=ctx_tok,
                 turn_input=inp + cw,
                 turn_cache_read=cr,
                 turn_output=out_tok,
                 duration_ms=dur,
                 cost_usd=ev.get("total_cost_usd"),
             )
+            self._clear_active_question()
             with self.lock:
                 self._turn_started_ms = None
                 self.status = "done" if self.messages else "idle"
@@ -2026,6 +2474,12 @@ class TermKiteDaemon:
     def register_pending_permission(self, request_id: str, record: Dict[str, Any]) -> None:
         with self._lock:
             self._pending_permissions[request_id] = record
+
+    def remove_pending_by_id(self, request_id: str) -> None:
+        if not request_id:
+            return
+        with self._lock:
+            self._pending_permissions.pop(request_id, None)
 
     def remove_pending_for_target(self, target_id: str) -> None:
         with self._lock:
@@ -2141,7 +2595,11 @@ class TermKiteDaemon:
                     "status": "already_resolved",
                     "message": "审批请求已过期或已处理",
                 }
-            return sess.resolve_permission(rec, decision, message)
+            res = sess.resolve_permission(rec, decision, message)
+            if res.get("status") == "invalid":
+                with self._lock:
+                    self._pending_permissions[req_id] = rec
+            return res
 
         if method == "daemon/close_session":
             tid = str(params.get("target_id") or "")

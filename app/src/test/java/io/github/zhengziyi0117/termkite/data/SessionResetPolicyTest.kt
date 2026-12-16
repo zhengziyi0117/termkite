@@ -4,8 +4,8 @@ import io.github.zhengziyi0117.termkite.nativecore.BackgroundActivityDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import io.github.zhengziyi0117.termkite.nativecore.HerdrChatSnapshotDto
-import io.github.zhengziyi0117.termkite.nativecore.InteractivePromptDto
 import io.github.zhengziyi0117.termkite.nativecore.PendingApprovalDto
+import io.github.zhengziyi0117.termkite.nativecore.PendingQuestionDto
 import io.github.zhengziyi0117.termkite.nativecore.RustBridge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -139,7 +139,7 @@ class SessionResetPolicyTest {
                 permissionMode = "auto",
                 availableModels = listOf("gpt-5.4"),
             ),
-            interactivePrompt = InteractivePromptDto(title = "Old prompt"),
+            pendingQuestion = PendingQuestionDto(requestId = "acp:q:1", title = "Old question"),
             pendingApproval = PendingApprovalDto(requestId = "req-1"),
             activities = listOf(BackgroundActivityDto(id = "a1", title = "task")),
         )
@@ -159,7 +159,7 @@ class SessionResetPolicyTest {
         assertEquals("", reset.sessionSummary)
         assertTrue(reset.messages.isEmpty())
         assertTrue(reset.activities.isEmpty())
-        assertNull(reset.interactivePrompt)
+        assertNull(reset.pendingQuestion)
         assertNull(reset.pendingApproval)
         assertEquals("", reset.context.sessionId)
         assertEquals(0L, reset.context.contextTokens)

@@ -43,7 +43,7 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 1. 在 [registry.rs](../core/src/agents/registry.rs) 登记可执行文件名、别名和能力。日志读取与 Hook 审批分别启用。Android 的 [HarnessCommandAdapter](../app/src/main/java/io/github/zhengziyi0117/termkite/data/HarnessCommandAdapter.kt) 负责启动命令和界面入口，两端用相同的正反例验证别名。
 2. 在 [session.rs](../core/src/agents/session.rs) 指定如何根据路径或会话 ID 定位日志。Claude 还允许当前项目目录下仅有一个候选文件的情况，每次读取都重新检查。匹配有歧义时等待绑定，禁止按修改时间猜测。
 3. 在 [adapters](../core/src/agents/adapters) 实现专用解码器。Claude、Codex、Agy 和 Cursor 分别处理自己的 JSONL 字段，把消息、工具结果和上下文压缩转换为 [事件](../core/src/agents/events.rs)。[Reducer](../core/src/agents/reducer.rs) 负责合并消息并关联调用和结果。退出码和失败标志优先，缺少可信结果时保留未知状态。用脱敏日志覆盖乱序、重复、失败、半行与会话切换。
-4. Gemini、Pi 和未注册的工具可走[终端文本解析](../core/src/agents/fallback/terminal.rs)。[菜单识别](../core/src/agents/fallback/menu.rs) 独立处理当前输出。Hook 请求优先，点选或取消前由 [TerminalMenu.kt](../app/src/main/java/io/github/zhengziyi0117/termkite/data/TerminalMenu.kt) 核对新快照的会话、选项、光标和终端内容。只有等待状态时交给用户在终端确认。
+4. Gemini、Pi 和未注册的工具可走[终端文本解析](../core/src/agents/fallback/terminal.rs)。结构化提问（`pending_question`）统一经远端 Daemon（ACP `ask_question`、Codex `requestUserInput`、Claude `AskUserQuestion`）透出到 [AcpQuestionCard](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AcpQuestionCard.kt)；非 Daemon 会话遇到未支持的交互等待时，交给用户在终端确认。
 
 ## 选择状态的生命周期
 

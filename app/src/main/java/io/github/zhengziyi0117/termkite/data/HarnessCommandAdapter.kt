@@ -127,8 +127,18 @@ object HarnessCommandAdapter {
                 )
             }
 
-            "/permissions", "/approvals", "/mode" ->
+            "/permissions", "/approvals" ->
                 return HarnessCommandAction.OpenModeAndPermissions
+
+            "/mode" -> return if (args.isEmpty()) {
+                HarnessCommandAction.OpenModeAndPermissions
+            } else {
+                val norm = args.lowercase().replace("_", "-")
+                HarnessCommandAction.RunSilentControl(
+                    commandToSend = "/mode $norm",
+                    feedbackText = "已切换权限模式 → $norm",
+                )
+            }
 
             "/diff" ->
                 return HarnessCommandAction.OpenGitDiff
@@ -324,7 +334,12 @@ object HarnessCommandAdapter {
         return when (harness) {
             AgentHarness.AGY -> buildString {
                 append("agy")
-                if (permissionMode == AiPermissionMode.YOLO) append(" --dangerously-skip-permissions")
+                when (permissionMode) {
+                    AiPermissionMode.YOLO -> append(" --dangerously-skip-permissions")
+                    AiPermissionMode.AUTO -> append(" --mode auto")
+                    AiPermissionMode.PLAN -> append(" --mode plan")
+                    AiPermissionMode.DEFAULT -> Unit
+                }
                 append(" --conversation ")
                 append(safeId)
             }
@@ -371,7 +386,7 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/effort", "推理强度", "原生切换 Low / Med / High / xHigh / Max", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看工作区改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/resume", "历史会话", "从 Agy 历史记录一键恢复对话", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/permissions", "权限与模式", "Shift+Tab 切模式或新建 YOLO 会话", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/permissions", "权限与模式", "切换审批模式或新建 YOLO 会话", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/config", "Agy 配置", "查看 settings.json 配置详情", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/mcp", "MCP 服务器", "查看已配置的 MCP 服务状态", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/plugins", "已装插件", "查看 Agy 已安装插件", "原生面板", CommandExecutionMode.NATIVE_PANEL),
@@ -397,7 +412,7 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/fast", "Fast 模式", "静默开关 Claude Fast 极速输出", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看工作区改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/resume", "恢复会话", "从 Claude 历史记录一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/permissions", "权限策略", "Shift+Tab 切换审批模式", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/permissions", "权限策略", "查看或切换审批模式", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/config", "Claude 配置", "查看脱敏后的 settings.json", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/compact", "压缩上下文", "静默摘要历史节省 Token", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/new", "新建会话", "开启空白上下文的新对话（映射到 /clear）", "会话控制", CommandExecutionMode.SILENT_CONTROL),

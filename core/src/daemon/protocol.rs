@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent_meta::HistorySessionItem;
 use crate::agents::{
     Agent, BackgroundActivity, ChatContextInfo, ChatMessage, ChatToolCall, HerdrChatSnapshot,
+    PendingQuestion,
 };
 use crate::approval_bridge::PendingApproval;
 use crate::herdr_client::{HerdrDashboard, HerdrItem};
@@ -307,6 +308,8 @@ pub struct DaemonSnapshotDto {
     #[serde(default)]
     pub pending_approval: Option<PendingApproval>,
     #[serde(default)]
+    pub pending_question: Option<PendingQuestion>,
+    #[serde(default)]
     pub activities: Vec<DaemonActivityDto>,
 }
 
@@ -331,7 +334,7 @@ impl From<DaemonSnapshotDto> for HerdrChatSnapshot {
             messages: d.messages.into_iter().map(ChatMessage::from).collect(),
             raw_tail: d.raw_tail,
             context: ChatContextInfo::from(d.context),
-            interactive_prompt: None,
+            pending_question: d.pending_question,
             pending_approval: d.pending_approval,
             activities: d.activities.into_iter().map(BackgroundActivity::from).collect(),
         }
@@ -451,7 +454,8 @@ pub fn parse_launch_command(name: &str, command: &str) -> ParsedLaunchSpec {
                     let low = next.to_ascii_lowercase();
                     permission_mode = match low.as_str() {
                         "yolo" | "bypasspermissions" => "yolo",
-                        "auto" | "accept-edits" => "auto",
+                        "accept-edits" | "accept_edits" => "accept-edits",
+                        "auto" => "auto",
                         "plan" => "plan",
                         _ => "default",
                     }
@@ -535,7 +539,7 @@ impl DaemonLiveCache {
         self.dashboard = Some((
             now,
             HerdrDashboard {
-                version: "daemon-1".to_owned(),
+                version: format!("daemon-{}", super::DAEMON_VERSION),
                 running: true,
                 workspaces,
                 items,
@@ -569,7 +573,7 @@ impl DaemonLiveCache {
                 (
                     now,
                     HerdrDashboard {
-                        version: "daemon-1".to_owned(),
+                        version: format!("daemon-{}", super::DAEMON_VERSION),
                         running: true,
                         workspaces: vec!["Direct ACP".to_owned()],
                         items: Vec::new(),
@@ -685,6 +689,18 @@ mod tests {
                 continue_last: false,
             }
         );
+        assert_eq!(
+            parse_launch_command("agy", "agy --mode accept-edits --continue").permission_mode,
+            "accept-edits"
+        );
+        assert_eq!(
+            parse_launch_command("agy", "agy --mode auto").permission_mode,
+            "auto"
+        );
+        assert_eq!(
+            parse_launch_command("agy", "agy --mode plan").permission_mode,
+            "plan"
+        );
     }
 
     #[test]
@@ -703,6 +719,41 @@ mod tests {
         assert_eq!(snap.messages.len(), 1);
         assert_eq!(snap.context.model, "gemini-4");
         assert_eq!(snap.context.context_percent, -1);
+        assert!(snap.pending_question.is_none());
+
+        let raw_q_snap = r#"{
+            "target_id": "agy-1",
+            "status": "waiting",
+            "pending_question": {
+                "request_id": "acp:q:agy-1:c1",
+                "harness": "agy",
+                "title": "请回答以下问题",
+                "questions": [
+                    {
+                        "id": "q1",
+                        "question": "Pick one",
+                        "options": [{"label": "Opt A", "recommended": true}, {"label": "Opt B"}],
+                        "multi_select": false,
+                        "allow_other": true
+                    },
+                    {
+                        "id": "q2",
+                        "header": "Features",
+                        "question": "Pick many",
+                        "options": [{"label": "F1"}, {"label": "F2"}],
+                        "multi_select": true,
+                        "allow_other": true
+                    }
+                ]
+            }
+        }"#;
+        let q_dto: DaemonSnapshotDto = serde_json::from_str(raw_q_snap).unwrap();
+        let q_snap = HerdrChatSnapshot::from(q_dto);
+        let pq = q_snap.pending_question.expect("pending_question should decode");
+        assert_eq!(pq.request_id, "acp:q:agy-1:c1");
+        assert_eq!(pq.questions.len(), 2);
+        assert!(pq.questions[0].options[0].recommended);
+        assert!(pq.questions[1].multi_select);
 
         let raw_dash = r#"{"running": true, "items": [{"id": "agy-1", "is_agent": true}]}"#;
         let dash_dto: DaemonDashboardDto = serde_json::from_str(raw_dash).unwrap();

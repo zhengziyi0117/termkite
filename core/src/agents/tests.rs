@@ -2,7 +2,6 @@ use super::adapters::{
     agy::parse as parse_agy_jsonl_full, claude::parse as parse_claude_jsonl_full,
     codex::parse as parse_codex_jsonl_full, cursor::parse as parse_cursor_jsonl_full,
 };
-use super::fallback::menu::{looks_like_shell_prompt_header, parse_interactive_prompt};
 use super::session::{
     append_delta_window, resolve_transcript_locator, split_complete_lines_window,
     TranscriptLocator, TranscriptLocatorKind,
@@ -71,89 +70,6 @@ fn parses_agy_jsonl_and_status_bar() {
     assert_eq!(parsed.context.context_tokens, 125_500);
     assert_eq!(parsed.context.context_percent, 12);
     assert_eq!(parsed.context.output_tokens, 1335);
-}
-
-#[test]
-fn parses_tui_interactive_model_and_approval_menus() {
-    let approval = "\
-Do you want to run `cargo test`?
-❯ 1. Yes, allow once
-  2. Yes, allow for this session
-  3. No, cancel
-Use ↑/↓ to navigate, Enter to select, Esc to cancel";
-    let prompt = parse_interactive_prompt(approval).expect("should detect approval menu");
-    assert_eq!(prompt.title, "Do you want to run `cargo test`?");
-    assert_eq!(prompt.selected_index, 0);
-    assert_eq!(prompt.options.len(), 3);
-    assert_eq!(prompt.options[0].number_key, "1");
-    assert_eq!(prompt.options[1].label, "Yes, allow for this session");
-
-    let model_menu = "\
-Select model
-  gemini-4-neon-high
-❯ claude-opus-5-5-high
-  claude-sonnet-5-5-high
-Enter to confirm · Esc to cancel";
-    let m_prompt = parse_interactive_prompt(model_menu).expect("should detect model menu");
-    assert_eq!(m_prompt.selected_index, 1);
-    assert_eq!(m_prompt.options.len(), 3);
-    assert_eq!(m_prompt.options[1].label, "claude-opus-5-5-high");
-
-    // Normal idle prompt bar must NOT false-trigger!
-    let normal_idle = "\
-● Done!
-────────────────────────────────────────────────────────────
->
-────────────────────────────────────────────────────────────
-Gemini 4 Neon high · ~/RustProject · Context 12% used";
-    assert!(parse_interactive_prompt(normal_idle).is_none());
-
-    // Regression: fresh Agy startup screen with Starship zsh prompt + ASCII banner
-    // MUST NEVER trigger an interactive selector menu (both with and without bottom prompt bar).
-    let agy_startup_banner = "\
-tester in 🌐 test-box in ~/RustProject
-❯ agy --dangerously-skip-permissions
-
-      ▄▀▀▄        Antigravity CLI 1.5.13
-     ▀▀▀▀▀▀       dev@example.invalid (Google AI Ultra)
-    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
-   ▄▀▀    ▀▀▄     ~/RustProject
-  ▄▀▀      ▀▀▄
-
-⚠ Statusline Error
-  ⎿  ⚠ Statusline error:
-     command failed: exit status 127
-────────────────────────────────────────────────────────────────────────────────
-> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
-────────────────────────────────────────────────────────────────────────────────";
-    assert!(parse_interactive_prompt_for_status(agy_startup_banner, "idle").is_none());
-
-    let agy_mid_startup = "\
-tester in 🌐 test-box in ~/RustProject
-❯ agy --dangerously-skip-permissions
-
-      ▄▀▀▄        Antigravity CLI 1.5.13
-     ▀▀▀▀▀▀       dev@example.invalid (Google AI Ultra)
-    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
-   ▄▀▀    ▀▀▄     ~/RustProject
-  ▄▀▀      ▀▀▄";
-    assert!(parse_interactive_prompt_for_status(agy_mid_startup, "idle").is_none());
-
-    // Real Agy trust prompt MUST still be detected.
-    let agy_trust = "\
-Do you trust the contents of this project?
-❯ Yes, I trust this folder
-  No, exit
-↑/↓ Navigate · enter Confirm";
-    let trust = parse_interactive_prompt_for_status(agy_trust, "waiting")
-        .expect("should detect real trust prompt");
-    assert_eq!(trust.options.len(), 2);
-    assert_eq!(trust.selected_index, 0);
-    assert_eq!(trust.options[0].label, "Yes, I trust this folder");
-
-    assert!(looks_like_shell_prompt_header("user@host:~/project$ "));
-    assert!(looks_like_shell_prompt_header("[user@host project]$ "));
-    assert!(looks_like_shell_prompt_header("tester@mini % "));
 }
 
 #[test]

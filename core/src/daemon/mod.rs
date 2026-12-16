@@ -21,7 +21,7 @@ use protocol::{
     DaemonHistoryListDto, DaemonItemDto, DaemonLiveCache, DaemonRpcEnvelope, DaemonSnapshotDto,
 };
 
-pub const DAEMON_VERSION: u32 = 1;
+pub const DAEMON_VERSION: u32 = 2;
 pub const DAEMON_SCRIPT: &str = include_str!("script.py");
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(35);

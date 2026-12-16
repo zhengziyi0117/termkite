@@ -31,7 +31,7 @@
   - **严格会话绑定、增量读取与单次防重复发送** 结构化日志仅在精确路径或会话 ID（及 Claude 单文件目录）可核验时绑定，禁止按全局最新文件猜测，未绑定时等待记录，仍可打开原始终端。已绑定日志按 inode/offset 增量读取。Codex 同一消息的两路事件合并显示，用户连续发送的相同提问仍分别保留。草稿按 `hostId::targetId` 持久化、附件与发件队列按 `sessionId|targetId` 隔离，发送运行在独立长生命周期协程且超时后先对账绝不盲目双发，支持「发送中 / 已发送 / 超时待确认 / 失败恢复草稿与重试」状态。
   - **回复操作栏、用量指标与智能贴底** 每条 AI 回复支持一键复制并在操作栏右侧展示纯模型输出 Token 与生成速度 TPS（点击可展开输入/缓存/耗时明细，缺失可靠时间戳时不伪造速度）。顶栏在正常在线时仅以头像角标绿点指示连接、仅保留单个上下文占用圆环（低额度时附带角标提醒），断开或重连中再显式弹出状态胶囊。新消息到达时处于底部自动跟随，上滑翻阅历史时不抢滚动。
 - [x] **交互菜单、附件与远程文件联动**
-  - **原生交互式菜单捕捉（`NativeInteractiveMenuCard`）** 识别远端 CLI 的选择菜单，点选或取消前重新核对会话、菜单和光标。菜单已变化时不发送按键。只有等待提示而没有明确选项或 Hook 请求时，点「在终端确认」查看原文。
+  - **统一 ACP 结构化提问卡片（`AcpQuestionCard`）** 支持统一 Daemon 下的 `ask_question`、Codex `requestUserInput` 与 Claude `AskUserQuestion`，原生展示单选、多选、多题切换、推荐徽章与自定义输入；移除旧版终端菜单抓键逻辑，非 Daemon 会话等待时可点「在终端确认」查看原文。
   - **Hook 审批桥接** 远端需有 Python 3。按工具启用 Claude、Codex、Antigravity 或 Cursor。Claude / Codex 走 `PermissionRequest`，Antigravity 走 `PreToolUse`，Cursor 走 `beforeShellExecution` / `beforeMCPExecution`。没有租约、超时或交回终端时，各自 CLI 继续自己的确认；`--yolo` 不拦截。Cursor 写文件仍由终端菜单承接。核对请求与会话绑定、过期、断连、终端已处理、禁用与卸载路径。
   - **运行模式实时切换（`ModeControlSheet`）** 对话中随时切换审批模式、中断运行（`Ctrl+C`）或发送快捷控制键。
   - **会话上下文与额度面板（`ChatContextSheet`）** 以官方 M3E `LinearWavyProgressIndicator` 展示当前会话上下文占用、累计输入/缓存/输出 Token 与平均生成速度 TPS，并与下方账号配额池剩余额度明确分区。

@@ -511,7 +511,7 @@ private fun HostRowItem(
                     Box {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.AutoAwesome,
-                            contentDescription = "Herdr AI",
+                            contentDescription = "AI 对话",
                             containerColor = if (liveSession?.herdr?.installed == true) cs.tertiaryContainer else cs.surfaceContainerHighest,
                             contentColor = if (liveSession?.herdr?.installed == true) cs.onTertiaryContainer else cs.onSurfaceVariant,
                             size = 34.dp,

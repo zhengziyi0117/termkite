@@ -109,7 +109,7 @@ object SessionResetPolicy {
                 permissionMode = effectivePerm,
                 availableModels = prevCtx?.availableModels.orEmpty(),
             ),
-            interactivePrompt = null,
+            pendingQuestion = null,
             pendingApproval = null,
             activities = emptyList(),
         )

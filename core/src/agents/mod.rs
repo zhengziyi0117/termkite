@@ -18,10 +18,10 @@ use context::{
     detect_permission_mode_from_command, enrich_context_from_status_bar, normalize_permission_mode,
     tail_indicates_compacting,
 };
-use fallback::{menu::parse_interactive_prompt_for_status, terminal::parse_terminal_into_chat};
+use fallback::terminal::parse_terminal_into_chat;
 pub(crate) use registry::{is_structured_transcript_agent, Agent};
 use russh::client::Handle;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use session::{evaluate_reset_fence, try_read_jsonl_transcript_cached, ResetFenceOutcome};
 pub(crate) use session::{
     locator_key_for_item, reset_fence_from_item, title_binding, TranscriptCacheEntry,
@@ -97,20 +97,44 @@ pub struct ChatContextInfo {
     pub available_models: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct InteractiveOption {
-    pub index: usize,
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct QuestionOption {
+    #[serde(default)]
     pub label: String,
-    pub selected: bool,
-    pub number_key: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub recommended: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct InteractivePrompt {
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct QuestionItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub header: String,
+    #[serde(default)]
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<QuestionOption>,
+    #[serde(default)]
+    pub multi_select: bool,
+    #[serde(default)]
+    pub allow_other: bool,
+    #[serde(default)]
+    pub is_secret: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct PendingQuestion {
+    #[serde(default)]
+    pub request_id: String,
+    #[serde(default)]
+    pub harness: String,
+    #[serde(default)]
     pub title: String,
-    pub hint: String,
-    pub selected_index: usize,
-    pub options: Vec<InteractiveOption>,
+    #[serde(default)]
+    pub questions: Vec<QuestionItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -147,7 +171,7 @@ pub struct HerdrChatSnapshot {
     pub raw_tail: String,
     pub context: ChatContextInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub interactive_prompt: Option<InteractivePrompt>,
+    pub pending_question: Option<PendingQuestion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_approval: Option<crate::approval_bridge::PendingApproval>,
     #[serde(default)]
@@ -183,12 +207,9 @@ pub async fn fetch_chat_snapshot_cached(
         .map(|o| o.plain_text)
         .unwrap_or_default();
 
-    // A target can be reused within the dashboard TTL. Refresh its identity
-    // whenever the live output could offer an actionable menu.
-    let candidate = parse_interactive_prompt_for_status(&raw_tail, "idle");
     let item = match cached_item {
-        Some(i) if candidate.is_none() => Some(i),
-        _ => herdr_client::get_item(handle, probe, target_id)
+        Some(i) => Some(i),
+        None => herdr_client::get_item(handle, probe, target_id)
             .await
             .ok()
             .flatten(),
@@ -213,9 +234,6 @@ pub async fn fetch_chat_snapshot_cached(
         .and_then(title_binding)
         .map(|(_, _, id)| id)
         .unwrap_or_default();
-    let interactive_prompt = candidate.filter(|_| {
-        item.as_ref().is_some_and(|i| i.is_agent) && fallback::menu::accepts_input(&status)
-    });
 
     let current_locator_key = item.as_ref().and_then(locator_key_for_item);
     let active_fence = reset_fence.filter(|f| {
@@ -260,7 +278,7 @@ pub async fn fetch_chat_snapshot_cached(
                                 messages: Vec::new(),
                                 raw_tail,
                                 context: fenced_context,
-                                interactive_prompt,
+                                pending_question: None,
                                 pending_approval: None,
                                 activities: Vec::new(),
                             },
@@ -316,7 +334,7 @@ pub async fn fetch_chat_snapshot_cached(
                         messages: parsed.messages,
                         raw_tail,
                         context: parsed.context,
-                        interactive_prompt,
+                        pending_question: None,
                         pending_approval: None,
                         activities: parsed.activities,
                     },
@@ -367,7 +385,7 @@ pub async fn fetch_chat_snapshot_cached(
             messages,
             raw_tail,
             context,
-            interactive_prompt,
+            pending_question: None,
             pending_approval: None,
             activities: Vec::new(),
         },

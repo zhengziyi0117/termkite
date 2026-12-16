@@ -153,7 +153,6 @@ import io.github.zhengziyi0117.termkite.data.SessionResetPolicy
 import io.github.zhengziyi0117.termkite.data.SessionResetSendOutcome
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
 import io.github.zhengziyi0117.termkite.data.resolveChatProgressUiState
-import io.github.zhengziyi0117.termkite.data.verifiedMenuKeys
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
@@ -164,6 +163,7 @@ import io.github.zhengziyi0117.termkite.nativecore.HerdrItemDto
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
 import io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
+import io.github.zhengziyi0117.termkite.ui.components.AcpQuestionCard
 import io.github.zhengziyi0117.termkite.ui.components.ActiveBackgroundActivityStrip
 import io.github.zhengziyi0117.termkite.ui.components.AgentBrandAvatar
 import io.github.zhengziyi0117.termkite.ui.components.AttachmentActionSheet
@@ -196,7 +196,6 @@ import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
 import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.NativeHookApprovalCard
-import io.github.zhengziyi0117.termkite.ui.components.NativeInteractiveMenuCard
 import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
 import io.github.zhengziyi0117.termkite.ui.components.RemoteDirectoryPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.RemoteFilePickerSheet
@@ -213,6 +212,7 @@ import io.github.zhengziyi0117.termkite.ui.components.formatByteSize
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.looksLikeFilePath
 import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
+import io.github.zhengziyi0117.termkite.ui.components.permissionModeShortBadge
 import io.github.zhengziyi0117.termkite.ui.components.modelOptionsForAgent
 import io.github.zhengziyi0117.termkite.ui.components.parseFileLinkTarget
 import io.github.zhengziyi0117.termkite.ui.components.pickHeadlineQuota
@@ -311,7 +311,7 @@ fun HerdrScreen(
         ) {
             ExpressiveEmptyState(
                 icon = Icons.Rounded.AutoAwesome,
-                title = "连接主机开启 Herdr AI",
+                title = "连接主机开启 AI 对话",
                 actionLabel = "选择主机",
                 actionIcon = Icons.Rounded.Dns,
                 onAction = onOpenHosts,
@@ -349,12 +349,12 @@ fun HerdrScreen(
                     sessionManager.setActiveHerdrConversation(null, null)
                 }
             },
-            onStartNewYoloSession = { agentId, cwd ->
+            onStartNewSessionWithMode = { agentId, cwd, mode ->
                 cachedOpenedItem = null
                 sessionManager.setActiveHerdrConversation(null, null)
                 prefillNewChatAgent = agentId
                 prefillNewChatCwd = cwd
-                prefillNewChatPerm = AiPermissionMode.YOLO
+                prefillNewChatPerm = mode
                 showNewChatSheet = true
             },
             onResumeHistorySession = { harness, historyItem ->
@@ -883,7 +883,7 @@ private fun HerdrAiChatView(
     onOpenHostFiles: () -> Unit,
     onOpenRawTerminal: () -> Unit,
     onKillConversation: () -> Unit,
-    onStartNewYoloSession: (agentId: String, cwd: String) -> Unit,
+    onStartNewSessionWithMode: (agentId: String, cwd: String, mode: AiPermissionMode) -> Unit,
     onResumeHistorySession: (AgentHarness, HistorySessionDto) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -977,7 +977,21 @@ private fun HerdrAiChatView(
         resetClearedItemMeta -> ""
         else -> item.summary
     }
-    val effectivePermissionMode = contextInfo.permissionMode.ifBlank { capabilities?.defaultPermissionMode.orEmpty() }
+    val commandInferredMode = remember(item.command) {
+        val cmd = item.command.lowercase()
+        when {
+            cmd.contains("--dangerously-skip-permissions") ||
+                cmd.contains("--dangerously-bypass-approvals-and-sandbox") ||
+                cmd.contains("--yolo") -> "yolo"
+            cmd.contains("--mode plan") || cmd.contains("--permission-mode plan") || cmd.contains("--plan") -> "plan"
+            cmd.contains("--mode accept-edits") -> "accept-edits"
+            cmd.contains("--mode auto") || cmd.contains("--permission-mode auto") || cmd.contains("--full-auto") || cmd.contains("--auto-review") -> "auto"
+            else -> ""
+        }
+    }
+    val effectivePermissionMode = contextInfo.permissionMode
+        .ifBlank { commandInferredMode }
+        .ifBlank { capabilities?.defaultPermissionMode.orEmpty() }
     val codexModel = if (harness == AgentHarness.CODEX) CodexModelState.resolve(contextInfo, capabilities) else null
     val safeContextModel = contextInfo.model.takeUnless { ModelCatalogGrouper.isInternalWorkerModel(it) }.orEmpty()
     val activeModel = codexModel?.id ?: optimisticModelLabel?.takeIf { it.isNotBlank() }
@@ -1186,7 +1200,7 @@ private fun HerdrAiChatView(
                     connected = session.connected,
                     resetting = resettingSession,
                     liveStatus = liveStatus,
-                    hasPendingApproval = chatSnapshot?.pendingApproval != null,
+                    hasPendingApproval = chatSnapshot?.pendingApproval != null || chatSnapshot?.pendingQuestion != null,
                 )
                 if (guard is SessionResetGuard.Blocked) {
                     if (guard.shouldReconnect) onReconnect()
@@ -1471,12 +1485,7 @@ private fun HerdrAiChatView(
     }
 
     val contextPct = contextInfo.contextPercent.coerceIn(-1, 100)
-    val (permIcon, permLabel, permTint) = when (effectivePermissionMode.lowercase()) {
-        "yolo", "bypass" -> Triple(Icons.Rounded.Bolt, "YOLO", SemanticColors.Coral)
-        "plan" -> Triple(Icons.Rounded.Map, "规划", SemanticColors.Indigo)
-        "auto", "accept_edits" -> Triple(Icons.Rounded.AutoAwesome, "自动", SemanticColors.Emerald)
-        else -> Triple(Icons.Rounded.Security, "默认", cs.onSurfaceVariant)
-    }
+    val (permIcon, permLabel, permTint) = permissionModeShortBadge(effectivePermissionMode)
 
     Column(
         modifier = Modifier
@@ -1896,36 +1905,31 @@ private fun HerdrAiChatView(
         }
 
         val displayed = chatSnapshot
-        val activeInteractive = displayed?.interactivePrompt
-        var checkingMenu by remember(memKey) { mutableStateOf(false) }
-        if (activeHookApproval == null && displayed != null && activeInteractive != null) {
-            fun submitMenu(selection: Int?) {
-                if (checkingMenu || !session.connected) return
-                checkingMenu = true
-                scope.launch {
-                    try {
-                        val fresh = sessionManager.fetchHerdrChatSnapshot(session.sessionId, item.id).getOrNull()
-                        if (sessionManager.activeHerdrConversationKey.value != memKey) return@launch
-                        val keys = fresh?.let { verifiedMenuKeys(displayed, it, item.id, selection) }
-                        if (keys == null) {
-                            commandFeedback = "无法确认当前菜单，未发送按键，请在终端核对"
-                        } else {
-                            sessionManager.sendHerdrKeys(session.sessionId, item.id, keys)
-                                .onFailure { commandFeedback = "按键发送未确认，请在终端核对" }
-                            delay(350)
-                        }
-                        if (sessionManager.activeHerdrConversationKey.value == memKey) pollChat()
-                    } finally {
-                        checkingMenu = false
-                    }
-                }
+        val activeQuestion = displayed?.pendingQuestion
+        AnimatedVisibility(visible = activeHookApproval == null && activeQuestion != null) {
+            if (activeQuestion != null) {
+                AcpQuestionCard(
+                    question = activeQuestion,
+                    submitting = submittingApprovalId == activeQuestion.requestId,
+                    onSubmit = { answersJson ->
+                        submitHookApproval(
+                            requestId = activeQuestion.requestId,
+                            decision = "answer",
+                            message = answersJson,
+                            successFeedback = "已提交回答",
+                        )
+                    },
+                    onDismiss = {
+                        submitHookApproval(
+                            requestId = activeQuestion.requestId,
+                            decision = "cancel",
+                            successFeedback = "已关闭提问卡片",
+                        )
+                    },
+                )
             }
-            NativeInteractiveMenuCard(
-                prompt = activeInteractive,
-                onSelectOption = { submitMenu(it) },
-                onCancelEsc = { submitMenu(null) },
-            )
-        } else if (activeHookApproval == null && (liveStatus == "waiting" || liveStatus == "blocked")) {
+        }
+        if (activeHookApproval == null && activeQuestion == null && (liveStatus == "waiting" || liveStatus == "blocked")) {
             // A waiting state alone does not tell us which input the CLI expects.
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -1938,8 +1942,10 @@ private fun HerdrAiChatView(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onOpenRawTerminal, enabled = session.connected) {
-                    Text("在终端确认")
+                if (session.herdr.backend != "daemon") {
+                    TextButton(onClick = onOpenRawTerminal, enabled = session.connected) {
+                        Text("在终端确认")
+                    }
                 }
             }
         }
@@ -2590,27 +2596,20 @@ private fun HerdrAiChatView(
         ModeControlSheet(
             agentName = agentName,
             currentPermissionMode = effectivePermissionMode,
+            isDaemonBackend = session.herdr.backend == "daemon",
             onDismiss = { showModeSheet = false },
-            onSendKeys = { keys ->
-                commandFeedback = "已切换审批模式 (Shift+Tab)"
-                scope.launch {
-                    sessionManager.sendHerdrKeys(session.sessionId, item.id, keys)
-                    delay(400)
-                    pollChat()
-                }
-            },
             onSendCommand = { cmd -> executeHarnessInput(cmd, fromMenuClick = false) },
             onPrefillCommand = { prefill ->
                 sessionManager.updateChatDraft(session.hostId, item.id, prefill)
             },
-            onStartNewYoloSession = {
+            onStartNewSessionWithMode = { mode ->
                 val normalized = when {
                     agentName.contains("claude", ignoreCase = true) -> "claude"
                     agentName.contains("codex", ignoreCase = true) -> "codex"
                     agentName.contains("cursor", ignoreCase = true) -> "cursor"
                     else -> "agy"
                 }
-                onStartNewYoloSession(normalized, effectiveCwd)
+                onStartNewSessionWithMode(normalized, effectiveCwd, mode)
             },
             onOpenApprovalBridge = if (session.herdr.backend == "daemon") null else ({ showApprovalBridgeSheet = true }),
         )

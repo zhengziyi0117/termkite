@@ -97,6 +97,14 @@ class HarnessCommandAdapterTest {
             HarnessCommandAdapter.buildResumeCommand(AgentHarness.AGY, "abc-123", AiPermissionMode.YOLO),
         )
         assertEquals(
+            "agy --mode auto --conversation abc-123",
+            HarnessCommandAdapter.buildResumeCommand(AgentHarness.AGY, "abc-123", AiPermissionMode.AUTO),
+        )
+        assertEquals(
+            "agy --mode plan --conversation abc-123",
+            HarnessCommandAdapter.buildResumeCommand(AgentHarness.AGY, "abc-123", AiPermissionMode.PLAN),
+        )
+        assertEquals(
             "claude --permission-mode auto --resume sess-9",
             HarnessCommandAdapter.buildResumeCommand(AgentHarness.CLAUDE, "sess-9", AiPermissionMode.AUTO),
         )
@@ -104,6 +112,21 @@ class HarnessCommandAdapterTest {
             "codex resume codex-42 --full-auto",
             HarnessCommandAdapter.buildResumeCommand(AgentHarness.CODEX, "codex-42", AiPermissionMode.AUTO),
         )
+    }
+
+    @Test
+    fun modeCommandOpensPanelWithoutArgsAndRunsSilentlyWithArg() {
+        assertEquals(
+            HarnessCommandAction.OpenModeAndPermissions,
+            HarnessCommandAdapter.resolve(AgentHarness.AGY, "/mode"),
+        )
+        val autoMode = HarnessCommandAdapter.resolve(AgentHarness.AGY, "/mode auto")
+        assertTrue(autoMode is HarnessCommandAction.RunSilentControl)
+        assertEquals("/mode auto", (autoMode as HarnessCommandAction.RunSilentControl).commandToSend)
+
+        val acceptEdits = HarnessCommandAdapter.resolve(AgentHarness.AGY, "/mode accept_edits")
+        assertTrue(acceptEdits is HarnessCommandAction.RunSilentControl)
+        assertEquals("/mode accept-edits", (acceptEdits as HarnessCommandAction.RunSilentControl).commandToSend)
     }
 
     @Test

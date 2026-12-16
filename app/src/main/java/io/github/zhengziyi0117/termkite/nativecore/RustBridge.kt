@@ -123,19 +123,29 @@ data class ChatContextInfoDto(
 )
 
 @Serializable
-data class InteractiveOptionDto(
-    val index: Int = 0,
+data class QuestionOptionDto(
     val label: String = "",
-    val selected: Boolean = false,
-    @SerialName("number_key") val numberKey: String = "",
+    val description: String = "",
+    val recommended: Boolean = false,
 )
 
 @Serializable
-data class InteractivePromptDto(
+data class QuestionItemDto(
+    val id: String = "",
+    val header: String = "",
+    val question: String = "",
+    val options: List<QuestionOptionDto> = emptyList(),
+    @SerialName("multi_select") val multiSelect: Boolean = false,
+    @SerialName("allow_other") val allowOther: Boolean = false,
+    @SerialName("is_secret") val isSecret: Boolean = false,
+)
+
+@Serializable
+data class PendingQuestionDto(
+    @SerialName("request_id") val requestId: String = "",
+    val harness: String = "",
     val title: String = "",
-    val hint: String = "",
-    @SerialName("selected_index") val selectedIndex: Int = 0,
-    val options: List<InteractiveOptionDto> = emptyList(),
+    val questions: List<QuestionItemDto> = emptyList(),
 )
 
 @Serializable
@@ -287,7 +297,7 @@ data class HerdrChatSnapshotDto(
     val messages: List<ChatMessageDto> = emptyList(),
     @SerialName("raw_tail") val rawTail: String = "",
     val context: ChatContextInfoDto = ChatContextInfoDto(),
-    @SerialName("interactive_prompt") val interactivePrompt: InteractivePromptDto? = null,
+    @SerialName("pending_question") val pendingQuestion: PendingQuestionDto? = null,
     @SerialName("pending_approval") val pendingApproval: PendingApprovalDto? = null,
     val activities: List<BackgroundActivityDto> = emptyList(),
 )

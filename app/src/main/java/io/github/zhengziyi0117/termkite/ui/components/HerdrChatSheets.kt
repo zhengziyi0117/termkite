@@ -123,7 +123,6 @@ import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatToolCallDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredCommandDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredModelDto
-import io.github.zhengziyi0117.termkite.nativecore.InteractivePromptDto
 import io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto
 import io.github.zhengziyi0117.termkite.nativecore.PendingApprovalDto
 import io.github.zhengziyi0117.termkite.nativecore.QuotaBucketDto
@@ -152,7 +151,12 @@ fun buildAgentLaunchCommand(
         "custom" -> customCmd.trim()
         "agy" -> buildString {
             append("agy")
-            if (permissionMode == AiPermissionMode.YOLO) append(" --dangerously-skip-permissions")
+            when (permissionMode) {
+                AiPermissionMode.YOLO -> append(" --dangerously-skip-permissions")
+                AiPermissionMode.AUTO -> append(" --mode auto")
+                AiPermissionMode.PLAN -> append(" --mode plan")
+                AiPermissionMode.DEFAULT -> Unit
+            }
             if (continueLast) append(" --continue")
             if (m.isNotEmpty()) append(" --model $m")
         }
@@ -196,18 +200,35 @@ fun buildAgentLaunchCommand(
     }
 }
 
-fun permissionModeDisplay(rawMode: String): Triple<String, String, Color> = when (rawMode.lowercase()) {
-    "yolo", "bypass", "bypasspermissions", "never" ->
-        Triple("YOLO 全放开", "自动放行所有工具与命令", SemanticColors.Coral)
-    "auto", "full-auto" ->
-        Triple("自动审批", "自动批准常规编辑与安全命令", SemanticColors.Emerald)
-    "plan" ->
-        Triple("规划模式", "仅规划不改代码", SemanticColors.Indigo)
-    "accept_edits", "acceptedits" ->
-        Triple("自动改文件", "自动批准文件修改", SemanticColors.Violet)
-    else ->
-        Triple("标准审批", "执行前逐步确认", Color(0xFF94A3B8))
-}
+fun normalizePermissionModeKey(rawMode: String): String =
+    when (rawMode.trim().lowercase().replace("_", "-")) {
+        "yolo", "bypass", "bypasspermissions", "never" -> "yolo"
+        "auto", "full-auto" -> "auto"
+        "accept-edits", "acceptedits" -> "accept-edits"
+        "plan" -> "plan"
+        else -> "default"
+    }
+
+fun isYoloPermissionMode(rawMode: String): Boolean =
+    normalizePermissionModeKey(rawMode) == "yolo"
+
+fun permissionModeDisplay(rawMode: String): Triple<String, String, Color> =
+    when (normalizePermissionModeKey(rawMode)) {
+        "yolo" -> Triple("YOLO 全放开", "自动放行所有工具与命令", SemanticColors.Coral)
+        "auto" -> Triple("自动审批", "自动批准常规编辑与安全命令", SemanticColors.Emerald)
+        "plan" -> Triple("规划模式", "先规划方案再执行", SemanticColors.Indigo)
+        "accept-edits" -> Triple("自动改文件", "自动批准工作区文件修改", SemanticColors.Violet)
+        else -> Triple("标准审批", "执行前逐步确认", SemanticColors.Indigo)
+    }
+
+fun permissionModeShortBadge(rawMode: String): Triple<ImageVector, String, Color> =
+    when (normalizePermissionModeKey(rawMode)) {
+        "yolo" -> Triple(Icons.Rounded.Bolt, "YOLO", SemanticColors.Coral)
+        "plan" -> Triple(Icons.Rounded.Map, "规划", SemanticColors.Indigo)
+        "auto" -> Triple(Icons.Rounded.AutoAwesome, "自动", SemanticColors.Emerald)
+        "accept-edits" -> Triple(Icons.Rounded.Edit, "自动改文件", SemanticColors.Violet)
+        else -> Triple(Icons.Rounded.Security, "默认", SemanticColors.Indigo)
+    }
 
 fun mergeSlashCommands(
     agentKind: String,
@@ -888,130 +909,40 @@ fun ApprovalBridgeSheet(
     }
 }
 
-@Composable
-fun NativeInteractiveMenuCard(
-    prompt: InteractivePromptDto,
-    onSelectOption: (targetIndex: Int) -> Unit,
-    onCancelEsc: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val cs = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = cs.surfaceContainerHigh,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = cs.primary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = prompt.title.ifBlank { "选择一项" },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = cs.onSurface,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                ExpressiveIconButton(
-                    icon = Icons.Rounded.Close,
-                    contentDescription = "Esc",
-                    size = 32.dp,
-                    iconSize = 16.dp,
-                    onClick = onCancelEsc,
-                )
-            }
-
-            val items = prompt.options.take(10)
-            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
-                items.forEachIndexed { idx, opt ->
-                    ExpressiveGroupedRow(
-                        shape = groupedItemShape(idx, items.size),
-                        containerColor = if (opt.selected) cs.primaryContainer else cs.surfaceContainer,
-                        onClick = { onSelectOption(opt.index) },
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (opt.numberKey.isNotBlank()) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (opt.selected) cs.primary else cs.surfaceContainerHighest)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        text = opt.numberKey,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (opt.selected) cs.onPrimary else cs.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Text(
-                                text = opt.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (opt.selected) cs.onPrimaryContainer else cs.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (opt.selected) {
-                                Icon(
-                                    Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = cs.primary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModeControlSheet(
     agentName: String,
     currentPermissionMode: String,
+    isDaemonBackend: Boolean = true,
     onDismiss: () -> Unit,
-    onSendKeys: (List<String>) -> Unit,
     onSendCommand: (String) -> Unit,
     onPrefillCommand: (String) -> Unit,
-    onStartNewYoloSession: () -> Unit,
+    onStartNewSessionWithMode: (AiPermissionMode) -> Unit,
     onOpenApprovalBridge: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
+    val isDark = cs.background.luminance() < 0.5f
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val (badge, desc, accent) = permissionModeDisplay(currentPermissionMode)
+    val normMode = normalizePermissionModeKey(currentPermissionMode)
+    val isYoloNow = normMode == "yolo"
+    val (badgeIcon, _, _) = permissionModeShortBadge(normMode)
+    val (badge, desc, accent) = permissionModeDisplay(normMode)
     val lower = agentName.lowercase()
+
+    data class ModeChoiceRow(
+        val id: String,
+        val icon: ImageVector,
+        val badgeBg: Color,
+        val badgeTint: Color,
+        val title: String,
+        val subtitle: String,
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
-        val isYoloNow = currentPermissionMode.equals("yolo", ignoreCase = true)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1028,7 +959,7 @@ fun ModeControlSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 SheetLeadingIconBadge(
-                    icon = if (isYoloNow) Icons.Rounded.Bolt else Icons.Rounded.Security,
+                    icon = badgeIcon,
                     containerColor = accent.copy(alpha = 0.16f),
                     contentColor = accent,
                 )
@@ -1049,15 +980,73 @@ fun ModeControlSheet(
                 }
             }
 
-            // Agent-specific mode actions (uniform 14dp + 36dp badge + 12dp gap alignment)
-            when {
-                lower.contains("claude") -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+            if (isYoloNow) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (isDark) SemanticColors.CoralDarkBg else SemanticColors.CoralLightBg,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "当前会话以免审批模式启动，所有工具与命令将自动放行；如需恢复逐步确认，请新建标准审批会话。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurface,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    )
+                }
+            } else if (isDaemonBackend && (lower.contains("agy") || lower.contains("antigravity") || lower.contains("cursor"))) {
+                val choices = buildList {
+                    add(
+                        ModeChoiceRow(
+                            id = "default",
+                            icon = Icons.Rounded.Security,
+                            badgeBg = cs.primaryContainer,
+                            badgeTint = cs.onPrimaryContainer,
+                            title = "标准审批",
+                            subtitle = "执行前逐步确认",
+                        ),
+                    )
+                    if (lower.contains("agy") || lower.contains("antigravity")) {
+                        add(
+                            ModeChoiceRow(
+                                id = "accept-edits",
+                                icon = Icons.Rounded.Edit,
+                                badgeBg = if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg,
+                                badgeTint = SemanticColors.Violet,
+                                title = "自动改文件",
+                                subtitle = "自动批准工作区文件修改",
+                            ),
+                        )
+                    }
+                    add(
+                        ModeChoiceRow(
+                            id = "auto",
+                            icon = Icons.Rounded.AutoAwesome,
+                            badgeBg = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
+                            badgeTint = SemanticColors.Emerald,
+                            title = "自动审批",
+                            subtitle = "自动批准编辑与安全命令",
+                        ),
+                    )
+                    add(
+                        ModeChoiceRow(
+                            id = "plan",
+                            icon = Icons.Rounded.Map,
+                            badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
+                            badgeTint = SemanticColors.Indigo,
+                            title = "规划模式",
+                            subtitle = "先规划方案再执行",
+                        ),
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+                    choices.forEachIndexed { idx, choice ->
+                        val active = normMode == choice.id
                         ExpressiveGroupedRow(
-                            shape = groupedItemShape(0, 2),
+                            shape = groupedItemShape(idx, choices.size),
+                            containerColor = if (active) cs.primaryContainer else cs.surfaceContainer,
                             onClick = {
                                 onDismiss()
-                                onSendKeys(listOf("shift+tab"))
+                                onSendCommand("/mode ${choice.id}")
                             },
                         ) {
                             Row(
@@ -1068,186 +1057,141 @@ fun ModeControlSheet(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 SheetLeadingIconBadge(
-                                    icon = Icons.Rounded.Tune,
-                                    containerColor = cs.primaryContainer,
-                                    contentColor = cs.onPrimaryContainer,
+                                    icon = choice.icon,
+                                    containerColor = choice.badgeBg,
+                                    contentColor = choice.badgeTint,
                                 )
-                                Text("切换审批模式 (Shift+Tab)", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            }
-                        }
-                        ExpressiveGroupedRow(
-                            shape = groupedItemShape(1, 2),
-                            onClick = {
-                                onDismiss()
-                                onSendCommand("/permissions")
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                SheetLeadingIconBadge(
-                                    icon = Icons.Rounded.Security,
-                                    containerColor = cs.surfaceContainerHighest,
-                                    contentColor = cs.onSurfaceVariant,
-                                )
-                                Text("/permissions 权限菜单", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = choice.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = choice.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (active) cs.onPrimaryContainer.copy(alpha = 0.85f) else cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (active) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = cs.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
-
-                lower.contains("codex") -> {
-                    ExpressiveGroupedRow(
-                        shape = groupedItemShape(0, 1),
-                        onClick = {
-                            onDismiss()
-                            onSendCommand("/approvals")
-                        },
+            } else if (!isDaemonBackend && lower.contains("claude")) {
+                ExpressiveGroupedRow(
+                    shape = groupedItemShape(0, 1),
+                    onClick = {
+                        onDismiss()
+                        onSendCommand("/permissions")
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            SheetLeadingIconBadge(
-                                icon = Icons.Rounded.Security,
-                                containerColor = cs.primaryContainer,
-                                contentColor = cs.onPrimaryContainer,
-                            )
-                            Text("/approvals 审批与沙箱模式", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                        }
+                        SheetLeadingIconBadge(
+                            icon = Icons.Rounded.Security,
+                            containerColor = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer,
+                        )
+                        Text("/permissions 权限菜单", style = MaterialTheme.typography.titleSmall, maxLines = 1)
                     }
                 }
-
-                lower.contains("cursor") -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ExpressiveGroupedRow(
-                            shape = groupedItemShape(0, 1),
-                            onClick = {
-                                onDismiss()
-                                onSendKeys(listOf("shift+tab"))
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                SheetLeadingIconBadge(
-                                    icon = Icons.Rounded.Tune,
-                                    containerColor = cs.primaryContainer,
-                                    contentColor = cs.onPrimaryContainer,
-                                )
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("切换执行模式 (Shift+Tab)", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                    Text(
-                                        text = "切换 Agent / Plan / Ask 模式",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ModeActionPill(
-                                icon = Icons.Rounded.Map,
-                                label = "/plan",
-                                onClick = {
-                                    onDismiss()
-                                    onPrefillCommand("/plan ")
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
-
-                lower.contains("agy") || lower.contains("antigravity") -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ExpressiveGroupedRow(
-                            shape = groupedItemShape(0, 1),
-                            onClick = {
-                                onDismiss()
-                                onSendKeys(listOf("shift+tab"))
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                SheetLeadingIconBadge(
-                                    icon = Icons.Rounded.Tune,
-                                    containerColor = cs.primaryContainer,
-                                    contentColor = cs.onPrimaryContainer,
-                                )
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("循环切换审批模式 (Shift+Tab)", style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                    Text(
-                                        text = "在 Auto / Accept Edits / Plan 间原地切换",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-
-                        // Workflow prompt prefills (fills composer so user can type the task!)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ModeActionPill(
-                                icon = Icons.Rounded.Map,
-                                label = "/plan",
-                                onClick = {
-                                    onDismiss()
-                                    onPrefillCommand("/plan ")
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                            ModeActionPill(
-                                icon = Icons.Rounded.Bolt,
-                                label = "/boost",
-                                onClick = {
-                                    onDismiss()
-                                    onPrefillCommand("/boost ")
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                            ModeActionPill(
-                                icon = Icons.Rounded.Flag,
-                                label = "/goal",
-                                onClick = {
-                                    onDismiss()
-                                    onPrefillCommand("/goal ")
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+            } else if (!isDaemonBackend && lower.contains("codex")) {
+                ExpressiveGroupedRow(
+                    shape = groupedItemShape(0, 1),
+                    onClick = {
+                        onDismiss()
+                        onSendCommand("/approvals")
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        SheetLeadingIconBadge(
+                            icon = Icons.Rounded.Security,
+                            containerColor = cs.primaryContainer,
+                            contentColor = cs.onPrimaryContainer,
+                        )
+                        Text("/approvals 审批与沙箱模式", style = MaterialTheme.typography.titleSmall, maxLines = 1)
                     }
                 }
             }
 
-            // Optional Hook Approval Bridge entry
+            if (lower.contains("agy") || lower.contains("antigravity")) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ModeActionPill(
+                        icon = Icons.Rounded.Map,
+                        iconTint = SemanticColors.Indigo,
+                        label = "/plan",
+                        onClick = {
+                            onDismiss()
+                            onPrefillCommand("/plan ")
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ModeActionPill(
+                        icon = Icons.Rounded.Bolt,
+                        iconTint = SemanticColors.Amber,
+                        label = "/boost",
+                        onClick = {
+                            onDismiss()
+                            onPrefillCommand("/boost ")
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ModeActionPill(
+                        icon = Icons.Rounded.Flag,
+                        iconTint = SemanticColors.Emerald,
+                        label = "/goal",
+                        onClick = {
+                            onDismiss()
+                            onPrefillCommand("/goal ")
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else if (lower.contains("cursor")) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ModeActionPill(
+                        icon = Icons.Rounded.Map,
+                        iconTint = SemanticColors.Indigo,
+                        label = "/plan",
+                        onClick = {
+                            onDismiss()
+                            onPrefillCommand("/plan ")
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            // Optional Hook Approval Bridge entry (legacy non-daemon only)
             if (onOpenApprovalBridge != null) {
                 ExpressiveGroupedRow(
                     shape = groupedItemShape(0, 1),
@@ -1287,7 +1231,8 @@ fun ModeControlSheet(
                 }
             }
 
-            // Borderless compact YOLO launch row (aligned to exact same 14dp + 36dp + 12dp grid!)
+            // Borderless compact alternate-mode launch row (aligned to exact 14dp + 36dp + 12dp grid)
+            val targetMode = if (isYoloNow) AiPermissionMode.DEFAULT else AiPermissionMode.YOLO
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = cs.surfaceContainer,
@@ -1301,19 +1246,25 @@ fun ModeControlSheet(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     SheetLeadingIconBadge(
-                        icon = if (isYoloNow) Icons.Rounded.Add else Icons.Rounded.Bolt,
-                        containerColor = if (isYoloNow) cs.secondaryContainer else SemanticColors.Coral.copy(alpha = 0.16f),
-                        contentColor = if (isYoloNow) cs.onSecondaryContainer else SemanticColors.Coral,
+                        icon = if (isYoloNow) Icons.Rounded.Security else Icons.Rounded.Bolt,
+                        containerColor = if (isYoloNow) {
+                            cs.primaryContainer
+                        } else if (isDark) {
+                            SemanticColors.CoralDarkBg
+                        } else {
+                            SemanticColors.CoralLightBg
+                        },
+                        contentColor = if (isYoloNow) cs.onPrimaryContainer else SemanticColors.Coral,
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "YOLO 全放开新会话",
+                            text = if (isYoloNow) "标准审批新会话" else "YOLO 全放开新会话",
                             style = MaterialTheme.typography.titleSmall,
                             color = cs.onSurface,
                             maxLines = 1,
                         )
                         Text(
-                            text = "自动跳过所有审批确认",
+                            text = if (isYoloNow) "新建逐步确认审批的对话" else "自动跳过所有审批确认",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                             maxLines = 1,
@@ -1322,7 +1273,7 @@ fun ModeControlSheet(
                     FilledTonalButton(
                         onClick = {
                             onDismiss()
-                            onStartNewYoloSession()
+                            onStartNewSessionWithMode(targetMode)
                         },
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
@@ -1339,7 +1290,7 @@ fun ModeControlSheet(
 }
 
 @Composable
-private fun SheetLeadingIconBadge(
+internal fun SheetLeadingIconBadge(
     icon: ImageVector,
     containerColor: Color,
     contentColor: Color,
@@ -1366,6 +1317,7 @@ private fun ModeActionPill(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    iconTint: Color = MaterialTheme.colorScheme.onSecondaryContainer,
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
@@ -1384,7 +1336,7 @@ private fun ModeActionPill(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = cs.onSecondaryContainer,
+                tint = iconTint,
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(5.dp))

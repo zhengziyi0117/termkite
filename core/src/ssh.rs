@@ -895,7 +895,6 @@ impl SessionRegistry {
         } else {
             cached_item
                 .as_ref()
-                .filter(|_| snapshot.interactive_prompt.is_none())
                 .and_then(herdr_client::session_title_query_for_item)
                 .or_else(|| {
                     let sid = snapshot.context.session_id.trim();
@@ -971,7 +970,7 @@ impl SessionRegistry {
         ) {
             snapshot.status = "waiting".to_owned();
             snapshot.status_message = format!("等待审批 · {}", req.tool_name);
-            snapshot.interactive_prompt = None;
+            snapshot.pending_question = None;
             snapshot.pending_approval = Some(req);
         }
 

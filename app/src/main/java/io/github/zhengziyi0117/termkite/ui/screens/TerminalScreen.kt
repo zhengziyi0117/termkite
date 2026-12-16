@@ -367,7 +367,7 @@ fun TerminalScreen(
                 if (activeSession.herdr.installed) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.AutoAwesome,
-                        contentDescription = "Herdr AI",
+                        contentDescription = "AI 对话",
                         containerColor = cs.tertiaryContainer,
                         contentColor = cs.onTertiaryContainer,
                         size = 36.dp,

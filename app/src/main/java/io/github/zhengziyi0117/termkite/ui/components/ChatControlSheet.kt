@@ -94,12 +94,7 @@ fun ChatControlSheet(
     val isDark = cs.background.luminance() < 0.5f
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val (permIcon, permLabel, permTint) = when (permissionMode.lowercase()) {
-        "yolo", "bypass" -> Triple(Icons.Rounded.Bolt, "YOLO", SemanticColors.Coral)
-        "plan" -> Triple(Icons.Rounded.Map, "规划", SemanticColors.Indigo)
-        "auto", "accept_edits" -> Triple(Icons.Rounded.AutoAwesome, "自动", SemanticColors.Emerald)
-        else -> Triple(Icons.Rounded.Security, "默认", cs.onSurfaceVariant)
-    }
+    val (permIcon, permLabel, permTint) = permissionModeShortBadge(permissionMode)
 
     val usageSummary = buildString {
         if (contextPercent >= 0) append("${contextPercent}%")
@@ -238,8 +233,14 @@ fun ChatControlSheet(
                 if (showActivitiesRow) {
                     ControlSheetRow(
                         icon = Icons.Rounded.Hub,
-                        badgeBg = if (runningActivities > 0) cs.tertiaryContainer else cs.surfaceContainerHighest,
-                        badgeTint = if (runningActivities > 0) cs.onTertiaryContainer else cs.onSurfaceVariant,
+                        badgeBg = if (runningActivities > 0) {
+                            cs.tertiaryContainer
+                        } else if (isDark) {
+                            SemanticColors.IndigoDarkBg
+                        } else {
+                            SemanticColors.IndigoLightBg
+                        },
+                        badgeTint = if (runningActivities > 0) cs.onTertiaryContainer else SemanticColors.Indigo,
                         title = "Subagents / 后台任务",
                         subtitle = if (runningActivities > 0) {
                             "$runningActivities 运行中 · 共 $totalActivities 项"
@@ -255,8 +256,8 @@ fun ChatControlSheet(
                 }
                 ControlSheetRow(
                     icon = Icons.Rounded.Description,
-                    badgeBg = cs.secondaryContainer,
-                    badgeTint = cs.onSecondaryContainer,
+                    badgeBg = if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg,
+                    badgeTint = SemanticColors.Amber,
                     title = "工作区改动 (Diff)",
                     subtitle = "查看当前目录的 Git 变更",
                     shape = groupedItemShape(idx++, toolCount),
@@ -267,8 +268,8 @@ fun ChatControlSheet(
                 )
                 ControlSheetRow(
                     icon = Icons.Rounded.History,
-                    badgeBg = cs.surfaceContainerHighest,
-                    badgeTint = cs.onSurfaceVariant,
+                    badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
+                    badgeTint = SemanticColors.Indigo,
                     title = "恢复历史会话",
                     subtitle = "切换或续接该项目的过往对话",
                     shape = groupedItemShape(idx, toolCount),
@@ -313,8 +314,8 @@ fun ChatControlSheet(
                 )
                 ControlSheetRow(
                     icon = Icons.Rounded.FolderOpen,
-                    badgeBg = cs.surfaceContainerHighest,
-                    badgeTint = cs.onSurfaceVariant,
+                    badgeBg = cs.secondaryContainer,
+                    badgeTint = cs.onSecondaryContainer,
                     title = "浏览主机文件",
                     subtitle = "打开当前主机的 SFTP 文件管理器",
                     shape = groupedItemShape(1, 4),
@@ -325,8 +326,8 @@ fun ChatControlSheet(
                 )
                 ControlSheetRow(
                     icon = Icons.Rounded.Terminal,
-                    badgeBg = cs.surfaceContainerHighest,
-                    badgeTint = cs.onSurfaceVariant,
+                    badgeBg = if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg,
+                    badgeTint = SemanticColors.Violet,
                     title = "打开原始终端",
                     subtitle = "以 TTY 终端附着当前会话",
                     shape = groupedItemShape(2, 4),
@@ -337,8 +338,8 @@ fun ChatControlSheet(
                 )
                 ControlSheetRow(
                     icon = Icons.Rounded.Description,
-                    badgeBg = cs.surfaceContainerHighest,
-                    badgeTint = cs.onSurfaceVariant,
+                    badgeBg = cs.primaryContainer,
+                    badgeTint = cs.onPrimaryContainer,
                     title = "查看原始输出",
                     subtitle = "检查底层终端尾部输出日志",
                     shape = groupedItemShape(3, 4),
@@ -358,7 +359,7 @@ fun ChatControlSheet(
                 badgeTint = cs.onErrorContainer,
                 title = "结束对话",
                 titleColor = cs.error,
-                subtitle = "终止该 Herdr AI 会话进程",
+                subtitle = "终止当前 AI 会话进程",
                 shape = RoundedCornerShape(ExpressiveTokens.GroupOuterRadius),
                 containerColor = cs.errorContainer.copy(alpha = 0.22f),
                 onClick = {

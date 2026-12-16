@@ -50,14 +50,19 @@ for raw in sys.stdin:
                 "sessionId": sid,
                 "models": {"currentModelId": "mock-model-1", "availableModels": [{"modelId": "mock-model-1"}, {"modelId": "mock-model-2"}]},
                 "modes": {"currentModeId": "default", "availableModes": [{"id": "default", "name": "Default"}, {"id": "yolo", "name": "Bypass"}]},
-                "configOptions": [{"id": "thought_level", "category": "thought_level", "currentValue": "medium"}],
+                "configOptions": [
+                    {"id": "thought_level", "category": "thought_level", "currentValue": "medium"},
+                    {"id": "mode", "category": "mode", "currentValue": "default"},
+                ],
             },
         }
         print(json.dumps(resp), flush=True)
     elif method == "session/list":
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessions": [{"sessionId": "hist-1", "title": "Mock History", "cwd": "/tmp", "updatedAt": "2026-12-16T00:00:00Z"}]}}), flush=True)
-    elif method == "session/set_model":
+    elif method in ("session/set_model", "session/set_mode", "session/set_config_option"):
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {}}), flush=True)
+        if method == "session/set_config_option" and params.get("configId") == "mode":
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "config_option_update", "configOptions": [{"id": "mode", "category": "mode", "currentValue": params.get("value")}]}}}), flush=True)
     elif method == "session/prompt":
         prompt_text = params.get("prompt", [{}])[0].get("text", "")
         if "STREAM_SLOW" in prompt_text:
@@ -77,6 +82,29 @@ for raw in sys.stdin:
             st = "done" if opt == "allow_once" else "error"
             print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": "tc-1", "status": st, "rawOutput": "hi"}}}), flush=True)
             print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "approved-done"}}}}), flush=True)
+            print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
+        elif "MULTI_STEP_USAGE" in prompt_text:
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "usage_update", "used": 0, "size": 1048576}}}), flush=True)
+            for idx, used in enumerate((20000, 21000, 22000), start=1):
+                cid = f"tc-ms-{idx}"
+                print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call", "toolCallId": cid, "name": "read_file", "title": f"Read {idx}", "status": "in_progress"}}}), flush=True)
+                print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": cid, "status": "completed"}}}), flush=True)
+                print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "usage_update", "used": used, "size": 1048576}}}), flush=True)
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "multi-step-ok"}}}}), flush=True)
+            print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 6000, "cachedReadTokens": 57000, "cachedWriteTokens": 0, "outputTokens": 150, "thoughtTokens": 60, "totalTokens": 63150}}}), flush=True)
+        elif "ASK_QUESTION" in prompt_text or "ASK_DISMISS" in prompt_text:
+            cid = "call-ask-1" if "ASK_QUESTION" in prompt_text else "call-ask-2"
+            qs = [
+                {"is_multi_select": False, "options": ["(Recommended) Alpha", "Beta"], "question": "Pick one"},
+                {"is_multi_select": True, "options": ["One", "Two"], "question": "Pick many"},
+            ]
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call", "toolCallId": cid, "name": "ask_question", "args": {"questions": qs}, "status": "in_progress", "kind": "other", "title": "Run ask_question", "rawInput": {"questions": qs}}}}), flush=True)
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": cid, "name": "ask_question", "status": "pending", "kind": "other", "title": "Run ask_question"}}}), flush=True)
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "\nPick one\n- [1] (Recommended) Alpha\n- [2] Beta\n"}}}}), flush=True)
+            print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
+        elif "Q1: Alpha" in prompt_text:
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": "call-ask-1", "name": "ask_question", "status": "completed"}}}), flush=True)
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"got-answers:{prompt_text}"}}}}), flush=True)
             print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
         elif "WAIT_CANCEL" in prompt_text:
             for raw2 in sys.stdin:
@@ -121,6 +149,9 @@ for raw in sys.stdin:
         assert dec["result"]["decision"] == "accept"
         print(json.dumps({"jsonrpc": "2.0", "method": "item/started", "params": {"threadId": "codex-th-1", "turnId": turn_id, "startedAtMs": 1, "item": {"type": "commandExecution", "id": "cmd-1", "command": "ls -la", "cwd": "/tmp"}}}), flush=True)
         print(json.dumps({"jsonrpc": "2.0", "method": "item/completed", "params": {"threadId": "codex-th-1", "turnId": turn_id, "completedAtMs": 2, "item": {"type": "commandExecution", "id": "cmd-1", "command": "ls -la", "exitCode": 0, "aggregatedOutput": "total 0"}}}), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "id": "cx-q-1", "method": "item/tool/requestUserInput", "params": {"threadId": "codex-th-1", "turnId": turn_id, "itemId": "ui-1", "isBlocking": True, "questions": [{"id": "env", "header": "Target", "question": "Which env?", "isOther": False, "isSecret": False, "options": [{"label": "Staging", "description": "Safe test"}, {"label": "Prod", "description": "Live"}]}, {"id": "notes", "header": "Notes", "question": "Any note?", "isOther": True, "isSecret": False, "options": None}]}}), flush=True)
+        q_resp = json.loads(sys.stdin.readline())
+        assert q_resp["result"]["answers"] == {"env": {"answers": ["Staging"]}, "notes": {"answers": ["custom note"]}}
         print(json.dumps({"jsonrpc": "2.0", "method": "thread/tokenUsage/updated", "params": {"threadId": "codex-th-1", "turnId": turn_id, "tokenUsage": {"modelContextWindow": 400000, "last": {"inputTokens": 200, "cachedInputTokens": 50, "outputTokens": 30, "reasoningOutputTokens": 5}}}}), flush=True)
         print(json.dumps({"jsonrpc": "2.0", "method": "turn/completed", "params": {"threadId": "codex-th-1", "turn": {"id": turn_id, "status": "completed"}}}), flush=True)
     elif method == "turn/interrupt":
@@ -139,13 +170,19 @@ for raw in sys.stdin:
     if ev.get("type") == "user":
         print(json.dumps({"type": "stream_event", "session_id": "cl-sess-1", "event": {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "checking"}}}), flush=True)
         print(json.dumps({"type": "stream_event", "session_id": "cl-sess-1", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Claude reply"}}}), flush=True)
-        print(json.dumps({"type": "assistant", "session_id": "cl-sess-1", "message": {"role": "assistant", "model": "claude-sonnet-4-6", "content": [{"type": "tool_use", "id": "tu-1", "name": "Bash", "input": {"command": "pwd"}}]}}), flush=True)
+        print(json.dumps({"type": "assistant", "session_id": "cl-sess-1", "message": {"role": "assistant", "model": "claude-sonnet-4-6", "usage": {"input_tokens": 1000, "cache_read_input_tokens": 19000, "cache_creation_input_tokens": 0}, "content": [{"type": "tool_use", "id": "tu-1", "name": "Bash", "input": {"command": "pwd"}}]}}), flush=True)
         print(json.dumps({"type": "control_request", "request_id": "ctrl-1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "pwd"}}}), flush=True)
         resp_line = sys.stdin.readline()
         resp = json.loads(resp_line)
         assert resp["response"]["response"]["behavior"] == "allow"
         print(json.dumps({"type": "user", "session_id": "cl-sess-1", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu-1", "content": "/tmp", "is_error": False}]}}), flush=True)
-        print(json.dumps({"type": "result", "subtype": "success", "session_id": "cl-sess-1", "duration_ms": 600, "total_cost_usd": 0.01, "usage": {"input_tokens": 120, "cache_read_input_tokens": 30, "cache_creation_input_tokens": 0, "output_tokens": 25}}), flush=True)
+        print(json.dumps({"type": "assistant", "session_id": "cl-sess-1", "message": {"role": "assistant", "model": "claude-sonnet-4-6", "usage": {"input_tokens": 1500, "cache_read_input_tokens": 20500, "cache_creation_input_tokens": 0}, "content": [{"type": "tool_use", "id": "tu-q1", "name": "AskUserQuestion", "input": {"questions": [{"question": "Mode?", "header": "Mode", "multiSelect": False, "options": [{"label": "(Recommended) Fast", "description": "Quick"}]}]}}]}}), flush=True)
+        print(json.dumps({"type": "control_request", "request_id": "ctrl-q1", "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {"questions": [{"question": "Mode?", "header": "Mode", "multiSelect": False, "options": [{"label": "(Recommended) Fast", "description": "Quick"}]}]}}}), flush=True)
+        q_resp = json.loads(sys.stdin.readline())
+        assert q_resp["response"]["response"]["behavior"] == "allow"
+        assert q_resp["response"]["response"]["updatedInput"]["answers"] == {"Mode?": "Fast"}
+        print(json.dumps({"type": "user", "session_id": "cl-sess-1", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu-q1", "content": "Fast", "is_error": False}]}}), flush=True)
+        print(json.dumps({"type": "result", "subtype": "success", "session_id": "cl-sess-1", "duration_ms": 600, "total_cost_usd": 0.01, "usage": {"input_tokens": 2500, "cache_read_input_tokens": 39500, "cache_creation_input_tokens": 0, "output_tokens": 25}}), flush=True)
 '''
 
 
@@ -212,7 +249,7 @@ class DaemonMockIntegrationTests(unittest.TestCase):
         self.assertTrue(os.path.exists(sock_path))
         self.assertEqual(os.stat(sock_path).st_mode & 0o777, 0o600)
         health = rpc(self.root_dir, "daemon/health")
-        self.assertEqual(health["version"], 1)
+        self.assertEqual(health["version"], 2)
 
     def test_02_acp_streaming_disconnect_contiguous_replay_and_permissions(self):
         item = rpc(
@@ -312,11 +349,112 @@ class DaemonMockIntegrationTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertIn("approved-done", snap["messages"][-1]["text"])
 
-        # /model, /new reset, list_history, cancel, close
+        # Multi-step usage_update should reflect the last step context (22000), NOT turn-cumulative result.usage (63000),
+        # and should not double-count thoughtTokens when outputTokens already equals totalTokens - inputs.
+        prev_out = snap["context"]["output_tokens"]
+        rpc(self.root_dir, "daemon/send_prompt", {"target_id": tid, "text": "MULTI_STEP_USAGE"})
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
+            if snap["status"] == "done" and "multi-step-ok" in snap["messages"][-1]["text"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual(snap["context"]["context_tokens"], 22000)
+        self.assertEqual(snap["context"]["context_window"], 1048576)
+        self.assertEqual(snap["context"]["context_percent"], 2)
+        self.assertEqual(snap["context"]["output_tokens"], prev_out + 150)
+
+        # Structured ask_question roundtrip (pending_question + empty-guard + answer + tool completion)
+        rpc(self.root_dir, "daemon/send_prompt", {"target_id": tid, "text": "ASK_QUESTION"})
+        deadline = time.time() + 5
+        pq = None
+        while time.time() < deadline:
+            snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
+            if snap.get("pending_question"):
+                pq = snap["pending_question"]
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(pq)
+        self.assertEqual(snap["status"], "waiting")
+        self.assertTrue(pq["request_id"].startswith("acp:q:"))
+        self.assertEqual(len(pq["questions"]), 2)
+        self.assertEqual(pq["questions"][0]["options"][0]["label"], "Alpha")
+        self.assertTrue(pq["questions"][0]["options"][0]["recommended"])
+        self.assertFalse(pq["questions"][0]["multi_select"])
+        self.assertTrue(pq["questions"][1]["multi_select"])
+        ask_msg_idx = len(snap["messages"]) - 1
+        self.assertEqual(snap["messages"][ask_msg_idx]["tools"][0]["status"], "running")
+
+        # Empty answer must fail cleanly without dropping the pending question
+        q_bad = rpc(self.root_dir, "daemon/respond_permission", {"request_id": pq["request_id"], "decision": "answer", "message": "{}"})
+        self.assertFalse(q_bad["delivered"])
+        self.assertEqual(q_bad["status"], "invalid")
+        self.assertIsNotNone(rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid}).get("pending_question"))
+
+        q_ok = rpc(
+            self.root_dir,
+            "daemon/respond_permission",
+            {"request_id": pq["request_id"], "decision": "answer", "message": json.dumps({"answers": {"q1": ["Alpha"], "q2": ["One", "Two"]}})},
+        )
+        self.assertTrue(q_ok["delivered"])
+        q_dup = rpc(
+            self.root_dir,
+            "daemon/respond_permission",
+            {"request_id": pq["request_id"], "decision": "answer", "message": json.dumps({"answers": {"q1": ["Alpha"]}})},
+        )
+        self.assertFalse(q_dup["delivered"])
+        self.assertEqual(q_dup["status"], "already_resolved")
+
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
+            if snap["status"] == "done" and "got-answers:" in snap["messages"][-1]["text"]:
+                break
+            time.sleep(0.05)
+        self.assertIsNone(snap.get("pending_question"))
+        self.assertEqual(snap["messages"][ask_msg_idx]["tools"][0]["status"], "done")
+        self.assertIn("Q1: Alpha", snap["messages"][-1]["text"])
+        self.assertIn("Q2: One, Two", snap["messages"][-1]["text"])
+
+        # Dismiss / cancel question card clears pending_question cleanly
+        rpc(self.root_dir, "daemon/send_prompt", {"target_id": tid, "text": "ASK_DISMISS"})
+        deadline = time.time() + 5
+        pq2 = None
+        while time.time() < deadline:
+            snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
+            if snap.get("pending_question"):
+                pq2 = snap["pending_question"]
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(pq2)
+        q_dis = rpc(self.root_dir, "daemon/respond_permission", {"request_id": pq2["request_id"], "decision": "cancel"})
+        self.assertTrue(q_dis["delivered"])
+        snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
+        self.assertIsNone(snap.get("pending_question"))
+        self.assertEqual(snap["status"], "done")
+
+        # /model, /mode, /new reset, list_history, cancel, close
         rpc(self.root_dir, "daemon/send_prompt", {"target_id": tid, "text": "/model mock-model-2"})
         time.sleep(0.15)
         snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
         self.assertEqual(snap["context"]["model"], "mock-model-2")
+
+        rpc(self.root_dir, "daemon/send_prompt", {"target_id": tid, "text": "/mode plan"})
+        time.sleep(0.15)
+        snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
+        self.assertEqual(snap["context"]["permission_mode"], "plan")
+
+        # YOLO session must preserve "yolo" even when ACP server reports modes.currentModeId="default"
+        # or sends config_option_update with mode="default".
+        yolo_item = rpc(
+            self.root_dir,
+            "daemon/create_session",
+            {"harness": "agy", "cwd": self.tmp, "permission_mode": "yolo"},
+        )
+        yolo_tid = yolo_item["id"]
+        yolo_snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": yolo_tid})
+        self.assertEqual(yolo_snap["context"]["permission_mode"], "yolo")
+        rpc(self.root_dir, "daemon/close_session", {"target_id": yolo_tid})
 
         hist = rpc(self.root_dir, "daemon/list_history", {"harness": "agy", "cwd": self.tmp})
         self.assertEqual(len(hist["sessions"]), 1)
@@ -347,6 +485,24 @@ class DaemonMockIntegrationTests(unittest.TestCase):
         self.assertTrue(perm["request_id"].startswith("codex:"))
         res = rpc(self.root_dir, "daemon/respond_permission", {"request_id": perm["request_id"], "decision": "allow"})
         self.assertTrue(res["delivered"])
+
+        deadline = time.time() + 5
+        pq = None
+        while time.time() < deadline:
+            snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
+            if snap.get("pending_question"):
+                pq = snap["pending_question"]
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(pq)
+        self.assertTrue(pq["request_id"].startswith("codex:q:"))
+        self.assertEqual(pq["questions"][1]["allow_other"], True)
+        q_res = rpc(
+            self.root_dir,
+            "daemon/respond_permission",
+            {"request_id": pq["request_id"], "decision": "answer", "message": json.dumps({"answers": {"env": ["Staging"], "notes": ["custom note"]}})},
+        )
+        self.assertTrue(q_res["delivered"])
 
         deadline = time.time() + 5
         while time.time() < deadline:
@@ -388,6 +544,25 @@ class DaemonMockIntegrationTests(unittest.TestCase):
         rpc(self.root_dir, "daemon/respond_permission", {"request_id": perm["request_id"], "decision": "allow"})
 
         deadline = time.time() + 5
+        pq = None
+        while time.time() < deadline:
+            snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
+            if snap.get("pending_question"):
+                pq = snap["pending_question"]
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(pq)
+        self.assertTrue(pq["request_id"].startswith("claude:q:"))
+        self.assertEqual(pq["questions"][0]["options"][0]["label"], "Fast")
+        self.assertTrue(pq["questions"][0]["options"][0]["recommended"])
+        q_res = rpc(
+            self.root_dir,
+            "daemon/respond_permission",
+            {"request_id": pq["request_id"], "decision": "answer", "message": json.dumps({"answers": {"q1": ["Fast"]}})},
+        )
+        self.assertTrue(q_res["delivered"])
+
+        deadline = time.time() + 5
         while time.time() < deadline:
             snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
             if snap["status"] == "done":
@@ -396,6 +571,7 @@ class DaemonMockIntegrationTests(unittest.TestCase):
         self.assertEqual(snap["messages"][-1]["text"], "Claude reply")
         self.assertEqual(snap["messages"][-1]["thinking"], "checking")
         self.assertEqual(snap["messages"][-1]["tools"][0]["status"], "done")
+        self.assertEqual(snap["context"]["context_tokens"], 22000)
         self.assertEqual(snap["context"]["total_cost_usd"], 0.01)
         rpc(self.root_dir, "daemon/close_session", {"target_id": tid})
 
