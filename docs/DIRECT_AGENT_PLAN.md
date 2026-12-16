@@ -1,35 +1,66 @@
-# 通过 SSH 直连 Claude Code 和 Codex
+# 轻量总 Daemon 与统一 ACP 架构规划
 
-[路线图](../ROADMAP.md) · [现有架构](ARCHITECTURE.md) · [Herdr 窗口接管](HERDR_PLAN.md)
+[路线图](../ROADMAP.md) · [现有架构](ARCHITECTURE.md) · [Herdr 窗口接管（过渡参考）](HERDR_PLAN.md)
 
-**规划中，尚未接入应用。** 目标是让用户用 SSH 连上已安装并登录相应 CLI 的开发机，在手机上开始任务，回到电脑后还能继续处理同一项工作。当前版本的 AI 页面仍需要 Herdr，普通 SSH 终端与 SFTP 可独立使用。
+**Stage 0–2 远端轻量总 Daemon 与 Rust 客户端接入已完成本地编码与单元测试验证（真机 SSH 实连待测）。** 探测到远端具备 `python3` 与受支持的 AI CLI（`agy`、`cursor-agent`、`codex`、`claude`）时，主链路优先选用远端轻量总 Daemon（`backend = "daemon"`）托管并暴露统一协议；未命中时仍保留 Herdr / `hc` 及普通 SSH 终端、SFTP 回退路径。
 
-首轮用没有安装 Herdr 的主机验证。保持已有 SSH 通道，优先复用 CLI 自带的后台进程。探测阶段只读取版本和能力，不自动启动或安装后台服务，也不开放新的网络端口。
+## 整体架构
 
-## 分别验证两种接入方式
+```text
+Android UI (Compose M3E)
+  ⇄ Rust ACP Client (单套流式渲染 / 会话 / 审批状态机)
+  ⇄ 现有加密 SSH 通道
+  ⇄ 远端轻量总 Daemon (Unix Socket, 0600, 零 TCP 端口)
+      ├── agy acp           (原生 ACP 透传)
+      ├── cursor-agent acp  (原生 ACP 透传)
+      ├── codex app-server  (原生 JSON-RPC / daemon 适配 → 统一 ACP)
+      └── claude            (--bg / agents / stream-json 适配 → 统一 ACP)
+```
 
-### Codex · 共享 App Server
+## 三条核心设计边界
 
-用 SSH 执行 `codex app-server proxy`，验证能否连接开发机上运行中的 App Server。电脑端用 `codex --remote unix://` 连接同一实例。核对代理的传输格式和握手，再按 [App Server 协议](https://developers.openai.com/codex/app-server/) 进行试验。
+1. **零手动安装、不开公网端口、不改用户配置**
+   - 随 SSH 连接按需自动同步到远端 `~/.cache/termkite/` 并校验版本，不要求用户事先装服务或手动维护守护进程。
+   - 仅监听本机 Unix Domain Socket（`0600` 权限，如 `~/.cache/termkite/daemon.sock`），不监听任何 TCP 端口、不引入额外鉴权服务。
+   - 初期使用零编译、跨平台（Linux/macOS）的单文件 Python 3 实现，方便快速迭代各 CLI 适配；协议与形态稳定后再按需评估编译为 Rust 单二进制。
+   - 绝不修改用户原有的 Claude / Codex / Agy 配置文件或 `.claude` / `.codex` / `.cursor` Hook 配置，逐步退出 Hook 注入与终端菜单按键抓取。
+2. **进程保活与断线事件缓冲**
+   - 远端总 Daemon 通过 `setsid` 等方式脱离 SSH 通道生命周期常驻运行，由它持有子进程或连接各家自有后台服务；手机锁屏、切后台、切换网络或 SSH 断连只关闭前端到 Socket 的传输流，不向正在运行的 AI 会话发送 `EOF` / `SIGHUP`。
+   - 总 Daemon 为每个活跃会话维护单调事件序号与有界环形事件缓冲；手机重连后携带上次已确认序号拉取增量事件并核对当前待审批状态，绝不重放上次已提交的用户输入。
+3. **不锁死电脑端工作流**
+   - 优先复用各家原生会话存储与守护机制（如 Codex 复用 `codex app-server` 共享线程，`agy` / `cursor-agent` / `claude` 复用各自原生会话 ID 与历史存储）。
+   - 在手机上发起或接续的任务，回到电脑终端后仍可通过原 CLI 恢复或继续交互，不把用户绑定在单一前端。
 
-1. 先列出线程并只读查看目标，再用独立测试线程验证消息、工具结果和中断。记录线程 ID 和当前轮次 ID，检查两端是否看到同一轮输出。
-2. 触发一次需确认的操作。检查两端分别收到哪些请求与通知。一端答复后，另一端应撤下对应卡片。请求清除与工具执行成功分开展示。
-3. 在生成中和等待审批时分别断开手机，观察电脑端是否仍可操作。重连后先核对线程状态和待办，不重放上次输入。
+## 各 Harness 适配策略
 
-### Claude Code · 后台会话与终端交接
+基于本机 CLI 能力实测与待验证运行时行为，明确区分「已探测确认的能力」与「仍需真实并发场景验证的运行时行为」：
 
-用 `claude --bg` 创建测试会话，通过 `claude agents --json` 发现目标，按 ID 用 `claude attach <id>` 接入。按[后台会话文档](https://code.claude.com/docs/en/agent-view) 验证手机分离后，电脑能否继续在同一会话中输入和审批。单独测试 SSH 意外断开。
+| Harness | 实测版本 & 协议接口 | 已确认探测能力 | 内部适配策略 | 待实测验证项 |
+| --- | --- | --- | --- | --- |
+| **Antigravity (`agy`)** | `1.5.30` · `agy acp`（标准 ACP stdio） | `initialize` 声明支持 `session/list`、`session/load`、`session/resume`、`session/fork`、`session/close`，支持 `image` / `audio` / `embeddedContext`，扩展 `_meta.antigravity`（`turnUsage`、`autoReview`、`tier` 等） | **原生 ACP 透传**：总 Daemon 托管子进程 `stdin`/`stdout` 并提供 Socket 复用与事件缓冲 | `agy acp` 中途断流恢复、权限审批回调载荷格式、与电脑端交互式 `agy` 同会话并发打开时的锁与刷新行为 |
+| **Cursor (`cursor-agent`)** | `2026.12.10-bbb5732` · `cursor-agent acp`（标准 ACP stdio） | `initialize` 声明支持 `loadSession`、`session/list`、`image`（不支持 `audio` 与 `embeddedContext`） | **原生 ACP 透传**：与 `agy acp` 共用同一套 ACP 托管管道，按能力声明裁剪附件与恢复选项 | `session/list` / `loadSession` 实测、shell / MCP 权限审批回调以及长输出断线缓冲 |
+| **Codex (`codex`)** | `codex-cli 0.177.4` · `codex app-server`（JSON-RPC，支持 `daemon` / `proxy` / `unix://`） | 自带常驻 `app-server` 守护与 `proxy` 传输子命令，支持电脑端 `codex --remote unix://` 共享实例 | **App Server → ACP 适配**：总 Daemon 连接已有或按需拉起的 `codex app-server`，把线程、流式 delta 与审批请求翻译为统一 ACP | 多客户端同时订阅同一线程时的审批撤卡一致性、断线重连后线程状态与待办核对 |
+| **Claude Code (`claude`)** | `2.1.280` · 无内置 ACP；支持 `--bg`、`agents --json`、`attach`、`logs`、`stop` 及 `stream-json` | 原生提供后台会话创建、发现、日志查看与终端附着管理 | **后台会话 / `stream-json` → ACP 适配**：优先验证原生后台会话或 `stream-json` 双向通信能否桥接为统一 ACP；若仅终端可控则明确降级只提供终端入口 | `claude --bg` 后台会话与结构化消息 / 权限请求的共享边界、SSH 意外断开后的会话存活与交还电脑体验 |
 
-再验证 Agent SDK 或 `stream-json` 能否与该后台会话共享实时消息和权限请求。能列出会话、读取历史或恢复对话，都不足以证明能控制运行中的任务。若只验证了终端接入，就只提供终端入口，保留原生权限提示。
+## 分阶段推进状态
 
-## 何时可以开放给用户
+- **Stage 0 · 协议实测与最小原型（已完成，本地实测通过）**
+  - 已完成 `agy acp`、`cursor-agent acp`、`codex app-server` schema 与 `claude --print --input-format stream-json --output-format stream-json` 探针。
+  - [core/tests/test_daemon.py](../core/tests/test_daemon.py) 已在本机通过 6 项测试（含 4 项 Mock 集成测试与 `agy acp` / `codex app-server` 真进程烟测）：`0600` Socket、流式输出中途断连后按严格连续 `seq` 增量回放、未决权限审批重连恢复与幂等防重。
+- **Stage 1 · 总 Daemon 骨架与手机端统一客户端（已完成编码与本地单测）**
+  - 已实现 [core/src/daemon/script.py](../core/src/daemon/script.py)（`# TERMKITE_DAEMON_VERSION=1`、`0700` 目录、`0600` Unix Socket、防并发 `flock`、原子写部署、`--serve --daemonize` / `--rpc` / `--subscribe` / `--health`）以及 Rust 侧 [daemon/mod.rs](../core/src/daemon/mod.rs) 和 [daemon/protocol.rs](../core/src/daemon/protocol.rs)（`LiveCache` 单调序号与单连接订阅协程）。
+- **Stage 2 · Codex 与 Claude 适配收口（已完成编码与 Mock 集成测试）**
+  - 同一总 Daemon 内已实现 `AcpHarnessAdapter`（`agy`、`cursor-agent`）、`CodexAppServerAdapter`（`codex app-server --stdio`）与 `ClaudeStreamAdapter`（`claude stream-json` + `control_request` 审批桥接）；Mock 集成测试已覆盖 4 家适配器的流式输出、工具调用、Token/TPS 与审批流，Android 真机 SSH 实连与多端并发尚待真机验证。
+- **Stage 3 · 入口切换与 Herdr 退场（主链路探测已切换，兼容回退保留中）**
+  - [herdr.rs](../core/src/herdr.rs)（`TERMKITE_HERDR_PROBE_V5`）与 [ssh.rs](../core/src/ssh.rs) 在探测到 `python3` + 支持的 CLI 时优先走 `backend = "daemon"`，隐藏多余的 Hook 审批桥接入口并调整对话同步节奏；既有 Herdr / `hc` 路径暂作回退保留，待真机多轮验证稳定后再清理。
+
+## 验收标准与安全边界
 
 | 场景 | 验收条件 |
 | --- | --- |
-| 无 Herdr 的主机 | 可发现已支持的 CLI。缺少能力时仍可打开 SSH 终端和文件页 |
-| 同一目录有多个会话 | 按主机、接入方式和原生会话 ID 区分，窗口标题和目录仅用于展示。重连后丢弃旧连接的迟到响应 |
-| 手机断开后回到电脑 | 分别记录能否查看历史、接续对话、接管运行中的任务。界面只承诺已验证的能力 |
-| 两端同时响应或确认丢失 | 同一审批至多生效一次。无法核实结果时提示用户检查原会话，不自动改走 Hook 或模拟按键 |
-| 同一主机也装有 Herdr | 继续支持在终端内运行 Herdr 和接管原窗口。切换入口不启动重复任务，不抢占另一端的审批 |
-
-分别记录 CLI 版本、测试环境、通过场景与失败后的可用操作。按能力逐项开放。若协议失效，停止该连接的写操作，保留原进程并提供终端入口。两端共享运行中任务、断线存活和审批同步均待实测。
+| **无 Herdr 的主机** | 仅靠 SSH + 已登录 CLI 即可探测能力并使用统一 ACP 对话；缺少远端运行时或 CLI 未就绪时，保留 SSH 终端与 SFTP，不自动修改系统环境 |
+| **多主机与多会话隔离** | 本地与远端均按 `hostId` + `harness` + 原生 `sessionId` 严格隔离，窗口标题与目录仅作展示；重连后丢弃旧连接的迟到响应 |
+| **断线与切后台恢复** | 手机断网或切后台期间远端任务继续执行；重连后按序号增量补发缓冲事件并校正当前审批状态，不自动重发用户已提交的输入 |
+| **审批幂等与不猜键** | 同一审批请求在两端至多生效一次；提交未获确认时标记为待确认并先核对状态，绝不自动重发或退回模拟终端按键 |
+| **与既有终端 / Herdr 共存** | 过渡期保留普通 SSH 终端及既有 Herdr 窗口入口，切换入口不启动重复任务、不抢占另一端已持有的会话锁 |
+| **远端安全与隐私约束** | Unix Socket 严格限制 `0600` 属主权限，禁止监听 TCP 端口；守护进程与测试夹具严禁落盘聊天正文、凭据、私钥或签名材料 |

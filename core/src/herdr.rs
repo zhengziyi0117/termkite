@@ -15,7 +15,8 @@ pub struct HerdrProbeResult {
     pub socket_path: String,
 }
 
-const PROBE_MARKER: &str = "TERMKITE_HERDR_PROBE_V4";
+const PROBE_MARKER: &str = "TERMKITE_HERDR_PROBE_V5";
+const LEGACY_PROBE_MARKER: &str = "TERMKITE_HERDR_PROBE_V4";
 pub const HERDR_INSTALL_COMMAND: &str = "curl -fsSL https://herdr.dev/install.sh | sh";
 
 pub fn probe_script() -> &'static str {
@@ -36,6 +37,20 @@ find_bin() {
   done
   return 1
 }
+
+# --- 0. Probe TermKite Unified Daemon prerequisites (python3 + >=1 supported AI CLI) ---
+py3_bin=$(find_bin python3 || true)
+cli_list=""
+for cli in agy cursor-agent codex claude; do
+  if find_bin "$cli" >/dev/null 2>&1; then
+    cli_list="${cli_list}${cli_list:+,}${cli}"
+  fi
+done
+daemon_sock="$HOME/.cache/termkite/daemon.sock"
+daemon_running="0"
+if [ -S "$daemon_sock" ]; then
+  daemon_running="1"
+fi
 
 # --- 1. Probe Herdr (herdr 0.9+ server) ---
 herdr_bin=$(find_bin herdr || true)
@@ -124,7 +139,7 @@ if [ -n "$hc_bin" ]; then
   fi
 fi
 
-# --- 3. Pick active backend (running backend always wins) ---
+# --- 3. Pick active backend (unified ACP daemon wins when python3 + CLI exist) ---
 backend=""
 bin=""
 ver=""
@@ -132,7 +147,14 @@ running="0"
 sessions=""
 socket_path=""
 
-if [ "$herdr_running" = "1" ]; then
+if [ -n "$py3_bin" ] && [ -n "$cli_list" ]; then
+  backend="daemon"
+  bin="$py3_bin"
+  ver="daemon-1 ($cli_list)"
+  running="$daemon_running"
+  sessions="$cli_list"
+  socket_path="$daemon_sock"
+elif [ "$herdr_running" = "1" ]; then
   backend="herdr"
   bin="$herdr_bin"
   ver="$herdr_ver"
@@ -162,7 +184,7 @@ elif [ -n "$hc_bin" ]; then
   socket_path="$hc_sock"
 fi
 
-printf "%s\nBACKEND=%s\nBIN=%s\nVER=%s\nRUNNING=%s\nSESSIONS=%s\nSOCKET=%s\n" "TERMKITE_HERDR_PROBE_V4" "$backend" "$bin" "$ver" "$running" "$sessions" "$socket_path"
+printf "%s\nBACKEND=%s\nBIN=%s\nVER=%s\nRUNNING=%s\nSESSIONS=%s\nSOCKET=%s\n" "TERMKITE_HERDR_PROBE_V5" "$backend" "$bin" "$ver" "$running" "$sessions" "$socket_path"
 '"#
 }
 
@@ -177,7 +199,7 @@ pub fn parse_probe_output(stdout: &str) -> HerdrProbeResult {
 
     for line in stdout.lines() {
         let trimmed = line.trim();
-        if trimmed == PROBE_MARKER {
+        if trimmed == PROBE_MARKER || trimmed == LEGACY_PROBE_MARKER {
             in_block = true;
             continue;
         }
@@ -207,6 +229,8 @@ pub fn parse_probe_output(stdout: &str) -> HerdrProbeResult {
     let installed = !binary_path.is_empty();
     let attach_command = if !installed {
         HERDR_INSTALL_COMMAND.to_owned()
+    } else if backend == "daemon" {
+        String::new()
     } else if backend == "herdr" {
         shell_quote(&binary_path)
     } else {
@@ -232,6 +256,24 @@ pub fn shell_quote(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_daemon_probe_running_and_stopped() {
+        let running = "TERMKITE_HERDR_PROBE_V5\nBACKEND=daemon\nBIN=/usr/bin/python3\nVER=daemon-1 (agy,codex)\nRUNNING=1\nSESSIONS=agy,codex\nSOCKET=/home/u/.cache/termkite/daemon.sock\n";
+        let r = parse_probe_output(running);
+        assert!(r.installed);
+        assert_eq!(r.backend, "daemon");
+        assert!(r.running);
+        assert_eq!(r.sessions, vec!["agy", "codex"]);
+        assert_eq!(r.attach_command, "");
+
+        let stopped = "TERMKITE_HERDR_PROBE_V5\nBACKEND=daemon\nBIN=/usr/bin/python3\nVER=daemon-1 (claude)\nRUNNING=0\nSESSIONS=claude\nSOCKET=/home/u/.cache/termkite/daemon.sock\n";
+        let s = parse_probe_output(stopped);
+        assert!(s.installed);
+        assert_eq!(s.backend, "daemon");
+        assert!(!s.running);
+        assert_eq!(s.sessions, vec!["claude"]);
+    }
 
     #[test]
     fn parses_herdr_server_probe_output() {

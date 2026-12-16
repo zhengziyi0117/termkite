@@ -1081,6 +1081,18 @@ class SessionManager(private val context: Context) {
 
     fun attachHerdrInNewTab(session: ActiveSession, targetId: String? = null, onOpened: () -> Unit) {
         val host = _hosts.value.find { it.id == session.hostId } ?: return
+        if (session.herdr.backend == "daemon") {
+            val targetCwd = targetId?.let { tid ->
+                _herdrDashboards.value[session.sessionId]?.items?.find { it.id == tid }?.cwd
+            }?.trim().orEmpty()
+            val cmd = if (targetCwd.isNotEmpty() && targetCwd != "~") {
+                "cd ${shellQuote(targetCwd)} && exec \"\${SHELL:-/bin/sh}\" -l"
+            } else {
+                null
+            }
+            connect(host, initialCommand = cmd, isHerdrTab = false) { onOpened() }
+            return
+        }
         val isHerdrServer = session.herdr.backend == "herdr" || session.herdr.binaryPath.endsWith("/herdr")
         val bin = shellQuote(session.herdr.binaryPath.ifBlank { if (isHerdrServer) "herdr" else "hc" })
         val cmd = if (isHerdrServer) {

@@ -1,5 +1,6 @@
 mod agent_meta;
 mod approval_bridge;
+mod daemon;
 mod herdr;
 mod herdr_client;
 mod keygen;

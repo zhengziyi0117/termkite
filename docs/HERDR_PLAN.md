@@ -1,8 +1,8 @@
 # Herdr 跨端会话与审批试验
 
-[路线图](../ROADMAP.md) · [现有架构](ARCHITECTURE.md) · [功能清单](FEATURES.md)
+[路线图](../ROADMAP.md) · [现有架构](ARCHITECTURE.md) · [轻量总 Daemon 与统一 ACP 架构规划](DIRECT_AGENT_PLAN.md) · [功能清单](FEATURES.md)
 
-**本方案尚未实施。** 以下优先级仅适用于已有 Herdr 窗口的接管。无 Herdr 主机优先参见[原生直连试验](DIRECT_AGENT_PLAN.md)。
+**本方案尚未实施，已降为过渡期低优先级参考。** 新 AI 架构已确立脱离 Herdr，优先推进[轻量总 Daemon 与统一 ACP 架构规划](DIRECT_AGENT_PLAN.md)；本文档以下优先级仅用于过渡期已有 Herdr 窗口的接管参考。
 
 首先用同一台电脑上的两个 Herdr 窗口做试验。用户在手机打开窗口 A 时，窗口 B 的审批仍在电脑上完成。用户离开 A 后，回到电脑可以在 A 的原生 CLI 继续操作，无需重新启动进程或恢复历史对话。
 

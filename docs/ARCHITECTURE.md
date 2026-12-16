@@ -17,14 +17,15 @@ TerminalSessionHost ⇄ RustBridge.kt（原始 PTY 字节流 drainOutput、输�
 
 RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有界原始字节缓冲）
                                               ├── SFTP
-                                              ├── Hook 审批桥接
-                                              └── Herdr RPC / JSONL
+                                              ├── 轻量总 Daemon（Unix Socket + 事件订阅）
+                                              ├── Hook 审批桥接（Herdr 回退）
+                                              └── Herdr RPC / JSONL（回退）
 ```
 
 | 工作内容 | Android 入口 | Rust 入口 |
 | --- | --- | --- |
 | 连接、主机与密钥 | [SessionManager](../app/src/main/java/io/github/zhengziyi0117/termkite/data/SessionManager.kt)、[SecureStore](../app/src/main/java/io/github/zhengziyi0117/termkite/data/SecureStore.kt) | [ssh.rs](../core/src/ssh.rs)、[keygen.rs](../core/src/keygen.rs) |
-| 聊天、工具详情、模型与额度 | [HerdrScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/HerdrScreen.kt)、[HerdrChatSheets](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/HerdrChatSheets.kt) | [探测](../core/src/herdr.rs)、[RPC](../core/src/herdr_client.rs)、[记录解析](../core/src/agents/mod.rs)、[能力发现](../core/src/agent_meta.rs) |
+| 聊天、工具详情、模型与额度 | [HerdrScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/HerdrScreen.kt)、[HerdrChatSheets](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/HerdrChatSheets.kt) | [探测](../core/src/herdr.rs)、[轻量总 Daemon](../core/src/daemon/mod.rs)、[Daemon 脚本](../core/src/daemon/script.py)、[RPC](../core/src/herdr_client.rs)、[记录解析](../core/src/agents/mod.rs)、[能力发现](../core/src/agent_meta.rs) |
 | 文件浏览、聊天中的文件链接 | [SftpScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SftpScreen.kt)、[Sora 编辑器](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/SoraCodeEditorView.kt) | [sftp.rs](../core/src/sftp.rs) |
 | 终端、快捷键栏、修饰键与链接识别 | [TermlibTerminalSurface](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/NativeTerminalView.kt)、[TerminalSessionHost](../app/src/main/java/io/github/zhengziyi0117/termkite/data/TerminalSessionHost.kt)、[ExtraKeysBar](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ExtraKeysBar.kt) | [ssh.rs](../core/src/ssh.rs) |
 | Hook 审批桥接 | [审批卡片和配置](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/HerdrChatSheets.kt) | [approval_bridge.rs](../core/src/approval_bridge.rs) |
@@ -33,9 +34,9 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 
 **跨语言变更** 同时核对 [RustBridge.kt](../app/src/main/java/io/github/zhengziyi0117/termkite/nativecore/RustBridge.kt) 的方法签名、DTO、序列化字段名和 [lib.rs](../core/src/lib.rs) 的 JNI 导出、返回值与错误封装。多数操作使用 JSON 响应，终端输入与 PTY 原始输出走字节数组（`drainOutput` 无输出时返回空值）。新增字段需测试缺失、空值和未知字段。用同一份脱敏样例覆盖两端。
 
-**协议边界** 先看探测结果的 backend。`herdr_server_rpc` 对 herdr 服务使用逐行 JSON，`core_rpc` 与 `run_hc_framed_rpc` 对 hc 使用握手和分帧，后者还存在 `hc connect` 通道。维护新版 Core 时先用实际报文确认能力，不能只根据可执行文件名或 socket 路径判断。新增事件订阅前先验证服务版本、断线后的续读能力与快照补偿。
+**协议边界** 先看探测结果的 backend。当远端存在 `python3` 与受支持的 AI CLI 时，`V5` 探测优先选中 `daemon`（通过 SSH stdin 向 `~/.cache/termkite/termkite_daemon.py` 发送 JSON-RPC 并维持单条 `--subscribe` 事件流，对外统一归一化 `agy` / `cursor-agent` / `codex` / `claude`）；未命中时回退 `herdr`（逐行 JSON）或 `core`（握手分帧 + `hc connect`）。新增事件订阅前先核对断线序号续读与快照校验。
 
-**后续规划** 优先验证 [Claude Code 和 Codex 直连](DIRECT_AGENT_PLAN.md)。已有 Herdr 窗口继续沿用现有接入方式，后续改进见 [Herdr 跨端会话与审批试验](HERDR_PLAN.md)。
+**演进说明** [轻量总 Daemon 与统一 ACP 架构规划](DIRECT_AGENT_PLAN.md) 已完成本地编码与单元测试验证，待 Android 真机 SSH 实连验证；过渡期已有 Herdr 窗口接管参考见 [Herdr 跨端会话与审批试验](HERDR_PLAN.md)。
 
 ## 接入一个新的 AI CLI
 

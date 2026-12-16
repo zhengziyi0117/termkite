@@ -13,17 +13,18 @@
 
 ## Phase 2 · 深度体验增强（进行中 / 下一步）
 
-### 通过 SSH 直连 Claude Code 和 Codex（优先验证）
+### 轻量总 Daemon 与统一 ACP 直连（优先方向，逐步替代 Herdr）
 
-目标是在只安装对应 CLI 的主机上使用 AI 对话。当前版本的 AI 页面仍依赖 Herdr。直连通过验证后，Herdr 将作为可选的终端工作区和已有窗口接管入口。详见[直连试验与验收标准](docs/DIRECT_AGENT_PLAN.md)。
+目标是在不依赖 Herdr 的前提下，在远端按需运行一个只监听本机 Unix Socket 的轻量总 Daemon：对外统一暴露标准 **ACP**（含进程保活与断线事件缓冲），对内透传 `agy acp`、`cursor-agent acp` 并将 `codex app-server`、`claude` 桥接为同一套协议，从而逐步替代现有的 Herdr、JSONL 猜绑定与 Hook 注入链路。详见[轻量总 Daemon 与统一 ACP 架构规划](docs/DIRECT_AGENT_PLAN.md)。
 
-- [ ] **Codex** 验证手机和电脑终端能否共享 App Server 中正在运行的线程，核对断线重连和审批同步。
-- [ ] **Claude Code** 验证后台会话发现、终端接入与交还。单独验证结构化消息和审批能否关联同一会话。
-- [ ] **接入选择** 按主机实际能力提供入口，保留既有 Herdr 会话和普通 SSH 终端，不自动迁移正在运行的任务。
+- [x] **Stage 0 · 协议实测与最小原型**：已完成 `agy acp`、`cursor-agent acp`、`codex app-server` 与 `claude stream-json` 探测，并通过 `core/tests/test_daemon.py` 本机保活/断连重放/审批验证。
+- [x] **Stage 1 · 总 Daemon 骨架与手机端客户端**：已完成 `core/src/daemon/script.py`（`0600` Socket、事件缓冲）与 Rust 侧 `daemon` 客户端、单连接 `--subscribe` 缓存及 `V5` 探测接入。
+- [x] **Stage 2 · Codex 与 Claude 适配收口**：已完成同一总 Daemon 内的 `CodexAppServerAdapter` 与 `ClaudeStreamAdapter` 编码与 Mock 集成测试（真机 SSH 多场景待测）。
+- [ ] **Stage 3 · 真机验证与 Herdr 彻底退场**：完成 Android ARM64 真机 SSH 实连、长会话/弱网验证及兼容通道评估后，移除既有 Herdr / Hook / 菜单抓取路径。
 
-### 手机与电脑共用同一个 Herdr 会话（可选增强规划）
+### 既有 Herdr 会话兼容（低优先级 / 过渡参考）
 
-电脑在 Herdr 中启动原生 CLI，手机接着看进度、发消息和审批，回到电脑仍在原窗口继续。保留现有 SSH 连接方式，不要求用户另装 Agent 服务。详见[试验方案与验收场景](docs/HERDR_PLAN.md)。
+新 AI 能力优先围绕上述轻量总 Daemon 与统一 ACP 推进；[docs/HERDR_PLAN.md](docs/HERDR_PLAN.md) 仅作为过渡期既有 Herdr 窗口接管与事件订阅的参考方案，不再作为长期主线投入。
 
 - [ ] **P0 · 会话级审批**　统一请求状态，先验证「智能跟随」，再支持「手机优先」和「电脑优先」。切换会话、断网和重复操作都不能让旧请求误生效。
 - [ ] **P0 · 兼容性回归**　为 Codex、Claude、Agy、Cursor 建立合成样例，覆盖会话绑定、日志增量、工具结果、审批与菜单误识别。

@@ -9,7 +9,7 @@ use russh::keys::{decode_secret_key, HashAlg, PrivateKeyWithHashAlg};
 use russh::{ChannelMsg, Disconnect};
 use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::agent_meta::{
     self, AgentCapabilities, GitDiffSnapshot, HarnessQueryResult, HistorySessionItem,
@@ -18,6 +18,7 @@ use crate::agent_meta::{
 use crate::approval_bridge::{
     self, ApprovalBridgeStatus, ApprovalDecisionResult, PendingApproval,
 };
+use crate::daemon::{self, protocol::DaemonLiveCache};
 use crate::herdr::{parse_probe_output, probe_script, HerdrProbeResult};
 use crate::herdr_client::{self, HerdrDashboard, HerdrOutput};
 use crate::sftp::{self, SftpDirListing, SftpFileContent, SftpWriteResult};
@@ -222,6 +223,9 @@ struct ActiveSession {
     reset_fences: Mutex<HashMap<String, agents::TranscriptResetFence>>,
     approval_bridge_installed: Mutex<Option<(Instant, bool)>>,
     sftp: tokio::sync::Mutex<Option<Arc<SftpSession>>>,
+    daemon_live: Arc<Mutex<DaemonLiveCache>>,
+    daemon_ensured: Arc<Mutex<Option<Instant>>>,
+    daemon_sub_cancel: Mutex<Option<watch::Sender<bool>>>,
 }
 
 pub struct SessionRegistry {
@@ -436,7 +440,13 @@ impl SessionRegistry {
             reset_fences: Mutex::new(HashMap::new()),
             approval_bridge_installed: Mutex::new(None),
             sftp: tokio::sync::Mutex::new(None),
+            daemon_live: Arc::new(Mutex::new(DaemonLiveCache::default())),
+            daemon_ensured: Arc::new(Mutex::new(None)),
+            daemon_sub_cancel: Mutex::new(None),
         });
+        if herdr.backend == "daemon" {
+            self.ensure_daemon_subscriber(&session);
+        }
         self.sessions.lock().insert(session_id, session);
 
         Ok(ConnectResponse {
@@ -483,6 +493,21 @@ impl SessionRegistry {
         })
     }
 
+    fn ensure_daemon_subscriber(&self, session: &ActiveSession) {
+        let mut guard = session.daemon_sub_cancel.lock();
+        if guard.is_some() {
+            return;
+        }
+        let (tx, rx) = watch::channel(false);
+        *guard = Some(tx);
+        daemon::spawn_event_subscriber(
+            session.handle.clone(),
+            session.daemon_live.clone(),
+            session.daemon_ensured.clone(),
+            rx,
+        );
+    }
+
     pub async fn probe_herdr(&self, session_id: u64) -> Result<HerdrProbeResult, String> {
         let session = self.get(session_id)?;
         let started = Instant::now();
@@ -491,6 +516,9 @@ impl SessionRegistry {
         session.status.lock().latency_ms = Some(rtt);
         let probe = parse_probe_output(&out);
         *session.herdr_probe.lock() = probe.clone();
+        if probe.backend == "daemon" {
+            self.ensure_daemon_subscriber(&session);
+        }
         Ok(probe)
     }
 
@@ -612,6 +640,17 @@ impl SessionRegistry {
                 *session.herdr_probe.lock() = probe.clone();
             }
         }
+        if probe.backend == "daemon" {
+            self.ensure_daemon_subscriber(&session);
+            let dash = daemon::fetch_dashboard(
+                &session.handle,
+                &session.daemon_ensured,
+                &session.daemon_live,
+            )
+            .await?;
+            *session.herdr_dashboard_cache.lock() = Some((Instant::now(), dash.clone()));
+            return Ok(dash);
+        }
         let mut dash = herdr_client::fetch_dashboard(&session.handle, &probe).await?;
         self.enrich_session_titles(&session, &mut dash.items).await;
         let pending = self.poll_pending_approvals_if_installed(&session).await;
@@ -643,6 +682,15 @@ impl SessionRegistry {
     ) -> Result<HerdrOutput, String> {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
+        if probe.backend == "daemon" {
+            return daemon::read_output(
+                &session.handle,
+                &session.daemon_ensured,
+                &session.daemon_live,
+                target_id,
+            )
+            .await;
+        }
         herdr_client::read_output(&session.handle, &probe, target_id, lines).await
     }
 
@@ -655,6 +703,17 @@ impl SessionRegistry {
     ) -> Result<(), String> {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
+        if probe.backend == "daemon" {
+            return daemon::send_input(
+                &session.handle,
+                &session.daemon_ensured,
+                &session.daemon_live,
+                target_id,
+                text,
+                submit,
+            )
+            .await;
+        }
         let trimmed = text.trim();
         let is_reset = submit && is_session_reset_command(trimmed);
         let (pre_reset_fence, old_title_key) = if is_reset {
@@ -703,6 +762,16 @@ impl SessionRegistry {
     ) -> Result<(), String> {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
+        if probe.backend == "daemon" {
+            return daemon::send_keys(
+                &session.handle,
+                &session.daemon_ensured,
+                &session.daemon_live,
+                target_id,
+                keys,
+            )
+            .await;
+        }
         herdr_client::send_keys(&session.handle, &probe, target_id, keys).await
     }
 
@@ -715,12 +784,37 @@ impl SessionRegistry {
     ) -> Result<String, String> {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
+        if probe.backend == "daemon" {
+            self.ensure_daemon_subscriber(&session);
+            return daemon::create_session(
+                &session.handle,
+                &session.daemon_ensured,
+                &session.daemon_live,
+                name,
+                command,
+                cwd,
+            )
+            .await;
+        }
         herdr_client::run_item(&session.handle, &probe, name, command, cwd).await
     }
 
     pub async fn herdr_kill_item(&self, session_id: u64, target_id: &str) -> Result<(), String> {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
+        if probe.backend == "daemon" {
+            let res = daemon::kill_item(
+                &session.handle,
+                &session.daemon_ensured,
+                &session.daemon_live,
+                target_id,
+            )
+            .await;
+            if res.is_ok() {
+                *session.herdr_dashboard_cache.lock() = None;
+            }
+            return res;
+        }
         let res = herdr_client::kill_item(&session.handle, &probe, target_id).await;
         if res.is_ok() {
             session.transcript_cache.lock().remove(target_id);
@@ -737,6 +831,16 @@ impl SessionRegistry {
     ) -> Result<HerdrChatSnapshot, String> {
         let session = self.get(session_id)?;
         let probe = session.herdr_probe.lock().clone();
+        if probe.backend == "daemon" {
+            self.ensure_daemon_subscriber(&session);
+            return daemon::fetch_chat_snapshot(
+                &session.handle,
+                &session.daemon_ensured,
+                &session.daemon_live,
+                target_id,
+            )
+            .await;
+        }
         let current_fence = session.reset_fences.lock().get(target_id).cloned();
         // Reuse recent dashboard item (<= 4s) to avoid redundant full session.snapshot RPCs,
         // EXCEPT when a reset fence is active or a structured agent hasn't bound its `agent_session` yet —
@@ -910,6 +1014,11 @@ impl SessionRegistry {
         cwd: &str,
     ) -> Result<Vec<HistorySessionItem>, String> {
         let session = self.get(session_id)?;
+        let probe = session.herdr_probe.lock().clone();
+        if probe.backend == "daemon" {
+            return daemon::list_history(&session.handle, &session.daemon_ensured, agent_kind, cwd)
+                .await;
+        }
         agent_meta::list_history_sessions(&session.handle, agent_kind, cwd).await
     }
 
@@ -964,6 +1073,19 @@ impl SessionRegistry {
         message: &str,
     ) -> Result<ApprovalDecisionResult, String> {
         let session = self.get(session_id)?;
+        let is_daemon = session.herdr_probe.lock().backend == "daemon"
+            || daemon::is_daemon_request_id(request_id);
+        if is_daemon {
+            return daemon::respond_approval(
+                &session.handle,
+                &session.daemon_ensured,
+                &session.daemon_live,
+                request_id,
+                decision,
+                message,
+            )
+            .await;
+        }
         approval_bridge::respond_approval(&session.handle, request_id, decision, message).await
     }
 
@@ -1116,6 +1238,9 @@ impl SessionRegistry {
     pub async fn disconnect(&self, session_id: u64) {
         let session = self.sessions.lock().remove(&session_id);
         if let Some(session) = session {
+            if let Some(tx) = session.daemon_sub_cancel.lock().take() {
+                let _ = tx.send(true);
+            }
             let _ = session.control_tx.send(ShellControl::Close);
             let _ = session
                 .handle
@@ -1155,6 +1280,57 @@ pub(crate) async fn exec_on_handle_status(
             .exec(true, command)
             .await
             .map_err(|e| format!("Failed to exec command: {e}"))?;
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut exit_code: Option<u32> = None;
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
+                ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+                    stderr.extend_from_slice(&data)
+                }
+                ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
+                ChannelMsg::Eof | ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        Ok(ExecOutput {
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            exit_code,
+        })
+    })
+    .await
+    .map_err(|_| "Remote command timed out".to_owned())?
+}
+
+pub(crate) async fn exec_on_handle_with_stdin(
+    handle: &Handle<ClientHandler>,
+    command: &str,
+    stdin_bytes: &[u8],
+    timeout: Duration,
+) -> Result<ExecOutput, String> {
+    tokio::time::timeout(timeout, async {
+        let mut channel = handle
+            .channel_open_session()
+            .await
+            .map_err(|e| format!("Failed to open exec channel: {e}"))?;
+        channel
+            .exec(true, command)
+            .await
+            .map_err(|e| format!("Failed to exec command: {e}"))?;
+        if !stdin_bytes.is_empty() {
+            for chunk in stdin_bytes.chunks(16 * 1024) {
+                channel
+                    .data(chunk)
+                    .await
+                    .map_err(|e| format!("Failed to write stdin: {e}"))?;
+            }
+        }
+        channel
+            .eof()
+            .await
+            .map_err(|e| format!("Failed to send stdin EOF: {e}"))?;
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit_code: Option<u32> = None;

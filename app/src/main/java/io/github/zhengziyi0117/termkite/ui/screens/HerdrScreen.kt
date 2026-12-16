@@ -104,6 +104,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -455,7 +456,7 @@ fun HerdrScreen(
                 },
                 onTitleClick = if (sessionsByHost.size > 1) ({ hostMenuOpen = true }) else null,
                 actions = {
-                    if (currentSession.connected) {
+                    if (currentSession.connected && probe.backend != "daemon") {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Security,
                             contentDescription = "审批桥接",
@@ -1283,11 +1284,17 @@ private fun HerdrAiChatView(
         }
     }
 
+    val currentLiveStatus by rememberUpdatedState(liveStatus)
     LaunchedEffect(session.sessionId, session.connected, item.id) {
         if (!session.connected) return@LaunchedEffect
         pollChat()
         while (isActive) {
-            delay(1_800)
+            val pollDelayMs = if (session.herdr.backend == "daemon") {
+                if (currentLiveStatus == "working") 450L else 1_500L
+            } else {
+                1_800L
+            }
+            delay(pollDelayMs)
             pollChat()
         }
     }
@@ -1873,12 +1880,16 @@ private fun HerdrAiChatView(
                             successFeedback = "已拒绝 ${activeHookApproval.toolName}",
                         )
                     },
-                    onPassthrough = {
-                        submitHookApproval(
-                            requestId = activeHookApproval.requestId,
-                            decision = "passthrough",
-                            successFeedback = "已转交电脑终端处理",
-                        )
+                    onPassthrough = if (session.herdr.backend == "daemon") {
+                        null
+                    } else {
+                        {
+                            submitHookApproval(
+                                requestId = activeHookApproval.requestId,
+                                decision = "passthrough",
+                                successFeedback = "已转交电脑终端处理",
+                            )
+                        }
                     },
                 )
             }
@@ -2601,7 +2612,7 @@ private fun HerdrAiChatView(
                 }
                 onStartNewYoloSession(normalized, effectiveCwd)
             },
-            onOpenApprovalBridge = { showApprovalBridgeSheet = true },
+            onOpenApprovalBridge = if (session.herdr.backend == "daemon") null else ({ showApprovalBridgeSheet = true }),
         )
     }
 
@@ -3868,9 +3879,14 @@ private fun HerdrCoreInstallCard(
                 )
             }
             Text(
-                text = "${session.label.removeSuffix(" · Herdr")} 未检测到 Herdr",
+                text = "${session.label.removeSuffix(" · Herdr")} 未检测到可用的 AI CLI 或 Herdr",
                 style = MaterialTheme.typography.titleMedium,
                 color = cs.onSurface,
+            )
+            Text(
+                text = "在远端安装 agy、codex、claude 或 cursor-agent（需 Python 3），或安装 Herdr 后点击重测。",
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = onInstall, shape = CircleShape) {

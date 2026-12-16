@@ -347,7 +347,7 @@ fun NativeHookApprovalCard(
     submittingDecision: String?,
     onAllow: () -> Unit,
     onDeny: () -> Unit,
-    onPassthrough: () -> Unit,
+    onPassthrough: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -356,6 +356,7 @@ fun NativeHookApprovalCard(
         "claude" -> "Claude Code"
         "codex" -> "Codex"
         "agy" -> "Antigravity"
+        "cursor" -> "Cursor"
         else -> approval.harness.ifBlank { "Agent" }
     }
     val busy = submittingDecision != null
@@ -418,14 +419,16 @@ fun NativeHookApprovalCard(
                         )
                     }
                 }
-                ExpressiveIconButton(
-                    icon = Icons.Rounded.Terminal,
-                    contentDescription = "交给终端处理",
-                    size = 36.dp,
-                    iconSize = 18.dp,
-                    enabled = !busy,
-                    onClick = onPassthrough,
-                )
+                if (onPassthrough != null) {
+                    ExpressiveIconButton(
+                        icon = Icons.Rounded.Terminal,
+                        contentDescription = "交给终端处理",
+                        size = 36.dp,
+                        iconSize = 18.dp,
+                        enabled = !busy,
+                        onClick = onPassthrough,
+                    )
+                }
             }
 
             Surface(

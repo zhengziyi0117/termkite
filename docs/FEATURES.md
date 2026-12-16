@@ -9,8 +9,8 @@
 
 ## 2 原生 Herdr Core AI 对话控制台（核心主场景，`HerdrScreen` + `HerdrChatSheets`）
 
-- [x] **Herdr Core 探测与零终端接入**
-  - 产品以新版 Herdr Core 为目标，现有 `hc` 和 `herdr` 两条通信路径见[架构说明](ARCHITECTURE.md)。自动探测远端安装与运行状态。未安装时提供清晰引导卡片。
+- [x] **轻量总 Daemon 与 Herdr Core 双路径接入**
+  - `TERMKITE_HERDR_PROBE_V5` 优先探测远端 `python3` 与已安装的 AI CLI（`agy` / `cursor-agent` / `codex` / `claude`），命中时自动同步启动 `~/.cache/termkite/termkite_daemon.py`（`0600` Unix Socket、断线事件缓冲与单条 `--subscribe` 增量流），免装 Herdr、免注入 Hook 即可进行结构化对话与原生权限审批（真机 SSH 实连待测）；未命中时仍自动回退探测 `herdr` / `hc`。未检测到可用后端时提供清晰引导与重测入口。
   - 免进终端直接展示全部 AI 会话列表（下拉刷新 + Shimmer 骨架屏、自动读取 Herdr 元数据及精确绑定的 Agy/Codex/Claude/Cursor 会话标题与简介、自动过滤同 Tab 分屏伴随普通 Shell 窗格）、支持新建会话与关闭/销毁会话。
 - [x] **多 AI CLI 适配、品牌图标与启动控制**
   - 原生支持 **`agy`（Antigravity）**、**`claude`（Claude Code）**、**`codex`**、**`cursor`（`cursor-agent`）**、**`gemini`**、**`deepseek`** 及自定义命令启动，全链路配备专属矢量品牌图标（会话列表、对话顶栏、AI 回复头像、新建对话、模型列表、设置页与灵动岛通知徽章统一一致）。
