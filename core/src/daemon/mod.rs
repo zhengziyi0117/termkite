@@ -8,7 +8,7 @@ use russh::client::Handle;
 use russh::ChannelMsg;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex as AsyncMutex};
 
 use crate::agent_meta::HistorySessionItem;
 use crate::agents::HerdrChatSnapshot;
@@ -37,12 +37,10 @@ fn daemon_script_path_expr() -> &'static str {
 
 pub(crate) async fn ensure_daemon_running(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &Mutex<Option<Instant>>,
+    ensured_flag: &AsyncMutex<Option<Instant>>,
 ) -> Result<(), String> {
-    let recently_ensured = ensured_flag
-        .lock()
-        .is_some_and(|ts| ts.elapsed() < Duration::from_secs(20));
-    if recently_ensured {
+    let mut guard = ensured_flag.lock().await;
+    if guard.is_some_and(|ts| ts.elapsed() < Duration::from_secs(20)) {
         // Fast socket check only
         let check_cmd = format!(
             "/bin/sh -c '{} && [ -S \"$HOME/.cache/termkite/daemon.sock\" ] && python3 {} --health >/dev/null 2>&1'",
@@ -95,11 +93,13 @@ pub(crate) async fn ensure_daemon_running(
             Duration::from_secs(12),
         )
         .await?;
-        if res.exit_code != Some(0) {
-            return Err(format!(
-                "Failed to install TermKite daemon: {}",
-                res.stderr.trim()
-            ));
+        if let Some(code) = res.exit_code {
+            if code != 0 {
+                return Err(format!(
+                    "Failed to install TermKite daemon (exit {code}): {}",
+                    res.stderr.trim()
+                ));
+            }
         }
     }
 
@@ -109,11 +109,13 @@ pub(crate) async fn ensure_daemon_running(
         daemon_script_path_expr(),
     );
     let started = crate::ssh::exec_on_handle_status(handle, &start_cmd, Duration::from_secs(8)).await?;
-    if started.exit_code != Some(0) {
-        return Err(format!(
-            "Failed to start TermKite daemon: {}",
-            started.stderr.trim().if_empty(&started.stdout)
-        ));
+    if let Some(code) = started.exit_code {
+        if code != 0 {
+            return Err(format!(
+                "Failed to start TermKite daemon (exit {code}): {}",
+                started.stderr.trim().if_empty(&started.stdout)
+            ));
+        }
     }
 
     // Confirm health & version
@@ -136,7 +138,7 @@ pub(crate) async fn ensure_daemon_running(
             ));
         }
     }
-    *ensured_flag.lock() = Some(Instant::now());
+    *guard = Some(Instant::now());
     Ok(())
 }
 
@@ -156,7 +158,7 @@ impl StrExt for str {
 
 pub(crate) async fn daemon_rpc<T: DeserializeOwned>(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &Mutex<Option<Instant>>,
+    ensured_flag: &AsyncMutex<Option<Instant>>,
     method: &str,
     params: Value,
     timeout: Duration,
@@ -202,7 +204,7 @@ pub(crate) async fn daemon_rpc<T: DeserializeOwned>(
 pub(crate) fn spawn_event_subscriber(
     handle: Arc<Handle<ClientHandler>>,
     live_cache: Arc<Mutex<DaemonLiveCache>>,
-    ensured_flag: Arc<Mutex<Option<Instant>>>,
+    ensured_flag: Arc<AsyncMutex<Option<Instant>>>,
     mut cancel_rx: watch::Receiver<bool>,
 ) {
     tokio::spawn(async move {
@@ -294,7 +296,7 @@ fn apply_subscription_line(live_cache: &Mutex<DaemonLiveCache>, line: &str) {
 
 pub(crate) async fn fetch_dashboard(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &Mutex<Option<Instant>>,
+    ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
 ) -> Result<HerdrDashboard, String> {
     if let Some(cached) = live_cache.lock().fresh_dashboard(LIVE_CACHE_MAX_AGE) {
@@ -311,7 +313,7 @@ pub(crate) async fn fetch_dashboard(
 
 pub(crate) async fn fetch_chat_snapshot(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &Mutex<Option<Instant>>,
+    ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
 ) -> Result<HerdrChatSnapshot, String> {
@@ -336,7 +338,7 @@ pub(crate) async fn fetch_chat_snapshot(
 
 pub(crate) async fn create_session(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &Mutex<Option<Instant>>,
+    ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
     name: &str,
     command: &str,
@@ -385,7 +387,7 @@ pub(crate) async fn create_session(
 
 pub(crate) async fn send_input(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &Mutex<Option<Instant>>,
+    ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
     text: &str,
@@ -423,7 +425,7 @@ pub(crate) async fn send_input(
 
 pub(crate) async fn send_keys(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &Mutex<Option<Instant>>,
+    ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
     keys: &[String],
@@ -447,7 +449,7 @@ pub(crate) async fn send_keys(
 
 pub(crate) async fn kill_item(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &Mutex<Option<Instant>>,
+    ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
 ) -> Result<(), String> {
@@ -469,7 +471,7 @@ pub(crate) async fn kill_item(
 
 pub(crate) async fn respond_approval(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &Mutex<Option<Instant>>,
+    ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
     request_id: &str,
     decision: &str,
@@ -493,7 +495,7 @@ pub(crate) async fn respond_approval(
 
 pub(crate) async fn list_history(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &Mutex<Option<Instant>>,
+    ensured_flag: &AsyncMutex<Option<Instant>>,
     agent_kind: &str,
     cwd: &str,
 ) -> Result<Vec<HistorySessionItem>, String> {
@@ -517,7 +519,7 @@ pub(crate) async fn list_history(
 
 pub(crate) async fn read_output(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &Mutex<Option<Instant>>,
+    ensured_flag: &AsyncMutex<Option<Instant>>,
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
 ) -> Result<HerdrOutput, String> {

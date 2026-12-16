@@ -224,7 +224,7 @@ struct ActiveSession {
     approval_bridge_installed: Mutex<Option<(Instant, bool)>>,
     sftp: tokio::sync::Mutex<Option<Arc<SftpSession>>>,
     daemon_live: Arc<Mutex<DaemonLiveCache>>,
-    daemon_ensured: Arc<Mutex<Option<Instant>>>,
+    daemon_ensured: Arc<tokio::sync::Mutex<Option<Instant>>>,
     daemon_sub_cancel: Mutex<Option<watch::Sender<bool>>>,
 }
 
@@ -441,7 +441,7 @@ impl SessionRegistry {
             approval_bridge_installed: Mutex::new(None),
             sftp: tokio::sync::Mutex::new(None),
             daemon_live: Arc::new(Mutex::new(DaemonLiveCache::default())),
-            daemon_ensured: Arc::new(Mutex::new(None)),
+            daemon_ensured: Arc::new(tokio::sync::Mutex::new(None)),
             daemon_sub_cancel: Mutex::new(None),
         });
         if herdr.backend == "daemon" {
@@ -1266,6 +1266,63 @@ pub(crate) struct ExecOutput {
     pub exit_code: Option<u32>,
 }
 
+#[derive(Default)]
+struct ExecChannelAccumulator {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    exit_code: Option<u32>,
+    eof_seen: bool,
+}
+
+impl ExecChannelAccumulator {
+    /// Returns `true` when the channel is closed and reading should stop.
+    fn push(&mut self, msg: ChannelMsg) -> bool {
+        match msg {
+            ChannelMsg::Data { data } => self.stdout.extend_from_slice(&data),
+            ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+                self.stderr.extend_from_slice(&data)
+            }
+            ChannelMsg::ExitStatus { exit_status } => self.exit_code = Some(exit_status),
+            ChannelMsg::Eof => self.eof_seen = true,
+            ChannelMsg::Close => return true,
+            _ => {}
+        }
+        false
+    }
+
+    fn finish(self) -> ExecOutput {
+        ExecOutput {
+            stdout: String::from_utf8_lossy(&self.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&self.stderr).into_owned(),
+            exit_code: self.exit_code,
+        }
+    }
+}
+
+async fn read_exec_channel_output(
+    channel: &mut russh::Channel<russh::client::Msg>,
+) -> ExecOutput {
+    let mut acc = ExecChannelAccumulator::default();
+    loop {
+        let next = if acc.eof_seen {
+            // OpenSSH sends Eof before ExitStatus and Close; wait briefly past Eof so exit_code is captured.
+            match tokio::time::timeout(Duration::from_millis(300), channel.wait()).await {
+                Ok(msg) => msg,
+                Err(_) => break,
+            }
+        } else {
+            channel.wait().await
+        };
+        let Some(msg) = next else {
+            break;
+        };
+        if acc.push(msg) {
+            break;
+        }
+    }
+    acc.finish()
+}
+
 pub(crate) async fn exec_on_handle_status(
     handle: &Handle<ClientHandler>,
     command: &str,
@@ -1280,25 +1337,7 @@ pub(crate) async fn exec_on_handle_status(
             .exec(true, command)
             .await
             .map_err(|e| format!("Failed to exec command: {e}"))?;
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut exit_code: Option<u32> = None;
-        while let Some(msg) = channel.wait().await {
-            match msg {
-                ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
-                ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
-                    stderr.extend_from_slice(&data)
-                }
-                ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
-                ChannelMsg::Eof | ChannelMsg::Close => break,
-                _ => {}
-            }
-        }
-        Ok(ExecOutput {
-            stdout: String::from_utf8_lossy(&stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&stderr).into_owned(),
-            exit_code,
-        })
+        Ok(read_exec_channel_output(&mut channel).await)
     })
     .await
     .map_err(|_| "Remote command timed out".to_owned())?
@@ -1331,25 +1370,7 @@ pub(crate) async fn exec_on_handle_with_stdin(
             .eof()
             .await
             .map_err(|e| format!("Failed to send stdin EOF: {e}"))?;
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut exit_code: Option<u32> = None;
-        while let Some(msg) = channel.wait().await {
-            match msg {
-                ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
-                ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
-                    stderr.extend_from_slice(&data)
-                }
-                ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status),
-                ChannelMsg::Eof | ChannelMsg::Close => break,
-                _ => {}
-            }
-        }
-        Ok(ExecOutput {
-            stdout: String::from_utf8_lossy(&stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&stderr).into_owned(),
-            exit_code,
-        })
+        Ok(read_exec_channel_output(&mut channel).await)
     })
     .await
     .map_err(|_| "Remote command timed out".to_owned())?
@@ -1460,5 +1481,31 @@ mod tests {
             assert!(!is_session_reset_command(normal), "unexpected reset: {normal}");
             assert!(!should_invalidate_transcript_cache(normal), "unexpected invalidation: {normal}");
         }
+    }
+
+    #[test]
+    fn exec_accumulator_captures_exit_status_after_eof() {
+        let mut acc = ExecChannelAccumulator::default();
+        assert!(!acc.push(ChannelMsg::Data {
+            data: b"ok\n".as_slice().into(),
+        }));
+        assert!(!acc.push(ChannelMsg::Eof));
+        assert!(!acc.push(ChannelMsg::ExitStatus { exit_status: 0 }));
+        assert!(acc.push(ChannelMsg::Close));
+        let out = acc.finish();
+        assert_eq!(out.stdout, "ok\n");
+        assert_eq!(out.exit_code, Some(0));
+
+        let mut acc2 = ExecChannelAccumulator::default();
+        assert!(!acc2.push(ChannelMsg::ExtendedData {
+            data: b"boom\n".as_slice().into(),
+            ext: 1,
+        }));
+        assert!(!acc2.push(ChannelMsg::Eof));
+        assert!(!acc2.push(ChannelMsg::ExitStatus { exit_status: 2 }));
+        assert!(acc2.push(ChannelMsg::Close));
+        let out2 = acc2.finish();
+        assert_eq!(out2.stderr, "boom\n");
+        assert_eq!(out2.exit_code, Some(2));
     }
 }
