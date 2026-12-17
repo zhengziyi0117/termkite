@@ -1,0 +1,8 @@
+<resources>
+    <string name="acp_installed">此主机的 ACP 客户端</string>
+    <string name="acp_permissions_hint">请先在远端登录。启动时沿用客户端自身的权限设置，连接后可选择它提供的模型和选项。</string>
+    <string name="acp_settings_updated">会话设置已更新</string>
+    <string name="acp_no_options">此客户端未提供可切换的模型或会话设置。</string>
+    <string name="acp_setup">也可在远端安装 ACP v1 客户端。其他可信命令可写入 ~/.config/termkite/acp.json，然后重新检测。</string>
+    <string name="acp_config_error">无法加载自定义 ACP 客户端，请检查远端 ~/.config/termkite/acp.json 的格式和文件权限。</string>
+</resources>

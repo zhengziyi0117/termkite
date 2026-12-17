@@ -28,17 +28,11 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,15 +41,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.AppReleaseInfo
 import io.github.zhengziyi0117.termkite.data.AppUpdateManager
 import io.github.zhengziyi0117.termkite.data.AppUpdateStatus
@@ -64,16 +61,9 @@ import io.github.zhengziyi0117.termkite.data.PendingHostKeyPrompt
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.ui.components.AppUpdateSheet
 
-enum class RootTab(val label: String) {
-    HOSTS("主机"),
-    SETTINGS("设置"),
-}
+private enum class RootTab { HOSTS, SETTINGS }
 
-enum class HostWorkspaceTab(val label: String) {
-    AI("AI"),
-    FILES("文件"),
-    TERMINAL("终端"),
-}
+private enum class HostWorkspaceTab { AI, FILES, TERMINAL }
 
 private sealed interface ShellRoute {
     data class Root(val tab: RootTab) : ShellRoute
@@ -102,9 +92,9 @@ fun MainShell(
     val pendingUpdatePrompt by sessionManager.pendingUpdatePrompt.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
-    var rootTab by remember { mutableStateOf(RootTab.HOSTS) }
-    var workspaceHostId by remember { mutableStateOf<String?>(null) }
-    var hostTab by remember { mutableStateOf(HostWorkspaceTab.AI) }
+    var rootTab by rememberSaveable { mutableStateOf(RootTab.HOSTS) }
+    var workspaceHostId by rememberSaveable { mutableStateOf<String?>(null) }
+    var hostTab by rememberSaveable { mutableStateOf(HostWorkspaceTab.AI) }
     var editingHost by remember { mutableStateOf<HostProfile?>(null) }
     var showKeychain by remember { mutableStateOf(false) }
     var showUpdateSheet by remember { mutableStateOf(false) }
@@ -256,140 +246,61 @@ fun MainShell(
         exitHostWorkspace()
     }
 
-    val hideBottomBar = inAiChat
-
     val cs = MaterialTheme.colorScheme
-    val navItemColors = NavigationBarItemDefaults.colors(
-        selectedIconColor = cs.onSecondaryContainer,
-        selectedTextColor = cs.onSurface,
-        indicatorColor = cs.secondaryContainer,
-        unselectedIconColor = cs.onSurfaceVariant,
-        unselectedTextColor = cs.onSurfaceVariant,
-    )
+    val window = LocalConfiguration.current
+    val layout = workspaceWindowLayout(window.screenWidthDp, window.screenHeightDp)
 
     val currentRoute: ShellRoute = remember(workspaceHostId, hostTab, rootTab) {
         val hid = workspaceHostId
         if (hid != null) ShellRoute.HostWorkspace(hid, hostTab) else ShellRoute.Root(rootTab)
     }
+    val navigationItems = if (workspaceHostId == null) {
+        listOf(
+            WorkspaceDestination(
+                label = stringResource(R.string.home_hosts),
+                icon = Icons.Rounded.Dns,
+                selected = rootTab == RootTab.HOSTS,
+                badgeCount = onlineHostsCount,
+                onClick = { rootTab = RootTab.HOSTS },
+            ),
+            WorkspaceDestination(
+                label = stringResource(R.string.home_settings),
+                icon = Icons.Rounded.Settings,
+                selected = rootTab == RootTab.SETTINGS,
+                badgeDot = updateStatus is AppUpdateStatus.UpdateAvailable ||
+                    updateStatus is AppUpdateStatus.ReadyToInstall,
+                onClick = { rootTab = RootTab.SETTINGS },
+            ),
+        )
+    } else {
+        listOf(
+            WorkspaceDestination(
+                label = stringResource(R.string.shell_ai),
+                icon = Icons.Rounded.AutoAwesome,
+                selected = hostTab == HostWorkspaceTab.AI,
+                badgeCount = workspaceAiBadge,
+                onClick = { hostTab = HostWorkspaceTab.AI },
+            ),
+            WorkspaceDestination(
+                label = stringResource(R.string.home_files),
+                icon = Icons.Rounded.FolderOpen,
+                selected = hostTab == HostWorkspaceTab.FILES,
+                onClick = { hostTab = HostWorkspaceTab.FILES },
+            ),
+            WorkspaceDestination(
+                label = stringResource(R.string.home_terminal),
+                icon = Icons.Rounded.Terminal,
+                selected = hostTab == HostWorkspaceTab.TERMINAL,
+                badgeCount = workspaceTerminalBadge,
+                onClick = { hostTab = HostWorkspaceTab.TERMINAL },
+            ),
+        )
+    }
 
-    Scaffold(
-        containerColor = cs.background,
-        bottomBar = {
-            if (!hideBottomBar) {
-                NavigationBar(
-                    containerColor = cs.surfaceContainerLow,
-                    tonalElevation = 0.dp,
-                ) {
-                    if (workspaceHostId == null) {
-                        // Layer 1 (Root): Clean 2-tab bar — Hosts first, Settings second
-                        NavigationBarItem(
-                            selected = rootTab == RootTab.HOSTS,
-                            onClick = { rootTab = RootTab.HOSTS },
-                            colors = navItemColors,
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (onlineHostsCount > 0) {
-                                            Badge { Text("$onlineHostsCount") }
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.Rounded.Dns, contentDescription = RootTab.HOSTS.label)
-                                }
-                            },
-                            label = {
-                                Text(
-                                    RootTab.HOSTS.label,
-                                    fontWeight = if (rootTab == RootTab.HOSTS) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            },
-                        )
-                        val hasUpdateBadge = updateStatus is AppUpdateStatus.UpdateAvailable ||
-                            updateStatus is AppUpdateStatus.ReadyToInstall
-                        NavigationBarItem(
-                            selected = rootTab == RootTab.SETTINGS,
-                            onClick = { rootTab = RootTab.SETTINGS },
-                            colors = navItemColors,
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (hasUpdateBadge) {
-                                            Badge()
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.Rounded.Settings, contentDescription = RootTab.SETTINGS.label)
-                                }
-                            },
-                            label = {
-                                Text(
-                                    RootTab.SETTINGS.label,
-                                    fontWeight = if (rootTab == RootTab.SETTINGS) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            },
-                        )
-                    } else {
-                        // Layer 2 (Inside a connected machine): Clean 3-tab per-host workspace bar
-                        NavigationBarItem(
-                            selected = hostTab == HostWorkspaceTab.AI,
-                            onClick = { hostTab = HostWorkspaceTab.AI },
-                            colors = navItemColors,
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (workspaceAiBadge > 0) {
-                                            Badge { Text("$workspaceAiBadge") }
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = HostWorkspaceTab.AI.label)
-                                }
-                            },
-                            label = {
-                                Text(
-                                    HostWorkspaceTab.AI.label,
-                                    fontWeight = if (hostTab == HostWorkspaceTab.AI) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            },
-                        )
-                        NavigationBarItem(
-                            selected = hostTab == HostWorkspaceTab.FILES,
-                            onClick = { hostTab = HostWorkspaceTab.FILES },
-                            colors = navItemColors,
-                            icon = { Icon(Icons.Rounded.FolderOpen, contentDescription = HostWorkspaceTab.FILES.label) },
-                            label = {
-                                Text(
-                                    HostWorkspaceTab.FILES.label,
-                                    fontWeight = if (hostTab == HostWorkspaceTab.FILES) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            },
-                        )
-                        NavigationBarItem(
-                            selected = hostTab == HostWorkspaceTab.TERMINAL,
-                            onClick = { hostTab = HostWorkspaceTab.TERMINAL },
-                            colors = navItemColors,
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (workspaceTerminalBadge > 0) {
-                                            Badge { Text("$workspaceTerminalBadge") }
-                                        }
-                                    },
-                                ) {
-                                    Icon(Icons.Rounded.Terminal, contentDescription = HostWorkspaceTab.TERMINAL.label)
-                                }
-                            },
-                            label = {
-                                Text(
-                                    HostWorkspaceTab.TERMINAL.label,
-                                    fontWeight = if (hostTab == HostWorkspaceTab.TERMINAL) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-        },
+    AdaptiveWorkspaceScaffold(
+        layout = layout,
+        destinations = navigationItems,
+        hideCompactNavigation = inAiChat,
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -450,7 +361,7 @@ fun MainShell(
                         ) {
                             Icon(
                                 Icons.Rounded.Close,
-                                contentDescription = "关闭提示",
+                                contentDescription = stringResource(R.string.shell_dismiss_notice),
                                 tint = cs.onSecondaryContainer,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -472,6 +383,7 @@ fun MainShell(
                         is ShellRoute.Root -> when (route.tab) {
                             RootTab.HOSTS -> HostsScreen(
                                 hosts = hosts,
+                                columnCount = layout.hostColumns,
                                 sessions = sessions,
                                 aiDashboards = aiDashboards,
                                 connectingHostIds = connectingHostIds,
@@ -690,7 +602,8 @@ private fun HostKeyVerifyDialog(
         },
         title = {
             Text(
-                text = if (isMismatch) "主机密钥已变更（高风险）" else "核验首次连接的 SSH 主机指纹",
+                text = if (isMismatch) stringResource(R.string.shell_host_key_mismatch_title)
+                    else stringResource(R.string.shell_host_key_verify_title),
                 color = if (isMismatch) cs.error else cs.onSurface,
             )
         },
@@ -698,9 +611,17 @@ private fun HostKeyVerifyDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = if (isMismatch) {
-                        "目标主机 ${prompt.payload.host}:${prompt.payload.port} 的服务端密钥与已保存指纹不一致。可能是重装系统，也可能是中间人攻击。在您确认前已阻止发送任何密码或私钥。"
+                        stringResource(
+                            R.string.shell_host_key_mismatch_body,
+                            prompt.payload.host,
+                            prompt.payload.port,
+                        )
                     } else {
-                        "首次连接到 ${prompt.payload.host}:${prompt.payload.port}，请核对服务端 SHA-256 指纹。确认信任后后续重连将自动校验。"
+                        stringResource(
+                            R.string.shell_host_key_verify_body,
+                            prompt.payload.host,
+                            prompt.payload.port,
+                        )
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
@@ -715,7 +636,7 @@ private fun HostKeyVerifyDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "服务端新指纹 (${prompt.payload.keyType.ifBlank { "SSH" }})",
+                            text = stringResource(R.string.shell_server_fingerprint, prompt.payload.keyType.ifBlank { "SSH" }),
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant,
                         )
@@ -727,7 +648,7 @@ private fun HostKeyVerifyDialog(
                         )
                         if (isMismatch && !prompt.payload.expectedFingerprint.isNullOrBlank()) {
                             Text(
-                                text = "已信任的旧指纹",
+                                text = stringResource(R.string.shell_saved_fingerprint),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 4.dp),
@@ -755,12 +676,16 @@ private fun HostKeyVerifyDialog(
                     ButtonDefaults.buttonColors()
                 },
             ) {
-                Text(if (isMismatch) "确认更新并连接" else "信任并连接")
+                Text(
+                    stringResource(
+                        if (isMismatch) R.string.shell_confirm_key_change else R.string.shell_trust_key,
+                    ),
+                )
             }
         },
         dismissButton = {
             TextButton(onClick = onReject) {
-                Text("取消")
+                Text(stringResource(android.R.string.cancel))
             }
         },
     )

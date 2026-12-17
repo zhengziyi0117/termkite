@@ -31,6 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalResources
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
 /**
@@ -47,6 +49,7 @@ fun LiveContextQuotaGauge(
     modifier: Modifier = Modifier,
     windowLabel: String = "",
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val hasContext = contextPercent in 0..100
     val hasQuota = quotaRemainingPercent in 0..100
@@ -54,10 +57,10 @@ fun LiveContextQuotaGauge(
     val hasWindow = !hasContext && windowLabel.isNotBlank()
 
     val desc = buildString {
-        append("上下文与用量")
-        if (hasContext) append("，当前上下文已用 $contextPercent%")
-        else if (hasWindow) append("，上下文窗口 $windowLabel，已用 token 未上报")
-        if (hasQuota) append("，账号剩余额度 $quotaRemainingPercent%")
+        append(localized.getString(R.string.ai_context_and_usage))
+        if (hasContext) append(localized.getString(R.string.ai_of_context_used, contextPercent))
+        else if (hasWindow) append(localized.getString(R.string.ai_context_window_tokens_used_not_reported, windowLabel))
+        if (hasQuota) append(localized.getString(R.string.ai_of_account_quota_left, quotaRemainingPercent))
     }
 
     val contextColor = when {

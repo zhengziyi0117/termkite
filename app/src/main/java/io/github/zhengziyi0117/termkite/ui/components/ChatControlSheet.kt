@@ -52,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalResources
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
 /**
@@ -89,6 +91,7 @@ fun ChatControlSheet(
     onOpenProjectTerminal: () -> Unit,
     onKillConversation: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -99,9 +102,9 @@ fun ChatControlSheet(
         if (contextPercent >= 0) append("${contextPercent}%")
         if (quotaRemainingPercent >= 0) {
             if (isNotEmpty()) append(" · ")
-            append("剩${quotaRemainingPercent}%")
+            append(localized.getString(R.string.ai_left, quotaRemainingPercent))
         }
-        if (isEmpty()) append("查看详情")
+        if (isEmpty()) append(localized.getString(R.string.ai_view_details))
     }
 
     ModalBottomSheet(
@@ -134,7 +137,7 @@ fun ChatControlSheet(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    val displayTitle = stripLeadingHarnessPrefix(sessionTitle, agentName).ifBlank { "当前会话" }
+                    val displayTitle = stripLeadingHarnessPrefix(sessionTitle, agentName).ifBlank { localized.getString(R.string.ai_current_session) }
                     Text(
                         text = displayTitle,
                         style = MaterialTheme.typography.titleMedium,
@@ -174,8 +177,8 @@ fun ChatControlSheet(
                 QuickStatusTile(
                     icon = Icons.Rounded.Tune,
                     iconTint = cs.primary,
-                    label = "模型",
-                    value = modelSummary.ifBlank { "默认" },
+                    label = localized.getString(R.string.ai_model),
+                    value = modelSummary.ifBlank { localized.getString(R.string.ai_default) },
                     onClick = {
                         onDismiss()
                         onOpenModelPicker()
@@ -185,7 +188,7 @@ fun ChatControlSheet(
                 QuickStatusTile(
                     icon = permIcon,
                     iconTint = permTint,
-                    label = "权限",
+                    label = localized.getString(R.string.ai_permissions),
                     value = permLabel,
                     onClick = {
                         onDismiss()
@@ -196,7 +199,7 @@ fun ChatControlSheet(
                 QuickStatusTile(
                     icon = Icons.Rounded.DataUsage,
                     iconTint = SemanticColors.Emerald,
-                    label = "额度",
+                    label = localized.getString(R.string.ai_quota),
                     value = usageSummary,
                     onClick = {
                         onDismiss()
@@ -209,7 +212,7 @@ fun ChatControlSheet(
             // Section 1: Session tools
             Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
                 Text(
-                    text = "会话工具",
+                    text = localized.getString(R.string.ai_session_tools),
                     style = MaterialTheme.typography.labelMedium,
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(start = 14.dp, bottom = 4.dp),
@@ -221,8 +224,8 @@ fun ChatControlSheet(
                     icon = Icons.Rounded.Code,
                     badgeBg = cs.primaryContainer,
                     badgeTint = cs.onPrimaryContainer,
-                    title = "命令与技能",
-                    subtitle = "浏览斜杠命令与快捷技能",
+                    title = localized.getString(R.string.ai_commands_and_skills_790fec),
+                    subtitle = localized.getString(R.string.ai_browse_slash_commands_and_skills),
                     shape = groupedItemShape(idx++, toolCount),
                     onClick = {
                         onDismiss()
@@ -240,11 +243,11 @@ fun ChatControlSheet(
                             SemanticColors.IndigoLightBg
                         },
                         badgeTint = if (runningActivities > 0) cs.onTertiaryContainer else SemanticColors.Indigo,
-                        title = "Subagents / 后台任务",
+                        title = localized.getString(R.string.ai_subagents_background_tasks),
                         subtitle = if (runningActivities > 0) {
-                            "$runningActivities 运行中 · 共 $totalActivities 项"
+                            localized.getString(R.string.ai_running_total_77af22, runningActivities, totalActivities)
                         } else {
-                            "共 $totalActivities 项记录"
+                            localized.getString(R.string.ai_activities, totalActivities)
                         },
                         shape = groupedItemShape(idx++, toolCount),
                         onClick = {
@@ -257,8 +260,8 @@ fun ChatControlSheet(
                     icon = Icons.Rounded.Description,
                     badgeBg = if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg,
                     badgeTint = SemanticColors.Amber,
-                    title = "工作区改动 (Diff)",
-                    subtitle = "查看当前目录的 Git 变更",
+                    title = localized.getString(R.string.ai_workspace_changes_diff),
+                    subtitle = localized.getString(R.string.ai_view_git_changes_in_the_current_folder),
                     shape = groupedItemShape(idx++, toolCount),
                     onClick = {
                         onDismiss()
@@ -269,8 +272,8 @@ fun ChatControlSheet(
                     icon = Icons.Rounded.History,
                     badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
                     badgeTint = SemanticColors.Indigo,
-                    title = "恢复历史会话",
-                    subtitle = "切换或续接该项目的过往对话",
+                    title = localized.getString(R.string.ai_resume_a_previous_session),
+                    subtitle = localized.getString(R.string.ai_switch_to_or_resume_an_earlier_chat_in_this_project),
                     shape = groupedItemShape(idx, toolCount),
                     onClick = {
                         onDismiss()
@@ -282,7 +285,7 @@ fun ChatControlSheet(
             // Section 2: Host & Connection shortcuts
             Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
                 Text(
-                    text = "主机与连接",
+                    text = localized.getString(R.string.ai_host_and_connection),
                     style = MaterialTheme.typography.labelMedium,
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(start = 14.dp, bottom = 4.dp),
@@ -299,11 +302,11 @@ fun ChatControlSheet(
                         connected -> SemanticColors.Emerald
                         else -> cs.onErrorContainer
                     },
-                    title = hostLabel.ifBlank { "SSH 主机" },
+                    title = hostLabel.ifBlank { localized.getString(R.string.ai_ssh_host) },
                     subtitle = when {
-                        reconnecting -> "正在重新连接 · $hostAddress"
-                        connected -> "SSH 已连接 · $hostAddress（点此重连）"
-                        else -> "SSH 已断开 · 点此立即重新连接"
+                        reconnecting -> localized.getString(R.string.ai_reconnecting_e8d087, hostAddress)
+                        connected -> localized.getString(R.string.ai_ssh_connected_tap_to_reconnect, hostAddress)
+                        else -> localized.getString(R.string.ai_ssh_disconnected_tap_to_reconnect)
                     },
                     shape = groupedItemShape(0, 3),
                     onClick = {
@@ -315,8 +318,8 @@ fun ChatControlSheet(
                     icon = Icons.Rounded.FolderOpen,
                     badgeBg = cs.secondaryContainer,
                     badgeTint = cs.onSecondaryContainer,
-                    title = "浏览主机文件",
-                    subtitle = "打开当前主机的 SFTP 文件管理器",
+                    title = localized.getString(R.string.ai_browse_host_files),
+                    subtitle = localized.getString(R.string.ai_open_sftp_files_on_this_host),
                     shape = groupedItemShape(1, 3),
                     onClick = {
                         onDismiss()
@@ -327,8 +330,8 @@ fun ChatControlSheet(
                     icon = Icons.Rounded.Terminal,
                     badgeBg = if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg,
                     badgeTint = SemanticColors.Violet,
-                    title = "打开项目终端",
-                    subtitle = "在项目目录新建独立的 SSH 终端",
+                    title = localized.getString(R.string.ai_open_project_terminal),
+                    subtitle = localized.getString(R.string.ai_open_a_new_ssh_terminal_in_the_project_folder),
                     shape = groupedItemShape(2, 3),
                     onClick = {
                         onDismiss()
@@ -344,9 +347,9 @@ fun ChatControlSheet(
                 icon = Icons.Rounded.DeleteOutline,
                 badgeBg = cs.errorContainer,
                 badgeTint = cs.onErrorContainer,
-                title = "结束对话",
+                title = localized.getString(R.string.ai_end_chat),
                 titleColor = cs.error,
-                subtitle = "终止当前 AI 会话进程",
+                subtitle = localized.getString(R.string.ai_stop_the_current_ai_session_process),
                 shape = RoundedCornerShape(ExpressiveTokens.GroupOuterRadius),
                 containerColor = cs.errorContainer.copy(alpha = 0.22f),
                 onClick = {

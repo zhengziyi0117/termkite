@@ -1,5 +1,12 @@
 package io.github.zhengziyi0117.termkite.data
 
+// Compatibility with the old daemon progress detail; translated UI and provider prose
+// must never be treated as control signals.
+internal const val LEGACY_COMPACTION_IN_PROGRESS = "正在压缩上下文…"
+
+internal fun isLegacyCompactionInProgress(statusMessage: String?): Boolean =
+    statusMessage == LEGACY_COMPACTION_IN_PROGRESS
+
 data class ChatProgressUiState(
     val showCompactingBanner: Boolean,
     val showThinkingIndicator: Boolean,
@@ -20,7 +27,7 @@ fun resolveChatProgressUiState(
     commandFeedback: String?,
 ): ChatProgressUiState {
     val backendCompacting = liveStatus == "working" &&
-        statusMessage.orEmpty().contains("压缩")
+        isLegacyCompactionInProgress(statusMessage)
     val showCompactingBanner = compactingActive || backendCompacting
     val showThinkingIndicator = liveStatus == "working" && !showCompactingBanner
     val showCommandFeedback = !commandFeedback.isNullOrBlank() && !showCompactingBanner

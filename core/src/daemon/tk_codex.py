@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 import json
 import os
 import shlex
@@ -39,6 +40,10 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
         self._init_rpc()
         self._requested_model = model
         self._active_turn_id = ""
+        self._turn_generation = 0
+        self._resetting = False
+        self._finished_turn_ids: deque[str] = deque(maxlen=64)
+        self._requested_service_tier: Optional[str] = None
         self._agent_item_ids: set[str] = set()
 
     def _clear_active_question(self) -> None:
@@ -142,7 +147,8 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
             if res.get("reasoningEffort"):
                 self.context["reasoning_effort"] = str(res["reasoningEffort"])
             if res.get("serviceTier"):
-                self.context["service_tier"] = str(res["serviceTier"])
+                tier = str(res["serviceTier"])
+                self.context["service_tier"] = {"priority": "fast", "default": "standard"}.get(tier, tier)
             if thread.get("name"):
                 self.title = str(thread["name"])
 
@@ -152,16 +158,33 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
         clean = (text or "").strip()
         if not clean:
             return {"accepted": False, "reason": "empty"}
-        with self.lock:
-            if client_msg_id:
-                if client_msg_id in self.seen_client_msg_ids:
-                    return {"accepted": True, "deduplicated": True}
-                self.seen_client_msg_ids.append(client_msg_id)
-
         parts = clean.split(None, 1)
         cmd = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
-        if cmd in ("/new", "/clear", "/reset"):
+        is_reset = cmd in ("/new", "/clear", "/reset")
+        is_setting = cmd in ("/model", "/mode") and bool(arg)
+        with self.lock:
+            if client_msg_id and client_msg_id in self.seen_client_msg_ids:
+                return {"accepted": True, "deduplicated": True}
+            if self._resetting:
+                return {"accepted": False, "reason": "busy", "message": "正在切换 Codex 会话，请稍后再试"}
+            if (not is_setting and self._turn_started_ms is not None) or (
+                is_reset and (self._active_approval or self._active_question)
+            ):
+                return {"accepted": False, "reason": "busy", "message": "请等待当前 Codex 任务结束或中断后再试"}
+            if is_reset:
+                self._resetting = True
+            if client_msg_id:
+                self.seen_client_msg_ids.append(client_msg_id)
+            if not is_reset and not is_setting:
+                self.append_user_message(clean)
+                self.status = "working"
+                self.status_message = "正在思考…"
+                self._turn_started_ms = now_ms()
+                self._turn_generation += 1
+                generation = self._turn_generation
+
+        if is_reset:
             threading.Thread(target=self._reset_thread, daemon=True).start()
             return {"accepted": True, "control": "reset"}
         if cmd == "/model" and arg:
@@ -171,7 +194,9 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
                         self.context["reasoning_effort"] = token.split("=", 1)[1].strip()
                     elif token.startswith("--speed="):
                         spd = token.split("=", 1)[1].strip().lower()
-                        self.context["service_tier"] = "fast" if spd == "fast" else "standard"
+                        if spd in ("fast", "standard"):
+                            self._requested_service_tier = "priority" if spd == "fast" else "default"
+                            self.context["service_tier"] = spd
                     elif not token.startswith("-"):
                         self._requested_model = token
                         self.context["model"] = token
@@ -187,36 +212,46 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
                 self.emit_update()
             return {"accepted": True, "control": "set_mode"}
 
-        self._clear_active_question()
-        with self.lock:
-            self.append_user_message(clean)
-            self.status = "working"
-            self.status_message = "正在思考…"
-            self._turn_started_ms = now_ms()
         self.emit_update("prompt_accepted")
 
-        threading.Thread(target=self._start_turn, args=(clean, client_msg_id), daemon=True).start()
+        threading.Thread(target=self._start_turn, args=(clean, client_msg_id, generation), daemon=True).start()
         return {"accepted": True}
 
     def _reset_thread(self) -> None:
-        res = self._call_rpc(
-            "thread/start",
-            {
-                "cwd": self.cwd,
-                "approvalPolicy": self._approval_policy_for_mode(),
-                "sandbox": self._sandbox_for_mode(),
-            },
-            timeout=20.0,
-        )
-        self._clear_active_question()
+        try:
+            res = self._call_rpc(
+                "thread/start",
+                {
+                    "cwd": self.cwd,
+                    "approvalPolicy": self._approval_policy_for_mode(),
+                    "sandbox": self._sandbox_for_mode(),
+                },
+                timeout=20.0,
+            )
+            tid = str((res.get("thread") or {}).get("id") or "")
+            if not tid:
+                raise RuntimeError("Codex did not return a thread ID")
+        except Exception as exc:
+            with self.lock:
+                self._resetting = False
+                if self._closed or self.status == "exited":
+                    return
+                self.status_message = f"切换会话失败: {exc}"
+            self.emit_update("session_reset_error")
+            return
         with self.lock:
-            thread = res.get("thread") or {}
-            tid = str(thread.get("id") or "")
+            self._resetting = False
+            if self._closed or self.status == "exited":
+                return
             self.native_session_id = tid
+            self._turn_generation += 1
+            self._active_turn_id = ""
+            self._finished_turn_ids.clear()
+            self._agent_item_ids.clear()
+            self._turn_started_ms = None
             self.context["session_id"] = tid
             self.messages.clear()
             self.tool_positions.clear()
-            self._active_approval = None
             self.status = "idle"
             self.status_message = "已开启新会话"
             self.context["context_tokens"] = 0
@@ -227,40 +262,60 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
             self.context["turn_count"] = 0
         self.emit_update("session_reset")
 
-    def _start_turn(self, text: str, client_msg_id: str) -> None:
+    def _start_turn(self, text: str, client_msg_id: str, generation: int) -> None:
         try:
-            params: Dict[str, Any] = {
-                "threadId": self.native_session_id,
-                "input": [{"type": "text", "text": text}],
-            }
-            if self._requested_model:
-                params["model"] = self._requested_model
-            if self.context.get("reasoning_effort"):
-                params["effort"] = self.context["reasoning_effort"]
-            if client_msg_id:
-                params["clientUserMessageId"] = client_msg_id
-            res = self._call_rpc("turn/start", params, timeout=20.0)
-            turn = res.get("turn") or {}
             with self.lock:
-                self._active_turn_id = str(turn.get("id") or "")
+                if generation != self._turn_generation:
+                    return
+                params: Dict[str, Any] = {
+                    "threadId": self.native_session_id,
+                    "input": [{"type": "text", "text": text}],
+                }
+                if self._requested_model:
+                    params["model"] = self._requested_model
+                if self.context.get("reasoning_effort"):
+                    params["effort"] = self.context["reasoning_effort"]
+                if self._requested_service_tier is not None:
+                    params["serviceTier"] = self._requested_service_tier
+                if client_msg_id:
+                    params["clientUserMessageId"] = client_msg_id
+            res = self._call_rpc("turn/start", params, timeout=20.0)
+            turn_id = str((res.get("turn") or {}).get("id") or "")
+            with self.lock:
+                # A notification can finish the turn before this request receives its response.
+                if (
+                    generation == self._turn_generation
+                    and self._turn_started_ms is not None
+                    and turn_id
+                    and turn_id not in self._finished_turn_ids
+                    and self._active_turn_id in ("", turn_id)
+                ):
+                    self._active_turn_id = turn_id
+        except TimeoutError:
+            with self.lock:
+                if generation != self._turn_generation or self._turn_started_ms is None or self._active_turn_id:
+                    return
+                # The request may have reached Codex. Without its turn ID, accepting
+                # another prompt could attribute a late notification to the wrong prompt.
+                self.status_message = "Codex 启动结果未知，请勿重发；若一直无响应，请关闭后重新打开会话"
+            self.emit_update("turn_start_uncertain")
         except Exception as exc:
             with self.lock:
+                if generation != self._turn_generation or self._turn_started_ms is None or self._active_turn_id:
+                    return
+                self._turn_started_ms = None
                 self.status = "idle"
                 self.status_message = f"发送失败: {exc}"
             self.emit_update("turn_error")
 
     def cancel_turn(self) -> None:
-        tid = self.native_session_id
-        turn_id = self._active_turn_id
+        with self.lock:
+            tid = self.native_session_id
+            turn_id = self._active_turn_id
         if not tid or not turn_id:
             raise ValueError("当前没有可取消的任务")
         self._call_rpc("turn/interrupt", {"threadId": tid, "turnId": turn_id}, timeout=8.0)
-        self.daemon.remove_pending_for_target(self.target_id)
-        self._clear_active_question()
-        with self.lock:
-            self.status = "idle"
-            self.status_message = "已发送中断"
-        self.emit_update("turn_cancelled")
+        # The acknowledgement is not the outcome. Only turn/completed can finalize it.
 
     def resolve_permission(
         self, req_record: Dict[str, Any], decision: str, message: str = ""
@@ -324,6 +379,9 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
                 self.proc.kill()
         self._clear_active_question()
         with self.lock:
+            self._turn_generation += 1
+            self._turn_started_ms = None
+            self._active_turn_id = ""
             self.status = "exited"
             self.exit_code = self.proc.returncode if self.proc else 0
         self.daemon.remove_pending_for_target(self.target_id)
@@ -359,6 +417,9 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
         if not self._closed:
             self._clear_active_question()
             with self.lock:
+                self._turn_generation += 1
+                self._turn_started_ms = None
+                self._active_turn_id = ""
                 self.status = "exited"
                 self.exit_code = rc
                 self.status_message = f"进程已退出 ({rc})" if rc is not None else "进程已退出"
@@ -372,8 +433,12 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
         changed = False
         if method == "turn/started":
             turn = params.get("turn") or {}
+            turn_id = str(turn.get("id") or "")
             with self.lock:
-                self._active_turn_id = str(turn.get("id") or self._active_turn_id)
+                if turn_id and (turn_id in self._finished_turn_ids or self._active_turn_id not in ("", turn_id)):
+                    return
+                self._active_turn_id = turn_id or self._active_turn_id
+                self.status_message = "正在执行…"
                 if not self._turn_started_ms:
                     self._turn_started_ms = now_ms()
                 self.status = "working"
@@ -441,13 +506,39 @@ class CodexAppServerAdapter(ManagedSession, JsonRpcStdioMixin):
             )
             changed = True
         elif method == "turn/completed":
-            self._active_turn_id = ""
+            turn = params.get("turn") or {}
+            turn_id = str(turn.get("id") or "")
+            outcome = turn.get("status")
+            with self.lock:
+                if not turn_id or turn_id in self._finished_turn_ids or self._active_turn_id not in ("", turn_id):
+                    return
+                if outcome == "inProgress":
+                    return
+                self._finished_turn_ids.append(turn_id)
+                self._turn_generation += 1
+                generation = self._turn_generation
+                self._active_turn_id = ""
+                # Keep the launch gate closed until its pending requests are cleared.
+                self._turn_started_ms = self._turn_started_ms or now_ms()
+                if outcome == "completed":
+                    self.status = "done" if self.messages else "idle"
+                    self.status_message = ""
+                elif outcome == "interrupted":
+                    self.status = "idle"
+                    self.status_message = "任务已中断"
+                elif outcome == "failed":
+                    self.status = "idle"
+                    error = turn.get("error") or {}
+                    detail = truncate_text(str(error.get("message") or ""), 500) if isinstance(error, dict) else ""
+                    self.status_message = f"任务失败: {detail}" if detail else "任务失败"
+                else:
+                    self.status = "idle"
+                    self.status_message = "任务已结束，结果未知"
             self.daemon.remove_pending_for_target(self.target_id)
             self._clear_active_question()
             with self.lock:
-                self._turn_started_ms = None
-                self.status = "done" if self.messages else "idle"
-                self.status_message = ""
+                if generation == self._turn_generation:
+                    self._turn_started_ms = None
             changed = True
         elif method == "serverRequest/resolved":
             changed = self.daemon.resolve_native_request(self.target_id, params.get("requestId"))

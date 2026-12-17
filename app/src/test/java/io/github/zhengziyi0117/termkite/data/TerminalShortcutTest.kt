@@ -41,6 +41,19 @@ class TerminalShortcutTest {
     }
 
     @Test
+    fun builtInActionKeysKeepTheirStoredIdsAndDispatchValues() {
+        val storedActionKeys = TerminalShortcutDefaults.defaultSecondaryKeys
+            .filter { it.kind == TerminalKeyKind.ACTION }
+        assertEquals(
+            listOf("compose" to "COMPOSE", "selection" to "SELECTION", "paste" to "PASTE"),
+            storedActionKeys.map { it.id to it.value },
+        )
+        val toolPresets = TerminalShortcutDefaults.presetGroups
+            .single { it.category == TerminalKeyPresetCategory.TOOLS }
+        assertEquals(storedActionKeys, toolPresets.keys)
+    }
+
+    @Test
     fun encodesTextShortcutsAndResolvesVTermKeys() {
         val snippet = TerminalKeySpec("gs", "gs", TerminalKeyKind.TEXT, "git status\npwd", sendEnter = true)
         assertEquals("git status\rpwd\r", String(TerminalShortcutDefaults.encodeTextShortcut(snippet), Charsets.UTF_8))

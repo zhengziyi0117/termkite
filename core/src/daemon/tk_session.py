@@ -367,6 +367,9 @@ class JsonRpcStdioMixin:
     def _send_response(self, rpc_id: Any, result: Any) -> None:
         self._write_json_line({"jsonrpc": "2.0", "id": rpc_id, "result": result})
 
+    def _rpc_error(self, error: Any) -> RuntimeError:
+        return RuntimeError(error.get("message") if isinstance(error, dict) else str(error))
+
     def _call_rpc(self, method: str, params: Any, timeout: float = 30.0) -> Dict[str, Any]:
         rid = self._next_rpc_id()
         key = str(rid)
@@ -380,8 +383,7 @@ class JsonRpcStdioMixin:
                 raise TimeoutError(f"RPC {method} timed out after {timeout}s")
             msg = holder[0]
             if "error" in msg and msg["error"] is not None:
-                err = msg["error"]
-                raise RuntimeError(err.get("message") if isinstance(err, dict) else str(err))
+                raise self._rpc_error(msg["error"])
             return msg.get("result") or {}
         finally:
             with self._rpc_lock:

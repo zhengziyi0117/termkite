@@ -22,6 +22,7 @@ from tk_common import (
 )
 from tk_session import ManagedSession
 from tk_acp import AcpHarnessAdapter
+from tk_acp_providers import is_provider
 from tk_codex import CodexAppServerAdapter
 from tk_claude import ClaudeStreamAdapter
 
@@ -150,15 +151,14 @@ class TermKiteDaemon:
         with self._lock:
             self._pending_permissions.pop(request_id, None)
 
-    def remove_pending_for_target(self, target_id: str) -> None:
+    def remove_pending_for_target(self, target_id: str) -> List[Dict[str, Any]]:
         with self._lock:
             sess = self._sessions.get(target_id)
             if sess:
                 sess._active_approval = None
                 sess._active_question = None
             to_drop = [k for k, v in self._pending_permissions.items() if v.get("target_id") == target_id]
-            for k in to_drop:
-                self._pending_permissions.pop(k, None)
+            return [self._pending_permissions.pop(k) for k in to_drop]
 
     def respond_permission(self, params: Dict[str, Any]) -> Dict[str, Any]:
         req_id = str(params.get("request_id") or "")
@@ -196,7 +196,7 @@ class TermKiteDaemon:
         return sess.resolve_permission(rec, decision, message)
 
     def _adapter_cls(self, harness: str):
-        if harness in ("agy", "cursor"):
+        if harness in ("agy", "cursor") or is_provider(harness):
             return AcpHarnessAdapter
         if harness == "codex":
             return CodexAppServerAdapter
@@ -234,7 +234,9 @@ class TermKiteDaemon:
             model = str(params.get("model") or "")
             resume_id = str(params.get("resume_session_id") or "")
             cont = bool(params.get("continue_last", False))
-            if perm not in ("default", "auto", "plan", "yolo"):
+            if is_provider(harness) and perm != "default":
+                raise ValueError("通用 ACP 只能使用客户端默认权限启动")
+            if perm not in ("default", "auto", "plan", "yolo") and not (harness == "cursor" and perm == "ask"):
                 raise ValueError("未知权限模式")
             if cont and resume_id:
                 raise ValueError("请只指定一种续接方式")
@@ -326,12 +328,15 @@ class TermKiteDaemon:
         raise ValueError(f"Method not found: {method}")
 
     def _ephemeral_list_history(self, harness: str, cwd: str) -> List[Dict[str, Any]]:
-        if harness not in ("agy", "cursor", "codex"):
+        if harness not in ("agy", "cursor", "codex") and not is_provider(harness):
             return []
         cls = self._adapter_cls(harness)
         temp = cls(self, f"hist-{uuid.uuid4().hex[:6]}", harness, cwd, harness)
         try:
             eff_cwd = project_dir(cwd)
+            if isinstance(temp, AcpHarnessAdapter):
+                temp._initialize(eff_cwd, timeout=6.0)
+                return temp.list_history()
             cmd = temp._spawn_cmd()
             temp.proc = subprocess.Popen(
                 cmd,
@@ -343,19 +348,12 @@ class TermKiteDaemon:
             )
             threading.Thread(target=temp._read_stdout_loop, daemon=True).start()
             threading.Thread(target=temp._drain_stderr_loop, daemon=True).start()
-            if harness in ("agy", "cursor"):
-                temp._call_rpc(
-                    "initialize",
-                    {"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "termkite", "version": "1"}},
-                    timeout=10.0,
-                )
-            else:
-                temp._call_rpc(
-                    "initialize",
-                    {"clientInfo": {"name": "termkite", "version": "1"}, "capabilities": {}},
-                    timeout=10.0,
-                )
-                temp._send_notification("initialized", {})
+            temp._call_rpc(
+                "initialize",
+                {"clientInfo": {"name": "termkite", "version": "1"}, "capabilities": {}},
+                timeout=10.0,
+            )
+            temp._send_notification("initialized", {})
             return temp.list_history()
         except Exception:
             return []

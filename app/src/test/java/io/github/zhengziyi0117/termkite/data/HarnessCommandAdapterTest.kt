@@ -94,10 +94,11 @@ class HarnessCommandAdapterTest {
     fun resumePreservesModeAndOpaqueSessionId() {
         for (harness in AgentHarness.entries.filterNot { it == AgentHarness.GENERIC }) {
             for (mode in AiPermissionMode.entries) {
-                val request = HarnessCommandAdapter.resumeRequest(harness, "abc --yolo", "/work space", mode)!!
-                assertEquals(harness.id, request.harness)
+                val kind = if (harness == AgentHarness.ACP) "acp:codex-acp" else harness.id
+                val request = HarnessCommandAdapter.resumeRequest(harness, "abc --yolo", "/work space", mode, kind)!!
+                assertEquals(kind, request.harness)
                 assertEquals("abc --yolo", request.resumeSessionId)
-                assertEquals(mode.name.lowercase(), request.permissionMode)
+                assertEquals(if (harness == AgentHarness.ACP) "default" else mode.name.lowercase(), request.permissionMode)
                 assertEquals("/work space", request.cwd)
                 assertEquals(false, request.continueLast)
             }

@@ -50,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.data.ConversationTurn
+import androidx.compose.ui.platform.LocalResources
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.StickyTurnBannerState
 
 /**
@@ -65,6 +67,7 @@ fun ConversationStickyHeader(
     onOpenJumpSheet: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val turn = state.displayedTurn
 
@@ -95,7 +98,7 @@ fun ConversationStickyHeader(
             ) {
                 Text(
                     text = if (state.isShowingPreviousReply) {
-                        "上次 #${turn.turnNumber}"
+                        localized.getString(R.string.ai_previous, turn.turnNumber)
                     } else {
                         "${turn.turnNumber}/${state.totalTurns}"
                     },
@@ -118,7 +121,7 @@ fun ConversationStickyHeader(
             ) {
                 if (turn.userSummary.isNotBlank()) {
                     Text(
-                        text = "问 · ${turn.userSummary}",
+                        text = localized.getString(R.string.ai_you, turn.userSummary),
                         fontSize = 10.5.sp,
                         lineHeight = 13.sp,
                         color = cs.onSurfaceVariant,
@@ -144,7 +147,7 @@ fun ConversationStickyHeader(
             ) {
                 ExpressiveIconButton(
                     icon = Icons.Rounded.KeyboardArrowUp,
-                    contentDescription = "上一轮",
+                    contentDescription = localized.getString(R.string.ai_previous_turn),
                     enabled = state.canJumpPrev,
                     size = 30.dp,
                     iconSize = 18.dp,
@@ -153,7 +156,7 @@ fun ConversationStickyHeader(
                 )
                 ExpressiveIconButton(
                     icon = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "下一轮",
+                    contentDescription = localized.getString(R.string.ai_next_turn),
                     enabled = state.canJumpNext,
                     size = 30.dp,
                     iconSize = 18.dp,
@@ -162,7 +165,7 @@ fun ConversationStickyHeader(
                 )
                 ExpressiveIconButton(
                     icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                    contentDescription = "快速跳转目录",
+                    contentDescription = localized.getString(R.string.ai_jump_to_folder),
                     size = 30.dp,
                     iconSize = 16.dp,
                     contentColor = cs.primary,
@@ -183,6 +186,7 @@ fun TurnQuickJumpSheet(
     onJumpToItemIndex: (Int) -> Unit,
     onJumpToBottom: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
@@ -223,9 +227,9 @@ fun TurnQuickJumpSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("对话导航", style = MaterialTheme.typography.titleLarge)
+                    Text(localized.getString(R.string.ai_chat_navigation), style = MaterialTheme.typography.titleLarge)
                     Text(
-                        text = "共 ${turns.size} 轮 · 点击直接跳转定位",
+                        text = localized.getString(R.string.ai_turns_tap_to_jump, turns.size),
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )
@@ -254,7 +258,7 @@ fun TurnQuickJumpSheet(
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(
-                                text = "最新回复",
+                                text = localized.getString(R.string.ai_latest_reply),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSecondaryContainer,
                                 maxLines = 1,
@@ -265,7 +269,7 @@ fun TurnQuickJumpSheet(
 
                 ExpressiveIconButton(
                     icon = Icons.Rounded.ArrowDownward,
-                    contentDescription = "回到底部",
+                    contentDescription = localized.getString(R.string.ai_back_to_bottom),
                     containerColor = cs.surfaceContainerHigh,
                     size = 34.dp,
                     iconSize = 17.dp,
@@ -280,7 +284,7 @@ fun TurnQuickJumpSheet(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("搜索提问或回复内容…") },
+                    placeholder = { Text(localized.getString(R.string.ai_search_questions_and_replies)) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
                     shape = CircleShape,
@@ -296,7 +300,7 @@ fun TurnQuickJumpSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "未找到匹配的对话轮次",
+                        text = localized.getString(R.string.ai_no_matching_turns),
                         style = MaterialTheme.typography.bodyMedium,
                         color = cs.onSurfaceVariant,
                     )
@@ -347,13 +351,13 @@ fun TurnQuickJumpSheet(
 
                                     if (isCurrent) {
                                         Text(
-                                            text = "当前位置",
+                                            text = localized.getString(R.string.ai_current_location),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = cs.onPrimaryContainer,
                                         )
                                     } else if (isLatestReply) {
                                         Text(
-                                            text = "最新回复",
+                                            text = localized.getString(R.string.ai_latest_reply),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = cs.primary,
                                         )
@@ -373,7 +377,7 @@ fun TurnQuickJumpSheet(
                                                 modifier = Modifier.size(12.dp),
                                             )
                                             Text(
-                                                text = "${turn.toolCount} 步",
+                                                text = localized.getString(R.string.ai_steps, turn.toolCount),
                                                 fontSize = 10.5.sp,
                                                 color = if (isCurrent) cs.onPrimaryContainer.copy(alpha = 0.78f) else cs.onSurfaceVariant,
                                             )
@@ -394,7 +398,7 @@ fun TurnQuickJumpSheet(
                                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                                         ) {
                                             Text(
-                                                text = "直达回复",
+                                                text = localized.getString(R.string.ai_jump_to_reply),
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 color = if (isCurrent) cs.onPrimaryContainer else cs.primary,
@@ -405,7 +409,7 @@ fun TurnQuickJumpSheet(
 
                                 if (turn.userSummary.isNotBlank()) {
                                     Text(
-                                        text = "问 · ${turn.userSummary}",
+                                        text = localized.getString(R.string.ai_you, turn.userSummary),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = if (isCurrent) cs.onPrimaryContainer.copy(alpha = 0.85f) else cs.onSurfaceVariant,
                                         maxLines = 2,

@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -51,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +66,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AuthMode
 import io.github.zhengziyi0117.termkite.data.HostProfile
@@ -94,6 +98,7 @@ fun HostsScreen(
     onOpenSftp: (Long) -> Unit,
     onOpenTerminal: (Long) -> Unit,
     onOpenKeychain: () -> Unit,
+    columnCount: Int = 1,
 ) {
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
@@ -146,7 +151,7 @@ fun HostsScreen(
             actions = {
                 ExpressiveIconButton(
                     icon = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                    contentDescription = "搜索",
+                    contentDescription = stringResource(R.string.home_search),
                     onClick = {
                         searchOpen = !searchOpen
                         if (!searchOpen) searchQuery = ""
@@ -154,19 +159,19 @@ fun HostsScreen(
                 )
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Hub,
-                    contentDescription = "Tailscale 直连",
+                    contentDescription = stringResource(R.string.home_tailscale_connect),
                     containerColor = if (tailscaleQuickOpen) cs.secondaryContainer else Color.Transparent,
                     contentColor = if (tailscaleQuickOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
                     onClick = { tailscaleQuickOpen = !tailscaleQuickOpen },
                 )
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Key,
-                    contentDescription = "SSH 密钥",
+                    contentDescription = stringResource(R.string.home_ssh_key),
                     onClick = onOpenKeychain,
                 )
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Add,
-                    contentDescription = "添加主机",
+                    contentDescription = stringResource(R.string.home_add_host),
                     containerColor = cs.primaryContainer,
                     contentColor = cs.onPrimaryContainer,
                     onClick = { onAddHost(null, false) },
@@ -178,7 +183,7 @@ fun HostsScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("搜索主机 / IP / 用户") },
+                placeholder = { Text(stringResource(R.string.home_search_hosts)) },
                 singleLine = true,
                 shape = CircleShape,
                 modifier = Modifier
@@ -209,7 +214,7 @@ fun HostsScreen(
                     OutlinedTextField(
                         value = tailscaleInput,
                         onValueChange = { tailscaleInput = it },
-                        placeholder = { Text("MagicDNS 或 100.x IP") },
+                        placeholder = { Text(stringResource(R.string.home_tailscale_address)) },
                         singleLine = true,
                         shape = CircleShape,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -223,7 +228,7 @@ fun HostsScreen(
                     )
                     ExpressiveIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = "连接",
+                        contentDescription = stringResource(R.string.home_connect),
                         containerColor = cs.primaryContainer,
                         contentColor = cs.onPrimaryContainer,
                         onClick = {
@@ -267,7 +272,7 @@ fun HostsScreen(
                     IconButton(onClick = onClearError, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.Rounded.Close,
-                            contentDescription = "关闭",
+                            contentDescription = stringResource(R.string.home_close),
                             tint = cs.onErrorContainer,
                             modifier = Modifier.size(16.dp),
                         )
@@ -283,24 +288,28 @@ fun HostsScreen(
             ) {
                 ExpressiveEmptyState(
                     icon = Icons.Rounded.Dns,
-                    title = if (searchQuery.isNotBlank()) "无匹配主机" else "添加第一台主机",
-                    actionLabel = if (searchQuery.isBlank()) "新建主机" else null,
+                    title = if (searchQuery.isNotBlank()) stringResource(R.string.home_no_host_match) else stringResource(R.string.home_first_host),
+                    actionLabel = if (searchQuery.isBlank()) stringResource(R.string.home_new_host) else null,
                     actionIcon = Icons.Rounded.Add,
                     onAction = if (searchQuery.isBlank()) ({ onAddHost(null, false) }) else null,
                 )
             }
         } else {
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columnCount),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     horizontal = ExpressiveTokens.ScreenPadding,
                     vertical = 6.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
+                verticalArrangement = Arrangement.spacedBy(
+                    if (columnCount == 1) ExpressiveTokens.GroupGap else 12.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (onlineHosts.isNotEmpty()) {
-                    item(key = "sec_online") {
-                        ExpressiveSectionHeader(title = "在线", count = onlineHosts.size)
+                    item(key = "sec_online", span = { GridItemSpan(maxLineSpan) }) {
+                        ExpressiveSectionHeader(title = stringResource(R.string.home_online), count = onlineHosts.size)
                     }
                     itemsIndexed(onlineHosts, key = { _, h -> h.id }) { idx, host ->
                         val firstLive = liveSessionsByHost[host.id]?.firstOrNull()
@@ -311,7 +320,7 @@ fun HostsScreen(
                             aiItemCount = aiCount,
                             connecting = connectingHostIds.contains(host.id),
                             isDark = isDark,
-                            shape = groupedItemShape(idx, onlineHosts.size),
+                            shape = hostRowShape(idx, onlineHosts.size, columnCount),
                             onPrimaryTap = {
                                 if (firstLive != null) {
                                     if (firstLive.ai.installed) onOpenAi(firstLive.sessionId)
@@ -332,12 +341,12 @@ fun HostsScreen(
                 }
 
                 if (offlineHosts.isNotEmpty()) {
-                    item(key = "sec_offline") {
+                    item(key = "sec_offline", span = { GridItemSpan(maxLineSpan) }) {
                         if (onlineHosts.isNotEmpty()) {
                             Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
                         }
                         ExpressiveSectionHeader(
-                            title = if (onlineHosts.isNotEmpty()) "已保存" else "主机",
+                            title = if (onlineHosts.isNotEmpty()) stringResource(R.string.home_saved) else stringResource(R.string.home_hosts),
                             count = offlineHosts.size,
                         )
                     }
@@ -348,7 +357,7 @@ fun HostsScreen(
                             aiItemCount = 0,
                             connecting = connectingHostIds.contains(host.id),
                             isDark = isDark,
-                            shape = groupedItemShape(idx, offlineHosts.size),
+                            shape = hostRowShape(idx, offlineHosts.size, columnCount),
                             onPrimaryTap = { onConnectHost(host) },
                             onOpenAi = {},
                             onOpenSftp = {},
@@ -361,11 +370,14 @@ fun HostsScreen(
                     }
                 }
 
-                item { Spacer(Modifier.height(16.dp)) }
+                item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(16.dp)) }
             }
         }
     }
 }
+
+private fun hostRowShape(index: Int, total: Int, columns: Int): Shape =
+    if (columns == 1) groupedItemShape(index, total) else groupedItemShape(0, 1)
 
 @Composable
 private fun HostRowItem(
@@ -466,7 +478,7 @@ private fun HostRowItem(
                     )
                     if (connecting) {
                         Text(
-                            text = "连接中",
+                            text = stringResource(R.string.home_connecting),
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.primary,
                         )
@@ -511,7 +523,7 @@ private fun HostRowItem(
                     Box {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.AutoAwesome,
-                            contentDescription = "AI 对话",
+                            contentDescription = stringResource(R.string.home_ai_chats),
                             containerColor = if (liveSession?.ai?.installed == true) cs.tertiaryContainer else cs.surfaceContainerHighest,
                             contentColor = if (liveSession?.ai?.installed == true) cs.onTertiaryContainer else cs.onSurfaceVariant,
                             size = 34.dp,
@@ -538,7 +550,7 @@ private fun HostRowItem(
                     }
                     ExpressiveIconButton(
                         icon = Icons.Rounded.FolderOpen,
-                        contentDescription = "文件",
+                        contentDescription = stringResource(R.string.home_files),
                         containerColor = cs.surfaceContainerHighest,
                         contentColor = cs.onSurfaceVariant,
                         size = 34.dp,
@@ -547,7 +559,7 @@ private fun HostRowItem(
                     )
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Terminal,
-                        contentDescription = "终端",
+                        contentDescription = stringResource(R.string.home_terminal),
                         containerColor = cs.surfaceContainerHighest,
                         contentColor = cs.onSurfaceVariant,
                         size = 34.dp,
@@ -564,7 +576,7 @@ private fun HostRowItem(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "更多",
+                        contentDescription = stringResource(R.string.home_more),
                         tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(19.dp),
                     )
@@ -575,7 +587,7 @@ private fun HostRowItem(
                 ) {
                     if (connected) {
                         DropdownMenuItem(
-                            text = { Text("新建终端") },
+                            text = { Text(stringResource(R.string.home_new_terminal)) },
                             leadingIcon = { Icon(Icons.Rounded.Terminal, contentDescription = null) },
                             onClick = {
                                 menuOpen = false
@@ -583,7 +595,7 @@ private fun HostRowItem(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("断开连接") },
+                            text = { Text(stringResource(R.string.home_disconnect)) },
                             leadingIcon = { Icon(Icons.Rounded.LinkOff, contentDescription = null) },
                             onClick = {
                                 menuOpen = false
@@ -592,7 +604,7 @@ private fun HostRowItem(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("编辑") },
+                        text = { Text(stringResource(R.string.home_edit)) },
                         leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                         onClick = {
                             menuOpen = false
@@ -600,7 +612,7 @@ private fun HostRowItem(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("删除", color = cs.error) },
+                        text = { Text(stringResource(R.string.home_delete), color = cs.error) },
                         leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = cs.error) },
                         onClick = {
                             menuOpen = false

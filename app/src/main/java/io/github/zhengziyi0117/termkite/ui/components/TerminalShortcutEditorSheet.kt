@@ -55,16 +55,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.TerminalKeyKind
+import io.github.zhengziyi0117.termkite.data.TerminalKeyPresetCategory
 import io.github.zhengziyi0117.termkite.data.TerminalKeySpec
 import io.github.zhengziyi0117.termkite.data.TerminalShortcutDefaults
 
-private enum class CustomKeyEditorKind(val label: String) {
-    TEXT("文本/命令"),
-    CTRL("Ctrl+键"),
-    SPECIAL("特殊键"),
+private enum class CustomKeyEditorKind(val labelRes: Int) {
+    TEXT(R.string.workspace_shortcut_text),
+    CTRL(R.string.workspace_shortcut_ctrl),
+    SPECIAL(R.string.workspace_shortcut_special),
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -119,12 +122,12 @@ fun TerminalShortcutEditorSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "自定义终端快捷键",
+                            text = stringResource(R.string.workspace_shortcut_editor_title),
                             style = MaterialTheme.typography.titleLarge,
                             color = cs.onSurface,
                         )
                         Text(
-                            text = "主栏建议 ≤ 9 键以保持单行免滚，超出将自动支持横向滑动",
+                            text = stringResource(R.string.workspace_shortcut_editor_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                         )
@@ -143,7 +146,7 @@ fun TerminalShortcutEditorSheet(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("恢复默认")
+                        Text(stringResource(R.string.workspace_restore_defaults))
                     }
                 }
             }
@@ -151,8 +154,8 @@ fun TerminalShortcutEditorSheet(
             item(key = "page_switch") {
                 ExpressiveSegmentedGroup(
                     options = listOf(
-                        SegmentedOption(0, "主栏 (第 1 页 · ${resolvedPrimary.size})"),
-                        SegmentedOption(1, "扩展栏 (第 2 页 · ${resolvedSecondary.size})"),
+                        SegmentedOption(0, stringResource(R.string.workspace_shortcut_main_count, resolvedPrimary.size)),
+                        SegmentedOption(1, stringResource(R.string.workspace_shortcut_extra_count, resolvedSecondary.size)),
                     ),
                     selected = selectedPage,
                     onSelect = { selectedPage = it },
@@ -173,12 +176,12 @@ fun TerminalShortcutEditorSheet(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("添加自定义快捷键")
+                    Text(stringResource(R.string.workspace_add_shortcut))
                 }
             }
 
             item(key = "current_header") {
-                ExpressiveSectionHeader("当前按键", count = activeKeys.size)
+                ExpressiveSectionHeader(stringResource(R.string.workspace_current_keys), count = activeKeys.size)
             }
 
             itemsIndexed(
@@ -205,7 +208,7 @@ fun TerminalShortcutEditorSheet(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = spec.label,
+                                    text = localizedTerminalKeyLabel(spec),
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 11.5.sp,
@@ -218,14 +221,14 @@ fun TerminalShortcutEditorSheet(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = spec.label,
+                                text = localizedTerminalKeyLabel(spec),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = cs.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = TerminalShortcutDefaults.describeKey(spec),
+                                text = localizedTerminalKeyDescription(spec),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant,
                                 maxLines = 1,
@@ -236,7 +239,7 @@ fun TerminalShortcutEditorSheet(
                         if (spec.kind == TerminalKeyKind.TEXT || spec.kind == TerminalKeyKind.CTRL_CHAR) {
                             ExpressiveIconButton(
                                 icon = Icons.Rounded.Edit,
-                                contentDescription = "编辑 ${spec.label}",
+                                contentDescription = stringResource(R.string.workspace_edit_key, localizedTerminalKeyLabel(spec)),
                                 size = 34.dp,
                                 iconSize = 17.dp,
                                 onClick = {
@@ -248,7 +251,7 @@ fun TerminalShortcutEditorSheet(
 
                         ExpressiveIconButton(
                             icon = Icons.Rounded.KeyboardArrowUp,
-                            contentDescription = "上移 ${spec.label}",
+                            contentDescription = stringResource(R.string.workspace_move_key_up, localizedTerminalKeyLabel(spec)),
                             size = 34.dp,
                             iconSize = 18.dp,
                             enabled = idx > 0,
@@ -264,7 +267,7 @@ fun TerminalShortcutEditorSheet(
 
                         ExpressiveIconButton(
                             icon = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "下移 ${spec.label}",
+                            contentDescription = stringResource(R.string.workspace_move_key_down, localizedTerminalKeyLabel(spec)),
                             size = 34.dp,
                             iconSize = 18.dp,
                             enabled = idx < activeKeys.lastIndex,
@@ -280,7 +283,7 @@ fun TerminalShortcutEditorSheet(
 
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Close,
-                            contentDescription = "移除 ${spec.label}",
+                            contentDescription = stringResource(R.string.workspace_remove_key, localizedTerminalKeyLabel(spec)),
                             size = 34.dp,
                             iconSize = 17.dp,
                             enabled = activeKeys.size > 1,
@@ -299,11 +302,13 @@ fun TerminalShortcutEditorSheet(
 
             item(key = "presets_intro") {
                 Spacer(Modifier.height(12.dp))
-                ExpressiveSectionHeader("从预设一键添加到${if (selectedPage == 0) "主栏" else "扩展栏"}")
+                ExpressiveSectionHeader(
+                    stringResource(if (selectedPage == 0) R.string.workspace_add_to_main else R.string.workspace_add_to_extra),
+                )
             }
 
             TerminalShortcutDefaults.presetGroups.forEach { group ->
-                item(key = "preset_${group.title}") {
+                item(key = "preset_${group.category}") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -311,7 +316,15 @@ fun TerminalShortcutEditorSheet(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = group.title,
+                            text = stringResource(
+                                when (group.category) {
+                                    TerminalKeyPresetCategory.CONTROLS -> R.string.workspace_preset_controls
+                                    TerminalKeyPresetCategory.NAVIGATION -> R.string.workspace_preset_navigation
+                                    TerminalKeyPresetCategory.MODIFIERS -> R.string.workspace_preset_modifiers
+                                    TerminalKeyPresetCategory.SYMBOLS -> R.string.workspace_preset_symbols
+                                    TerminalKeyPresetCategory.TOOLS -> R.string.workspace_preset_tools
+                                },
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.padding(start = 4.dp),
@@ -343,7 +356,7 @@ fun TerminalShortcutEditorSheet(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Text(
-                                            text = "+ ${preset.label}",
+                                            text = "+ " + localizedTerminalKeyLabel(preset),
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -422,11 +435,11 @@ private fun CustomShortcutDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial != null) "编辑快捷键" else "添加自定义快捷键") },
+        title = { Text(if (initial != null) stringResource(R.string.workspace_edit_shortcut) else stringResource(R.string.workspace_add_shortcut)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ExpressiveSegmentedGroup(
-                    options = CustomKeyEditorKind.entries.map { SegmentedOption(it, it.label) },
+                    options = CustomKeyEditorKind.entries.map { SegmentedOption(it, stringResource(it.labelRes)) },
                     selected = kind,
                     onSelect = { selectedKind ->
                         kind = selectedKind
@@ -442,7 +455,7 @@ private fun CustomShortcutDialog(
                         OutlinedTextField(
                             value = label,
                             onValueChange = { if (it.length <= 12) label = it },
-                            label = { Text("键帽显示名（如 gs / tmux）") },
+                            label = { Text(stringResource(R.string.workspace_key_label_example)) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
@@ -455,7 +468,7 @@ private fun CustomShortcutDialog(
                                     label = it
                                 }
                             },
-                            label = { Text("发送文本或命令（如 git status）") },
+                            label = { Text(stringResource(R.string.workspace_send_text_example)) },
                             singleLine = false,
                             maxLines = 3,
                             shape = RoundedCornerShape(14.dp),
@@ -470,7 +483,7 @@ private fun CustomShortcutDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "发送后自动回车 (Enter)",
+                                text = stringResource(R.string.workspace_send_then_enter),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = cs.onSurface,
                                 modifier = Modifier.weight(1f),
@@ -489,7 +502,7 @@ private fun CustomShortcutDialog(
                                     label = "^${filtered.uppercase()}"
                                 }
                             },
-                            label = { Text("Ctrl 组合字符（如 c / d / b / [）") },
+                            label = { Text(stringResource(R.string.workspace_ctrl_example)) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
@@ -497,7 +510,7 @@ private fun CustomShortcutDialog(
                         OutlinedTextField(
                             value = label,
                             onValueChange = { if (it.length <= 10) label = it },
-                            label = { Text("键帽显示名") },
+                            label = { Text(stringResource(R.string.workspace_key_label)) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
@@ -537,7 +550,7 @@ private fun CustomShortcutDialog(
                         OutlinedTextField(
                             value = label,
                             onValueChange = { if (it.length <= 10) label = it },
-                            label = { Text("键帽显示名") },
+                            label = { Text(stringResource(R.string.workspace_key_label)) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
@@ -579,12 +592,12 @@ private fun CustomShortcutDialog(
                     onConfirm(created)
                 },
             ) {
-                Text("保存")
+                Text(stringResource(R.string.workspace_save))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text(stringResource(R.string.workspace_cancel))
             }
         },
     )

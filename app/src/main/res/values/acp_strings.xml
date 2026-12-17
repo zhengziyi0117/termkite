@@ -1,0 +1,8 @@
+<resources>
+    <string name="acp_installed">ACP agents on this host</string>
+    <string name="acp_permissions_hint">Sign in on the remote host first. The agent starts with its own permissions. Available models and settings appear after connection.</string>
+    <string name="acp_settings_updated">Session settings updated</string>
+    <string name="acp_no_options">This agent did not offer any model or session settings.</string>
+    <string name="acp_setup">You can also install an ACP v1 agent on the host. Add other trusted commands to ~/.config/termkite/acp.json, then detect again.</string>
+    <string name="acp_config_error">Cannot load custom ACP agents. Check the format and permissions of ~/.config/termkite/acp.json on the host.</string>
+</resources>

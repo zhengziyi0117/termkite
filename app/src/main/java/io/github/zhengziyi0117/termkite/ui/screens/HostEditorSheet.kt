@@ -35,11 +35,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.AuthMode
 import io.github.zhengziyi0117.termkite.data.HostProfile
 import io.github.zhengziyi0117.termkite.data.SshKeyEntry
@@ -106,15 +108,15 @@ fun HostEditorSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (initial.host.isBlank()) "添加主机" else "编辑主机",
+                text = if (initial.host.isBlank()) stringResource(R.string.home_add_host) else stringResource(R.string.home_edit_host),
                 style = MaterialTheme.typography.titleLarge,
             )
 
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("备注（可选）") },
-                placeholder = { Text("如 mini / dev-box") },
+                label = { Text(stringResource(R.string.home_host_name)) },
+                placeholder = { Text(stringResource(R.string.home_host_example)) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
@@ -127,7 +129,7 @@ fun HostEditorSheet(
                 OutlinedTextField(
                     value = host,
                     onValueChange = { host = it },
-                    label = { Text("主机地址") },
+                    label = { Text(stringResource(R.string.home_host_address)) },
                     placeholder = { Text("192.168.1.10 / box.ts.net") },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
@@ -136,7 +138,7 @@ fun HostEditorSheet(
                 OutlinedTextField(
                     value = port,
                     onValueChange = { port = it.filter(Char::isDigit).take(5) },
-                    label = { Text("端口") },
+                    label = { Text(stringResource(R.string.home_port)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     shape = RoundedCornerShape(16.dp),
@@ -147,7 +149,7 @@ fun HostEditorSheet(
             OutlinedTextField(
                 value = username,
                 onValueChange = { username = it },
-                label = { Text("用户名") },
+                label = { Text(stringResource(R.string.home_username)) },
                 placeholder = { Text("root / ubuntu / dev") },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
@@ -156,8 +158,8 @@ fun HostEditorSheet(
 
             ExpressiveSegmentedGroup(
                 options = listOf(
-                    SegmentedOption(AuthMode.PASSWORD, "密码", Icons.Rounded.Lock),
-                    SegmentedOption(AuthMode.KEY, "SSH 密钥", Icons.Rounded.Key),
+                    SegmentedOption(AuthMode.PASSWORD, stringResource(R.string.home_password), Icons.Rounded.Lock),
+                    SegmentedOption(AuthMode.KEY, stringResource(R.string.home_ssh_key), Icons.Rounded.Key),
                 ),
                 selected = authMode,
                 onSelect = { authMode = it },
@@ -167,14 +169,14 @@ fun HostEditorSheet(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("SSH 密码") },
+                    label = { Text(stringResource(R.string.home_ssh_password)) },
                     singleLine = true,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showPassword = !showPassword }) {
                             Icon(
                                 imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (showPassword) "隐藏密码" else "显示密码",
+                                contentDescription = if (showPassword) stringResource(R.string.home_hide_password) else stringResource(R.string.home_show_password),
                             )
                         }
                     },
@@ -204,7 +206,7 @@ fun HostEditorSheet(
                     OutlinedTextField(
                         value = inlineKey,
                         onValueChange = { inlineKey = it },
-                        label = { Text("OpenSSH / PEM 私钥") },
+                        label = { Text(stringResource(R.string.home_private_key_pem)) },
                         minLines = 3,
                         maxLines = 5,
                         shape = RoundedCornerShape(16.dp),
@@ -214,7 +216,7 @@ fun HostEditorSheet(
                 OutlinedTextField(
                     value = passphrase,
                     onValueChange = { passphrase = it },
-                    label = { Text("私钥口令（可选）") },
+                    label = { Text(stringResource(R.string.home_private_key_passphrase)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     shape = RoundedCornerShape(16.dp),
@@ -234,7 +236,7 @@ fun HostEditorSheet(
                     shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("保存")
+                    Text(stringResource(R.string.home_save))
                 }
                 Button(
                     onClick = { onSave(buildProfile(), true) },
@@ -242,7 +244,7 @@ fun HostEditorSheet(
                     shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("保存并连接")
+                    Text(stringResource(R.string.home_save_connect))
                 }
             }
             Spacer(Modifier.height(16.dp))

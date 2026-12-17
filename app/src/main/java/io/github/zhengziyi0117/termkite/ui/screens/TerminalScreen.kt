@@ -79,6 +79,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -86,9 +87,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.SessionManager
@@ -135,6 +138,7 @@ fun TerminalScreen(
     onOpenAi: () -> Unit,
     onUpdateFontSize: (Float) -> Unit,
 ) {
+    val resources = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -154,8 +158,8 @@ fun TerminalScreen(
         ) {
             ExpressiveEmptyState(
                 icon = Icons.Rounded.Terminal,
-                title = "无活跃终端",
-                actionLabel = "选择主机",
+                title = stringResource(R.string.workspace_no_active_terminal),
+                actionLabel = stringResource(R.string.workspace_choose_host),
                 actionIcon = Icons.Rounded.Dns,
                 onAction = onOpenHosts,
             )
@@ -207,7 +211,7 @@ fun TerminalScreen(
         }
     }
 
-    fun copyToClipboard(text: String, notice: String = "已复制到剪贴板") {
+    fun copyToClipboard(text: String, notice: String = resources.getString(R.string.workspace_copied_to_clipboard)) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("TermKite Terminal", text))
         showNotice(notice)
@@ -223,7 +227,7 @@ fun TerminalScreen(
     fun triggerSafePaste() {
         val clip = readClipboardText()
         if (clip.isEmpty()) {
-            showNotice("剪贴板为空")
+            showNotice(resources.getString(R.string.workspace_clipboard_empty))
             return
         }
         if (clip.contains('\n') || clip.contains('\r')) {
@@ -240,7 +244,7 @@ fun TerminalScreen(
             }
             context.startActivity(intent)
         }.onFailure {
-            showNotice("无法打开链接：$url")
+            showNotice(resources.getString(R.string.workspace_link_open_failed, url))
         }
     }
 
@@ -265,7 +269,7 @@ fun TerminalScreen(
         } else if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
             openExternalUrl(raw)
         } else {
-            copyToClipboard(raw, "已复制链接")
+            copyToClipboard(raw, resources.getString(R.string.workspace_copied_link))
         }
     }
 
@@ -337,7 +341,7 @@ fun TerminalScreen(
             ) {
                 ExpressiveIconButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回主机",
+                    contentDescription = stringResource(R.string.workspace_back_hosts),
                     size = 38.dp,
                     iconSize = 19.dp,
                     onClick = onOpenHosts,
@@ -367,7 +371,7 @@ fun TerminalScreen(
                 if (activeSession.ai.installed) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.AutoAwesome,
-                        contentDescription = "AI 对话",
+                        contentDescription = stringResource(R.string.workspace_ai_chat),
                         containerColor = cs.tertiaryContainer,
                         contentColor = cs.onTertiaryContainer,
                         size = 36.dp,
@@ -378,7 +382,7 @@ fun TerminalScreen(
 
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Add,
-                    contentDescription = "在当前主机新建终端",
+                    contentDescription = stringResource(R.string.workspace_new_terminal),
                     containerColor = cs.surfaceContainerHigh,
                     contentColor = cs.onSurfaceVariant,
                     size = 36.dp,
@@ -388,7 +392,7 @@ fun TerminalScreen(
 
                 ExpressiveIconButton(
                     icon = Icons.Rounded.MoreVert,
-                    contentDescription = "终端工具",
+                    contentDescription = stringResource(R.string.workspace_terminal_tools),
                     containerColor = cs.surfaceContainerHigh,
                     contentColor = cs.onSurfaceVariant,
                     size = 36.dp,
@@ -421,7 +425,7 @@ fun TerminalScreen(
                             color = cs.onSecondaryContainer,
                         )
                         Text(
-                            text = "正在重连 ${activeSession.label}...",
+                            text = stringResource(R.string.workspace_reconnecting_to, activeSession.label),
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSecondaryContainer,
                             maxLines = 1,
@@ -430,7 +434,8 @@ fun TerminalScreen(
                         )
                     } else {
                         Text(
-                            text = activeSession.error?.ifBlank { "连接已断开" } ?: "连接已断开",
+                            text = activeSession.error?.takeUnless(String::isBlank)
+                                ?: stringResource(R.string.workspace_connection_lost),
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onErrorContainer,
                             maxLines = 1,
@@ -448,7 +453,7 @@ fun TerminalScreen(
                                 modifier = Modifier.size(15.dp),
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("重连", color = cs.onErrorContainer, fontSize = 12.sp)
+                            Text(stringResource(R.string.workspace_reconnect), color = cs.onErrorContainer, fontSize = 12.sp)
                         }
                     }
                 }
@@ -521,7 +526,13 @@ fun TerminalScreen(
             onCopySelection = {
                 val copied = runCatching { selectionController?.copySelection().orEmpty() }.getOrDefault("")
                 if (copied.isNotEmpty()) {
-                    showNotice("已复制 ${copied.length} 个字符")
+                    showNotice(
+                        resources.getQuantityString(
+                            R.plurals.workspace_copied_characters,
+                            copied.length,
+                            copied.length,
+                        ),
+                    )
                 }
             },
             onToggleSelectionMode = { selectionController?.toggleSelectionMode() },
@@ -534,7 +545,7 @@ fun TerminalScreen(
                     if (target != null) {
                         openTarget(target)
                     } else {
-                        showNotice("已复制到剪贴板，未识别到链接或文件路径")
+                        showNotice(resources.getString(R.string.workspace_copied_no_links))
                     }
                 }
             },
@@ -585,7 +596,7 @@ fun TerminalScreen(
             },
             onCopyLastCommandOutput = { out ->
                 showToolsSheet = false
-                copyToClipboard(out, "已复制最近命令输出")
+                copyToClipboard(out, resources.getString(R.string.workspace_copied_last_output))
             },
             onToggleInlineImages = { enabled ->
                 inlineImagesEnabled = enabled
@@ -639,11 +650,11 @@ fun TerminalScreen(
         AlertDialog(
             onDismissRequest = { pendingMultiLinePaste = null },
             icon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null) },
-            title = { Text("粘贴多行内容到终端？") },
+            title = { Text(stringResource(R.string.workspace_paste_multiline_question)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "剪贴板包含 ${lines.size} 行文本（${clipText.length} 个字符），若当前 Shell 未开启 Bracketed Paste，换行可能直接执行命令。",
+                        text = stringResource(R.string.workspace_paste_multiline_body, lines.size, clipText.length),
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )
@@ -671,12 +682,12 @@ fun TerminalScreen(
                         runCatching { emulator.pasteText(clipText) }
                     },
                 ) {
-                    Text("粘贴")
+                    Text(stringResource(R.string.workspace_paste))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingMultiLinePaste = null }) {
-                    Text("取消")
+                    Text(stringResource(R.string.workspace_cancel))
                 }
             },
         )
@@ -686,10 +697,10 @@ fun TerminalScreen(
         AlertDialog(
             onDismissRequest = { closingSession = null },
             icon = { Icon(Icons.Rounded.Terminal, contentDescription = null, tint = cs.error) },
-            title = { Text("关闭终端会话？") },
+            title = { Text(stringResource(R.string.workspace_close_terminal_question)) },
             text = {
                 Text(
-                    text = "将断开「${target.label}」(${target.address}) 的当前 Shell 连接，运行中的前台命令可能会终止。",
+                    text = stringResource(R.string.workspace_close_terminal_body, target.label, target.address),
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
@@ -705,12 +716,12 @@ fun TerminalScreen(
                         contentColor = cs.onError,
                     ),
                 ) {
-                    Text("关闭")
+                    Text(stringResource(R.string.workspace_close))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { closingSession = null }) {
-                    Text("取消")
+                    Text(stringResource(R.string.workspace_cancel))
                 }
             },
         )
@@ -737,6 +748,7 @@ private fun SessionTabPill(
     onSelect: () -> Unit,
     onRequestClose: () -> Unit,
 ) {
+    val closeLabel = stringResource(R.string.workspace_close_tab, session.label)
     val cs = MaterialTheme.colorScheme
     Surface(
         shape = CircleShape,
@@ -770,7 +782,7 @@ private fun SessionTabPill(
                     modifier = Modifier
                         .size(28.dp)
                         .clip(CircleShape)
-                        .semantics { contentDescription = "关闭标签 ${session.label}" }
+                        .semantics { contentDescription = closeLabel }
                         .clickable(onClick = onRequestClose),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -825,30 +837,31 @@ private fun TerminalToolsSheet(
         val onClick: () -> Unit,
     )
 
+    val resources = LocalResources.current
     val actions = buildList {
-        add(QuickAction(Icons.Rounded.Tune, "自定义快捷键栏", "调整常用键顺序、添加命令与符号", onOpenShortcutEditor))
-        add(QuickAction(Icons.Rounded.SelectAll, "文本选择模式", "长按也可触发拖选与放大镜", onToggleSelection))
+        add(QuickAction(Icons.Rounded.Tune, resources.getString(R.string.workspace_customize_shortcut_bar), resources.getString(R.string.workspace_customize_shortcut_hint), onOpenShortcutEditor))
+        add(QuickAction(Icons.Rounded.SelectAll, resources.getString(R.string.workspace_selection_mode), resources.getString(R.string.workspace_selection_mode_hint), onToggleSelection))
         add(
             QuickAction(
                 Icons.Rounded.Keyboard,
-                if (composeActive) "关闭中文组合输入" else "开启中文组合输入",
-                if (composeActive) "已开启（回车提交、Esc 取消）" else "在光标处缓冲拼音与语音输入",
+                if (composeActive) resources.getString(R.string.workspace_disable_compose) else resources.getString(R.string.workspace_enable_compose),
+                if (composeActive) resources.getString(R.string.workspace_compose_on_hint) else resources.getString(R.string.workspace_compose_off_hint),
                 onToggleComposeMode,
             ),
         )
-        add(QuickAction(Icons.Rounded.ContentPaste, "安全粘贴剪贴板", "支持 Bracketed Paste 与多行确认", onPaste))
-        add(QuickAction(Icons.Rounded.CleaningServices, "清屏", "清除当前本地视口内容", onClearScreen))
+        add(QuickAction(Icons.Rounded.ContentPaste, resources.getString(R.string.workspace_safe_paste), resources.getString(R.string.workspace_safe_paste_hint), onPaste))
+        add(QuickAction(Icons.Rounded.CleaningServices, resources.getString(R.string.workspace_clear_screen), resources.getString(R.string.workspace_clear_screen_hint), onClearScreen))
         if (!lastCommandOutput.isNullOrBlank()) {
             add(
                 QuickAction(
                     Icons.Rounded.ContentCopy,
-                    "复制最近命令输出",
-                    "基于 OSC 133 语义边界提取 (${lastCommandOutput.length} 字符)",
+                    resources.getString(R.string.workspace_copy_last_output),
+                    resources.getString(R.string.workspace_last_output_hint, lastCommandOutput.length),
                 ) { onCopyLastCommandOutput(lastCommandOutput) },
             )
         }
-        add(QuickAction(Icons.Rounded.Add, "在当前主机新建终端", session.address, onNewTabOnCurrentHost))
-        add(QuickAction(Icons.Rounded.Dns, "切换主机", "返回主机列表", onOpenHosts))
+        add(QuickAction(Icons.Rounded.Add, resources.getString(R.string.workspace_new_terminal), session.address, onNewTabOnCurrentHost))
+        add(QuickAction(Icons.Rounded.Dns, resources.getString(R.string.workspace_switch_host), resources.getString(R.string.workspace_back_to_host_list), onOpenHosts))
     }
 
     ModalBottomSheet(
@@ -871,7 +884,7 @@ private fun TerminalToolsSheet(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "终端工具",
+                        text = stringResource(R.string.workspace_terminal_tools),
                         style = MaterialTheme.typography.titleLarge,
                         color = cs.onSurface,
                     )
@@ -896,14 +909,14 @@ private fun TerminalToolsSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "终端字号",
+                            text = stringResource(R.string.workspace_terminal_font_size),
                             style = MaterialTheme.typography.titleSmall,
                             color = cs.onSurface,
                             modifier = Modifier.weight(1f),
                         )
                         ExpressiveIconButton(
                             icon = Icons.Rounded.TextDecrease,
-                            contentDescription = "减小字号",
+                            contentDescription = stringResource(R.string.workspace_decrease_font_size),
                             containerColor = cs.surfaceContainerHigh,
                             size = 38.dp,
                             enabled = fontSizeSp > 8.5f,
@@ -917,7 +930,7 @@ private fun TerminalToolsSheet(
                         )
                         ExpressiveIconButton(
                             icon = Icons.Rounded.TextIncrease,
-                            contentDescription = "增大字号",
+                            contentDescription = stringResource(R.string.workspace_increase_font_size),
                             containerColor = cs.surfaceContainerHigh,
                             size = 38.dp,
                             enabled = fontSizeSp < 24f,
@@ -944,12 +957,12 @@ private fun TerminalToolsSheet(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "内联图片协议",
+                                text = stringResource(R.string.workspace_inline_image_protocols),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = cs.onSurface,
                             )
                             Text(
-                                text = "支持 Kitty 与 iTerm2 imgcat 图片渲染",
+                                text = stringResource(R.string.workspace_inline_image_hint),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant,
                             )
@@ -964,10 +977,10 @@ private fun TerminalToolsSheet(
 
             item(key = "mouse_reporting_toggle") {
                 val mouseSubtitle = when {
-                    !mouseReportingEnabled -> "已关闭；滑动仅浏览本地终端回滚历史"
-                    mouseState.mouseTrackingEnabled -> "远端已开启鼠标模式 (${mouseState.encoding.name})：支持点击与上下滑动"
-                    mouseState.alternateScreen -> "全屏应用备选屏幕已激活：上下滑动映射方向键"
-                    else -> "进入 tmux / vim / less 等应用时自动启用点击与上下滑动"
+                    !mouseReportingEnabled -> stringResource(R.string.workspace_mouse_reporting_off)
+                    mouseState.mouseTrackingEnabled -> stringResource(R.string.workspace_mouse_reporting_on, mouseState.encoding.name)
+                    mouseState.alternateScreen -> stringResource(R.string.workspace_mouse_reporting_alternate)
+                    else -> stringResource(R.string.workspace_mouse_reporting_auto)
                 }
                 ExpressiveGroupedRow(shape = groupedItemShape(2, 3)) {
                     Row(
@@ -985,7 +998,7 @@ private fun TerminalToolsSheet(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "触摸点击与滑动上报",
+                                text = stringResource(R.string.workspace_mouse_reporting),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = cs.onSurface,
                             )
@@ -1005,7 +1018,7 @@ private fun TerminalToolsSheet(
 
             item(key = "actions_header") {
                 Spacer(Modifier.height(10.dp))
-                ExpressiveSectionHeader("快捷操作")
+                ExpressiveSectionHeader(stringResource(R.string.workspace_quick_actions))
             }
 
             itemsIndexed(actions, key = { idx, item -> "action_${idx}_${item.title}" }) { idx, item ->
@@ -1049,7 +1062,7 @@ private fun TerminalToolsSheet(
             if (detectedTargets.isNotEmpty()) {
                 item(key = "targets_header") {
                     Spacer(Modifier.height(10.dp))
-                    ExpressiveSectionHeader("识别到的链接与文件", count = detectedTargets.size)
+                    ExpressiveSectionHeader(stringResource(R.string.workspace_detected_targets), count = detectedTargets.size)
                 }
                 itemsIndexed(
                     detectedTargets,
@@ -1086,14 +1099,14 @@ private fun TerminalToolsSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = if (target.kind == TerminalTargetKind.URL) "在浏览器中打开" else "在 Sora 编辑器中打开",
+                                    text = if (target.kind == TerminalTargetKind.URL) stringResource(R.string.workspace_open_in_browser) else stringResource(R.string.workspace_open_in_sora),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
                                 )
                             }
                             ExpressiveIconButton(
                                 icon = Icons.Rounded.ContentCopy,
-                                contentDescription = "复制路径或链接",
+                                contentDescription = stringResource(R.string.workspace_copy_target),
                                 size = 36.dp,
                                 iconSize = 17.dp,
                                 onClick = { onCopyTarget(target.rawTarget) },

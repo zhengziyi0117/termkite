@@ -21,6 +21,8 @@ from tk_common import (
     summarize_args,
 )
 from tk_session import JsonRpcStdioMixin, ManagedSession
+from tk_acp_protocol import config_by_category, config_choices, project_history, supports
+from tk_acp_providers import is_provider, provider_argv, provider_env
 
 
 def cursor_mode_id(intent: str) -> str:
@@ -82,6 +84,12 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
     ):
         super().__init__(daemon, target_id, harness, cwd, title, permission_mode, model)
         self._init_rpc()
+        self._registered = is_provider(harness)
+        self._loading_id = ""
+        self._cancelling = False
+        self._submission = threading.Lock()
+        self._permission_gate = threading.Lock()
+        self._readers = []
         self._requested_model = model
         self._agent_caps: Dict[str, Any] = {}
         self._available_modes: List[Dict[str, Any]] = []
@@ -104,7 +112,18 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
         if req_id:
             self.daemon.remove_pending_by_id(req_id)
 
+    def _rpc_error(self, error: Any) -> RuntimeError:
+        if not self._registered:
+            return super()._rpc_error(error)
+        # Agent errors may include private argv, credentials or OAuth URLs.
+        code = error.get("code") if isinstance(error, dict) else None
+        if code == -32000:
+            return RuntimeError("ACP 需要认证，请先在远端终端登录此客户端")
+        return RuntimeError(f"ACP 请求失败 ({code})" if type(code) is int else "ACP 请求失败")
+
     def _spawn_cmd(self) -> List[str]:
+        if self._registered:
+            return provider_argv(self.harness)
         override_env = f"TERMKITE_ACP_CMD_{self.harness.upper()}"
         override = os.environ.get(override_env, "").strip()
         if override:
@@ -120,9 +139,8 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             return cursor_acp_argv(exe, self.permission_mode, self._requested_model)
         raise ValueError(f"Unknown ACP harness: {self.harness}")
 
-    def start(self, resume_session_id: str = "", continue_last: bool = False) -> None:
+    def _initialize(self, eff_cwd: str, timeout: float = 20.0) -> None:
         cmd = self._spawn_cmd()
-        eff_cwd = project_dir(self.cwd)
         self.cwd = eff_cwd
         self.context["cwd"] = eff_cwd
 
@@ -132,11 +150,14 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             cwd=eff_cwd,
+            env=provider_env(self.harness),
             bufsize=0,
         )
         self.pid = self.proc.pid
-        threading.Thread(target=self._read_stdout_loop, daemon=True).start()
-        threading.Thread(target=self._drain_stderr_loop, daemon=True).start()
+        for reader in (self._read_stdout_loop, self._drain_stderr_loop):
+            thread = threading.Thread(target=reader, daemon=True)
+            self._readers.append(thread)
+            thread.start()
 
         client_caps: Dict[str, Any] = {}
         if self.harness == "cursor":
@@ -149,10 +170,19 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
                 "clientCapabilities": client_caps,
                 "clientInfo": {"name": "termkite-daemon", "version": str(DAEMON_VERSION)},
             },
-            timeout=20.0,
+            timeout=timeout,
         )
-        self._agent_caps = init_res.get("agentCapabilities") or {}
+        if (not isinstance(init_res, dict) or type(init_res.get("protocolVersion")) is not int
+                or init_res["protocolVersion"] != 1):
+            raise ValueError("此客户端不支持 ACP v1")
+        caps = init_res.get("agentCapabilities", {})
+        if not isinstance(caps, dict):
+            raise ValueError("ACP 能力声明无效")
+        self._agent_caps = caps
 
+    def start(self, resume_session_id: str = "", continue_last: bool = False) -> None:
+        eff_cwd = project_dir(self.cwd)
+        self._initialize(eff_cwd, timeout=11.0 if self._registered else 20.0)
         chosen_resume = resume_session_id.strip()
         if not chosen_resume and continue_last:
             chosen_resume = self._find_latest_session_for_cwd(eff_cwd)
@@ -160,19 +190,26 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             if not chosen_resume:
                 raise ValueError("当前项目没有可继续的会话")
         if chosen_resume:
-            caps = self._agent_caps.get("sessionCapabilities") or {}
-            if "resume" in caps:
+            resume = supports(self._agent_caps, "resume")
+            if self._agent_caps.get("loadSession") is True and (self._registered or not resume):
+                method = "session/load"  # Prefer replay on newly registered providers.
+            elif resume:
                 method = "session/resume"
-            elif self._agent_caps.get("loadSession"):
-                method = "session/load"
             else:
                 raise ValueError("此工具不支持恢复会话")
-            session_res = self._call_rpc(method, {
-                "sessionId": chosen_resume, "cwd": eff_cwd, "mcpServers": [],
-            }, timeout=20.0)
+            if not continue_last and self._registered:
+                if not any(s["id"] == chosen_resume for s in self.list_history()):
+                    raise ValueError("无法确认此会话属于当前项目")
+            self._loading_id = chosen_resume
+            try:
+                session_res = self._call_rpc(method, {
+                    "sessionId": chosen_resume, "cwd": eff_cwd, "mcpServers": [],
+                }, timeout=12.0 if self._registered else 20.0)
+            finally:
+                self._loading_id = ""
         else:
             session_res = self._call_rpc(
-                "session/new", {"cwd": eff_cwd, "mcpServers": []}, timeout=25.0,
+                "session/new", {"cwd": eff_cwd, "mcpServers": []}, timeout=17.0 if self._registered else 25.0,
             )
 
         self._apply_session_metadata(session_res, fallback_sid=chosen_resume)
@@ -184,11 +221,12 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
                      if s["cwd"] == eff_cwd and s["id"]), "")
 
     def _apply_session_metadata(self, res: Dict[str, Any], fallback_sid: str = "") -> None:
+        sid = res.get("sessionId", fallback_sid) if isinstance(res, dict) else None
+        if not isinstance(sid, str) or not sid.strip() or (fallback_sid and sid != fallback_sid):
+            raise ValueError("ACP 返回的会话标识无效")
         with self.lock:
-            sid = str(res.get("sessionId") or fallback_sid or "")
-            if sid:
-                self.native_session_id = sid
-                self.context["session_id"] = sid
+            self.native_session_id = sid
+            self.context["session_id"] = sid
             models = res.get("models") or {}
             if isinstance(models, dict):
                 cur_m = str(models.get("currentModelId") or "")
@@ -226,8 +264,8 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
                 elif cur_mode:
                     self.context["permission_mode"] = cur_mode
             cfg = res.get("configOptions")
-            if isinstance(cfg, list):
-                self._config_options = cfg
+            if isinstance(cfg, list) or self._registered:
+                self._config_options = cfg if isinstance(cfg, list) else []
                 self._publish_session_options_locked()
                 self._sync_config_options_into_context()
 
@@ -248,17 +286,16 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             if not isinstance(opt, dict):
                 continue
             oid = str(opt.get("id") or "").strip()
-            if not oid or oid == "model":
+            if not oid:
                 continue
-            choices = []
-            for item in opt.get("options") or []:
-                if not isinstance(item, dict):
-                    continue
-                value = str(item.get("value") or "").strip()
-                if not value:
-                    continue
-                name = str(item.get("name") or value).replace("\u200b", "").strip() or value
-                choices.append({"value": value, "name": name})
+            choices = config_choices(opt)
+            if opt is config_by_category(self._config_options, "model"):
+                if choices:
+                    self.context["available_models"] = [c["value"] for c in choices]
+                    self.context["model_choices"] = [{"id": c["value"], "label": c["name"]} for c in choices]
+                continue
+            if self._registered and not choices:
+                continue
             options.append({
                 "id": oid,
                 "name": str(opt.get("name") or oid).strip() or oid,
@@ -266,6 +303,13 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
                 "current_value": "" if opt.get("currentValue") is None else str(opt.get("currentValue")),
                 "choices": choices,
             })
+        if self._registered and not config_by_category(self._config_options, "mode"):
+            # Legacy mode selectors still use session/set_mode, not config options.
+            choices = [{"value": m["id"], "name": str(m.get("name") or m["id"])}
+                       for m in self._available_modes if isinstance(m, dict) and isinstance(m.get("id"), str)]
+            if choices:
+                options.append({"id": "mode", "name": "Mode", "category": "mode",
+                                "current_value": self.context["permission_mode"], "choices": choices})
         self.context["session_options"] = options
 
     def _sync_config_options_into_context(self) -> None:
@@ -300,7 +344,8 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
 
     def _apply_initial_settings(self) -> None:
         if self._requested_model:
-            self._try_set_model(self._requested_model)
+            if not self._try_set_model(self._requested_model) and self._registered:
+                raise ValueError("ACP 客户端未确认所选模型")
         if self._yolo_process:
             with self.lock:
                 self.context["permission_mode"] = "yolo"
@@ -326,6 +371,11 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
     def _try_set_config_value(self, config_id: str, value: str) -> bool:
         if not self.native_session_id or not config_id:
             return False
+        if self._registered:
+            with self.lock:
+                opt = next((o for o in self._config_options if isinstance(o, dict) and o.get("id") == config_id), None)
+                if not opt or value not in [c["value"] for c in config_choices(opt)]:
+                    return False
         try:
             res = self._call_rpc(
                 "session/set_config_option",
@@ -336,12 +386,26 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             return False
         self._apply_config_result(res)
         self.emit_update()
+        if self._registered:
+            options = res.get("configOptions") if isinstance(res, dict) else None
+            return isinstance(options, list) and any(
+                isinstance(o, dict) and o.get("id") == config_id and o.get("currentValue") == value
+                for o in options
+            )
         return True
 
     def _try_set_model(self, model_id: str) -> bool:
         if not self.native_session_id:
             return False
-        if self._has_config("model") and self._try_set_config_value("model", model_id):
+        with self.lock:
+            model_opt = config_by_category(self._config_options, "model")
+            if self._registered and model_id not in self.context["available_models"]:
+                return False
+        if model_opt:
+            if not self._try_set_config_value(str(model_opt.get("id") or ""), model_id):
+                return False
+            if self._registered:
+                return True
             with self.lock:
                 self.context["model"] = model_id
                 self._refresh_model_label_locked()
@@ -373,13 +437,23 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
     def _try_set_mode_by_intent(self, intent: str) -> bool:
         if not self.native_session_id:
             return False
-        cand = intent.strip().lower().replace("_", "-")
+        cand = intent.strip() if self._registered else intent.strip().lower().replace("_", "-")
+        if self._registered:
+            with self.lock:
+                opt = config_by_category(self._config_options, "mode")
+                modes = [m.get("id") for m in self._available_modes if isinstance(m, dict)]
+            if opt:
+                return self._try_set_config_value(str(opt.get("id") or ""), cand)
+            if cand not in modes:
+                return False
         if self.harness == "cursor":
             cand = cursor_mode_id(cand)
         for method, params in (
             ("session/set_mode", {"sessionId": self.native_session_id, "modeId": cand}),
             ("session/set_config_option", {"sessionId": self.native_session_id, "configId": "mode", "value": cand}),
         ):
+            if self._registered and method != "session/set_mode":
+                continue
             try:
                 res = self._call_rpc(method, params, timeout=12.0)
             except Exception:
@@ -389,6 +463,8 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             with self.lock:
                 if not (self._yolo_process and self.context.get("permission_mode") == "yolo"):
                     self.context["permission_mode"] = cand
+                    if self._registered:
+                        self._publish_session_options_locked()
             self.emit_update()
             return True
         return False
@@ -424,8 +500,17 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
     def _reset_conversation(self) -> None:
         eff_cwd = self.cwd
         res = self._call_rpc("session/new", {"cwd": eff_cwd, "mcpServers": []}, timeout=20.0)
+        if self._registered and (not isinstance(res, dict) or not isinstance(res.get("sessionId"), str)
+                                 or not res["sessionId"].strip()):
+            raise ValueError("ACP 返回的会话标识无效")
         self._clear_active_question()
         with self.lock:
+            if self._registered:
+                self._available_modes = []
+                self._config_options = []
+                self.context.update(model="", model_label="", available_models=[], model_choices=[],
+                                    session_options=[], permission_mode="default", reasoning_effort=None,
+                                    context_window=0, fast_mode=False)
             self.messages.clear()
             self.tool_positions.clear()
             self._tool_inputs.clear()
@@ -447,14 +532,29 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
         self.emit_update("session_reset")
 
     def send_prompt(self, text: str, client_msg_id: str = "") -> Dict[str, Any]:
+        # Do not queue a second RPC behind a reset: its session identity may change.
+        if not self._registered:
+            return self._submit(text, client_msg_id)
+        if not self._submission.acquire(blocking=False):
+            return self._control_rejected("请等待当前操作结束")
+        try:
+            if not self.native_session_id or self._closed:
+                return self._control_rejected("ACP 会话尚未就绪")
+            return self._submit(text, client_msg_id)
+        finally:
+            self._submission.release()
+
+    def _submit(self, text: str, client_msg_id: str) -> Dict[str, Any]:
         clean = (text or "").strip()
         if not clean:
             return {"accepted": False, "reason": "empty"}
 
         with self.lock:
+            if client_msg_id and client_msg_id in self.seen_client_msg_ids:
+                return {"accepted": True, "deduplicated": True}
+            if self._registered and self._prompt_in_flight:
+                return self._control_rejected("请等待本轮结束")
             if client_msg_id:
-                if client_msg_id in self.seen_client_msg_ids:
-                    return {"accepted": True, "deduplicated": True}
                 self.seen_client_msg_ids.append(client_msg_id)
 
         # Handle silent ACP control commands without writing fake user bubbles
@@ -462,18 +562,21 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
         cmd = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
         if cmd in ("/new", "/clear", "/reset"):
-            threading.Thread(target=self._reset_conversation, daemon=True).start()
+            if self._registered:
+                self._reset_conversation()
+            else:
+                threading.Thread(target=self._reset_conversation, daemon=True).start()
             return {"accepted": True, "control": "reset"}
         if cmd == "/model" and arg:
             if self._try_set_model(arg):
                 return {"accepted": True, "control": "set_model"}
             return self._control_rejected("模型没有切换，请从列表里重选")
         if cmd == "/effort" and arg:
-            if self._try_set_effort(arg.lower()):
+            if self._try_set_effort(arg if self._registered else arg.lower()):
                 return {"accepted": True, "control": "set_effort"}
             return self._control_rejected("推理强度没有切换")
         if cmd == "/mode" and arg:
-            if self._try_set_mode_by_intent(arg.lower()):
+            if self._try_set_mode_by_intent(arg):
                 return {"accepted": True, "control": "set_mode"}
             return self._control_rejected("当前会话不能切换到这个模式")
         if cmd == "/option":
@@ -494,6 +597,7 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             self.status_message = "正在思考…"
             self._turn_started_ms = now_ms()
             self._prompt_in_flight = True
+            self._cancelling = False
             self._turn_saw_usage_update = False
             self._turn_tool_calls = 0
         self.emit_update("prompt_accepted")
@@ -571,13 +675,23 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             self.emit_update("turn_error")
 
     def cancel_turn(self) -> None:
+        with self._permission_gate:
+            self._cancel_turn()
+
+    def _cancel_turn(self) -> None:
         if not self.native_session_id:
             raise ValueError("当前没有可取消的会话")
+        with self.lock:
+            self._cancelling = True
+        pending = self.daemon.remove_pending_for_target(self.target_id)
         self._send_notification("session/cancel", {"sessionId": self.native_session_id})
-        self.daemon.remove_pending_for_target(self.target_id)
+        for record in pending:
+            if "rpc_id" in record:
+                self._send_response(record["rpc_id"], {"outcome": {"outcome": "cancelled"}})
         self._clear_active_question()
         with self.lock:
-            self._prompt_in_flight = False
+            if not self._registered:
+                self._prompt_in_flight = False
             self.status = "idle"
             self.status_message = "已发送中断"
         self.emit_update("turn_cancelled")
@@ -648,28 +762,16 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
         }
 
     def list_history(self) -> List[Dict[str, Any]]:
+        if not supports(self._agent_caps, "list"):
+            return []
         try:
-            res = self._call_rpc("session/list", {"cwd": self.cwd}, timeout=12.0)
-            sessions = res.get("sessions") or []
-            out = []
-            for s in sessions[:50]:
-                out.append(
-                    {
-                        "id": str(s.get("sessionId") or ""),
-                        "title": str(s.get("title") or "未命名会话"),
-                        "cwd": str(s.get("cwd") or ""),
-                        "updated_at": str(s.get("updatedAt") or ""),
-                        "step_count": 0,
-                        "status": "history",
-                    }
-                )
-            return out
-        except Exception:
+            return project_history(self._call_rpc, self.cwd, strict=self._registered)
+        except (RuntimeError, OSError, ValueError):
             return []
 
     def close(self) -> None:
         self._closed = True
-        if self.native_session_id and self.proc and self.proc.poll() is None:
+        if self.native_session_id and self.proc and self.proc.poll() is None and supports(self._agent_caps, "close"):
             try:
                 self._call_rpc("session/close", {"sessionId": self.native_session_id}, timeout=3.0)
             except Exception:
@@ -678,9 +780,16 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:
-                self.proc.wait(timeout=3)
+                self.proc.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                self.proc.wait(timeout=1.0)
+        for reader in self._readers:
+            reader.join(timeout=0.25)
+        if self.proc:
+            for pipe in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+                if pipe:
+                    pipe.close()
         self._clear_active_question()
         with self.lock:
             self.status = "exited"
@@ -725,14 +834,20 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             self.emit_update("session_exited")
 
     def _handle_session_update(self, params: Dict[str, Any]) -> None:
-        if self.native_session_id and params.get("sessionId") != self.native_session_id:
+        expected = self.native_session_id or self._loading_id
+        if not isinstance(params, dict) or not expected or params.get("sessionId") != expected:
             return
         upd = params.get("update")
         if not isinstance(upd, dict):
             return
         kind = str(upd.get("sessionUpdate") or "")
         changed = False
-        if kind == "agent_message_chunk":
+        if kind == "user_message_chunk" and self._loading_id:
+            content = upd.get("content")
+            if isinstance(content, dict) and content.get("type") == "text":
+                self.append_user_message(str(content.get("text") or ""))
+                changed = True
+        elif kind == "agent_message_chunk":
             content = upd.get("content") or {}
             if isinstance(content, dict) and content.get("type") == "text":
                 self.append_assistant_text(str(content.get("text") or ""))
@@ -760,7 +875,7 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             status = str(upd.get("status") or ("running" if kind == "tool_call" else ""))
             self.upsert_tool_call(cid, name, summary, in_detail, out_detail, status)
 
-            if name.strip().lower() in ("ask_question", "askuserquestion", "ask_user_question"):
+            if not self._registered and not self._loading_id and name.strip().lower() in ("ask_question", "askuserquestion", "ask_user_question"):
                 raw_status = status.strip().lower()
                 if raw_status == "pending":
                     with self.lock:
@@ -827,19 +942,26 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             if mid and not self._yolo_process:
                 with self.lock:
                     self.context["permission_mode"] = mid
+                    if self._registered:
+                        self._publish_session_options_locked()
                 changed = True
         elif kind == "config_option_update":
             opts = upd.get("configOptions")
             if isinstance(opts, list):
                 with self.lock:
                     self._config_options = opts
+                    self._publish_session_options_locked()
                     self._sync_config_options_into_context()
                 changed = True
 
-        if changed:
+        if changed and not self._loading_id:
             self.emit_update("session_update")
 
     def _handle_agent_request(self, msg: Dict[str, Any]) -> None:
+        with self._permission_gate:
+            self._handle_agent_request_locked(msg)
+
+    def _handle_agent_request_locked(self, msg: Dict[str, Any]) -> None:
         method = str(msg.get("method") or "")
         rpc_id = msg["id"]
         if method != "session/request_permission":
@@ -854,10 +976,16 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             return
 
         params = msg.get("params") or {}
-        if self.native_session_id and params.get("sessionId") != self.native_session_id:
+        if (not isinstance(params, dict)
+                or (self.native_session_id and params.get("sessionId") != self.native_session_id)
+                or (self._registered and (not self.native_session_id or not self._prompt_in_flight))
+                or self._cancelling or self._loading_id):
             self._send_response(rpc_id, {"outcome": {"outcome": "cancelled"}})
             return
         tc = params.get("toolCall") or {}
+        if not isinstance(tc, dict) or not isinstance(params.get("options"), list):
+            self._send_response(rpc_id, {"outcome": {"outcome": "cancelled"}})
+            return
         tool_name = str(tc.get("name") or tc.get("kind") or "Tool")
         raw_in = tc.get("rawInput") or tc.get("args")
         summary = str(tc.get("title") or "") or summarize_args(raw_in) or tool_name

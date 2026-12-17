@@ -131,6 +131,7 @@ import io.github.zhengziyi0117.termkite.data.SessionResetGuard
 import io.github.zhengziyi0117.termkite.data.SessionResetPolicy
 import io.github.zhengziyi0117.termkite.data.SessionResetSendOutcome
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
+import io.github.zhengziyi0117.termkite.data.isLegacyCompactionInProgress
 import io.github.zhengziyi0117.termkite.data.resolveChatProgressUiState
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
@@ -142,6 +143,7 @@ import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
 import io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
+import io.github.zhengziyi0117.termkite.ui.components.localizeDaemonStatus
 import io.github.zhengziyi0117.termkite.ui.components.AcpQuestionCard
 import io.github.zhengziyi0117.termkite.ui.components.ActiveBackgroundActivityStrip
 import io.github.zhengziyi0117.termkite.ui.components.AgentBrandAvatar
@@ -195,6 +197,8 @@ import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalResources
+import io.github.zhengziyi0117.termkite.R
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -212,6 +216,7 @@ fun AiScreen(
     onOpenHostFiles: () -> Unit,
     onOpenHosts: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val scope = rememberCoroutineScope()
@@ -232,10 +237,10 @@ fun AiScreen(
     var cachedOpenedItem by remember(currentSession?.hostId) { mutableStateOf<AiItemDto?>(null) }
     var loading by remember { mutableStateOf(false) }
     var hostMenuOpen by remember { mutableStateOf(false) }
-    var showNewChatSheet by remember { mutableStateOf(false) }
-    var prefillNewChatCwd by remember { mutableStateOf("") }
-    var prefillNewChatAgent by remember { mutableStateOf<String?>(null) }
-    var prefillNewChatPerm by remember { mutableStateOf<AiPermissionMode?>(null) }
+    var showNewChatSheet by remember(currentSession?.sessionId) { mutableStateOf(false) }
+    var prefillNewChatCwd by remember(currentSession?.sessionId) { mutableStateOf("") }
+    var prefillNewChatAgent by remember(currentSession?.sessionId) { mutableStateOf<String?>(null) }
+    var prefillNewChatPerm by remember(currentSession?.sessionId) { mutableStateOf<AiPermissionMode?>(null) }
     val context = LocalContext.current
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
@@ -281,8 +286,8 @@ fun AiScreen(
         ) {
             ExpressiveEmptyState(
                 icon = Icons.Rounded.AutoAwesome,
-                title = "连接主机开启 AI 对话",
-                actionLabel = "选择主机",
+                title = localized.getString(R.string.ai_connect_to_a_host_to_start_an_ai_chat),
+                actionLabel = localized.getString(R.string.ai_select_host),
                 actionIcon = Icons.Rounded.Dns,
                 onAction = onOpenHosts,
             )
@@ -327,12 +332,13 @@ fun AiScreen(
                 prefillNewChatPerm = mode
                 showNewChatSheet = true
             },
-            onResumeHistorySession = { harness, historyItem ->
+            onResumeHistorySession = { agentKind, historyItem ->
                 val request = HarnessCommandAdapter.resumeRequest(
-                    harness, historyItem.id, historyItem.cwd, preferences.defaultAiPermissionMode,
+                    AgentHarness.fromAgentKind(agentKind), historyItem.id, historyItem.cwd,
+                    preferences.defaultAiPermissionMode, agentKind,
                 )
                 if (request == null) {
-                    Toast.makeText(context, "缺少会话 ID 或项目目录，无法续接", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, localized.getString(R.string.ai_session_id_or_project_folder_is_missing_cannot_resume), Toast.LENGTH_LONG).show()
                 } else {
                     scope.launch {
                         sessionManager.createAiSession(currentSession.sessionId, request)
@@ -341,7 +347,7 @@ fun AiScreen(
                                 sessionManager.setActiveAiConversation(currentSession.sessionId, created.id)
                             }
                             .onFailure { err ->
-                                Toast.makeText(context, err.message ?: "续接失败", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, err.message ?: localized.getString(R.string.ai_could_not_resume), Toast.LENGTH_LONG).show()
                             }
                     }
                 }
@@ -368,7 +374,7 @@ fun AiScreen(
                 leading = {
                     ExpressiveIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回主机",
+                        contentDescription = localized.getString(R.string.ai_back_to_hosts),
                         size = 36.dp,
                         onClick = onOpenHosts,
                     )
@@ -377,7 +383,7 @@ fun AiScreen(
                     if (sessionsByHost.size > 1) {
                         Icon(
                             Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "切换主机",
+                            contentDescription = localized.getString(R.string.ai_switch_host),
                             tint = cs.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
@@ -385,7 +391,7 @@ fun AiScreen(
                     ConnectionStatusPill(
                         connected = currentSession.connected,
                         reconnecting = isCurrentReconnecting,
-                        hostLabel = "已连接",
+                        hostLabel = localized.getString(R.string.ai_connected),
                         compact = true,
                         onClick = if (!currentSession.connected && !isCurrentReconnecting) {
                             { onReconnectSession(currentSession) }
@@ -402,7 +408,7 @@ fun AiScreen(
                 actions = {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Refresh,
-                        contentDescription = if (currentSession.connected) "刷新" else "重连",
+                        contentDescription = if (currentSession.connected) localized.getString(R.string.ai_refresh) else localized.getString(R.string.ai_reconnect),
                         onClick = {
                             if (!currentSession.connected) {
                                 onReconnectSession(currentSession)
@@ -418,13 +424,13 @@ fun AiScreen(
                     if (probe.installed || dashboard?.running == true) {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Add,
-                            contentDescription = "新建 AI 对话",
+                            contentDescription = localized.getString(R.string.ai_new_ai_chat),
                             containerColor = cs.primaryContainer,
                             contentColor = cs.onPrimaryContainer,
                             onClick = {
                                 if (!currentSession.connected) {
                                     onReconnectSession(currentSession)
-                                    statusBanner = "连接已断开，正在为你重新连接…"
+                                    statusBanner = localized.getString(R.string.ai_disconnected_reconnecting)
                                 } else {
                                     showNewChatSheet = true
                                 }
@@ -442,9 +448,9 @@ fun AiScreen(
                     DropdownMenuItem(
                         text = {
                             val stateSuffix = when {
-                                reconnectingHostIds.contains(s.hostId) -> " · 重连中"
+                                reconnectingHostIds.contains(s.hostId) -> localized.getString(R.string.ai_reconnecting)
                                 s.connected -> ""
-                                else -> " · 已断开"
+                                else -> localized.getString(R.string.ai_disconnected)
                             }
                             Text("${s.label}$stateSuffix")
                         },
@@ -469,7 +475,7 @@ fun AiScreen(
             connected = currentSession.connected,
             reconnecting = isCurrentReconnecting,
             errorMessage = currentSession.error,
-            cachedHint = "已保留会话列表，恢复连接后自动同步",
+            cachedHint = localized.getString(R.string.ai_the_session_list_is_saved_and_will_sync_after_reconnecti),
             onReconnect = { onReconnectSession(currentSession) },
         )
 
@@ -494,7 +500,7 @@ fun AiScreen(
                     IconButton(onClick = { statusBanner = null }, modifier = Modifier.size(28.dp)) {
                         Icon(
                             Icons.Rounded.Close,
-                            contentDescription = "关闭",
+                            contentDescription = localized.getString(R.string.ai_close),
                             tint = cs.onPrimaryContainer,
                             modifier = Modifier.size(15.dp),
                         )
@@ -539,8 +545,8 @@ fun AiScreen(
                 ) {
                     ExpressiveEmptyState(
                         icon = Icons.Rounded.AutoAwesome,
-                        title = "新建第一个 AI 对话",
-                        actionLabel = "开始对话",
+                        title = localized.getString(R.string.ai_start_your_first_ai_chat),
+                        actionLabel = localized.getString(R.string.ai_start_chat),
                         actionIcon = Icons.Rounded.Add,
                         onAction = { showNewChatSheet = true },
                     )
@@ -576,6 +582,7 @@ fun AiScreen(
             }
             NewAiChatSheet(
                 sessionId = currentSession.sessionId,
+                probe = currentSession.ai,
                 preferences = preferences,
                 sessionManager = sessionManager,
                 initialAgent = prefillNewChatAgent,
@@ -593,7 +600,7 @@ fun AiScreen(
                     prefillNewChatAgent = null
                     prefillNewChatPerm = null
                     prefillNewChatCwd = ""
-                    statusBanner = "正在启动 ${request.harness}…"
+                    statusBanner = localized.getString(R.string.ai_starting, request.harness)
                     scope.launch {
                         sessionManager.createAiSession(currentSession.sessionId, request)
                             .onSuccess { created ->
@@ -602,7 +609,7 @@ fun AiScreen(
                                 sessionManager.setActiveAiConversation(currentSession.sessionId, created.id)
                             }
                             .onFailure { err ->
-                                statusBanner = "启动失败：${err.message}"
+                                statusBanner = localized.getString(R.string.ai_could_not_start, err.message)
                             }
                     }
                 },
@@ -690,7 +697,7 @@ private fun ConversationRowItem(
                     )
                 }
 
-                val subline = item.statusMessage.ifBlank { shortPath(item.cwd) }
+                val subline = LocalResources.current.localizeDaemonStatus(item.statusMessage).ifBlank { shortPath(item.cwd) }
                 if (subline.isNotBlank()) {
                     Text(
                         text = subline,
@@ -719,6 +726,9 @@ private fun ConversationRowItem(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+// Bound reading and typing line lengths without recreating the chat at a breakpoint.
+private val ChatContentMaxWidth = 840.dp
+
 @Composable
 private fun AiChatView(
     session: ActiveSession,
@@ -732,8 +742,9 @@ private fun AiChatView(
     onOpenProjectTerminal: () -> Unit,
     onKillConversation: () -> Unit,
     onStartNewSessionWithMode: (agentId: String, cwd: String, mode: AiPermissionMode) -> Unit,
-    onResumeHistorySession: (AgentHarness, HistorySessionDto) -> Unit,
+    onResumeHistorySession: (String, HistorySessionDto) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val context = LocalContext.current
@@ -845,6 +856,7 @@ private fun AiChatView(
     val cursorContextSize = contextInfo.sessionOptions.firstOrNull { it.id == "context" }?.currentValue.orEmpty()
     val modelSummary = when {
         codexModel != null -> codexModel.summary()
+        harness == AgentHarness.ACP -> contextInfo.modelLabel.ifBlank { activeModel }
         harness == AgentHarness.CURSOR -> ModelCatalogGrouper.formatCursorModelSummary(
             label = contextInfo.modelLabel.ifBlank { activeModel },
             effort = activeEffort,
@@ -979,24 +991,24 @@ private fun AiChatView(
                 activeHarnessInfo = action.kind
             }
             HarnessCommandAction.InvalidCodexSetting -> {
-                commandFeedback = "请检查 Codex 模型 ID、推理强度或速度参数"
+                commandFeedback = localized.getString(R.string.ai_check_the_codex_model_id_reasoning_effort_or_speed_setti)
             }
             is CodexModelChange -> {
                 if (!session.connected || changingCodexModel) {
-                    commandFeedback = if (changingCodexModel) "正在等待 Codex 确认" else "连接已断开，设置未发送"
+                    commandFeedback = if (changingCodexModel) localized.getString(R.string.ai_waiting_for_codex_to_confirm) else localized.getString(R.string.ai_disconnected_settings_were_not_sent)
                     return
                 }
                 if (composerText.trim() == rawText.trim()) sessionManager.updateChatDraft(session.hostId, item.id, "")
                 changingCodexModel = true
-                commandFeedback = "正在等待 Codex 确认"
+                commandFeedback = localized.getString(R.string.ai_waiting_for_codex_to_confirm)
                 val sent = sessionManager.sendCodexModelChange(session.sessionId, item.id, action)
                 scope.launch {
                     try {
                         val updates = snapshotFlow { chatSnapshot?.context }
                         commandFeedback = when (action.checkResult(sent.await(), contextInfo, updates)) {
-                            CodexChangeResult.CONFIRMED -> "Codex 设置已更新"
-                            CodexChangeResult.UNCONFIRMED -> "Codex 未确认设置，请刷新会话"
-                            CodexChangeResult.FAILED -> "Codex 设置发送失败，请检查连接"
+                            CodexChangeResult.CONFIRMED -> localized.getString(R.string.ai_codex_settings_updated)
+                            CodexChangeResult.UNCONFIRMED -> localized.getString(R.string.ai_codex_did_not_confirm_the_settings_refresh_the_session)
+                            CodexChangeResult.FAILED -> localized.getString(R.string.ai_could_not_send_settings_to_codex_check_your_connection)
                         }
                     } finally {
                         changingCodexModel = false
@@ -1020,8 +1032,8 @@ private fun AiChatView(
                 dispatchPrompt(
                     action.commandToSend,
                     showOptimistic = false,
-                    pendingFeedback = "正在切换模型…",
-                    successFeedback = "已切换模型 → $shown",
+                    pendingFeedback = localized.getString(R.string.ai_switching_model),
+                    successFeedback = localized.getString(R.string.ai_model_switched_to, shown),
                     onFailed = { optimisticModelLabel = null },
                 )
             }
@@ -1032,8 +1044,8 @@ private fun AiChatView(
                 dispatchPrompt(
                     action.commandToSend,
                     showOptimistic = false,
-                    pendingFeedback = "正在设置推理强度…",
-                    successFeedback = "已设置推理强度 → ${ModelCatalogGrouper.effortDisplayLabel(action.effort)}",
+                    pendingFeedback = localized.getString(R.string.ai_setting_reasoning_effort),
+                    successFeedback = localized.getString(R.string.ai_reasoning_effort_set_to, ModelCatalogGrouper.effortDisplayLabel(action.effort)),
                     onFailed = { optimisticEffort = previousEffort },
                 )
             }
@@ -1044,7 +1056,7 @@ private fun AiChatView(
                 dispatchPrompt(
                     action.commandToSend,
                     showOptimistic = false,
-                    pendingFeedback = "正在切换 Fast…",
+                    pendingFeedback = localized.getString(R.string.ai_updating_fast_mode),
                     successFeedback = action.feedbackText,
                     onFailed = { optimisticFastMode = previousFast },
                 )
@@ -1056,8 +1068,10 @@ private fun AiChatView(
                     dispatchPrompt(
                         action.commandToSend,
                         showOptimistic = false,
-                        pendingFeedback = "正在更新…",
-                        successFeedback = action.feedbackText,
+                        pendingFeedback = localized.getString(R.string.ai_updating),
+                        successFeedback = if (harness == AgentHarness.ACP) {
+                            localized.getString(R.string.acp_settings_updated)
+                        } else action.feedbackText,
                     )
                     return
                 }
@@ -1065,7 +1079,7 @@ private fun AiChatView(
                 if (isCompact) {
                     compactingBaselinePct = contextInfo.contextPercent
                     compactingBaselineCompactCount = chatSnapshot?.messages.orEmpty()
-                        .count { it.id.startsWith("a-compact-") || it.text.contains("上下文已压缩") }
+                        .count { it.id.startsWith("a-compact-") }
                     compactingActive = true
                     commandFeedback = null
                 } else {
@@ -1094,7 +1108,7 @@ private fun AiChatView(
                     sessionManager.updateChatDraft(session.hostId, item.id, "")
                 }
                 resettingSession = true
-                commandFeedback = "正在新建会话…"
+                commandFeedback = localized.getString(R.string.ai_creating_session)
                 val sent = sessionManager.sendSessionReset(session.sessionId, item.id, action.commandToSend)
                 scope.launch {
                     try {
@@ -1124,12 +1138,12 @@ private fun AiChatView(
                                 pollChat()
                             }
                             SessionResetSendOutcome.Ambiguous -> {
-                                commandFeedback = "新建会话结果待确认，请稍候再刷新"
+                                commandFeedback = localized.getString(R.string.ai_waiting_to_confirm_the_new_session_refresh_in_a_moment)
                                 sessionManager.refreshAiDashboard(session.sessionId, force = true)
                                 pollChat()
                             }
                             is SessionResetSendOutcome.Failed -> {
-                                commandFeedback = "新建会话失败：${outcome.message}"
+                                commandFeedback = localized.getString(R.string.ai_could_not_create_session, outcome.message)
                             }
                         }
                     } finally {
@@ -1160,7 +1174,7 @@ private fun AiChatView(
                 uploadError = null
                 sessionManager.sftpUploadChatAttachment(session.sessionId, uri, isImageHint = true)
                     .onSuccess { att -> sessionManager.addChatAttachment(session.sessionId, item.id, att) }
-                    .onFailure { err -> uploadError = "上传失败：${err.message}" }
+                    .onFailure { err -> uploadError = localized.getString(R.string.ai_upload_failed, err.message) }
                 uploadingAttachment = false
             }
         }
@@ -1175,7 +1189,7 @@ private fun AiChatView(
                 uploadError = null
                 sessionManager.sftpUploadChatAttachment(session.sessionId, uri, isImageHint = false)
                     .onSuccess { att -> sessionManager.addChatAttachment(session.sessionId, item.id, att) }
-                    .onFailure { err -> uploadError = "上传失败：${err.message}" }
+                    .onFailure { err -> uploadError = localized.getString(R.string.ai_upload_failed, err.message) }
                 uploadingAttachment = false
             }
         }
@@ -1283,7 +1297,7 @@ private fun AiChatView(
             pollChat()
             val snap = chatSnapshot
             val nowCompactCount = snap?.messages.orEmpty()
-                .count { it.id.startsWith("a-compact-") || it.text.contains("上下文已压缩") }
+                .count { it.id.startsWith("a-compact-") }
             val nowPct = snap?.context?.contextPercent ?: -1
             val nowStatus = snap?.status.orEmpty()
             if (nowStatus == "working") sawWorking = true
@@ -1291,15 +1305,15 @@ private fun AiChatView(
             val checkpointArrived = nowCompactCount > compactingBaselineCompactCount
             val pctDropped = compactingBaselinePct > 2 && nowPct in 0 until compactingBaselinePct
             val workingFinished = sawWorking && nowStatus == "idle" &&
-                (snap?.statusMessage.orEmpty().contains("压缩").not())
+                !isLegacyCompactionInProgress(snap?.statusMessage)
 
             if (checkpointArrived || pctDropped || workingFinished) {
                 compactingActive = false
                 refreshCapabilities(force = true)
                 commandFeedback = if (compactingBaselinePct >= 0 && nowPct >= 0) {
-                    "上下文已压缩（${compactingBaselinePct}% → ${nowPct}%）"
+                    localized.getString(R.string.ai_context_compacted_7b5fdb, compactingBaselinePct, nowPct)
                 } else {
-                    "上下文压缩完成"
+                    localized.getString(R.string.ai_context_compacted_19d4af)
                 }
                 break
             }
@@ -1387,7 +1401,7 @@ private fun AiChatView(
             ) {
                 ExpressiveIconButton(
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回",
+                    contentDescription = localized.getString(R.string.ai_back),
                     size = 36.dp,
                     onClick = onBack,
                 )
@@ -1422,7 +1436,7 @@ private fun AiChatView(
                     ) {
                         Text(
                             text = stripLeadingHarnessPrefix(effectiveTitle, agentName)
-                                .ifBlank { shortPath(effectiveCwd).ifBlank { "对话" } },
+                                .ifBlank { shortPath(effectiveCwd).ifBlank { localized.getString(R.string.ai_chats) } },
                             style = MaterialTheme.typography.titleMedium,
                             color = cs.onSurface,
                             maxLines = 1,
@@ -1460,7 +1474,7 @@ private fun AiChatView(
                         )
                         Icon(
                             Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "切换模型",
+                            contentDescription = localized.getString(R.string.ai_switch_model),
                             tint = cs.onSurfaceVariant,
                             modifier = Modifier.size(14.dp),
                         )
@@ -1480,7 +1494,7 @@ private fun AiChatView(
                 )
                 ExpressiveIconButton(
                     icon = Icons.Rounded.MoreVert,
-                    contentDescription = "会话配置与工具",
+                    contentDescription = localized.getString(R.string.ai_session_settings_and_tools),
                     size = 36.dp,
                     onClick = { showControlSheet = true },
                 )
@@ -1494,7 +1508,7 @@ private fun AiChatView(
             connected = session.connected,
             reconnecting = isReconnecting,
             errorMessage = session.error,
-            cachedHint = "已保留聊天记录与草稿，恢复连接后自动同步",
+            cachedHint = localized.getString(R.string.ai_chat_history_and_drafts_are_saved_and_will_sync_after_re),
             onReconnect = onReconnect,
         )
 
@@ -1539,6 +1553,8 @@ private fun AiChatView(
         Box(
             modifier = Modifier
                 .weight(1f)
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = ChatContentMaxWidth)
                 .fillMaxWidth(),
         ) {
             LazyColumn(
@@ -1570,10 +1586,10 @@ private fun AiChatView(
                                 )
                                 Text(
                                     text = when {
-                                        liveStatus == "exited" -> "会话已结束"
-                                        liveStatus == "working" -> "正在初始化会话…"
+                                        liveStatus == "exited" -> localized.getString(R.string.ai_session_ended)
+                                        liveStatus == "working" -> localized.getString(R.string.ai_initializing_session)
                                         activeModel.isNotBlank() -> modelSummary
-                                        else -> "新会话已就绪"
+                                        else -> localized.getString(R.string.ai_new_session_ready)
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = cs.onSurface,
@@ -1581,9 +1597,9 @@ private fun AiChatView(
                                 )
                                 Text(
                                     text = when {
-                                        liveStatus == "exited" -> "请新开会话"
-                                        liveStatus == "working" -> "请稍候，首轮消息就绪后将自动同步"
-                                        else -> "直接发送消息开始对话，输入 / 调起命令"
+                                        liveStatus == "exited" -> localized.getString(R.string.ai_start_a_new_session)
+                                        liveStatus == "working" -> localized.getString(R.string.ai_the_chat_will_sync_once_the_first_turn_is_ready)
+                                        else -> localized.getString(R.string.ai_send_a_message_to_start_the_chat_type_for_commands)
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
@@ -1654,7 +1670,8 @@ private fun AiChatView(
                                     color = cs.primary,
                                 )
                                 Text(
-                                    text = chatSnapshot?.statusMessage?.ifBlank { null } ?: "思考中…",
+                                    text = localized.localizeDaemonStatus(chatSnapshot?.statusMessage.orEmpty())
+                                        .ifBlank { localized.getString(R.string.ai_thinking) },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
                                     maxLines = 1,
@@ -1688,7 +1705,7 @@ private fun AiChatView(
                 ) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.ArrowDownward,
-                        contentDescription = "回到底部",
+                        contentDescription = localized.getString(R.string.ai_back_to_bottom),
                         containerColor = cs.secondaryContainer,
                         contentColor = cs.onSecondaryContainer,
                         size = 38.dp,
@@ -1724,10 +1741,10 @@ private fun AiChatView(
                     commandFeedback = if (res.delivered) {
                         successFeedback
                     } else {
-                        res.message.ifBlank { "审批请求已过期或已处理" }
+                        res.message.ifBlank { localized.getString(R.string.ai_this_approval_request_expired_or_was_already_handled) }
                     }
                 }.onFailure { err ->
-                    commandFeedback = err.message ?: "发送审批失败"
+                    commandFeedback = err.message ?: localized.getString(R.string.ai_could_not_send_approval_decision)
                 }
                 submittingApprovalId = null
                 submittingApprovalDecision = null
@@ -1745,7 +1762,7 @@ private fun AiChatView(
                         submitApproval(
                             requestId = activeApproval.requestId,
                             decision = "allow",
-                            successFeedback = "已提交单次允许 · ${activeApproval.toolName}",
+                            successFeedback = localized.getString(R.string.ai_allowed_once, activeApproval.toolName),
                         )
                     },
                     onDeny = {
@@ -1753,7 +1770,7 @@ private fun AiChatView(
                             requestId = activeApproval.requestId,
                             decision = "deny",
                             message = "Denied from TermKite",
-                            successFeedback = "已提交拒绝 · ${activeApproval.toolName}",
+                            successFeedback = localized.getString(R.string.ai_denied, activeApproval.toolName),
                         )
                     },
                 )
@@ -1772,14 +1789,14 @@ private fun AiChatView(
                             requestId = activeQuestion.requestId,
                             decision = "answer",
                             message = answersJson,
-                            successFeedback = "已提交回答",
+                            successFeedback = localized.getString(R.string.ai_answer_submitted),
                         )
                     },
                     onDismiss = {
                         submitApproval(
                             requestId = activeQuestion.requestId,
                             decision = "cancel",
-                            successFeedback = "已关闭提问卡片",
+                            successFeedback = localized.getString(R.string.ai_question_dismissed),
                         )
                     },
                 )
@@ -1792,7 +1809,8 @@ private fun AiChatView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = displayed?.statusMessage?.takeIf { it.isNotBlank() } ?: "等待输入",
+                    text = localized.localizeDaemonStatus(displayed?.statusMessage.orEmpty())
+                        .ifBlank { localized.getString(R.string.ai_waiting_for_input) },
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1826,9 +1844,9 @@ private fun AiChatView(
                         )
                         Text(
                             text = if (progressUiState.compactingDisplayPercent >= 0) {
-                                "正在压缩上下文（当前 ${progressUiState.compactingDisplayPercent}%）…"
+                                localized.getString(R.string.ai_compacting_context_used, progressUiState.compactingDisplayPercent)
                             } else {
-                                "正在压缩上下文…"
+                                localized.getString(R.string.ai_compacting_context)
                             },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium,
@@ -1899,7 +1917,7 @@ private fun AiChatView(
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(onClick = { uploadError = null }, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭", modifier = Modifier.size(15.dp), tint = cs.onErrorContainer)
+                        Icon(Icons.Rounded.Close, contentDescription = localized.getString(R.string.ai_close), modifier = Modifier.size(15.dp), tint = cs.onErrorContainer)
                     }
                 }
             }
@@ -1962,7 +1980,7 @@ private fun AiChatView(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.8.dp)
-                                Text("读取工作区文件…", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                                Text(localized.getString(R.string.ai_reading_workspace_files), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                             }
                         }
                     }
@@ -2032,7 +2050,7 @@ private fun AiChatView(
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(
-                                text = "浏览全部…",
+                                text = localized.getString(R.string.ai_browse_all),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSecondaryContainer,
                                 maxLines = 1,
@@ -2085,6 +2103,8 @@ private fun AiChatView(
             shape = RoundedCornerShape(26.dp),
             color = cs.surfaceContainerHigh,
             modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = ChatContentMaxWidth)
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
@@ -2103,7 +2123,7 @@ private fun AiChatView(
                 ) {
                     if (composerText.isEmpty()) {
                         Text(
-                            text = "输入消息、@ 文件或 / 命令…",
+                            text = localized.getString(R.string.ai_message_file_or_command),
                             style = MaterialTheme.typography.bodyLarge,
                             color = cs.onSurfaceVariant.copy(alpha = 0.72f),
                             maxLines = 1,
@@ -2128,7 +2148,7 @@ private fun AiChatView(
                 ) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Add,
-                        contentDescription = "图片与文件",
+                        contentDescription = localized.getString(R.string.ai_images_and_files),
                         containerColor = cs.surfaceContainerHighest,
                         contentColor = cs.onSurface,
                         size = 34.dp,
@@ -2195,7 +2215,7 @@ private fun AiChatView(
                         ) {
                             Icon(
                                 imageVector = permIcon,
-                                contentDescription = "权限模式",
+                                contentDescription = localized.getString(R.string.ai_permission_mode),
                                 tint = permTint,
                                 modifier = Modifier.size(14.dp),
                             )
@@ -2215,7 +2235,7 @@ private fun AiChatView(
                     if (liveStatus == "working" && composerText.isBlank() && pendingAttachments.isEmpty()) {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Stop,
-                            contentDescription = "停止",
+                            contentDescription = localized.getString(R.string.ai_stop),
                             containerColor = cs.errorContainer,
                             contentColor = cs.onErrorContainer,
                             size = 36.dp,
@@ -2223,7 +2243,7 @@ private fun AiChatView(
                             onClick = {
                                 scope.launch {
                                     sessionManager.cancelAiTurn(session.sessionId, item.id)
-                                        .onFailure { commandFeedback = it.message ?: "取消任务失败" }
+                                        .onFailure { commandFeedback = it.message ?: localized.getString(R.string.ai_could_not_cancel_task) }
                                     delay(300)
                                     pollChat()
                                 }
@@ -2232,7 +2252,7 @@ private fun AiChatView(
                     } else {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.ArrowUpward,
-                            contentDescription = "发送",
+                            contentDescription = localized.getString(R.string.ai_send),
                             enabled = canSend,
                             containerColor = if (canSend) cs.primary else cs.surfaceContainerHighest,
                             contentColor = if (canSend) cs.onPrimary else cs.onSurfaceVariant,
@@ -2241,7 +2261,7 @@ private fun AiChatView(
                             onClick = {
                                 if (!session.connected) {
                                     onReconnect()
-                                    commandFeedback = "连接已断开，正在重连，输入内容已保留"
+                                    commandFeedback = localized.getString(R.string.ai_reconnecting_your_input_is_saved)
                                     return@ExpressiveIconButton
                                 }
                                 val rawText = composerText.trim()
@@ -2290,7 +2310,7 @@ private fun AiChatView(
     if (showControlSheet) {
         ChatControlSheet(
             agentName = agentName,
-            sessionTitle = effectiveTitle.ifBlank { shortPath(effectiveCwd).ifBlank { "对话" } },
+            sessionTitle = effectiveTitle.ifBlank { shortPath(effectiveCwd).ifBlank { localized.getString(R.string.ai_chats) } },
             sessionSummary = effectiveSummary,
             hostLabel = session.label,
             hostAddress = session.address,
@@ -2346,7 +2366,19 @@ private fun AiChatView(
         )
     }
 
-    if (showModelSheet) {
+    if (harness == AgentHarness.ACP && (showModelSheet || showModeSheet)) {
+        AcpSessionOptionsSheet(
+            provider = agentName,
+            context = contextInfo,
+            onDismiss = {
+                showModelSheet = false
+                showModeSheet = false
+            },
+            onCommand = { cmd -> executeHarnessInput(cmd, fromMenuClick = false) },
+        )
+    }
+
+    if (showModelSheet && harness != AgentHarness.ACP) {
         ModelPickerSheet(
             agentName = agentName,
             activeModel = activeModel,
@@ -2386,6 +2418,7 @@ private fun AiChatView(
                         activeModel = activeModel,
                         discoveredLive = capabilities?.models.orEmpty(),
                         transcriptModels = contextInfo.availableModels,
+                        stringValue = localized::getString,
                     )
                     val orchFam = ModelCatalogGrouper.groupModels(allOpts, agentName)
                         .firstOrNull { it.isOrchestrator }
@@ -2396,9 +2429,9 @@ private fun AiChatView(
                     )
                     executeHarnessInput(cmd, fromMenuClick = false, displayModelOverride = label)
                     commandFeedback = if (planner.id.equals(executor.id, ignoreCase = true)) {
-                        "已切换为单模型 → ${planner.label}"
+                        localized.getString(R.string.ai_switched_to_one_model, planner.label)
                     } else {
-                        "已更新 Orchestrator：${planner.label} → ${executor.label}"
+                        localized.getString(R.string.ai_orchestrator_updated, planner.label, executor.label)
                     }
                 }
             },
@@ -2447,7 +2480,7 @@ private fun AiChatView(
         )
     }
 
-    if (showModeSheet) {
+    if (showModeSheet && harness != AgentHarness.ACP) {
         ModeControlSheet(
             agentName = agentName,
             currentPermissionMode = effectivePermissionMode,
@@ -2459,13 +2492,9 @@ private fun AiChatView(
                 sessionManager.updateChatDraft(session.hostId, item.id, prefill)
             },
             onStartNewSessionWithMode = { mode ->
-                val normalized = when {
-                    agentName.contains("claude", ignoreCase = true) -> "claude"
-                    agentName.contains("codex", ignoreCase = true) -> "codex"
-                    agentName.contains("cursor", ignoreCase = true) -> "cursor"
-                    else -> "agy"
+                if (harness != AgentHarness.GENERIC) {
+                    onStartNewSessionWithMode(harness.id, effectiveCwd, mode)
                 }
-                onStartNewSessionWithMode(normalized, effectiveCwd, mode)
             },
         )
     }
@@ -2488,7 +2517,7 @@ private fun AiChatView(
             sessionManager = sessionManager,
             onDismiss = { showResumeSheet = false },
             onResumeSession = { historyItem ->
-                onResumeHistorySession(harness, historyItem)
+                onResumeHistorySession(agentName, historyItem)
             },
         )
     }
@@ -2591,6 +2620,7 @@ private fun UserChatBubble(
     onOpenImagePreview: (ImagePreviewRequest) -> Unit,
     onOpenFileLink: (ParsedFileLink) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val parsed = remember(message.text) {
         UserMessageAttachmentParser.parse(message.text)
@@ -2682,7 +2712,7 @@ private fun UserChatBubble(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "点击预览文件",
+                                    text = localized.getString(R.string.ai_tap_to_preview_file),
                                     fontSize = 10.5.sp,
                                     color = cs.onSurfaceVariant,
                                 )
@@ -2797,6 +2827,7 @@ private fun PendingUserOutgoingBubble(
     onRestoreDraft: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -2823,7 +2854,7 @@ private fun PendingUserOutgoingBubble(
                         color = cs.primary,
                     )
                     Text(
-                        text = "正在发送…",
+                        text = localized.getString(R.string.ai_sending),
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant,
                     )
@@ -2842,7 +2873,7 @@ private fun PendingUserOutgoingBubble(
                         modifier = Modifier.size(12.dp),
                     )
                     Text(
-                        text = "已发送",
+                        text = localized.getString(R.string.ai_sent),
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant,
                     )
@@ -2866,12 +2897,12 @@ private fun PendingUserOutgoingBubble(
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = "响应超时，请核对是否已执行",
+                            text = localized.getString(R.string.ai_request_timed_out_check_whether_it_took_effect),
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSecondaryContainer,
                         )
                         Text(
-                            text = "重发",
+                            text = localized.getString(R.string.ai_resend),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = cs.primary,
@@ -2881,7 +2912,7 @@ private fun PendingUserOutgoingBubble(
                                 .padding(horizontal = 4.dp, vertical = 1.dp),
                         )
                         Text(
-                            text = "改回草稿",
+                            text = localized.getString(R.string.ai_move_back_to_draft),
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSecondaryContainer,
                             modifier = Modifier
@@ -2891,7 +2922,7 @@ private fun PendingUserOutgoingBubble(
                         )
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "忽略",
+                            contentDescription = localized.getString(R.string.ai_ignore),
                             tint = cs.onSecondaryContainer,
                             modifier = Modifier
                                 .size(14.dp)
@@ -2919,12 +2950,12 @@ private fun PendingUserOutgoingBubble(
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = "发送失败",
+                            text = localized.getString(R.string.ai_could_not_send),
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onErrorContainer,
                         )
                         Text(
-                            text = "重试",
+                            text = localized.getString(R.string.ai_try_again),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = cs.error,
@@ -2934,7 +2965,7 @@ private fun PendingUserOutgoingBubble(
                                 .padding(horizontal = 4.dp, vertical = 1.dp),
                         )
                         Text(
-                            text = "恢复草稿",
+                            text = localized.getString(R.string.ai_restore_draft),
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onErrorContainer,
                             modifier = Modifier
@@ -2944,7 +2975,7 @@ private fun PendingUserOutgoingBubble(
                         )
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "忽略",
+                            contentDescription = localized.getString(R.string.ai_ignore),
                             tint = cs.onErrorContainer,
                             modifier = Modifier
                                 .size(14.dp)
@@ -2967,6 +2998,7 @@ private fun AssistantChatTurn(
     onOpenFileLink: (ParsedFileLink) -> Unit,
     onInspectTool: (ChatToolCallDto) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     var thinkingExpanded by remember(message.id) { mutableStateOf(false) }
@@ -3020,7 +3052,7 @@ private fun AssistantChatTurn(
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            text = "思考过程 · $charCount 字",
+                            text = localized.getString(R.string.ai_reasoning_characters, charCount),
                             style = MaterialTheme.typography.labelMedium,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
@@ -3106,12 +3138,12 @@ private fun AssistantChatTurn(
                     ) {
                         Icon(
                             imageVector = if (copiedReply) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = "复制回复",
+                            contentDescription = localized.getString(R.string.ai_copy_reply),
                             tint = if (copiedReply) SemanticColors.Emerald else cs.onSurfaceVariant,
                             modifier = Modifier.size(13.dp),
                         )
                         Text(
-                            text = if (copiedReply) "已复制" else "复制",
+                            text = if (copiedReply) localized.getString(R.string.ai_copied) else localized.getString(R.string.ai_copy),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (copiedReply) SemanticColors.Emerald else cs.onSurfaceVariant,
                         )
@@ -3169,6 +3201,7 @@ private fun ToolCallsTimeline(
     baseCwd: String,
     onInspectTool: (ChatToolCallDto) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     // Single tool displays directly; >=2 tools collapse into a compact expandable timeline summary
     var expanded by remember(messageId, tools.size) { mutableStateOf(tools.size <= 1) }
@@ -3210,7 +3243,7 @@ private fun ToolCallsTimeline(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "已执行 ${tools.size} 步",
+                    text = localized.getString(R.string.ai_steps_executed, tools.size),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = cs.onSurface,
@@ -3254,6 +3287,7 @@ private fun SingleToolRow(
     baseCwd: String,
     onInspectTool: (ChatToolCallDto) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val hasFile = remember(tool.summary, baseCwd) { looksLikeFilePath(tool.summary) }
     val isError = tool.status.equals("error", ignoreCase = true)
@@ -3312,7 +3346,7 @@ private fun SingleToolRow(
             }
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = "查看工具详情",
+                contentDescription = localized.getString(R.string.ai_view_tool_details),
                 tint = cs.onSurfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.size(15.dp),
             )

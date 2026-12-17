@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.SshKeyEntry
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
@@ -76,7 +78,7 @@ fun KeychainSheet(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("SSH 密钥库", style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.home_keychain), style = MaterialTheme.typography.titleLarge)
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
@@ -86,14 +88,14 @@ fun KeychainSheet(
                 ) {
                     Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("生成 Ed25519")
+                    Text(stringResource(R.string.home_generate_key))
                 }
                 OutlinedButton(
                     onClick = { showImport = !showImport },
                     shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(if (showImport) "收起导入" else "导入私钥")
+                    Text(if (showImport) stringResource(R.string.home_collapse_import) else stringResource(R.string.home_import_key))
                 }
             }
 
@@ -101,7 +103,7 @@ fun KeychainSheet(
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    label = { Text("密钥名称") },
+                    label = { Text(stringResource(R.string.home_key_name)) },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -109,7 +111,7 @@ fun KeychainSheet(
                 OutlinedTextField(
                     value = importPem,
                     onValueChange = { importPem = it },
-                    label = { Text("OpenSSH / PEM 私钥") },
+                    label = { Text(stringResource(R.string.home_private_key_pem)) },
                     minLines = 3,
                     maxLines = 5,
                     shape = RoundedCornerShape(16.dp),
@@ -118,7 +120,7 @@ fun KeychainSheet(
                 OutlinedTextField(
                     value = importPass,
                     onValueChange = { importPass = it },
-                    label = { Text("口令（可选）") },
+                    label = { Text(stringResource(R.string.home_passphrase)) },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -137,14 +139,14 @@ fun KeychainSheet(
                     shape = CircleShape,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("保存私钥")
+                    Text(stringResource(R.string.home_save_key))
                 }
             }
 
             if (keys.isEmpty()) {
                 ExpressiveEmptyState(
                     icon = Icons.Rounded.Key,
-                    title = "暂无 SSH 密钥",
+                    title = stringResource(R.string.home_no_ssh_keys),
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
@@ -170,7 +172,7 @@ fun KeychainSheet(
                                 if (key.publicKeyOpenssh.isNotBlank()) {
                                     ExpressiveIconButton(
                                         icon = Icons.Rounded.ContentCopy,
-                                        contentDescription = "复制公钥",
+                                        contentDescription = stringResource(R.string.home_copy_public_key),
                                         contentColor = if (copiedId == key.id) cs.secondary else cs.onSurfaceVariant,
                                         size = 36.dp,
                                         iconSize = 18.dp,
@@ -182,7 +184,7 @@ fun KeychainSheet(
                                 }
                                 ExpressiveIconButton(
                                     icon = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "删除",
+                                    contentDescription = stringResource(R.string.home_delete),
                                     contentColor = cs.error,
                                     size = 36.dp,
                                     iconSize = 18.dp,

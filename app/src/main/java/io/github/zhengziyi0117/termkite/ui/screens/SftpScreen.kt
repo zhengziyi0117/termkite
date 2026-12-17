@@ -95,14 +95,17 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.RemoteFileEditorController
@@ -134,10 +137,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class SftpSort(val label: String) {
-    NAME("按名称"),
-    MODIFIED("按时间"),
-    SIZE("按大小"),
+private enum class SftpSort(val labelRes: Int) {
+    NAME(R.string.workspace_sort_name),
+    MODIFIED(R.string.workspace_sort_time),
+    SIZE(R.string.workspace_sort_size),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -152,6 +155,7 @@ fun SftpScreen(
     onReconnectSession: (ActiveSession) -> Unit,
     onOpenHosts: () -> Unit,
 ) {
+    val resources = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val scope = rememberCoroutineScope()
@@ -198,7 +202,7 @@ fun SftpScreen(
                     entries = listing.entries
                 }
                 .onFailure { err ->
-                    errorMsg = err.message ?: "无法读取目录"
+                    errorMsg = err.message ?: resources.getString(R.string.workspace_read_dir_failed)
                 }
             loading = false
         }
@@ -218,14 +222,14 @@ fun SftpScreen(
         if (uri != null) {
             scope.launch {
                 loading = true
-                toastMsg = "正在上传…"
+                toastMsg = resources.getString(R.string.workspace_uploading)
                 sessionManager.sftpUploadFromUri(sid, uri, currentPath)
                     .onSuccess { (name, bytes) ->
-                        toastMsg = "已上传 $name (${formatFileSize(bytes)})"
+                        toastMsg = resources.getString(R.string.workspace_uploaded, name, formatFileSize(bytes))
                         loadDirectory(currentPath)
                     }
                     .onFailure { err ->
-                        toastMsg = "上传失败：${err.message}"
+                        toastMsg = resources.getString(R.string.workspace_upload_failed, err.message)
                         loading = false
                     }
             }
@@ -240,13 +244,13 @@ fun SftpScreen(
         pendingDownloadEntry = null
         if (destUri != null && entry != null) {
             scope.launch {
-                toastMsg = "正在下载 ${entry.name}…"
+                toastMsg = resources.getString(R.string.workspace_downloading, entry.name)
                 sessionManager.sftpDownloadToUri(sid, entry.path, destUri)
                     .onSuccess { bytes ->
-                        toastMsg = "已下载 ${entry.name} (${formatFileSize(bytes)})"
+                        toastMsg = resources.getString(R.string.workspace_downloaded, entry.name, formatFileSize(bytes))
                     }
                     .onFailure { err ->
-                        toastMsg = "下载失败：${err.message}"
+                        toastMsg = resources.getString(R.string.workspace_download_failed, err.message)
                     }
             }
         }
@@ -277,11 +281,11 @@ fun SftpScreen(
         // Unified single-line 56dp M3E Top Bar (host switcher in title, all tools as icons)
         Box {
             ExpressiveTopBar(
-                title = currentSession?.label ?: "文件",
+                title = currentSession?.label ?: stringResource(R.string.workspace_files),
                 leading = {
                     ExpressiveIconButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回主机",
+                        contentDescription = stringResource(R.string.workspace_back_hosts),
                         size = 36.dp,
                         onClick = onOpenHosts,
                     )
@@ -290,7 +294,7 @@ fun SftpScreen(
                     if (sessionsByHost.size > 1) {
                         Icon(
                             Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "切换主机",
+                            contentDescription = stringResource(R.string.workspace_switch_host),
                             tint = cs.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
@@ -300,7 +304,7 @@ fun SftpScreen(
                         ConnectionStatusPill(
                             connected = currentSession.connected,
                             reconnecting = isReconnecting,
-                            hostLabel = "已连接",
+                            hostLabel = stringResource(R.string.workspace_connected),
                             compact = true,
                             onClick = if (!currentSession.connected && !isReconnecting) {
                                 { onReconnectSession(currentSession) }
@@ -313,7 +317,7 @@ fun SftpScreen(
                     if (currentSession != null) {
                         ExpressiveIconButton(
                             icon = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = "搜索",
+                            contentDescription = stringResource(R.string.workspace_search),
                             onClick = {
                                 searchOpen = !searchOpen
                                 if (!searchOpen) searchQuery = ""
@@ -321,7 +325,7 @@ fun SftpScreen(
                         )
                         ExpressiveIconButton(
                             icon = if (showHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                            contentDescription = "隐藏文件",
+                            contentDescription = stringResource(R.string.workspace_hidden_files),
                             containerColor = if (showHidden) cs.secondaryContainer else Color.Transparent,
                             contentColor = if (showHidden) cs.onSecondaryContainer else cs.onSurfaceVariant,
                             onClick = { showHidden = !showHidden },
@@ -329,7 +333,7 @@ fun SftpScreen(
                         Box {
                             ExpressiveIconButton(
                                 icon = Icons.AutoMirrored.Rounded.Sort,
-                                contentDescription = "排序",
+                                contentDescription = stringResource(R.string.workspace_sort),
                                 onClick = { sortMenuOpen = true },
                             )
                             DropdownMenu(
@@ -338,7 +342,7 @@ fun SftpScreen(
                             ) {
                                 SftpSort.entries.forEach { mode ->
                                     DropdownMenuItem(
-                                        text = { Text(mode.label) },
+                                        text = { Text(stringResource(mode.labelRes)) },
                                         trailingIcon = {
                                             if (sortBy == mode) {
                                                 Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -354,12 +358,12 @@ fun SftpScreen(
                         }
                         ExpressiveIconButton(
                             icon = Icons.Rounded.CreateNewFolder,
-                            contentDescription = "新建目录",
+                            contentDescription = stringResource(R.string.workspace_new_directory),
                             onClick = { showMkdirDialog = true },
                         )
                         ExpressiveIconButton(
                             icon = Icons.Rounded.UploadFile,
-                            contentDescription = "上传",
+                            contentDescription = stringResource(R.string.workspace_upload),
                             containerColor = cs.primaryContainer,
                             contentColor = cs.onPrimaryContainer,
                             onClick = { uploadPicker.launch(arrayOf("*/*")) },
@@ -375,12 +379,14 @@ fun SftpScreen(
                 sessionsByHost.forEach { s ->
                     DropdownMenuItem(
                         text = {
-                            val suffix = when {
-                                reconnectingHostIds.contains(s.hostId) -> " · 重连中"
-                                s.connected -> ""
-                                else -> " · 已断开"
-                            }
-                            Text("${s.label}$suffix")
+                            Text(
+                                when {
+                                    reconnectingHostIds.contains(s.hostId) ->
+                                        stringResource(R.string.workspace_reconnect_suffix, s.label)
+                                    s.connected -> s.label
+                                    else -> stringResource(R.string.workspace_disconnect_suffix, s.label)
+                                },
+                            )
                         },
                         trailingIcon = {
                             if (s.sessionId == currentSession?.sessionId) {
@@ -403,7 +409,7 @@ fun SftpScreen(
                 connected = currentSession.connected,
                 reconnecting = reconnectingHostIds.contains(currentSession.hostId),
                 errorMessage = currentSession.error,
-                cachedHint = "已保留当前目录列表，恢复连接后自动刷新",
+                cachedHint = stringResource(R.string.workspace_directory_cached),
                 onReconnect = { onReconnectSession(currentSession) },
             )
         }
@@ -415,8 +421,8 @@ fun SftpScreen(
             ) {
                 ExpressiveEmptyState(
                     icon = Icons.Rounded.FolderOpen,
-                    title = "未连接主机",
-                    actionLabel = "选择主机",
+                    title = stringResource(R.string.workspace_no_connected_host),
+                    actionLabel = stringResource(R.string.workspace_choose_host),
                     actionIcon = Icons.Rounded.Dns,
                     onAction = onOpenHosts,
                 )
@@ -428,7 +434,7 @@ fun SftpScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("过滤当前目录…") },
+                placeholder = { Text(stringResource(R.string.workspace_filter_directory)) },
                 singleLine = true,
                 shape = CircleShape,
                 modifier = Modifier
@@ -453,7 +459,7 @@ fun SftpScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { loadDirectory("~") }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Home, contentDescription = "主目录", tint = cs.primary, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Rounded.Home, contentDescription = stringResource(R.string.workspace_home_directory), tint = cs.primary, modifier = Modifier.size(17.dp))
                 }
                 Row(
                     modifier = Modifier
@@ -480,7 +486,7 @@ fun SftpScreen(
                     if (loading) {
                         CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = cs.onSurfaceVariant, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.workspace_refresh), tint = cs.onSurfaceVariant, modifier = Modifier.size(17.dp))
                     }
                 }
             }
@@ -504,7 +510,7 @@ fun SftpScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isError) cs.onErrorContainer else cs.onSecondaryContainer,
                         modifier = Modifier.weight(1f),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     IconButton(
@@ -516,7 +522,7 @@ fun SftpScreen(
                     ) {
                         Icon(
                             Icons.Rounded.Close,
-                            contentDescription = "关闭",
+                            contentDescription = stringResource(R.string.workspace_close),
                             tint = if (isError) cs.onErrorContainer else cs.onSecondaryContainer,
                             modifier = Modifier.size(15.dp),
                         )
@@ -591,7 +597,7 @@ fun SftpScreen(
                 item(key = "empty_dir") {
                     ExpressiveEmptyState(
                         icon = Icons.Rounded.FolderOpen,
-                        title = if (searchQuery.isNotBlank()) "无匹配文件" else "空目录",
+                        title = if (searchQuery.isNotBlank()) stringResource(R.string.workspace_no_matching_files) else stringResource(R.string.workspace_empty_directory),
                     )
                 }
             } else {
@@ -632,7 +638,7 @@ fun SftpScreen(
                     downloadSaver.launch(entry.name)
                 },
                 onSaved = {
-                    toastMsg = "已保存 ${entry.name}"
+                    toastMsg = resources.getString(R.string.workspace_saved_file, entry.name)
                     loadDirectory(currentPath)
                 },
             )
@@ -642,12 +648,12 @@ fun SftpScreen(
             var folderName by remember { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = { showMkdirDialog = false },
-                title = { Text("新建文件夹") },
+                title = { Text(stringResource(R.string.workspace_new_folder)) },
                 text = {
                     OutlinedTextField(
                         value = folderName,
                         onValueChange = { folderName = it },
-                        placeholder = { Text("目录名") },
+                        placeholder = { Text(stringResource(R.string.workspace_directory_name)) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -663,15 +669,15 @@ fun SftpScreen(
                             scope.launch {
                                 sessionManager.sftpMkdir(currentSession.sessionId, newPath)
                                     .onSuccess {
-                                        toastMsg = "已创建 $name"
+                                        toastMsg = resources.getString(R.string.workspace_created, name)
                                         loadDirectory(currentPath)
                                     }
                                     .onFailure { errorMsg = it.message }
                             }
                         },
-                    ) { Text("创建") }
+                    ) { Text(stringResource(R.string.workspace_create)) }
                 },
-                dismissButton = { TextButton(onClick = { showMkdirDialog = false }) { Text("取消") } },
+                dismissButton = { TextButton(onClick = { showMkdirDialog = false }) { Text(stringResource(R.string.workspace_cancel)) } },
             )
         }
 
@@ -679,7 +685,7 @@ fun SftpScreen(
             var nextName by remember(target.path) { mutableStateOf(target.name) }
             AlertDialog(
                 onDismissRequest = { renameTarget = null },
-                title = { Text("重命名") },
+                title = { Text(stringResource(R.string.workspace_rename)) },
                 text = {
                     OutlinedTextField(
                         value = nextName,
@@ -699,22 +705,22 @@ fun SftpScreen(
                             scope.launch {
                                 sessionManager.sftpRename(currentSession.sessionId, target.path, newPath)
                                     .onSuccess {
-                                        toastMsg = "已重命名"
+                                        toastMsg = resources.getString(R.string.workspace_renamed)
                                         loadDirectory(currentPath)
                                     }
                                     .onFailure { errorMsg = it.message }
                             }
                         },
-                    ) { Text("确定") }
+                    ) { Text(stringResource(R.string.workspace_confirm)) }
                 },
-                dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("取消") } },
+                dismissButton = { TextButton(onClick = { renameTarget = null }) { Text(stringResource(R.string.workspace_cancel)) } },
             )
         }
 
         deleteTarget?.let { target ->
             AlertDialog(
                 onDismissRequest = { deleteTarget = null },
-                title = { Text("删除 ${target.name}？") },
+                title = { Text(stringResource(R.string.workspace_delete_question, target.name)) },
                 confirmButton = {
                     Button(
                         onClick = {
@@ -722,15 +728,15 @@ fun SftpScreen(
                             scope.launch {
                                 sessionManager.sftpDelete(currentSession.sessionId, target.path, target.isDir)
                                     .onSuccess {
-                                        toastMsg = "已删除 ${target.name}"
+                                        toastMsg = resources.getString(R.string.workspace_deleted, target.name)
                                         loadDirectory(currentPath)
                                     }
                                     .onFailure { errorMsg = it.message }
                             }
                         },
-                    ) { Text("删除") }
+                    ) { Text(stringResource(R.string.workspace_delete)) }
                 },
-                dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
+                dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text(stringResource(R.string.workspace_cancel)) } },
             )
         }
     }
@@ -819,7 +825,7 @@ private fun SftpEntryRow(
                 ) {
                     Icon(
                         Icons.Rounded.MoreVert,
-                        contentDescription = "更多",
+                        contentDescription = stringResource(R.string.workspace_more),
                         tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
@@ -827,7 +833,7 @@ private fun SftpEntryRow(
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     if (!entry.isDir) {
                         DropdownMenuItem(
-                            text = { Text("下载") },
+                            text = { Text(stringResource(R.string.workspace_download)) },
                             leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                             onClick = {
                                 menuOpen = false
@@ -836,7 +842,7 @@ private fun SftpEntryRow(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("重命名") },
+                        text = { Text(stringResource(R.string.workspace_rename)) },
                         leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                         onClick = {
                             menuOpen = false
@@ -844,7 +850,7 @@ private fun SftpEntryRow(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("删除", color = cs.error) },
+                        text = { Text(stringResource(R.string.workspace_delete), color = cs.error) },
                         leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = cs.error) },
                         onClick = {
                             menuOpen = false
@@ -868,6 +874,7 @@ private fun SftpFileViewerSheet(
     onDownload: () -> Unit,
     onSaved: () -> Unit,
 ) {
+    val resources = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -924,7 +931,7 @@ private fun SftpFileViewerSheet(
             imageError = null
             sessionManager.sftpLoadImagePreview(sessionId, entry.path)
                 .onSuccess { bmp -> previewBitmap = bmp }
-                .onFailure { err -> imageError = err.message ?: "无法加载图片" }
+                .onFailure { err -> imageError = err.message ?: resources.getString(R.string.workspace_load_image_failed) }
             imageLoading = false
         } else {
             fileEditor.load()
@@ -976,7 +983,7 @@ private fun SftpFileViewerSheet(
                     if (isMarkdownExt && !editMode) {
                         ExpressiveIconButton(
                             icon = if (markdownPreview) Icons.Rounded.Code else Icons.Rounded.Visibility,
-                            contentDescription = if (markdownPreview) "查看源码" else "Markdown 预览",
+                            contentDescription = if (markdownPreview) stringResource(R.string.workspace_view_source) else stringResource(R.string.workspace_markdown_preview),
                             containerColor = if (markdownPreview) cs.secondaryContainer else Color.Transparent,
                             contentColor = if (markdownPreview) cs.onSecondaryContainer else cs.onSurfaceVariant,
                             size = 34.dp,
@@ -987,7 +994,7 @@ private fun SftpFileViewerSheet(
                     if (!markdownPreview) {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Search,
-                            contentDescription = "查找",
+                            contentDescription = stringResource(R.string.workspace_find),
                             containerColor = if (searchOpen) cs.secondaryContainer else Color.Transparent,
                             contentColor = if (searchOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
                             size = 34.dp,
@@ -996,7 +1003,7 @@ private fun SftpFileViewerSheet(
                         )
                         ExpressiveIconButton(
                             icon = Icons.Rounded.WrapText,
-                            contentDescription = "换行",
+                            contentDescription = stringResource(R.string.workspace_word_wrap),
                             containerColor = if (wordWrap) cs.secondaryContainer else Color.Transparent,
                             contentColor = if (wordWrap) cs.onSecondaryContainer else cs.onSurfaceVariant,
                             size = 34.dp,
@@ -1007,14 +1014,14 @@ private fun SftpFileViewerSheet(
                     if (editMode) {
                         ExpressiveIconButton(
                             icon = Icons.AutoMirrored.Rounded.Undo,
-                            contentDescription = "撤销",
+                            contentDescription = stringResource(R.string.workspace_undo),
                             size = 34.dp,
                             iconSize = 18.dp,
                             onClick = { editorController.undo() },
                         )
                         ExpressiveIconButton(
                             icon = Icons.AutoMirrored.Rounded.Redo,
-                            contentDescription = "重做",
+                            contentDescription = stringResource(R.string.workspace_redo),
                             size = 34.dp,
                             iconSize = 18.dp,
                             onClick = { editorController.redo() },
@@ -1025,7 +1032,7 @@ private fun SftpFileViewerSheet(
                     if (editMode) {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Save,
-                            contentDescription = "保存",
+                            contentDescription = stringResource(R.string.workspace_save),
                             enabled = !saving && editorController.isAttached,
                             containerColor = cs.primaryContainer,
                             contentColor = cs.onPrimaryContainer,
@@ -1043,7 +1050,7 @@ private fun SftpFileViewerSheet(
                     } else {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Edit,
-                            contentDescription = "编辑",
+                            contentDescription = stringResource(R.string.workspace_edit),
                             size = 34.dp,
                             iconSize = 18.dp,
                             onClick = {
@@ -1056,7 +1063,7 @@ private fun SftpFileViewerSheet(
                 if (content != null && !content.isBinary) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.ContentCopy,
-                        contentDescription = "复制",
+                        contentDescription = stringResource(R.string.workspace_copy),
                         size = 34.dp,
                         iconSize = 18.dp,
                         onClick = {
@@ -1071,7 +1078,7 @@ private fun SftpFileViewerSheet(
                 }
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Download,
-                    contentDescription = "下载",
+                    contentDescription = stringResource(R.string.workspace_download),
                     size = 34.dp,
                     iconSize = 18.dp,
                     onClick = onDownload,
@@ -1098,7 +1105,7 @@ private fun SftpFileViewerSheet(
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = fileEditor::clearSaveError) {
-                            Text("知道了")
+                            Text(stringResource(R.string.workspace_got_it))
                         }
                     }
                 }
@@ -1146,8 +1153,8 @@ private fun SftpFileViewerSheet(
                 fileContent?.isBinary == true -> {
                     ExpressiveEmptyState(
                         icon = Icons.AutoMirrored.Rounded.InsertDriveFile,
-                        title = "二进制文件 (${formatFileSize(entry.size)})",
-                        actionLabel = "下载到本地",
+                        title = stringResource(R.string.workspace_binary_file, formatFileSize(entry.size)),
+                        actionLabel = stringResource(R.string.workspace_download_local),
                         actionIcon = Icons.Rounded.Download,
                         onAction = onDownload,
                     )

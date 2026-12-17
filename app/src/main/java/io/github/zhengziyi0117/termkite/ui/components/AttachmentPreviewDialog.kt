@@ -62,6 +62,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.engawapg.lib.zoomable.rememberZoomState
 import net.engawapg.lib.zoomable.zoomable
+import androidx.compose.ui.platform.LocalResources
+import io.github.zhengziyi0117.termkite.R
 import java.io.File
 
 data class ParsedUserMessage(
@@ -127,6 +129,7 @@ fun ChatAttachmentPendingStrip(
     onRemove: (ChatAttachment) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     LazyRow(
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -152,7 +155,7 @@ fun ChatAttachmentPendingStrip(
                             color = cs.onPrimaryContainer,
                         )
                         Text(
-                            text = "上传中…",
+                            text = localized.getString(R.string.ai_uploading),
                             style = MaterialTheme.typography.labelMedium,
                             color = cs.onPrimaryContainer,
                         )
@@ -184,6 +187,7 @@ private fun PendingImageTile(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
@@ -249,7 +253,7 @@ private fun PendingImageTile(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
-                contentDescription = "移除图片",
+                contentDescription = localized.getString(R.string.ai_remove_image),
                 tint = Color.White,
                 modifier = Modifier.size(13.dp),
             )
@@ -263,6 +267,7 @@ private fun PendingFileCard(
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -310,9 +315,9 @@ private fun PendingFileCard(
                     )
                     Text(
                         text = when {
-                            attachment.isRemoteRef -> "点击预览"
-                            attachment.sizeBytes > 0L -> "${formatByteSize(attachment.sizeBytes)} · 预览"
-                            else -> "点击预览"
+                            attachment.isRemoteRef -> localized.getString(R.string.ai_tap_to_preview)
+                            attachment.sizeBytes > 0L -> localized.getString(R.string.ai_preview, formatByteSize(attachment.sizeBytes))
+                            else -> localized.getString(R.string.ai_tap_to_preview)
                         },
                         fontSize = 10.sp,
                         color = cs.onSurfaceVariant,
@@ -333,7 +338,7 @@ private fun PendingFileCard(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "移除文件",
+                    contentDescription = localized.getString(R.string.ai_remove_file),
                     tint = cs.onSurfaceVariant,
                     modifier = Modifier.size(13.dp),
                 )
@@ -354,6 +359,7 @@ fun FullScreenImagePreviewDialog(
     onDismiss: () -> Unit,
     onRemovePending: (() -> Unit)? = null,
 ) {
+    val localized = LocalResources.current
     var bitmap by remember(request.remotePath, request.localPreviewPath) {
         mutableStateOf<Bitmap?>(request.fallbackThumbnail)
     }
@@ -375,7 +381,7 @@ fun FullScreenImagePreviewDialog(
             .onSuccess { bmp -> bitmap = bmp }
             .onFailure { err ->
                 if (bitmap == null) {
-                    errorMsg = err.message ?: "无法加载图片"
+                    errorMsg = err.message ?: localized.getString(R.string.ai_could_not_load_image)
                 }
             }
         loading = false
@@ -437,7 +443,7 @@ fun FullScreenImagePreviewDialog(
                             modifier = Modifier.size(36.dp),
                         )
                         Text(
-                            text = errorMsg ?: "无法预览图片",
+                            text = errorMsg ?: localized.getString(R.string.ai_cannot_preview_image),
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.85f),
                         )
@@ -501,7 +507,7 @@ fun FullScreenImagePreviewDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "移除附件",
+                                contentDescription = localized.getString(R.string.ai_remove_attachment),
                                 tint = Color(0xFFFF8A80),
                                 modifier = Modifier.size(20.dp),
                             )
@@ -516,7 +522,7 @@ fun FullScreenImagePreviewDialog(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭预览",
+                            contentDescription = localized.getString(R.string.ai_close_preview),
                             tint = Color.White,
                             modifier = Modifier.size(20.dp),
                         )
@@ -544,7 +550,7 @@ fun FullScreenImagePreviewDialog(
                             color = Color.White,
                         )
                         Text(
-                            text = "加载高清原图…",
+                            text = localized.getString(R.string.ai_loading_full_resolution_image),
                             fontSize = 11.5.sp,
                             color = Color.White,
                         )

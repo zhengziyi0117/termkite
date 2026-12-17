@@ -82,6 +82,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -123,6 +124,9 @@ import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import kotlinx.coroutines.launch
 import net.engawapg.lib.zoomable.rememberZoomState
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalConfiguration
+import io.github.zhengziyi0117.termkite.R
 import net.engawapg.lib.zoomable.zoomable
 
 data class ModelOption(
@@ -146,26 +150,28 @@ fun normalizePermissionModeKey(rawMode: String): String =
 fun isYoloPermissionMode(rawMode: String): Boolean =
     normalizePermissionModeKey(rawMode) == "yolo"
 
+@Composable
 fun permissionModeDisplay(rawMode: String): Triple<String, String, Color> =
     when (normalizePermissionModeKey(rawMode)) {
-        "yolo" -> Triple("YOLO 全放开", "自动放行所有工具与命令", SemanticColors.Coral)
-        "auto" -> Triple("自动审批", "自动批准常规编辑与安全命令", SemanticColors.Emerald)
-        "plan" -> Triple("规划模式", "先规划方案，不直接改文件", SemanticColors.Indigo)
-        "ask" -> Triple("提问模式", "只回答问题，不改文件、不执行命令", SemanticColors.Emerald)
-        "agent" -> Triple("Agent", "可以改文件并执行命令", SemanticColors.Indigo)
-        "accept-edits" -> Triple("自动改文件", "自动批准工作区文件修改", SemanticColors.Violet)
-        else -> Triple("标准审批", "执行前逐步确认", SemanticColors.Indigo)
+        "yolo" -> Triple(stringResource(R.string.ai_yolo_mode), stringResource(R.string.ai_allow_all_tools_and_commands), SemanticColors.Coral)
+        "auto" -> Triple(stringResource(R.string.ai_auto_approvals), stringResource(R.string.ai_approve_routine_edits_and_safe_commands_automatically), SemanticColors.Emerald)
+        "plan" -> Triple(stringResource(R.string.ai_plan_mode), stringResource(R.string.ai_make_a_plan_without_editing_files), SemanticColors.Indigo)
+        "ask" -> Triple(stringResource(R.string.ai_ask_mode), stringResource(R.string.ai_answers_only_no_file_changes_or_commands), SemanticColors.Emerald)
+        "agent" -> Triple("Agent", stringResource(R.string.ai_can_edit_files_and_run_commands), SemanticColors.Indigo)
+        "accept-edits" -> Triple(stringResource(R.string.ai_edit_files_automatically), stringResource(R.string.ai_approve_changes_to_workspace_files_automatically), SemanticColors.Violet)
+        else -> Triple(stringResource(R.string.ai_standard_approvals), stringResource(R.string.ai_ask_before_each_action), SemanticColors.Indigo)
     }
 
+@Composable
 fun permissionModeShortBadge(rawMode: String): Triple<ImageVector, String, Color> =
     when (normalizePermissionModeKey(rawMode)) {
         "yolo" -> Triple(Icons.Rounded.Bolt, "YOLO", SemanticColors.Coral)
-        "plan" -> Triple(Icons.Rounded.Map, "规划", SemanticColors.Indigo)
-        "ask" -> Triple(Icons.Rounded.QuestionAnswer, "提问", SemanticColors.Emerald)
+        "plan" -> Triple(Icons.Rounded.Map, stringResource(R.string.ai_plan), SemanticColors.Indigo)
+        "ask" -> Triple(Icons.Rounded.QuestionAnswer, stringResource(R.string.ai_ask), SemanticColors.Emerald)
         "agent" -> Triple(Icons.Rounded.Terminal, "Agent", SemanticColors.Indigo)
-        "auto" -> Triple(Icons.Rounded.AutoAwesome, "自动", SemanticColors.Emerald)
-        "accept-edits" -> Triple(Icons.Rounded.Edit, "自动改文件", SemanticColors.Violet)
-        else -> Triple(Icons.Rounded.Security, "默认", SemanticColors.Indigo)
+        "auto" -> Triple(Icons.Rounded.AutoAwesome, stringResource(R.string.ai_auto), SemanticColors.Emerald)
+        "accept-edits" -> Triple(Icons.Rounded.Edit, stringResource(R.string.ai_edit_files_automatically), SemanticColors.Violet)
+        else -> Triple(Icons.Rounded.Security, stringResource(R.string.ai_default), SemanticColors.Indigo)
     }
 
 fun mergeSlashCommands(
@@ -179,6 +185,7 @@ fun modelOptionsForAgent(
     activeModel: String,
     discoveredLive: List<DiscoveredModelDto>,
     transcriptModels: List<String>,
+    stringValue: (Int) -> String,
 ): List<ModelOption> {
     val seenIds = LinkedHashSet<String>()
     val seenLabels = LinkedHashSet<String>()
@@ -188,11 +195,11 @@ fun modelOptionsForAgent(
     fun sourceHint(src: String): String = when (src) {
         "agy_cli" -> "agy models"
         "cursor_cli" -> "Cursor CLI"
-        "cursor_acp" -> "Cursor 账号"
-        "codex_catalog" -> "Codex 目录"
-        "claude_settings" -> "Claude 配置"
-        "proxy_api" -> "远端 API"
-        else -> "远端"
+        "cursor_acp" -> stringValue(R.string.ai_cursor_account)
+        "codex_catalog" -> stringValue(R.string.ai_codex_folder)
+        "claude_settings" -> stringValue(R.string.ai_claude_settings)
+        "proxy_api" -> stringValue(R.string.ai_remote_api)
+        else -> stringValue(R.string.ai_remote)
     }
 
     for (m in discoveredLive) {
@@ -233,35 +240,35 @@ fun modelOptionsForAgent(
         seenIds.add(lower)
         seenLabels.add(lower)
         if (canon.isNotEmpty()) seenCanonical.add(canon)
-        result.add(0, ModelOption(norm, norm, "当前活跃", norm))
+        result.add(0, ModelOption(norm, norm, stringValue(R.string.ai_active), norm))
     }
 
     if (result.isEmpty()) {
         val kind = agentKind.lowercase()
         val fallbacks = when {
             kind.contains("agy") -> listOf(
-                ModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)", "预设"),
-                ModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)", "预设"),
-                ModelOption("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)", "预设"),
+                ModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)", stringValue(R.string.ai_preset)),
+                ModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)", stringValue(R.string.ai_preset)),
+                ModelOption("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)", stringValue(R.string.ai_preset)),
             )
             kind.contains("claude") -> listOf(
-                ModelOption("opus", "Claude Opus", "预设", "opus"),
-                ModelOption("sonnet", "Claude Sonnet", "预设", "sonnet"),
-                ModelOption("haiku", "Claude Haiku", "预设", "haiku"),
+                ModelOption("opus", "Claude Opus", stringValue(R.string.ai_preset), "opus"),
+                ModelOption("sonnet", "Claude Sonnet", stringValue(R.string.ai_preset), "sonnet"),
+                ModelOption("haiku", "Claude Haiku", stringValue(R.string.ai_preset), "haiku"),
             )
             kind.contains("codex") -> listOf(
-                ModelOption("gpt-6.2-sol", "GPT-6.2 Sol", "预设"),
-                ModelOption("gpt-5.4", "GPT-5.4", "预设"),
+                ModelOption("gpt-6.2-sol", "GPT-6.2 Sol", stringValue(R.string.ai_preset)),
+                ModelOption("gpt-5.4", "GPT-5.4", stringValue(R.string.ai_preset)),
             )
             kind.contains("cursor") -> listOf(
-                ModelOption("auto", "Auto (default)", "预设"),
-                ModelOption("composer-2.5", "Composer 2.5", "预设"),
-                ModelOption("claude-sonnet-5-thinking-high", "Claude Sonnet 5 1M Thinking", "预设"),
-                ModelOption("gpt-5.3-codex-high", "Codex 5.3 High", "预设"),
+                ModelOption("auto", "Auto (default)", stringValue(R.string.ai_preset)),
+                ModelOption("composer-2.5", "Composer 2.5", stringValue(R.string.ai_preset)),
+                ModelOption("claude-sonnet-5-thinking-high", "Claude Sonnet 5 1M Thinking", stringValue(R.string.ai_preset)),
+                ModelOption("gpt-5.3-codex-high", "Codex 5.3 High", stringValue(R.string.ai_preset)),
             )
             else -> listOf(
-                ModelOption("sonnet", "Sonnet", "预设"),
-                ModelOption("opus", "Opus", "预设"),
+                ModelOption("sonnet", "Sonnet", stringValue(R.string.ai_preset)),
+                ModelOption("opus", "Opus", stringValue(R.string.ai_preset)),
             )
         }
         result.addAll(fallbacks)
@@ -311,6 +318,7 @@ fun ModeControlSheet(
     onPrefillCommand: (String) -> Unit,
     onStartNewSessionWithMode: (AiPermissionMode) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -377,7 +385,7 @@ fun ModeControlSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "当前会话以免审批模式启动，所有工具与命令将自动放行；如需恢复逐步确认，请新建标准审批会话。",
+                        text = localized.getString(R.string.ai_this_session_skips_approvals_all_tools_and_commands_run),
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurface,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -392,23 +400,23 @@ fun ModeControlSheet(
                         badgeBg = cs.primaryContainer,
                         badgeTint = cs.onPrimaryContainer,
                         title = "Agent",
-                        subtitle = "可以改文件并执行命令",
+                        subtitle = localized.getString(R.string.ai_can_edit_files_and_run_commands),
                     ),
                     ModeChoiceRow(
                         id = "plan",
                         icon = Icons.Rounded.Map,
                         badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
                         badgeTint = SemanticColors.Indigo,
-                        title = "规划",
-                        subtitle = "先规划方案，不直接改文件",
+                        title = localized.getString(R.string.ai_plan),
+                        subtitle = localized.getString(R.string.ai_make_a_plan_without_editing_files),
                     ),
                     ModeChoiceRow(
                         id = "ask",
                         icon = Icons.Rounded.QuestionAnswer,
                         badgeBg = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
                         badgeTint = SemanticColors.Emerald,
-                        title = "提问",
-                        subtitle = "只回答问题，不改文件、不执行命令",
+                        title = localized.getString(R.string.ai_ask),
+                        subtitle = localized.getString(R.string.ai_answers_only_no_file_changes_or_commands),
                     ),
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
@@ -468,8 +476,8 @@ fun ModeControlSheet(
                             icon = Icons.Rounded.Security,
                             badgeBg = cs.primaryContainer,
                             badgeTint = cs.onPrimaryContainer,
-                            title = "标准审批",
-                            subtitle = "执行前逐步确认",
+                            title = localized.getString(R.string.ai_standard_approvals),
+                            subtitle = localized.getString(R.string.ai_ask_before_each_action),
                         ),
                     )
                     if (lower.contains("agy") || lower.contains("antigravity")) {
@@ -479,8 +487,8 @@ fun ModeControlSheet(
                                 icon = Icons.Rounded.Edit,
                                 badgeBg = if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg,
                                 badgeTint = SemanticColors.Violet,
-                                title = "自动改文件",
-                                subtitle = "自动批准工作区文件修改",
+                                title = localized.getString(R.string.ai_edit_files_automatically),
+                                subtitle = localized.getString(R.string.ai_approve_changes_to_workspace_files_automatically),
                             ),
                         )
                     }
@@ -490,8 +498,8 @@ fun ModeControlSheet(
                             icon = Icons.Rounded.AutoAwesome,
                             badgeBg = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
                             badgeTint = SemanticColors.Emerald,
-                            title = "自动审批",
-                            subtitle = "自动批准编辑与安全命令",
+                            title = localized.getString(R.string.ai_auto_approvals),
+                            subtitle = localized.getString(R.string.ai_approve_edits_and_safe_commands_automatically),
                         ),
                     )
                     add(
@@ -500,8 +508,8 @@ fun ModeControlSheet(
                             icon = Icons.Rounded.Map,
                             badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
                             badgeTint = SemanticColors.Indigo,
-                            title = "规划模式",
-                            subtitle = "先规划方案再执行",
+                            title = localized.getString(R.string.ai_plan_mode),
+                            subtitle = localized.getString(R.string.ai_plan_first_then_act),
                         ),
                     )
                 }
@@ -621,13 +629,13 @@ fun ModeControlSheet(
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = if (isYoloNow) "标准审批新会话" else "YOLO 全放开新会话",
+                            text = if (isYoloNow) localized.getString(R.string.ai_new_session_with_standard_approvals) else localized.getString(R.string.ai_new_yolo_session),
                             style = MaterialTheme.typography.titleSmall,
                             color = cs.onSurface,
                             maxLines = 1,
                         )
                         Text(
-                            text = if (isYoloNow) "新建逐步确认审批的对话" else "自动跳过所有审批确认",
+                            text = if (isYoloNow) localized.getString(R.string.ai_start_a_chat_that_asks_before_acting) else localized.getString(R.string.ai_skip_all_approval_prompts),
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                             maxLines = 1,
@@ -644,7 +652,7 @@ fun ModeControlSheet(
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("新开", maxLines = 1, softWrap = false, fontSize = 12.5.sp)
+                        Text(localized.getString(R.string.ai_new), maxLines = 1, softWrap = false, fontSize = 12.5.sp)
                     }
                 }
             }
@@ -729,6 +737,7 @@ fun ChatContextSheet(
     onOpenResumeHistory: () -> Unit,
     onOpenModelPicker: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -766,9 +775,9 @@ fun ChatContextSheet(
                     status = "idle",
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("上下文与用量", style = MaterialTheme.typography.titleMedium)
+                    Text(localized.getString(R.string.ai_context_and_usage), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = contextInfo.modelLabel.ifBlank { contextInfo.model }.ifBlank { "当前会话" },
+                        text = contextInfo.modelLabel.ifBlank { contextInfo.model }.ifBlank { localized.getString(R.string.ai_current_session) },
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
@@ -777,7 +786,7 @@ fun ChatContextSheet(
                 }
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Refresh,
-                    contentDescription = "刷新额度",
+                    contentDescription = localized.getString(R.string.ai_refresh_quota),
                     enabled = !loadingQuotas,
                     onClick = onRefreshQuotas,
                 )
@@ -792,7 +801,7 @@ fun ChatContextSheet(
                 ) {
                     Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("模型", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    Text(localized.getString(R.string.ai_model), fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
 
@@ -812,13 +821,13 @@ fun ChatContextSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column {
-                            Text("当前会话 · 上下文", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                            Text(localized.getString(R.string.ai_current_session_context), style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
                             val usageKnown = pct >= 0 || contextInfo.contextTokens > 0L
                             val usageLine = when {
                                 contextInfo.contextWindow > 0L && usageKnown ->
                                     "${formatTokenCount(contextInfo.contextTokens)} / ${formatTokenCount(contextInfo.contextWindow)}"
                                 contextInfo.contextWindow > 0L ->
-                                    "窗口 ${formatTokenCount(contextInfo.contextWindow)} · 已用 token 未上报"
+                                    localized.getString(R.string.ai_window_tokens_used_not_reported, formatTokenCount(contextInfo.contextWindow))
                                 else -> ""
                             }
                             if (usageLine.isNotBlank()) {
@@ -853,17 +862,17 @@ fun ChatContextSheet(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         ContextStatChip(
-                            label = "上下文",
+                            label = localized.getString(R.string.ai_context),
                             value = if (contextInfo.contextTokens > 0) formatTokenCount(contextInfo.contextTokens) else "—",
                             modifier = Modifier.weight(1f),
                         )
                         ContextStatChip(
-                            label = "累计输出",
+                            label = localized.getString(R.string.ai_total_output),
                             value = if (contextInfo.outputTokens > 0) formatTokenCount(contextInfo.outputTokens) else "—",
                             modifier = Modifier.weight(1f),
                         )
                         ContextStatChip(
-                            label = "平均速度",
+                            label = localized.getString(R.string.ai_average_speed),
                             value = avgTpsText.ifBlank { "—" },
                             modifier = Modifier.weight(1f),
                         )
@@ -880,17 +889,17 @@ fun ChatContextSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             ContextStatChip(
-                                label = "累计输入",
+                                label = localized.getString(R.string.ai_total_input),
                                 value = if (contextInfo.totalInputTokens > 0) formatTokenCount(contextInfo.totalInputTokens) else "—",
                                 modifier = Modifier.weight(1f),
                             )
                             ContextStatChip(
-                                label = "缓存读取",
+                                label = localized.getString(R.string.ai_cache_reads),
                                 value = if (contextInfo.cacheReadTokens > 0) formatTokenCount(contextInfo.cacheReadTokens) else "—",
                                 modifier = Modifier.weight(1f),
                             )
                             ContextStatChip(
-                                label = if (costText.isNotEmpty()) "估算费用" else "最近速度",
+                                label = if (costText.isNotEmpty()) localized.getString(R.string.ai_estimated_cost) else localized.getString(R.string.ai_recent_speed),
                                 value = costText.ifBlank { lastTpsText.ifBlank { "—" } },
                                 modifier = Modifier.weight(1f),
                             )
@@ -914,12 +923,12 @@ fun ChatContextSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("账号剩余额度", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                        Text(localized.getString(R.string.ai_account_quota_remaining), style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
                         if (loadingQuotas) {
                             ExpressiveLoadingIndicator(size = 20.dp, color = cs.primary)
                         } else if (quotas.isEmpty()) {
                             Text(
-                                text = "点击 /usage 查询",
+                                text = localized.getString(R.string.ai_check_with_usage),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.primary,
                                 modifier = Modifier
@@ -935,7 +944,7 @@ fun ChatContextSheet(
 
                     if (quotas.isEmpty() && !loadingQuotas) {
                         Text(
-                            text = "暂无缓存额度，可点右上角刷新或运行 /usage",
+                            text = localized.getString(R.string.ai_no_cached_quota_tap_refresh_or_run_usage),
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                         )
@@ -954,17 +963,17 @@ fun ChatContextSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    ContextMetaRow("权限", permBadge)
+                    ContextMetaRow(localized.getString(R.string.ai_permissions), permBadge)
                     val sourceLabel = when (source) {
                         "acp_daemon" -> "ACP"
                         "codex_app_server" -> "Codex App Server"
                         "claude_stream_json" -> "Claude Code"
-                        "new_session" -> "等待首条消息"
+                        "new_session" -> localized.getString(R.string.ai_waiting_for_the_first_message)
                         else -> source
                     }
-                    ContextMetaRow("消息", "${contextInfo.turnCount} 条 · $sourceLabel")
+                    ContextMetaRow(localized.getString(R.string.ai_message), localized.getString(R.string.ai_turns, contextInfo.turnCount, sourceLabel))
                     if (contextInfo.cwd.isNotBlank()) {
-                        ContextMetaRow("目录", contextInfo.cwd, monospace = true)
+                        ContextMetaRow(localized.getString(R.string.ai_folder), contextInfo.cwd, monospace = true)
                     }
                     if (contextInfo.sessionId.isNotBlank()) {
                         Row(
@@ -972,7 +981,7 @@ fun ChatContextSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "会话",
+                                text = localized.getString(R.string.ai_session),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = cs.onSurfaceVariant,
                                 modifier = Modifier.width(52.dp),
@@ -990,7 +999,7 @@ fun ChatContextSheet(
                                 onClick = { clipboard.setText(AnnotatedString(contextInfo.sessionId)) },
                                 modifier = Modifier.size(28.dp),
                             ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "复制", modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = localized.getString(R.string.ai_copy), modifier = Modifier.size(15.dp))
                             }
                         }
                     }
@@ -1004,7 +1013,7 @@ fun ChatContextSheet(
             ) {
                 ModeActionPill(
                     icon = Icons.Rounded.Compress,
-                    label = "压缩",
+                    label = localized.getString(R.string.ai_compact),
                     onClick = {
                         onDismiss()
                         onRunSlashCommand("/compact")
@@ -1013,7 +1022,7 @@ fun ChatContextSheet(
                 )
                 ModeActionPill(
                     icon = Icons.Rounded.DeleteSweep,
-                    label = "新会话",
+                    label = localized.getString(R.string.ai_new_session),
                     onClick = {
                         onDismiss()
                         onRunSlashCommand(resetCommand)
@@ -1031,7 +1040,7 @@ fun ChatContextSheet(
                 )
                 ModeActionPill(
                     icon = Icons.Rounded.History,
-                    label = "历史",
+                    label = localized.getString(R.string.ai_history),
                     onClick = {
                         onDismiss()
                         onOpenResumeHistory()
@@ -1045,6 +1054,7 @@ fun ChatContextSheet(
 
 @Composable
 private fun QuotaProgressRow(quota: QuotaBucketDto) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val rem = quota.remainingPercent.coerceIn(0, 100)
     val barColor = when {
@@ -1053,13 +1063,13 @@ private fun QuotaProgressRow(quota: QuotaBucketDto) {
         else -> SemanticColors.Emerald
     }
     val winLabel = when (quota.window.lowercase()) {
-        "5h" -> "5小时"
-        "weekly" -> "周额度"
-        "daily" -> "日额度"
-        "cycle" -> "本周期"
+        "5h" -> localized.getString(R.string.ai_5_hours)
+        "weekly" -> localized.getString(R.string.ai_weekly_quota)
+        "daily" -> localized.getString(R.string.ai_daily_quota)
+        "cycle" -> localized.getString(R.string.ai_this_period)
         else -> quota.window
     }
-    val resetText = if (quota.resetAt.isBlank()) "满额" else "${quota.resetAt} 重置"
+    val resetText = if (quota.resetAt.isBlank()) localized.getString(R.string.ai_full) else localized.getString(R.string.ai_resets, quota.resetAt)
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
@@ -1179,11 +1189,13 @@ fun ModelPickerSheet(
         Result.failure(IllegalStateException("Orchestrator role config not supported"))
     },
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val options = remember(agentName, activeModel, discoveredLive, transcriptModels, modelChoices) {
+    val localeTags = LocalConfiguration.current.locales.toLanguageTags()
+    val options = remember(agentName, activeModel, discoveredLive, transcriptModels, modelChoices, localeTags) {
         if (AgentHarness.fromAgentKind(agentName) == AgentHarness.CURSOR && modelChoices.isNotEmpty()) {
             modelChoices.map { choice ->
                 ModelOption(
@@ -1194,7 +1206,7 @@ fun ModelPickerSheet(
                 )
             }
         } else {
-            modelOptionsForAgent(agentName, activeModel, discoveredLive, transcriptModels)
+            modelOptionsForAgent(agentName, activeModel, discoveredLive, transcriptModels, localized::getString)
         }
     }
     val families = remember(options, agentName) {
@@ -1291,7 +1303,7 @@ fun ModelPickerSheet(
                     status = "idle",
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("模型与推理", style = MaterialTheme.typography.titleLarge)
+                    Text(localized.getString(R.string.ai_model_and_reasoning), style = MaterialTheme.typography.titleLarge)
                     val cursorContext = sessionOptions.firstOrNull { it.id == "context" }?.currentValue.orEmpty()
                     val cursorName = modelChoices.firstOrNull { it.id.equals(activeModel, ignoreCase = true) }?.label
                         ?: activeModel
@@ -1321,7 +1333,7 @@ fun ModelPickerSheet(
                 }
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Refresh,
-                    contentDescription = "刷新",
+                    contentDescription = localized.getString(R.string.ai_refresh),
                     enabled = !loadingCapabilities,
                     onClick = onRefreshCapabilities,
                 )
@@ -1346,7 +1358,7 @@ fun ModelPickerSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "推理强度 (Effort)",
+                                text = localized.getString(R.string.ai_reasoning_effort),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = cs.onSurfaceVariant,
                             )
@@ -1367,7 +1379,7 @@ fun ModelPickerSheet(
                                         },
                                 ) {
                                     Text(
-                                        text = "应用到当前模型",
+                                        text = localized.getString(R.string.ai_apply_to_current_model),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = cs.onPrimaryContainer,
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
@@ -1386,7 +1398,7 @@ fun ModelPickerSheet(
 
                         val effortOptions = if (isCodex) {
                             listOf(
-                                SegmentedOption("", "默认"),
+                                SegmentedOption("", localized.getString(R.string.ai_default)),
                                 SegmentedOption("low", "Low"),
                                 SegmentedOption("medium", "Med"),
                                 SegmentedOption("high", "High"),
@@ -1452,12 +1464,12 @@ fun ModelPickerSheet(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Fast 极速模式",
+                                        text = localized.getString(R.string.ai_fast_mode),
                                         style = MaterialTheme.typography.titleSmall,
                                         color = cs.onSurface,
                                     )
                                     Text(
-                                        text = if (isCodex) "优先低延迟输出" else "优先低延迟输出 (/fast)",
+                                        text = if (isCodex) localized.getString(R.string.ai_prioritize_low_latency) else localized.getString(R.string.ai_prioritize_low_latency_fast),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = cs.onSurfaceVariant,
                                     )
@@ -1519,7 +1531,7 @@ fun ModelPickerSheet(
 
             if (isCursor && families.size > 6) {
                 val filterItems = buildList {
-                    add("all" to "全部")
+                    add("all" to localized.getString(R.string.ai_all))
                     val present = families.map { fam ->
                         ModelCatalogGrouper.cursorCatalogGroup(
                             fam.standaloneOption?.id ?: fam.variants.firstOrNull()?.option?.id.orEmpty(),
@@ -1570,7 +1582,7 @@ fun ModelPickerSheet(
                 val hasOrch = families.any { it.isOrchestrator }
                 val hasClaude = families.any { it.brandKey == "claude" }
                 val filterItems = buildList {
-                    add("all" to "全部")
+                    add("all" to localized.getString(R.string.ai_all))
                     if (hasGemini) add("gemini" to "Gemini")
                     if (hasOrch) add("orchestrator" to "Orchestrator")
                     if (hasClaude) add("claude" to "Claude")
@@ -1614,7 +1626,7 @@ fun ModelPickerSheet(
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    placeholder = { Text("搜索模型…") },
+                    placeholder = { Text(localized.getString(R.string.ai_search_models)) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
                     shape = CircleShape,
@@ -1664,7 +1676,7 @@ fun ModelPickerSheet(
                                     } else {
                                         orchestratorError = result.exceptionOrNull()?.message
                                             ?.takeIf { it.isNotBlank() }
-                                            ?: "保存 Orchestrator 配置失败"
+                                            ?: localized.getString(R.string.ai_could_not_save_orchestrator_settings)
                                     }
                                 }
                             },
@@ -1682,12 +1694,12 @@ fun ModelPickerSheet(
                         val pLabel = selectedPlanner?.label ?: roleCandidates.activePlanner?.label
                         val eLabel = selectedExecutor?.label ?: roleCandidates.activeExecutor?.label
                         if (!pLabel.isNullOrBlank() && !eLabel.isNullOrBlank()) {
-                            "规划 $pLabel · 执行 $eLabel"
+                            localized.getString(R.string.ai_planner_executor, pLabel, eLabel)
                         } else {
-                            "Planner + Executor 双模型调度"
+                            localized.getString(R.string.ai_planner_executor_8382c1)
                         }
                     } else if (family.isOrchestrator && isAgy && !supportsAgyRoleEditor) {
-                        if (cliVersion.isNotBlank()) "预设别名（agy v$cliVersion）" else "预设别名（来自 agy models）"
+                        if (cliVersion.isNotBlank()) localized.getString(R.string.ai_preset_aliases_agy_v, cliVersion) else localized.getString(R.string.ai_preset_aliases_from_agy_models)
                     } else {
                         family.subtitle
                     }
@@ -1790,7 +1802,7 @@ fun ModelPickerSheet(
                                         color = if (isSelected) cs.surface.copy(alpha = 0.55f) else cs.surfaceContainerHighest,
                                     ) {
                                         Text(
-                                            text = if (editingOrchestrator) "编辑中" else "配置",
+                                            text = if (editingOrchestrator) localized.getString(R.string.ai_editing) else localized.getString(R.string.ai_settings),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
@@ -1799,7 +1811,7 @@ fun ModelPickerSheet(
                                 } else if (isSelected) {
                                     Icon(
                                         Icons.Rounded.Check,
-                                        contentDescription = "当前模型",
+                                        contentDescription = localized.getString(R.string.ai_current_model),
                                         tint = cs.onPrimaryContainer,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -1865,7 +1877,7 @@ fun ModelPickerSheet(
                 OutlinedTextField(
                     value = customModel,
                     onValueChange = { customModel = it },
-                    placeholder = { Text("自定义模型 ID…") },
+                    placeholder = { Text(localized.getString(R.string.ai_custom_model_id)) },
                     singleLine = true,
                     shape = CircleShape,
                     modifier = Modifier.weight(1f),
@@ -1884,7 +1896,7 @@ fun ModelPickerSheet(
                     },
                     shape = CircleShape,
                 ) {
-                    Text("应用", maxLines = 1, softWrap = false)
+                    Text(localized.getString(R.string.ai_apply), maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -1905,6 +1917,7 @@ private fun AgyOrchestratorConfigCard(
     onCollapse: (() -> Unit)?,
     onApply: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val isSingleModelPair = selectedPlanner != null &&
         selectedExecutor != null &&
@@ -1931,7 +1944,7 @@ private fun AgyOrchestratorConfigCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "Orchestrator 双模型调度",
+                    text = localized.getString(R.string.ai_orchestrator_two_models),
                     style = MaterialTheme.typography.titleSmall,
                     color = cs.onSurface,
                     modifier = Modifier.weight(1f),
@@ -1961,7 +1974,7 @@ private fun AgyOrchestratorConfigCard(
                             .clickable(enabled = !saving, onClick = onCollapse),
                     ) {
                         Text(
-                            text = "收起",
+                            text = localized.getString(R.string.ai_collapse),
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1971,7 +1984,7 @@ private fun AgyOrchestratorConfigCard(
             }
 
             OrchestratorRoleSelectorBlock(
-                roleTitle = "Planner · 规划与评审",
+                roleTitle = localized.getString(R.string.ai_planner_planning_and_review),
                 families = plannerFamilies,
                 selectedOption = selectedPlanner,
                 enabled = !saving,
@@ -1979,7 +1992,7 @@ private fun AgyOrchestratorConfigCard(
             )
 
             OrchestratorRoleSelectorBlock(
-                roleTitle = "Executor · 搜索与执行",
+                roleTitle = localized.getString(R.string.ai_executor_search_and_execution),
                 families = executorFamilies,
                 selectedOption = selectedExecutor,
                 enabled = !saving,
@@ -1994,9 +2007,9 @@ private fun AgyOrchestratorConfigCard(
                 ) {
                     Text(
                         text = if (isSingleModelPair) {
-                            "相同模型与强度：将直接以 ${selectedPlanner.label} 单模型运行"
+                            localized.getString(R.string.ai_same_model_and_effort_running_alone, selectedPlanner.label)
                         } else {
-                            "规划 ${selectedPlanner.label} → 执行 ${selectedExecutor.label}"
+                            localized.getString(R.string.ai_plan_with_execute_with, selectedPlanner.label, selectedExecutor.label)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant,
@@ -2022,10 +2035,10 @@ private fun AgyOrchestratorConfigCard(
                 if (saving) {
                     ExpressiveLoadingIndicator(size = 18.dp, color = cs.onPrimary)
                     Spacer(Modifier.width(8.dp))
-                    Text("正在写入远端配置…", maxLines = 1, softWrap = false)
+                    Text(localized.getString(R.string.ai_writing_remote_settings), maxLines = 1, softWrap = false)
                 } else {
                     Text(
-                        text = if (isSingleModelPair) "切换为单模型运行" else "应用 Orchestrator 调度",
+                        text = if (isSingleModelPair) localized.getString(R.string.ai_use_one_model) else localized.getString(R.string.ai_apply_orchestrator_settings),
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -2153,6 +2166,7 @@ fun SlashCommandSheet(
     onDismiss: () -> Unit,
     onSelectCommand: (HarnessSlashSpec) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
@@ -2189,16 +2203,16 @@ fun SlashCommandSheet(
                     status = "idle",
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("命令与 Skills", style = MaterialTheme.typography.titleLarge)
+                    Text(localized.getString(R.string.ai_commands_and_skills), style = MaterialTheme.typography.titleLarge)
                     Text(
-                        text = "原生适配面板与 AI 技能",
+                        text = localized.getString(R.string.ai_native_controls_and_ai_skills),
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )
                 }
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Refresh,
-                    contentDescription = "刷新",
+                    contentDescription = localized.getString(R.string.ai_refresh),
                     enabled = !loadingCapabilities,
                     onClick = onRefreshCapabilities,
                 )
@@ -2207,7 +2221,7 @@ fun SlashCommandSheet(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜索命令或 Skill…") },
+                placeholder = { Text(localized.getString(R.string.ai_search_commands_or_skills)) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
                 shape = CircleShape,
@@ -2324,6 +2338,7 @@ fun AttachmentActionSheet(
     onPickLocalFile: () -> Unit,
     onPickRemoteFile: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -2339,7 +2354,7 @@ fun AttachmentActionSheet(
             verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
         ) {
             Text(
-                text = "添加附件",
+                text = localized.getString(R.string.ai_add_attachment),
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(bottom = 10.dp),
             )
@@ -2347,8 +2362,8 @@ fun AttachmentActionSheet(
                 icon = Icons.Rounded.PhotoLibrary,
                 iconBg = cs.primaryContainer,
                 iconTint = cs.onPrimaryContainer,
-                title = "图片 / 截图",
-                subtitle = "上传到远端供 AI 分析",
+                title = localized.getString(R.string.ai_image_or_screenshot),
+                subtitle = localized.getString(R.string.ai_upload_to_the_remote_host_for_ai_analysis),
                 shape = groupedItemShape(0, 3),
                 onClick = {
                     onDismiss()
@@ -2359,8 +2374,8 @@ fun AttachmentActionSheet(
                 icon = Icons.Rounded.UploadFile,
                 iconBg = cs.secondaryContainer,
                 iconTint = cs.onSecondaryContainer,
-                title = "本地文件",
-                subtitle = "上传日志、文档或代码",
+                title = localized.getString(R.string.ai_local_file),
+                subtitle = localized.getString(R.string.ai_upload_logs_documents_or_code),
                 shape = groupedItemShape(1, 3),
                 onClick = {
                     onDismiss()
@@ -2371,8 +2386,8 @@ fun AttachmentActionSheet(
                 icon = Icons.Rounded.Code,
                 iconBg = cs.tertiaryContainer,
                 iconTint = cs.onTertiaryContainer,
-                title = "项目文件 (@path)",
-                subtitle = "浏览远端目录并引用",
+                title = localized.getString(R.string.ai_project_files_path),
+                subtitle = localized.getString(R.string.ai_browse_and_attach_a_remote_file),
                 shape = groupedItemShape(2, 3),
                 onClick = {
                     onDismiss()
@@ -2428,6 +2443,7 @@ fun RemoteDirectoryPickerSheet(
     onDismiss: () -> Unit,
     onSelectDirectory: (fullPath: String) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var currentPath by remember(initialPath) { mutableStateOf(initialPath.ifBlank { "~" }) }
@@ -2445,7 +2461,7 @@ fun RemoteDirectoryPickerSheet(
                 entries = listing.entries
             }
             .onFailure { err ->
-                errorMsg = err.message ?: "无法读取目录"
+                errorMsg = err.message ?: localized.getString(R.string.ai_could_not_read_folder)
             }
         loading = false
     }
@@ -2475,7 +2491,7 @@ fun RemoteDirectoryPickerSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("选择项目目录", style = MaterialTheme.typography.titleMedium)
+                    Text(localized.getString(R.string.ai_choose_project_folder), style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = currentPath,
                         fontFamily = FontFamily.Monospace,
@@ -2488,7 +2504,7 @@ fun RemoteDirectoryPickerSheet(
                 if (currentPath != "/" && currentPath.contains('/')) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.ArrowUpward,
-                        contentDescription = "上级目录",
+                        contentDescription = localized.getString(R.string.ai_parent_folder),
                         size = 36.dp,
                         onClick = {
                             val parent = currentPath.trimEnd('/').substringBeforeLast('/', "/")
@@ -2503,14 +2519,14 @@ fun RemoteDirectoryPickerSheet(
                         onDismiss()
                     },
                 ) {
-                    Text("选此目录")
+                    Text(localized.getString(R.string.ai_select_this_folder))
                 }
             }
 
             OutlinedTextField(
                 value = filter,
                 onValueChange = { filter = it },
-                placeholder = { Text("搜索文件夹…") },
+                placeholder = { Text(localized.getString(R.string.ai_search_folders)) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
                 shape = CircleShape,
@@ -2541,7 +2557,7 @@ fun RemoteDirectoryPickerSheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (filter.isNotBlank()) "无匹配子目录" else "当前目录下无子文件夹，可直接点击右上角「选此目录」",
+                            text = if (filter.isNotBlank()) localized.getString(R.string.ai_no_matching_subfolders) else localized.getString(R.string.ai_no_subfolders_tap_select_this_folder_to_continue),
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                         )
@@ -2615,6 +2631,7 @@ fun RemoteFilePickerSheet(
     onDismiss: () -> Unit,
     onSelectRemoteFile: (displayRelPath: String, fullPath: String, sizeBytes: Long) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var currentPath by remember(baseCwd) { mutableStateOf(baseCwd.ifBlank { "~" }) }
@@ -2632,7 +2649,7 @@ fun RemoteFilePickerSheet(
                 entries = listing.entries
             }
             .onFailure { err ->
-                errorMsg = err.message ?: "读取失败"
+                errorMsg = err.message ?: localized.getString(R.string.ai_could_not_read_file)
             }
         loading = false
     }
@@ -2660,7 +2677,7 @@ fun RemoteFilePickerSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("引用项目文件", style = MaterialTheme.typography.titleMedium)
+                    Text(localized.getString(R.string.ai_attach_project_file), style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = currentPath,
                         fontFamily = FontFamily.Monospace,
@@ -2673,7 +2690,7 @@ fun RemoteFilePickerSheet(
                 if (currentPath != "/" && currentPath.contains('/')) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.ArrowUpward,
-                        contentDescription = "上级目录",
+                        contentDescription = localized.getString(R.string.ai_parent_folder),
                         onClick = {
                             val parent = currentPath.trimEnd('/').substringBeforeLast('/', "/")
                             currentPath = parent.ifEmpty { "/" }
@@ -2685,7 +2702,7 @@ fun RemoteFilePickerSheet(
             OutlinedTextField(
                 value = filter,
                 onValueChange = { filter = it },
-                placeholder = { Text("过滤文件名…") },
+                placeholder = { Text(localized.getString(R.string.ai_filter_by_filename)) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
                 shape = CircleShape,
@@ -2784,6 +2801,7 @@ fun ChatRemoteFileViewerSheet(
     onDismiss: () -> Unit,
     onAttachToChat: ((relPath: String, fullPath: String, sizeBytes: Long) -> Unit)? = null,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -2826,7 +2844,7 @@ fun ChatRemoteFileViewerSheet(
             previewBitmap = null
             sessionManager.sftpLoadImagePreview(sessionId, fileLink.path)
                 .onSuccess { bmp -> previewBitmap = bmp }
-                .onFailure { err -> imageError = err.message ?: "无法加载图片" }
+                .onFailure { err -> imageError = err.message ?: localized.getString(R.string.ai_could_not_load_image) }
             imageLoading = false
         } else {
             fileEditor.load()
@@ -2903,7 +2921,7 @@ fun ChatRemoteFileViewerSheet(
                     if (isMarkdownExt && !editMode) {
                         ExpressiveIconButton(
                             icon = if (markdownPreview) Icons.Rounded.Code else Icons.Rounded.Visibility,
-                            contentDescription = if (markdownPreview) "查看源码" else "Markdown 预览",
+                            contentDescription = if (markdownPreview) localized.getString(R.string.ai_view_source) else localized.getString(R.string.ai_markdown_preview),
                             containerColor = if (markdownPreview) cs.secondaryContainer else Color.Transparent,
                             contentColor = if (markdownPreview) cs.onSecondaryContainer else cs.onSurfaceVariant,
                             size = 34.dp,
@@ -2914,7 +2932,7 @@ fun ChatRemoteFileViewerSheet(
                     if (!markdownPreview) {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Search,
-                            contentDescription = "查找",
+                            contentDescription = localized.getString(R.string.ai_find),
                             containerColor = if (searchOpen) cs.secondaryContainer else Color.Transparent,
                             contentColor = if (searchOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
                             size = 34.dp,
@@ -2923,7 +2941,7 @@ fun ChatRemoteFileViewerSheet(
                         )
                         ExpressiveIconButton(
                             icon = Icons.Rounded.WrapText,
-                            contentDescription = "换行",
+                            contentDescription = localized.getString(R.string.ai_line_break),
                             containerColor = if (wordWrap) cs.secondaryContainer else Color.Transparent,
                             contentColor = if (wordWrap) cs.onSecondaryContainer else cs.onSurfaceVariant,
                             size = 34.dp,
@@ -2934,14 +2952,14 @@ fun ChatRemoteFileViewerSheet(
                     if (editMode) {
                         ExpressiveIconButton(
                             icon = Icons.AutoMirrored.Rounded.Undo,
-                            contentDescription = "撤销",
+                            contentDescription = localized.getString(R.string.ai_undo),
                             size = 34.dp,
                             iconSize = 18.dp,
                             onClick = { editorController.undo() },
                         )
                         ExpressiveIconButton(
                             icon = Icons.AutoMirrored.Rounded.Redo,
-                            contentDescription = "重做",
+                            contentDescription = localized.getString(R.string.ai_redo),
                             size = 34.dp,
                             iconSize = 18.dp,
                             onClick = { editorController.redo() },
@@ -2952,7 +2970,7 @@ fun ChatRemoteFileViewerSheet(
                 if (onAttachToChat != null) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Code,
-                        contentDescription = "引用 @",
+                        contentDescription = localized.getString(R.string.ai_attach_with),
                         size = 34.dp,
                         iconSize = 18.dp,
                         onClick = {
@@ -2970,7 +2988,7 @@ fun ChatRemoteFileViewerSheet(
                 if (!isImageExt && !isBinary && loadedContent != null) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.ContentCopy,
-                        contentDescription = "复制",
+                        contentDescription = localized.getString(R.string.ai_copy),
                         size = 34.dp,
                         iconSize = 18.dp,
                         onClick = {
@@ -2980,14 +2998,14 @@ fun ChatRemoteFileViewerSheet(
                                 loadedContent.content
                             }
                             clipboard.setText(AnnotatedString(latest))
-                            copyToast = "已复制"
+                            copyToast = localized.getString(R.string.ai_copied)
                         },
                     )
                     if (editorUi.canEdit) {
                         if (editMode) {
                             ExpressiveIconButton(
                                 icon = Icons.Rounded.Save,
-                                contentDescription = "保存",
+                                contentDescription = localized.getString(R.string.ai_save),
                                 enabled = !saving && editorController.isAttached,
                                 containerColor = cs.primaryContainer,
                                 contentColor = cs.onPrimaryContainer,
@@ -3004,7 +3022,7 @@ fun ChatRemoteFileViewerSheet(
                         } else {
                             ExpressiveIconButton(
                                 icon = Icons.Rounded.Edit,
-                                contentDescription = "编辑",
+                                contentDescription = localized.getString(R.string.ai_edit),
                                 size = 34.dp,
                                 iconSize = 18.dp,
                                 onClick = {
@@ -3036,7 +3054,7 @@ fun ChatRemoteFileViewerSheet(
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = fileEditor::clearSaveError) {
-                            Text("知道了")
+                            Text(localized.getString(R.string.ai_got_it))
                         }
                     }
                 }
@@ -3109,7 +3127,7 @@ fun ChatRemoteFileViewerSheet(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "二进制文件 (${formatByteSize(fileSize)})",
+                            text = localized.getString(R.string.ai_binary_file, formatByteSize(fileSize)),
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.padding(14.dp),
@@ -3181,6 +3199,7 @@ fun ToolCallDetailSheet(
     onDismiss: () -> Unit,
     onOpenFileLink: (ParsedFileLink) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val clipboard = LocalClipboardManager.current
@@ -3268,10 +3287,10 @@ fun ToolCallDetailSheet(
                             ) {
                                 Text(
                                     text = when (tool.status.lowercase()) {
-                                        "error" -> "异常"
-                                        "running" -> "运行中"
-                                        "done" -> "已完成"
-                                        else -> "状态未知"
+                                        "error" -> localized.getString(R.string.ai_error)
+                                        "running" -> localized.getString(R.string.ai_running)
+                                        "done" -> localized.getString(R.string.ai_completed)
+                                        else -> localized.getString(R.string.ai_status_unknown)
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isError) cs.onErrorContainer else cs.onPrimaryContainer,
@@ -3300,11 +3319,11 @@ fun ToolCallDetailSheet(
                     ) {
                         Icon(
                             Icons.Rounded.OpenInNew,
-                            contentDescription = "打开文件",
+                            contentDescription = localized.getString(R.string.ai_open_file),
                             modifier = Modifier.size(14.dp),
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text("打开文件", style = MaterialTheme.typography.labelSmall)
+                        Text(localized.getString(R.string.ai_open_file), style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -3323,7 +3342,7 @@ fun ToolCallDetailSheet(
                         language = "bash",
                         codeFontFamily = codeFont,
                         isDark = isDark,
-                        headerLabel = "bash · 指令",
+                        headerLabel = localized.getString(R.string.ai_bash_command),
                     )
                 }
 
@@ -3365,7 +3384,7 @@ fun ToolCallDetailSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "参数详情",
+                                    text = localized.getString(R.string.ai_argument_details),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = cs.primary,
@@ -3388,12 +3407,12 @@ fun ToolCallDetailSheet(
                                     ) {
                                         Icon(
                                             imageVector = if (copiedMeta) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                            contentDescription = "复制参数",
+                                            contentDescription = localized.getString(R.string.ai_copy_arguments),
                                             tint = if (copiedMeta) SemanticColors.Emerald else cs.onSurfaceVariant,
                                             modifier = Modifier.size(12.dp),
                                         )
                                         Text(
-                                            text = if (copiedMeta) "已复制" else "复制",
+                                            text = if (copiedMeta) localized.getString(R.string.ai_copied) else localized.getString(R.string.ai_copy),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (copiedMeta) SemanticColors.Emerald else cs.onSurfaceVariant,
                                         )
@@ -3439,7 +3458,7 @@ fun ToolCallDetailSheet(
                         language = if (fallbackText.trimStart().startsWith("{")) "json" else presentation.fileLanguage,
                         codeFontFamily = codeFont,
                         isDark = isDark,
-                        headerLabel = "调用参数",
+                        headerLabel = localized.getString(R.string.ai_arguments),
                     )
                 }
 
@@ -3461,7 +3480,7 @@ fun ToolCallDetailSheet(
                             codeFontFamily = codeFont,
                             isDark = isDark,
                             startLineNumber = out.startLine,
-                            headerLabel = out.label ?: out.language ?: "输出",
+                            headerLabel = out.label ?: out.language ?: localized.getString(R.string.ai_output),
                         )
                     }
 
@@ -3487,7 +3506,7 @@ fun ToolCallDetailSheet(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Text(
-                                        text = if (isError) "执行输出（异常）" else "执行输出",
+                                        text = if (isError) localized.getString(R.string.ai_error_output) else localized.getString(R.string.ai_output_185191),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = if (isError) cs.error else cs.onSurfaceVariant,
@@ -3515,13 +3534,13 @@ fun ToolCallDetailSheet(
                                     Spacer(Modifier.weight(1f))
                                     IconButton(
                                         onClick = {
-                                            fullscreenTerminalOutput = (tool.name.ifBlank { "输出" }) to out.text
+                                            fullscreenTerminalOutput = (tool.name.ifBlank { localized.getString(R.string.ai_output) }) to out.text
                                         },
                                         modifier = Modifier.size(28.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.OpenInFull,
-                                            contentDescription = "全屏查看输出",
+                                            contentDescription = localized.getString(R.string.ai_open_output_full_screen),
                                             tint = cs.onSurfaceVariant,
                                             modifier = Modifier.size(14.dp),
                                         )
@@ -3535,7 +3554,7 @@ fun ToolCallDetailSheet(
                                     ) {
                                         Icon(
                                             imageVector = if (copiedOutput) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                            contentDescription = "复制输出",
+                                            contentDescription = localized.getString(R.string.ai_copy_output),
                                             tint = if (copiedOutput) SemanticColors.Emerald else cs.onSurfaceVariant,
                                             modifier = Modifier.size(14.dp),
                                         )
@@ -3568,7 +3587,7 @@ fun ToolCallDetailSheet(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = "该步骤暂无捕获到输出内容（部分历史或精简日志不含返回体）",
+                                text = localized.getString(R.string.ai_no_output_was_captured_for_this_step_some_past_or_compac),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

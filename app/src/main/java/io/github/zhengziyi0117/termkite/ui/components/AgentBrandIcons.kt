@@ -47,7 +47,9 @@ data class AgentBrandMeta(
 }
 
 fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
-    val lower = rawKind.orEmpty().trim().lowercase()
+    val raw = rawKind.orEmpty().trim().lowercase()
+    // ACP provider IDs are host-controlled identifiers, not native brand aliases.
+    val lower = raw.takeUnless { it.startsWith("acp:") }.orEmpty()
     return when {
         lower.contains("agy") || lower.contains("antigravity") -> AgentBrandMeta(
             key = "agy",
@@ -118,7 +120,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             accentHex = "#4D6BFE",
         )
         else -> AgentBrandMeta(
-            key = lower.ifBlank { "ai" },
+            key = raw.ifBlank { "ai" },
             displayName = rawKind?.trim()?.ifBlank { "AI" } ?: "AI",
             shortTag = rawKind?.trim()?.take(8)?.ifBlank { "AI" } ?: "AI",
             monoDrawableRes = null,

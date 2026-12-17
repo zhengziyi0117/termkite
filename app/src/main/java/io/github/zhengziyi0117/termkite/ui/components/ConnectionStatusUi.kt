@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import kotlinx.coroutines.delay
 
@@ -80,10 +82,11 @@ fun ConnectionStatusPill(
         connected -> SemanticColors.Emerald
         else -> cs.error
     }
+    val connectedLabel = stringResource(R.string.home_connected)
     val text = when {
-        reconnecting -> "重连中"
-        connected -> hostLabel.ifBlank { "已连接" }
-        else -> "已断开"
+        reconnecting -> stringResource(R.string.home_reconnecting)
+        connected -> hostLabel.ifBlank { connectedLabel }
+        else -> stringResource(R.string.home_disconnected)
     }
 
     Surface(
@@ -140,10 +143,13 @@ fun ConnectionStateBanner(
     connected: Boolean,
     reconnecting: Boolean,
     errorMessage: String? = null,
-    cachedHint: String = "当前展示离线缓存，恢复连接后自动同步",
+    cachedHint: String? = null,
     onReconnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val fallbackHost = stringResource(R.string.home_single_host)
+    val displayHost = hostLabel.ifBlank { fallbackHost }
+    val offlineHint = cachedHint ?: stringResource(R.string.home_offline_cache)
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
 
@@ -190,7 +196,7 @@ fun ConnectionStateBanner(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "正在重新连接 ${hostLabel.ifBlank { "主机" }}…",
+                                text = stringResource(R.string.home_reconnecting_host, displayHost),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = cs.onSurface,
@@ -198,7 +204,7 @@ fun ConnectionStateBanner(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = cachedHint,
+                                text = offlineHint,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant,
                                 maxLines = 1,
@@ -230,7 +236,7 @@ fun ConnectionStateBanner(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "SSH 连接已断开 · ${hostLabel.ifBlank { "主机" }}",
+                                text = stringResource(R.string.home_disconnected_host, displayHost),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = cs.onErrorContainer,
@@ -238,7 +244,7 @@ fun ConnectionStateBanner(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = errorMessage?.takeIf { it.isNotBlank() && it.length <= 64 } ?: cachedHint,
+                                text = errorMessage?.takeIf { it.isNotBlank() && it.length <= 64 } ?: offlineHint,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onErrorContainer.copy(alpha = 0.84f),
                                 maxLines = 1,
@@ -262,7 +268,7 @@ fun ConnectionStateBanner(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "重连",
+                                text = stringResource(R.string.home_reconnect),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -291,7 +297,7 @@ fun ConnectionStateBanner(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "已重新连接 ${hostLabel.ifBlank { "主机" }}",
+                            text = stringResource(R.string.home_reconnected_host, displayHost),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Medium,
                             color = cs.onSurface,

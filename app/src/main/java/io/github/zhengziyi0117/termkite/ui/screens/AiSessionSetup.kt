@@ -58,17 +58,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.ActiveSession
+import io.github.zhengziyi0117.termkite.data.AgentHarness
+import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSegmentedGroup
 import io.github.zhengziyi0117.termkite.ui.components.RemoteDirectoryPickerSheet
+import androidx.compose.ui.platform.LocalResources
 import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NewAiChatSheet(
     sessionId: Long,
+    probe: AiProbeDto,
     preferences: AppPreferences,
     sessionManager: SessionManager,
     initialAgent: String?,
@@ -78,12 +82,16 @@ internal fun NewAiChatSheet(
     onDismiss: () -> Unit,
     onStart: (AiLaunchRequest) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedAgent by remember { mutableStateOf(initialAgent ?: preferences.defaultAiAgent) }
-    var permissionMode by remember { mutableStateOf(initialPermissionMode ?: preferences.defaultAiPermissionMode) }
-    var continueLast by remember { mutableStateOf(preferences.defaultAiContinueLast) }
-    var cwd by remember { mutableStateOf(initialCwd) }
+    val providers = remember(probe) { probe.acpProviders.filter { AgentHarness.isAcpProvider(it) }.distinct() }
+    var selectedAgent by remember(sessionId) { mutableStateOf(initialAgent ?: preferences.defaultAiAgent) }
+    val isAcp = AgentHarness.isAcpProvider(selectedAgent)
+    val canLaunch = selectedAgent in setOf("agy", "claude", "codex", "cursor") || selectedAgent in providers
+    var permissionMode by remember(sessionId) { mutableStateOf(initialPermissionMode ?: preferences.defaultAiPermissionMode) }
+    var continueLast by remember(sessionId, selectedAgent) { mutableStateOf(!isAcp && preferences.defaultAiContinueLast) }
+    var cwd by remember(sessionId) { mutableStateOf(initialCwd) }
     var showDirPicker by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
 
@@ -105,9 +113,9 @@ internal fun NewAiChatSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("新建对话", style = MaterialTheme.typography.titleLarge)
+                Text(localized.getString(R.string.ai_new_chat), style = MaterialTheme.typography.titleLarge)
                 Button(
-                    enabled = !submitting && selectedAgent in setOf("agy", "claude", "codex", "cursor"),
+                    enabled = !submitting && canLaunch,
                     shape = CircleShape,
                     onClick = {
                         if (submitting) return@Button
@@ -121,7 +129,7 @@ internal fun NewAiChatSheet(
                         ))
                     },
                 ) {
-                    Text("启动")
+                    Text(localized.getString(R.string.ai_start))
                 }
             }
 
@@ -177,26 +185,35 @@ internal fun NewAiChatSheet(
                 }
             }
 
+            AcpProviderPicker(
+                providers = providers,
+                selected = selectedAgent,
+                configError = probe.acpConfigError,
+                onSelect = { selectedAgent = it },
+            )
+
             val modeOptions = if (selectedAgent == "cursor") {
                 listOf(
                     SegmentedOption(AiPermissionMode.DEFAULT, "Agent", Icons.Rounded.Terminal),
-                    SegmentedOption(AiPermissionMode.PLAN, "规划", Icons.Rounded.Map),
-                    SegmentedOption(AiPermissionMode.ASK, "提问", Icons.Rounded.QuestionAnswer),
+                    SegmentedOption(AiPermissionMode.PLAN, localized.getString(R.string.ai_plan), Icons.Rounded.Map),
+                    SegmentedOption(AiPermissionMode.ASK, localized.getString(R.string.ai_ask), Icons.Rounded.QuestionAnswer),
                     SegmentedOption(AiPermissionMode.YOLO, "YOLO", Icons.Rounded.Bolt),
                 )
             } else {
                 listOf(
-                    SegmentedOption(AiPermissionMode.DEFAULT, "默认", Icons.Rounded.Security),
-                    SegmentedOption(AiPermissionMode.AUTO, "自动", Icons.Rounded.AutoAwesome),
-                    SegmentedOption(AiPermissionMode.PLAN, "规划", Icons.Rounded.Map),
+                    SegmentedOption(AiPermissionMode.DEFAULT, localized.getString(R.string.ai_default), Icons.Rounded.Security),
+                    SegmentedOption(AiPermissionMode.AUTO, localized.getString(R.string.ai_auto), Icons.Rounded.AutoAwesome),
+                    SegmentedOption(AiPermissionMode.PLAN, localized.getString(R.string.ai_plan), Icons.Rounded.Map),
                     SegmentedOption(AiPermissionMode.YOLO, "YOLO", Icons.Rounded.Bolt),
                 )
             }
-            ExpressiveSegmentedGroup(
-                options = modeOptions,
-                selected = launchPermission(selectedAgent, permissionMode),
-                onSelect = { permissionMode = it },
-            )
+            if (!isAcp) {
+                ExpressiveSegmentedGroup(
+                    options = modeOptions,
+                    selected = launchPermission(selectedAgent, permissionMode),
+                    onSelect = { permissionMode = it },
+                )
+            }
 
             // SFTP Directory Picker Row (1-tap remote folder browser, aligned to 14dp + 36dp + 12dp grid)
             Surface(
@@ -230,12 +247,12 @@ internal fun NewAiChatSheet(
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "项目目录",
+                            text = localized.getString(R.string.ai_project_folder),
                             style = MaterialTheme.typography.labelMedium,
                             color = cs.onSurfaceVariant,
                         )
                         Text(
-                            text = cwd.trim().ifBlank { "~（默认主目录）" },
+                            text = cwd.trim().ifBlank { localized.getString(R.string.ai_default_home_folder) },
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.sp,
                             color = cs.onSurface,
@@ -250,7 +267,7 @@ internal fun NewAiChatSheet(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "恢复默认目录",
+                                contentDescription = localized.getString(R.string.ai_use_default_folder),
                                 tint = cs.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -258,7 +275,7 @@ internal fun NewAiChatSheet(
                     }
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = "选择目录",
+                        contentDescription = localized.getString(R.string.ai_choose_folder),
                         tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
@@ -283,7 +300,7 @@ internal fun NewAiChatSheet(
                 }
             }
 
-            if (selectedAgent == "agy" || selectedAgent == "claude" || selectedAgent == "codex" || selectedAgent == "cursor") {
+            if (canLaunch) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = cs.surfaceContainer,
@@ -314,7 +331,7 @@ internal fun NewAiChatSheet(
                             )
                         }
                         Text(
-                            text = "续接上次会话",
+                            text = localized.getString(R.string.ai_resume_previous_session),
                             style = MaterialTheme.typography.bodyMedium,
                             color = cs.onSurface,
                             modifier = Modifier.weight(1f),
@@ -342,6 +359,7 @@ internal fun AiSetupCard(
     session: ActiveSession,
     onRetry: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -350,6 +368,7 @@ internal fun AiSetupCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -369,25 +388,31 @@ internal fun AiSetupCard(
                 )
             }
             Text(
-                text = "${session.label} 未检测到 AI 环境",
+                text = localized.getString(R.string.ai_no_ai_environment_detected_on, session.label),
                 style = MaterialTheme.typography.titleMedium,
                 color = cs.onSurface,
             )
             Text(
-                text = "请在远端安装 Python 3.8 或更高版本，并配置 agy、codex、claude 或 cursor-agent 中的任意一个，然后重新检测。",
+                text = localized.getString(R.string.ai_install_python_3_8_or_later_and_configure_agy_codex_clau),
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant,
             )
-                OutlinedButton(onClick = onRetry, shape = CircleShape) {
+            Text(
+                text = localized.getString(if (session.ai.acpConfigError) R.string.acp_config_error else R.string.acp_setup),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (session.ai.acpConfigError) cs.error else cs.onSurfaceVariant,
+            )
+            OutlinedButton(onClick = onRetry, shape = CircleShape) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("重测")
+                    Text(localized.getString(R.string.ai_detect_again))
                 }
         }
     }
 }
 
-private fun launchPermission(agent: String, mode: AiPermissionMode): AiPermissionMode {
+internal fun launchPermission(agent: String, mode: AiPermissionMode): AiPermissionMode {
+    if (AgentHarness.isAcpProvider(agent)) return AiPermissionMode.DEFAULT
     val allowed = if (agent == "cursor") {
         setOf(AiPermissionMode.DEFAULT, AiPermissionMode.PLAN, AiPermissionMode.ASK, AiPermissionMode.YOLO)
     } else {

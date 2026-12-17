@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_ai_executing">Running…</string>
+    <string name="status_ai_waiting_answer">Waiting for an answer</string>
+    <string name="status_ai_session_restarted">Started a new session</string>
+    <string name="status_ai_interrupt_sent">Interrupt sent</string>
+    <string name="status_ai_process_exited">Process exited</string>
+    <string name="status_ai_process_exit_code">Process exited (code %1$s)</string>
+    <string name="status_ai_turn_interrupted">Turn interrupted</string>
+    <string name="status_ai_turn_failed">Turn failed</string>
+    <string name="status_ai_turn_failed_detail">Turn failed: %1$s</string>
+    <string name="status_ai_turn_unknown">Turn ended; result unknown</string>
+    <string name="status_ai_codex_start_unknown">Codex may have started the turn. Don’t send it again. If it stays unresponsive, close and reopen the session.</string>
+    <string name="status_ai_waiting_approval">Waiting for approval · %1$s</string>
+    <string name="status_ai_send_failed">Couldn’t send: %1$s</string>
+    <string name="status_ai_request_failed">Request failed: %1$s</string>
+    <string name="status_ai_switch_failed">Couldn’t switch sessions: %1$s</string>
+</resources>

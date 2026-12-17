@@ -20,12 +20,14 @@ use protocol::{
     DaemonItemDto, DaemonLiveCache, DaemonRpcEnvelope, DaemonSnapshotDto, LaunchRequest,
 };
 
-pub const DAEMON_VERSION: u32 = 5;
+pub const DAEMON_VERSION: u32 = 6;
 
 fn daemon_bundle() -> Vec<u8> {
     serde_json::to_vec(&json!({
         "__main__.py": include_str!("script.py"),
         "tk_acp.py": include_str!("tk_acp.py"),
+        "tk_acp_protocol.py": include_str!("tk_acp_protocol.py"),
+        "tk_acp_providers.py": include_str!("tk_acp_providers.py"),
         "tk_claude.py": include_str!("tk_claude.py"),
         "tk_codex.py": include_str!("tk_codex.py"),
         "tk_common.py": include_str!("tk_common.py"),
@@ -345,7 +347,8 @@ pub(crate) async fn create_session(
     if !matches!(
         request.harness.as_str(),
         "agy" | "claude" | "codex" | "cursor"
-    ) {
+    ) && !crate::agents::Agent::is_acp_provider(&request.harness)
+    {
         return Err("不支持该 AI 客户端".into());
     }
     let dto: DaemonItemDto = daemon_rpc(

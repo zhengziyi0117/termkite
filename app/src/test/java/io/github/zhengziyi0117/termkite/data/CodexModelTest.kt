@@ -1,5 +1,6 @@
 package io.github.zhengziyi0117.termkite.data
 
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredModelDto
@@ -30,11 +31,13 @@ class CodexModelTest {
             "Codex", state.id,
             listOf(DiscoveredModelDto("gpt-6.3-astra", "gpt-6.3-astra (默认)", "codex_catalog")),
             listOf("gpt-6.3-astra", "gpt-6.2-sol"),
+            stringValue = { id -> if (id == R.string.ai_codex_folder) "Codex catalog" else "Active" },
         )
         val rows = ModelCatalogGrouper.groupModels(options, "Codex")
         assertEquals(2, rows.size)
         val active = rows.single { ModelCatalogGrouper.isFamilySelected(it, state.id) }
         assertEquals("gpt-6.3-astra", active.standaloneOption?.commandValue)
+        assertEquals("Codex catalog", active.standaloneOption?.hint)
     }
 
     @Test
@@ -97,7 +100,10 @@ class CodexModelTest {
 
     @Test
     fun codexModelIdsDoNotImplySettings() {
-        val options = modelOptionsForAgent("Codex", "gpt-4o-mini-high", emptyList(), listOf("gpt-4o-mini-low"))
+        val options = modelOptionsForAgent(
+            "Codex", "gpt-4o-mini-high", emptyList(), listOf("gpt-4o-mini-low"),
+            stringValue = { "Active" },
+        )
         val rows = ModelCatalogGrouper.groupModels(options, "Codex")
         assertEquals(2, rows.size)
         assertTrue(rows.none { it.isFastModel || it.hasEffortVariants })

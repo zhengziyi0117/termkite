@@ -116,6 +116,12 @@ pub async fn discover_agent_capabilities(
         ..Default::default()
     };
 
+    // Generic ACP options come only from the selected agent's session. Do not
+    // scan unrelated providers' local commands, models or credentials.
+    if lower == "acp" {
+        return Ok(caps);
+    }
+
     // 1. Discover real models + default settings per agent
     if lower == "agy" {
         discover_agy_models(handle, &mut caps).await;

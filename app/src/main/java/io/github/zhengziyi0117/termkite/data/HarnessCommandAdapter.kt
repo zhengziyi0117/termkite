@@ -8,12 +8,18 @@ enum class AgentHarness(val id: String, val displayName: String) {
     CLAUDE("claude", "Claude Code"),
     CODEX("codex", "Codex"),
     CURSOR("cursor", "Cursor"),
+    ACP("acp", "ACP"),
     GENERIC("generic", "AI"),
     ;
 
     companion object {
+        private val acpProvider = Regex("acp:[a-z0-9][a-z0-9._-]{0,47}")
+
+        fun isAcpProvider(id: String): Boolean = acpProvider.matches(id)
+
         fun fromAgentKind(agentKind: String): AgentHarness {
             val lower = agentKind.trim().lowercase()
+            if (lower.startsWith("acp:")) return if (isAcpProvider(agentKind)) ACP else GENERIC
             return when (lower.substringBefore(' ').substringAfterLast('/')) {
                 "agy", "antigravity", "antigravity-cli" -> AGY
                 "claude", "claude-code", "claude_code" -> CLAUDE
@@ -134,7 +140,7 @@ object HarnessCommandAdapter {
             "/mode" -> return if (args.isEmpty()) {
                 HarnessCommandAction.OpenModeAndPermissions
             } else {
-                val norm = args.lowercase().replace("_", "-")
+                val norm = if (harness == AgentHarness.ACP) args else args.lowercase().replace("_", "-")
                 HarnessCommandAction.RunSilentControl(
                     commandToSend = "/mode $norm",
                     feedbackText = "已切换权限模式 → $norm",
@@ -151,7 +157,8 @@ object HarnessCommandAdapter {
                 return HarnessCommandAction.OpenSkillsAndCommands()
 
             "/compact" ->
-                return HarnessCommandAction.RunSilentControl(
+                return if (harness == AgentHarness.ACP) HarnessCommandAction.SendAsAiTurn(trimmed)
+                else HarnessCommandAction.RunSilentControl(
                     commandToSend = if (args.isEmpty()) "/compact" else "/compact $args",
                     feedbackText = "已发送 /compact，正在压缩上下文…",
                 )
@@ -278,6 +285,12 @@ object HarnessCommandAdapter {
                 }
             }
 
+            AgentHarness.ACP -> {
+                if (cmd == "/option") {
+                    return if (args.isBlank()) HarnessCommandAction.OpenModelPicker
+                    else HarnessCommandAction.RunSilentControl(trimmed, "")
+                }
+            }
             AgentHarness.GENERIC -> Unit
         }
 
@@ -289,7 +302,7 @@ object HarnessCommandAdapter {
     }
 
     fun primaryResetCommand(harness: AgentHarness): String = when (harness) {
-        AgentHarness.CODEX, AgentHarness.CURSOR -> "/new"
+        AgentHarness.CODEX, AgentHarness.CURSOR, AgentHarness.ACP -> "/new"
         AgentHarness.AGY, AgentHarness.CLAUDE, AgentHarness.GENERIC -> "/clear"
     }
 
@@ -305,7 +318,7 @@ object HarnessCommandAdapter {
                 val base = if (cmd == "/clear") "/clear" else "/new"
                 if (args.isEmpty()) base else "$base $args"
             }
-            AgentHarness.CURSOR -> "/new"
+            AgentHarness.CURSOR, AgentHarness.ACP -> "/new"
             AgentHarness.GENERIC -> if (cmd == "/new") "/new" else "/clear"
         }
         return HarnessCommandAction.ResetSession(
@@ -339,8 +352,13 @@ object HarnessCommandAdapter {
         sessionId: String,
         cwd: String,
         permissionMode: AiPermissionMode,
+        agentKind: String = harness.id,
     ): AiLaunchRequest? {
         if (harness == AgentHarness.GENERIC || sessionId.isBlank() || cwd.isBlank()) return null
+        if (harness == AgentHarness.ACP) {
+            if (!AgentHarness.isAcpProvider(agentKind)) return null
+            return AiLaunchRequest(agentKind, cwd, "default", sessionId, false)
+        }
         return AiLaunchRequest(harness.id, cwd, permissionMode.name.lowercase(), sessionId, false)
     }
 
@@ -414,6 +432,11 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/clear", "清空对话", "重置当前会话上下文（映射到 /new）", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/fast", "Fast 模式", "切换当前模型的 Fast 输出", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/plan", "规划模式", "打开 Agent / Plan / Ask 模式", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+        )
+
+        AgentHarness.ACP -> builtinCatalog(AgentHarness.GENERIC).filterNot { it.command == "/compact" } + listOf(
+            HarnessSlashSpec("/resume", "历史会话", "仅恢复当前项目的会话", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/option", "会话设置", "查看客户端提供的选项", "原生面板", CommandExecutionMode.NATIVE_PANEL),
         )
 
         AgentHarness.GENERIC -> listOf(

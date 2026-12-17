@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.data.AcpQuestionPayload
 import io.github.zhengziyi0117.termkite.data.QuestionAnswerDraft
 import io.github.zhengziyi0117.termkite.nativecore.PendingQuestionDto
+import androidx.compose.ui.platform.LocalResources
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.nativecore.QuestionItemDto
 
 /**
@@ -68,6 +70,7 @@ fun AcpQuestionCard(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val questions = question.questions
@@ -122,7 +125,7 @@ fun AcpQuestionCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = question.title.ifBlank { "请回答以下问题" },
+                            text = question.title.ifBlank { localized.getString(R.string.ai_please_answer_these_questions) },
                             style = MaterialTheme.typography.titleSmall,
                             color = cs.onSurface,
                             maxLines = 1,
@@ -163,7 +166,7 @@ fun AcpQuestionCard(
                 }
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Close,
-                    contentDescription = "关闭提问",
+                    contentDescription = localized.getString(R.string.ai_dismiss_question),
                     size = 36.dp,
                     iconSize = 18.dp,
                     enabled = !submitting,
@@ -247,9 +250,9 @@ fun AcpQuestionCard(
                         modifier = Modifier.weight(1f),
                     )
                     val modeTag = when {
-                        activeQ.options.isEmpty() -> "输入"
-                        activeQ.multiSelect -> "可多选"
-                        else -> "单选"
+                        activeQ.options.isEmpty() -> localized.getString(R.string.ai_input)
+                        activeQ.multiSelect -> localized.getString(R.string.ai_select_multiple)
+                        else -> localized.getString(R.string.ai_select_one)
                     }
                     Box(
                         modifier = Modifier
@@ -347,7 +350,7 @@ fun AcpQuestionCard(
                                                 .padding(horizontal = 7.dp, vertical = 2.dp),
                                         ) {
                                             Text(
-                                                text = "推荐",
+                                                text = localized.getString(R.string.ai_recommended),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = cs.onTertiaryContainer,
                                                 maxLines = 1,
@@ -399,7 +402,7 @@ fun AcpQuestionCard(
                                         modifier = Modifier.size(20.dp),
                                     )
                                     Text(
-                                        text = "其他（自定义输入）",
+                                        text = localized.getString(R.string.ai_other_custom_response),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = if (otherSelected) cs.onPrimaryContainer else cs.onSurface,
                                         modifier = Modifier.weight(1f),
@@ -424,8 +427,8 @@ fun AcpQuestionCard(
                             }
                         },
                         enabled = !submitting,
-                        label = { Text(if (activeQ.options.isEmpty()) "输入回答" else "自定义回复") },
-                        placeholder = { Text("输入内容…") },
+                        label = { Text(if (activeQ.options.isEmpty()) localized.getString(R.string.ai_enter_an_answer) else localized.getString(R.string.ai_custom_response)) },
+                        placeholder = { Text(localized.getString(R.string.ai_enter_text)) },
                         singleLine = activeQ.isSecret,
                         maxLines = if (activeQ.isSecret) 1 else 3,
                         visualTransformation = if (activeQ.isSecret) {
@@ -451,7 +454,7 @@ fun AcpQuestionCard(
                         shape = CircleShape,
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
-                        Text("上一题", maxLines = 1)
+                        Text(localized.getString(R.string.ai_previous_question), maxLines = 1)
                     }
                 } else {
                     OutlinedButton(
@@ -460,7 +463,7 @@ fun AcpQuestionCard(
                         shape = CircleShape,
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
-                        Text("跳过", maxLines = 1)
+                        Text(localized.getString(R.string.ai_skip), maxLines = 1)
                     }
                 }
 
@@ -493,9 +496,9 @@ fun AcpQuestionCard(
                         Spacer(Modifier.width(6.dp))
                     }
                     val btnText = when {
-                        submitting -> "发送中…"
-                        canAdvanceNext -> "下一题"
-                        else -> "提交回答"
+                        submitting -> localized.getString(R.string.ai_sending_364970)
+                        canAdvanceNext -> localized.getString(R.string.ai_next_question)
+                        else -> localized.getString(R.string.ai_submit_answer)
                     }
                     Text(btnText, maxLines = 1)
                 }

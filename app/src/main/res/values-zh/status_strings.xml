@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="status_ai_executing">正在执行…</string>
+    <string name="status_ai_waiting_answer">等待回答问题</string>
+    <string name="status_ai_session_restarted">已开启新会话</string>
+    <string name="status_ai_interrupt_sent">已发送中断</string>
+    <string name="status_ai_process_exited">进程已退出</string>
+    <string name="status_ai_process_exit_code">进程已退出（代码 %1$s）</string>
+    <string name="status_ai_turn_interrupted">任务已中断</string>
+    <string name="status_ai_turn_failed">任务失败</string>
+    <string name="status_ai_turn_failed_detail">任务失败：%1$s</string>
+    <string name="status_ai_turn_unknown">任务已结束，结果未知</string>
+    <string name="status_ai_codex_start_unknown">Codex 启动结果未知，请勿重发；若一直无响应，请关闭后重新打开会话。</string>
+    <string name="status_ai_waiting_approval">等待审批 · %1$s</string>
+    <string name="status_ai_send_failed">发送失败：%1$s</string>
+    <string name="status_ai_request_failed">请求失败：%1$s</string>
+    <string name="status_ai_switch_failed">切换会话失败：%1$s</string>
+</resources>

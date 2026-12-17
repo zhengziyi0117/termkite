@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shell_language">应用语言</string>
+    <string name="shell_language_system">跟随系统</string>
+    <string name="shell_language_legacy">此 Android 版本仅支持跟随系统语言</string>
+    <string name="shell_dismiss_notice">关闭提示</string>
+    <string name="shell_host_key_mismatch_title">主机密钥已变更（高风险）</string>
+    <string name="shell_host_key_verify_title">核验首次连接的 SSH 主机指纹</string>
+    <string name="shell_host_key_mismatch_body">目标主机 %1$s:%2$d 的服务端密钥与已保存指纹不一致。可能是重装系统，也可能是中间人攻击。尚未发送任何密码或私钥。</string>
+    <string name="shell_host_key_verify_body">首次连接到 %1$s:%2$d，请核对服务端 SHA-256 指纹。确认信任后，后续连接将自动校验。</string>
+    <string name="shell_server_fingerprint">服务端新指纹（%1$s）</string>
+    <string name="shell_saved_fingerprint">已信任的旧指纹</string>
+    <string name="shell_confirm_key_change">信任新密钥并连接</string>
+    <string name="shell_trust_key">信任并连接</string>
+</resources>

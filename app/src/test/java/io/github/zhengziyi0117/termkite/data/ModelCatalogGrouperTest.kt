@@ -210,6 +210,7 @@ class ModelCatalogGrouperTest {
             activeModel = "gemini-flash-worker-agy",
             discoveredLive = discovered,
             transcriptModels = listOf("gemini-flash-worker-agy", "old-legacy-model"),
+            stringValue = { "Active" },
         )
         assertEquals(
             listOf("gemini-4-neon-high", "gemini-pro-orchestrator-neon", "claude-opus-5-5-high"),
@@ -221,6 +222,7 @@ class ModelCatalogGrouperTest {
             activeModel = "Orchestrator (Gemini 4 Neon)",
             discoveredLive = discovered,
             transcriptModels = emptyList(),
+            stringValue = { "Active" },
         )
         assertEquals(
             listOf("gemini-4-neon-high", "gemini-pro-orchestrator-neon", "claude-opus-5-5-high"),

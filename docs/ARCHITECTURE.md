@@ -20,7 +20,7 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
                                               └── SSH exec ⇄ daemon.pyz ⇄ Unix socket
                                                                    ├── Codex App Server
                                                                    ├── Claude Code stream-json
-                                                                   └── ACP (agy / cursor-agent)
+                                                                   └── ACP v1 (agy / cursor-agent / acp:<id>)
 ```
 
 | 工作内容 | Android 入口 | Rust 入口 |
@@ -38,12 +38,18 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 ## AI 会话如何运行
 
 1. 新建和续接共用结构化请求，工具、权限模式、目录、续接 ID 与继续上次的标志分别传递。会话 ID 按原值处理，不拼成 CLI 命令。SSH 连接时探测 Python 3.8+ 和受支持的 CLI。普通 SSH 主机可独立使用终端与文件。AI 工作区不会读取 PTY、会话日志或终端菜单。
-2. Rust 将 [入口](../core/src/daemon/script.py) 和各模块嵌入原生库，按需通过 SSH stdin 交给[安装器](../core/src/daemon/install.py)。安装器原子替换 `~/.cache/termkite/v3/daemon.pyz`。服务监听同目录下权限为 `0600` 的 Unix socket，不开放 TCP 端口。不同版本隔离运行，旧任务不会被自动迁移或终止。
+2. Rust 将 [入口](../core/src/daemon/script.py) 和各模块嵌入原生库，按需通过 SSH stdin 交给[安装器](../core/src/daemon/install.py)。安装器原子替换 `~/.cache/termkite/v6/daemon.pyz`。服务监听同目录下权限为 `0600` 的 Unix socket，不开放 TCP 端口。不同版本隔离运行，旧任务不会被自动迁移或终止。
 3. [服务](../core/src/daemon/tk_server.py) 通过 JSON-RPC 处理会话操作，按 `target_id` 路由到对应适配器。订阅按序号重放内存中的近期事件，Rust 合并面板与快照，Android 在重连和刷新时核对状态。进程退出后内存快照消失。
 4. [公共会话](../core/src/daemon/tk_session.py) 统一消息、工具、用量、提问和审批数据。各适配器分别处理 [ACP](../core/src/daemon/tk_acp.py)、[Codex](../core/src/daemon/tk_codex.py) 和 [Claude](../core/src/daemon/tk_claude.py)。自动续接必须限定在指定目录，禁止跨项目猜测。打开项目终端会新建 SSH 标签页。
 5. 审批只接受当前请求的一次性 ID。并发工具请求按顺序呈现，提交前原子认领，10 分钟后拒绝或取消。ACP 只选明确匹配的 `allow_once` 或 `reject_once`。未知、重复或永久选项不能替代单次选择。Codex 权限配置请求暂时返回空授权，命令和文件变更走单次审批。
 
+### 当前开发版的通用 ACP
+
+[命令注册表](../core/src/daemon/tk_acp_providers.py) 是探测和启动共用的唯一命令源。Rust SSH 探测以内嵌 Python 隔离执行，仅返回已发现的客户端 ID 和配置错误标志。Android 的 [选择和控制组件](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/AcpSessionControls.kt) 使用本连接的结果；原始 ID 在创建、面板、快照和历史续接中保持不变，不通过品牌字符串猜测工具。远端服务按 ID 重新解析可信命令，不接受手机提供的命令或环境变量。能力协商和消息交互沿用 ACP 适配器，[选择项与历史解析](../core/src/daemon/tk_acp_protocol.py) 只读取本会话实际暴露的结构化字段。
+
 ## 接入一个新的 AI CLI
+
+符合标准 ACP v1 stdio 的客户端优先用[主机配置](ACP.md)，不必改代码。新增预设只改命令注册表并同步运行时版本、[回归测试](../core/tests/test_acp_providers.py)和文档。需要额外原生协议时：
 
 1. 在 [注册表](../core/src/agents/registry.rs) 与探测逻辑中声明可执行文件，并同步 Android 的启动选项和 Python 服务的路由。
 2. 使用 CLI 的结构化协议，明确支持的操作和失败状态。复用现有适配器或新增独立模块，将文件加入 `daemon_bundle()`。同步更新两端版本号和安装目录说明。

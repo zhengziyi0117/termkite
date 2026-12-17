@@ -82,6 +82,8 @@ import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
 import org.intellij.markdown.flavours.gfm.GFMElementTypes
 import org.intellij.markdown.flavours.gfm.GFMTokenTypes
+import androidx.compose.ui.platform.LocalResources
+import io.github.zhengziyi0117.termkite.R
 import ru.noties.jlatexmath.JLatexMathDrawable
 
 private const val COLLAPSE_LINE_THRESHOLD = 26
@@ -103,6 +105,7 @@ fun RichCodeBlockCard(
     startLineNumber: Int = 1,
     headerLabel: String? = null,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     var copied by remember(code) { mutableStateOf(false) }
@@ -154,7 +157,7 @@ fun RichCodeBlockCard(
                         text = if (startLineNumber > 1) {
                             "L$startLineNumber–${startLineNumber + totalLines - 1}"
                         } else {
-                            "$totalLines 行"
+                            localized.getString(R.string.ai_lines, totalLines)
                         },
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.5.sp,
@@ -168,7 +171,7 @@ fun RichCodeBlockCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
-                        contentDescription = "全屏查看",
+                        contentDescription = localized.getString(R.string.ai_open_full_screen),
                         tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(14.dp),
                     )
@@ -182,7 +185,7 @@ fun RichCodeBlockCard(
                 ) {
                     Icon(
                         imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "复制代码",
+                        contentDescription = localized.getString(R.string.ai_copy_code),
                         tint = if (copied) SemanticColors.Emerald else cs.onSurfaceVariant,
                         modifier = Modifier.size(14.dp),
                     )
@@ -244,7 +247,7 @@ fun RichCodeBlockCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = if (expanded) "收起代码" else "展开全部 $totalLines 行",
+                            text = if (expanded) localized.getString(R.string.ai_collapse_code) else localized.getString(R.string.ai_show_all_lines, totalLines),
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.primary,
                         )
@@ -256,7 +259,7 @@ fun RichCodeBlockCard(
 
     if (showFullscreen) {
         FullscreenCodeDialog(
-            title = language?.takeIf { it.isNotBlank() } ?: "代码",
+            title = language?.takeIf { it.isNotBlank() } ?: localized.getString(R.string.ai_code),
             code = code,
             language = language,
             onDismiss = { showFullscreen = false },
@@ -274,6 +277,7 @@ fun DiffCodeCard(
     isDark: Boolean,
     headerLabel: String? = null,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     var copied by remember(code) { mutableStateOf(false) }
@@ -349,7 +353,7 @@ fun DiffCodeCard(
                 ) {
                     Icon(
                         imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "复制 Diff",
+                        contentDescription = localized.getString(R.string.ai_copy_diff),
                         tint = if (copied) SemanticColors.Emerald else cs.onSurfaceVariant,
                         modifier = Modifier.size(14.dp),
                     )
@@ -413,7 +417,7 @@ fun DiffCodeCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = if (expanded) "收起改动" else "展开全部 ${lines.size} 行",
+                            text = if (expanded) localized.getString(R.string.ai_collapse_changes) else localized.getString(R.string.ai_show_all_lines_92aa7c, lines.size),
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.primary,
                         )
@@ -434,6 +438,7 @@ fun MermaidDiagramCard(
     codeFontFamily: FontFamily,
     isDark: Boolean,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     var copied by remember(diagramSource) { mutableStateOf(false) }
@@ -483,7 +488,7 @@ fun MermaidDiagramCard(
                 ) {
                     Icon(
                         imageVector = if (showSource) Icons.Rounded.AccountTree else Icons.Rounded.Code,
-                        contentDescription = if (showSource) "查看图表" else "查看源码",
+                        contentDescription = if (showSource) localized.getString(R.string.ai_view_diagram) else localized.getString(R.string.ai_view_source),
                         tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(14.dp),
                     )
@@ -494,7 +499,7 @@ fun MermaidDiagramCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
-                        contentDescription = "全屏缩放",
+                        contentDescription = localized.getString(R.string.ai_zoom_full_screen),
                         tint = cs.onSurfaceVariant,
                         modifier = Modifier.size(14.dp),
                     )
@@ -508,7 +513,7 @@ fun MermaidDiagramCard(
                 ) {
                     Icon(
                         imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "复制源码",
+                        contentDescription = localized.getString(R.string.ai_copy_source),
                         tint = if (copied) SemanticColors.Emerald else cs.onSurfaceVariant,
                         modifier = Modifier.size(14.dp),
                     )
@@ -568,11 +573,11 @@ fun MermaidDiagramCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(Icons.Rounded.AccountTree, contentDescription = null, tint = cs.tertiary, modifier = Modifier.size(18.dp))
-                            Text("Mermaid 图表（双指缩放）", style = MaterialTheme.typography.titleMedium)
+                            Text(localized.getString(R.string.ai_mermaid_diagram_pinch_to_zoom), style = MaterialTheme.typography.titleMedium)
                         }
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Close,
-                            contentDescription = "关闭",
+                            contentDescription = localized.getString(R.string.ai_close),
                             onClick = { showFullscreen = false },
                         )
                     }
@@ -767,6 +772,7 @@ fun LatexMathCard(
     latex: String,
     modifier: Modifier = Modifier,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val clipboard = LocalClipboardManager.current
@@ -819,7 +825,7 @@ fun LatexMathCard(
                 ) {
                     Icon(
                         imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "复制公式",
+                        contentDescription = localized.getString(R.string.ai_copy_formula),
                         tint = if (copied) SemanticColors.Emerald else cs.onSurfaceVariant,
                         modifier = Modifier.size(13.dp),
                     )
@@ -838,7 +844,7 @@ fun LatexMathCard(
                     val bmpDpHeight = with(density) { renderedBitmap.height.toDp() }
                     Image(
                         bitmap = renderedBitmap.asImageBitmap(),
-                        contentDescription = "数学公式",
+                        contentDescription = localized.getString(R.string.ai_math_formula),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .width(bmpDpWidth)
@@ -997,6 +1003,7 @@ internal fun FullscreenCodeDialog(
     language: String?,
     onDismiss: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
@@ -1034,7 +1041,7 @@ internal fun FullscreenCodeDialog(
                     )
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Search,
-                        contentDescription = "查找",
+                        contentDescription = localized.getString(R.string.ai_find),
                         containerColor = if (searchOpen) cs.secondaryContainer else Color.Transparent,
                         contentColor = if (searchOpen) cs.onSecondaryContainer else cs.onSurfaceVariant,
                         size = 36.dp,
@@ -1042,7 +1049,7 @@ internal fun FullscreenCodeDialog(
                     )
                     ExpressiveIconButton(
                         icon = Icons.Rounded.WrapText,
-                        contentDescription = "自动换行",
+                        contentDescription = localized.getString(R.string.ai_word_wrap),
                         containerColor = if (wordWrap) cs.secondaryContainer else Color.Transparent,
                         contentColor = if (wordWrap) cs.onSecondaryContainer else cs.onSurfaceVariant,
                         size = 36.dp,
@@ -1050,7 +1057,7 @@ internal fun FullscreenCodeDialog(
                     )
                     ExpressiveIconButton(
                         icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "复制",
+                        contentDescription = localized.getString(R.string.ai_copy),
                         contentColor = if (copied) SemanticColors.Emerald else cs.onSurfaceVariant,
                         size = 36.dp,
                         onClick = {
@@ -1060,7 +1067,7 @@ internal fun FullscreenCodeDialog(
                     )
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Close,
-                        contentDescription = "关闭",
+                        contentDescription = localized.getString(R.string.ai_close),
                         size = 36.dp,
                         onClick = onDismiss,
                     )

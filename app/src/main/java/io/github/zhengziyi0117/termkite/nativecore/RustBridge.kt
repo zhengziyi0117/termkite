@@ -43,6 +43,8 @@ data class AiLaunchRequest(
 @Serializable
 data class AiProbeDto(
     val installed: Boolean = false,
+    @SerialName("acp_providers") val acpProviders: List<String> = emptyList(),
+    @SerialName("acp_config_error") val acpConfigError: Boolean = false,
 )
 
 @Serializable

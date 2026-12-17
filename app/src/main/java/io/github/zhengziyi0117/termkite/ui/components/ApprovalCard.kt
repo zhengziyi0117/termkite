@@ -43,6 +43,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalResources
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.nativecore.PendingApprovalDto
 
 @Composable
@@ -53,6 +55,7 @@ internal fun ApprovalCard(
     onDeny: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     var detailExpanded by remember(approval.requestId) { mutableStateOf(false) }
     val harnessLabel = when (approval.harness.lowercase()) {
@@ -91,7 +94,10 @@ internal fun ApprovalCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "权限审批 · ${approval.toolName.ifBlank { "Tool" }}",
+                            text = localized.getString(
+                                R.string.ai_permission_approval,
+                                approval.toolName.ifBlank { localized.getString(R.string.ai_tool) },
+                            ),
                             style = MaterialTheme.typography.titleSmall,
                             color = cs.onSurface,
                             maxLines = 1,
@@ -158,7 +164,7 @@ internal fun ApprovalCard(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = if (detailExpanded) "收起参数详情" else "展开参数详情",
+                                text = if (detailExpanded) localized.getString(R.string.ai_hide_argument_details) else localized.getString(R.string.ai_show_argument_details),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = cs.primary,
                             )
@@ -199,7 +205,7 @@ internal fun ApprovalCard(
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (submittingDecision == "deny") "拒绝中…" else "拒绝", maxLines = 1)
+                    Text(if (submittingDecision == "deny") localized.getString(R.string.ai_denying) else localized.getString(R.string.ai_deny), maxLines = 1)
                 }
                 Button(
                     onClick = onAllow,
@@ -211,7 +217,7 @@ internal fun ApprovalCard(
                 ) {
                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (submittingDecision == "allow") "发送中…" else "允许一次", maxLines = 1)
+                    Text(if (submittingDecision == "allow") localized.getString(R.string.ai_sending_364970) else localized.getString(R.string.ai_allow_once), maxLines = 1)
                 }
             }
         }

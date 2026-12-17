@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,12 +35,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.BuildConfig
 import io.github.zhengziyi0117.termkite.data.AppReleaseInfo
 import io.github.zhengziyi0117.termkite.data.AppUpdateCoordinator
@@ -46,7 +50,7 @@ import io.github.zhengziyi0117.termkite.data.AppUpdateStatus
 import io.github.zhengziyi0117.termkite.data.formatUpdateBytes
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppUpdateSheet(
     status: AppUpdateStatus,
@@ -93,7 +97,7 @@ fun AppUpdateSheet(
             )
 
             Text(
-                text = if (release != null) "发现新版本 ${release.tagName}" else "应用更新",
+                text = if (release != null) stringResource(R.string.home_update_found, release.tagName) else stringResource(R.string.home_app_updates),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = cs.onSurface,
@@ -152,7 +156,7 @@ fun AppUpdateSheet(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "安装前将自动校验 SHA-256 与应用包名",
+                        text = stringResource(R.string.home_verify_explanation),
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant,
                     )
@@ -168,7 +172,7 @@ fun AppUpdateSheet(
                     ) {
                         ExpressiveLoadingIndicator(size = 28.dp)
                         Text(
-                            text = "正在检查 GitHub Releases 最新版本…",
+                            text = stringResource(R.string.home_checking_github),
                             style = MaterialTheme.typography.bodyMedium,
                             color = cs.onSurfaceVariant,
                         )
@@ -185,10 +189,10 @@ fun AppUpdateSheet(
                             val totalText = if (status.totalBytes > 0L) {
                                 formatUpdateBytes(status.totalBytes)
                             } else {
-                                "未知大小"
+                                stringResource(R.string.home_unknown_size)
                             }
                             Text(
-                                text = "正在下载 ${formatUpdateBytes(status.downloadedBytes)} / $totalText",
+                                text = stringResource(R.string.home_downloading_status, formatUpdateBytes(status.downloadedBytes), totalText),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
                                 color = cs.onSurfaceVariant,
@@ -209,7 +213,7 @@ fun AppUpdateSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         ExpressiveWavyProgress(progress = null)
                         Text(
-                            text = "正在校验安装包 SHA-256…",
+                            text = stringResource(R.string.home_verifying_apk),
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant,
                         )
@@ -235,9 +239,9 @@ fun AppUpdateSheet(
                             )
                             Text(
                                 text = if (installPermissionDeniedHint) {
-                                    "需要允许 TermKite 安装未知来源应用后才能拉起系统安装器，请点击下方按钮重新授权或前往系统设置。"
+                                    stringResource(R.string.home_unknown_sources_explanation)
                                 } else {
-                                    "安装包已下载并校验通过，点击下方按钮调用系统安装器。"
+                                    stringResource(R.string.home_download_verified)
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (installPermissionDeniedHint) cs.onErrorContainer else cs.onPrimaryContainer,
@@ -286,22 +290,22 @@ fun AppUpdateSheet(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("下载并安装")
+                        Text(stringResource(R.string.home_download_install))
                     }
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         TextButton(onClick = { onIgnoreVersion(status.release.tagName) }) {
-                            Text("跳过此版本")
+                            Text(stringResource(R.string.home_skip_version))
                         }
                         TextButton(onClick = { onOpenReleasesPage(status.release.htmlUrl) }) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.size(4.dp))
-                            Text("浏览器打开")
+                            Text(stringResource(R.string.home_open_browser))
                         }
                         TextButton(onClick = onDismiss) {
-                            Text("稍后")
+                            Text(stringResource(R.string.home_later))
                         }
                     }
                 }
@@ -316,13 +320,13 @@ fun AppUpdateSheet(
                             shape = CircleShape,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("取消下载")
+                            Text(stringResource(R.string.home_cancel_download))
                         }
                         TextButton(
                             onClick = onDismiss,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("后台下载")
+                            Text(stringResource(R.string.home_background_download))
                         }
                     }
                 }
@@ -334,7 +338,7 @@ fun AppUpdateSheet(
                         shape = CircleShape,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("校验中…")
+                        Text(stringResource(R.string.home_verifying))
                     }
                 }
 
@@ -346,14 +350,14 @@ fun AppUpdateSheet(
                     ) {
                         Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("立即安装")
+                        Text(stringResource(R.string.home_install_now))
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                     ) {
                         TextButton(onClick = onDismiss) {
-                            Text("稍后")
+                            Text(stringResource(R.string.home_later))
                         }
                     }
                 }
@@ -368,7 +372,7 @@ fun AppUpdateSheet(
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("重试")
+                        Text(stringResource(R.string.home_retry))
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -381,10 +385,10 @@ fun AppUpdateSheet(
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.size(4.dp))
-                            Text("前往 GitHub")
+                            Text(stringResource(R.string.home_open_github))
                         }
                         TextButton(onClick = onDismiss) {
-                            Text("关闭")
+                            Text(stringResource(R.string.home_close))
                         }
                     }
                 }
@@ -395,7 +399,7 @@ fun AppUpdateSheet(
                         horizontalArrangement = Arrangement.End,
                     ) {
                         TextButton(onClick = onDismiss) {
-                            Text("关闭")
+                            Text(stringResource(R.string.home_close))
                         }
                     }
                 }

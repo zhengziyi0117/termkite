@@ -6,8 +6,10 @@ import shutil
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from tk_acp_providers import is_provider
 
-DAEMON_VERSION = 5
+
+DAEMON_VERSION = 6
 RING_CAPACITY = 2000
 DEFAULT_ROOT = os.path.join(os.path.expanduser("~"), ".cache", "termkite", f"v{DAEMON_VERSION}")
 KNOWN_CONTEXT_WINDOWS = (
@@ -42,6 +44,10 @@ def project_dir(raw: str) -> str:
 
 def normalize_harness(raw: str) -> str:
     low = (raw or "").strip().lower()
+    if low.startswith("acp:"):
+        if not is_provider(raw):
+            raise ValueError("无效的 ACP 客户端标识")
+        return raw
     head = low.split()[0].rsplit("/", 1)[-1] if low else ""
     if head in ("agy", "antigravity", "antigravity-cli"):
         return "agy"
@@ -55,6 +61,8 @@ def normalize_harness(raw: str) -> str:
 
 
 def display_agent_name(harness: str) -> str:
+    if is_provider(harness):
+        return harness  # Also used as agent_kind in the existing dashboard DTO.
     return {
         "agy": "Agy",
         "cursor": "Cursor",

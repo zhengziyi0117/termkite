@@ -22,8 +22,10 @@ data class TerminalKeySpec(
     val repeatable: Boolean = false,
 )
 
+enum class TerminalKeyPresetCategory { CONTROLS, NAVIGATION, MODIFIERS, SYMBOLS, TOOLS }
+
 data class TerminalKeyPresetGroup(
-    val title: String,
+    val category: TerminalKeyPresetCategory,
     val keys: List<TerminalKeySpec>,
 )
 
@@ -58,7 +60,7 @@ object TerminalShortcutDefaults {
 
     val presetGroups: List<TerminalKeyPresetGroup> = listOf(
         TerminalKeyPresetGroup(
-            title = "常用控制",
+            category = TerminalKeyPresetCategory.CONTROLS,
             keys = listOf(
                 TerminalKeySpec("esc", "ESC", TerminalKeyKind.VTERM_KEY, "ESCAPE"),
                 TerminalKeySpec("tab", "TAB", TerminalKeyKind.VTERM_KEY, "TAB"),
@@ -80,7 +82,7 @@ object TerminalShortcutDefaults {
             },
         ),
         TerminalKeyPresetGroup(
-            title = "方向与导航",
+            category = TerminalKeyPresetCategory.NAVIGATION,
             keys = listOf(
                 TerminalKeySpec("left", "←", TerminalKeyKind.VTERM_KEY, "LEFT", repeatable = true),
                 TerminalKeySpec("down", "↓", TerminalKeyKind.VTERM_KEY, "DOWN", repeatable = true),
@@ -93,7 +95,7 @@ object TerminalShortcutDefaults {
             ),
         ),
         TerminalKeyPresetGroup(
-            title = "修饰键",
+            category = TerminalKeyPresetCategory.MODIFIERS,
             keys = listOf(
                 TerminalKeySpec("ctrl", "CTRL", TerminalKeyKind.MODIFIER, "CTRL"),
                 TerminalKeySpec("alt", "ALT", TerminalKeyKind.MODIFIER, "ALT"),
@@ -101,7 +103,7 @@ object TerminalShortcutDefaults {
             ),
         ),
         TerminalKeyPresetGroup(
-            title = "高频符号",
+            category = TerminalKeyPresetCategory.SYMBOLS,
             keys = listOf(
                 "|" to "pipe",
                 "/" to "slash",
@@ -127,7 +129,7 @@ object TerminalShortcutDefaults {
             },
         ),
         TerminalKeyPresetGroup(
-            title = "终端工具",
+            category = TerminalKeyPresetCategory.TOOLS,
             keys = listOf(
                 TerminalKeySpec("compose", "拼", TerminalKeyKind.ACTION, "COMPOSE"),
                 TerminalKeySpec("selection", "选", TerminalKeyKind.ACTION, "SELECTION"),
@@ -152,43 +154,6 @@ object TerminalShortcutDefaults {
         "LEFT" to "←",
         "RIGHT" to "→",
     ) + (1..12).map { "F$it" to "F$it" }
-
-    fun describeKey(spec: TerminalKeySpec): String = when (spec.kind) {
-        TerminalKeyKind.MODIFIER -> when (spec.value.uppercase()) {
-            "CTRL" -> "Ctrl 修饰键（单击粘滞，双击/长按锁定）"
-            "ALT" -> "Alt 修饰键（单击粘滞，双击/长按锁定）"
-            "SHIFT" -> "Shift 修饰键（单击粘滞，双击/长按锁定）"
-            else -> "${spec.label} 修饰键"
-        }
-        TerminalKeyKind.CTRL_CHAR -> "组合键 Ctrl+${spec.value.uppercase()}"
-        TerminalKeyKind.VTERM_KEY -> when (spec.value.uppercase()) {
-            "ESCAPE" -> "Escape 键"
-            "TAB" -> "Tab 键"
-            "SHIFT_TAB" -> "Shift+Tab（切换模式）"
-            "ENTER" -> "回车 Enter"
-            "DEL" -> "Delete 键"
-            "INS" -> "Insert 键"
-            "LEFT" -> "左方向键（长按连发）"
-            "DOWN" -> "下方向键（长按连发）"
-            "UP" -> "上方向键（长按连发）"
-            "RIGHT" -> "右方向键（长按连发）"
-            "HOME" -> "Home 键（长按连发）"
-            "END" -> "End 键（长按连发）"
-            "PAGEUP" -> "Page Up（长按连发）"
-            "PAGEDOWN" -> "Page Down（长按连发）"
-            else -> "特殊键 ${spec.value.uppercase()}"
-        }
-        TerminalKeyKind.ACTION -> when (spec.value.uppercase()) {
-            "COMPOSE" -> "开关中文组合输入浮层"
-            "SELECTION" -> "进入文本拖选模式"
-            "PASTE" -> "安全粘贴剪贴板"
-            else -> spec.label
-        }
-        TerminalKeyKind.TEXT -> {
-            val preview = spec.value.replace("\r", "\\n").replace("\n", "\\n")
-            if (spec.sendEnter) "发送「$preview」并回车" else "输入「$preview」"
-        }
-    }
 
     fun encodeTextShortcut(spec: TerminalKeySpec): ByteArray {
         val normalized = spec.value

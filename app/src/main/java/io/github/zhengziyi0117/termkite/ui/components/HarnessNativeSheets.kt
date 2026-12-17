@@ -71,6 +71,8 @@ import io.github.zhengziyi0117.termkite.nativecore.GitDiffSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HarnessQueryResultDto
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
+import androidx.compose.ui.platform.LocalResources
+import io.github.zhengziyi0117.termkite.R
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,6 +84,7 @@ fun GitDiffSheet(
     sessionManager: SessionManager,
     onDismiss: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val scope = rememberCoroutineScope()
@@ -102,7 +105,7 @@ fun GitDiffSheet(
                     selectedFileIndex = selectedFileIndex.coerceIn(0, (snap.files.size - 1).coerceAtLeast(0))
                 }
                 .onFailure { err ->
-                    errorMsg = err.message ?: "读取 Git Diff 失败"
+                    errorMsg = err.message ?: localized.getString(R.string.ai_could_not_read_git_diff)
                 }
             loading = false
         }
@@ -141,7 +144,7 @@ fun GitDiffSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("工作区改动", style = MaterialTheme.typography.titleMedium)
+                        Text(localized.getString(R.string.ai_workspace_changes), style = MaterialTheme.typography.titleMedium)
                         val branch = snapshot?.branch.orEmpty()
                         if (branch.isNotBlank()) {
                             Surface(
@@ -170,7 +173,7 @@ fun GitDiffSheet(
                 }
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Refresh,
-                    contentDescription = "刷新",
+                    contentDescription = localized.getString(R.string.ai_refresh),
                     enabled = !loading,
                     onClick = { load() },
                 )
@@ -211,7 +214,7 @@ fun GitDiffSheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "当前目录不是 Git 仓库",
+                            text = localized.getString(R.string.ai_this_folder_is_not_a_git_repository),
                             style = MaterialTheme.typography.bodyMedium,
                             color = cs.onSurfaceVariant,
                         )
@@ -233,7 +236,7 @@ fun GitDiffSheet(
                             modifier = Modifier.size(40.dp),
                         )
                         Spacer(Modifier.height(10.dp))
-                        Text("工作区干净，无未提交改动", style = MaterialTheme.typography.titleSmall)
+                        Text(localized.getString(R.string.ai_working_tree_clean), style = MaterialTheme.typography.titleSmall)
                     }
                 }
 
@@ -314,9 +317,9 @@ fun GitDiffSheet(
                                 ) {
                                     Text(
                                         text = if (active.status == "??") {
-                                            "未跟踪新文件：${active.path}\n（尚未 git add，无 HEAD diff）"
+                                            localized.getString(R.string.ai_untracked_file_n_not_staged_no_diff_against_head, active.path)
                                         } else {
-                                            "二进制文件或无文本差异：${active.path}"
+                                            localized.getString(R.string.ai_binary_file_or_no_text_diff, active.path)
                                         },
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 12.sp,
@@ -343,6 +346,7 @@ fun ResumeHistorySheet(
     onDismiss: () -> Unit,
     onResumeSession: (HistorySessionDto) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -359,7 +363,7 @@ fun ResumeHistorySheet(
             errorMsg = null
             sessionManager.listAiHistorySessions(sessionId, agentName, currentCwd)
                 .onSuccess { sessions = it }
-                .onFailure { errorMsg = it.message ?: "读取历史会话失败" }
+                .onFailure { errorMsg = it.message ?: localized.getString(R.string.ai_could_not_load_past_sessions) }
             loading = false
         }
     }
@@ -403,9 +407,9 @@ fun ResumeHistorySheet(
                     status = "idle",
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("恢复历史会话", style = MaterialTheme.typography.titleMedium)
+                    Text(localized.getString(R.string.ai_resume_a_previous_session), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "点击将在新标签页继续对话",
+                        text = localized.getString(R.string.ai_tap_to_resume_in_a_new_tab),
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
@@ -414,7 +418,7 @@ fun ResumeHistorySheet(
                 }
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Refresh,
-                    contentDescription = "刷新",
+                    contentDescription = localized.getString(R.string.ai_refresh),
                     enabled = !loading,
                     onClick = { load() },
                 )
@@ -428,7 +432,7 @@ fun ResumeHistorySheet(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("搜索标题或目录…") },
+                    placeholder = { Text(localized.getString(R.string.ai_search_titles_or_folders)) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
                     shape = CircleShape,
@@ -438,7 +442,7 @@ fun ResumeHistorySheet(
                     FilterChip(
                         selected = onlyCurrentCwd,
                         onClick = { onlyCurrentCwd = !onlyCurrentCwd },
-                        label = { Text("当前目录", maxLines = 1) },
+                        label = { Text(localized.getString(R.string.ai_current_folder), maxLines = 1) },
                     )
                 }
             }
@@ -478,7 +482,7 @@ fun ResumeHistorySheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (onlyCurrentCwd) "当前目录下暂无历史会话" else "未发现可恢复的历史会话",
+                            text = if (onlyCurrentCwd) localized.getString(R.string.ai_no_previous_sessions_in_this_folder) else localized.getString(R.string.ai_no_sessions_available_to_resume),
                             style = MaterialTheme.typography.bodyMedium,
                             color = cs.onSurfaceVariant,
                         )
@@ -530,7 +534,7 @@ fun ResumeHistorySheet(
                                             }
                                             if (item.stepCount > 0) {
                                                 Text(
-                                                    text = "${item.stepCount} 步",
+                                                    text = localized.getString(R.string.ai_steps_92459a, item.stepCount),
                                                     fontSize = 11.sp,
                                                     color = cs.primary,
                                                 )
@@ -561,7 +565,7 @@ fun ResumeHistorySheet(
                                     }
                                     Icon(
                                         Icons.Rounded.PlayArrow,
-                                        contentDescription = "恢复",
+                                        contentDescription = localized.getString(R.string.ai_resume),
                                         tint = cs.primary,
                                         modifier = Modifier.size(20.dp),
                                     )
@@ -586,6 +590,7 @@ fun HarnessInfoSheet(
     sessionManager: SessionManager,
     onDismiss: () -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val clipboard = LocalClipboardManager.current
@@ -602,7 +607,7 @@ fun HarnessInfoSheet(
             errorMsg = null
             sessionManager.runAiHarnessQuery(sessionId, agentName, kind.queryKey, cwd)
                 .onSuccess { result = it }
-                .onFailure { errorMsg = it.message ?: "查询失败" }
+                .onFailure { errorMsg = it.message ?: localized.getString(R.string.ai_lookup_failed) }
             loading = false
         }
     }
@@ -646,13 +651,13 @@ fun HarnessInfoSheet(
                 if (!result?.content.isNullOrBlank()) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.ContentCopy,
-                        contentDescription = "复制",
+                        contentDescription = localized.getString(R.string.ai_copy),
                         onClick = { clipboard.setText(AnnotatedString(result?.content.orEmpty())) },
                     )
                 }
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Refresh,
-                    contentDescription = "刷新",
+                    contentDescription = localized.getString(R.string.ai_refresh),
                     enabled = !loading,
                     onClick = { load() },
                 )
@@ -734,15 +739,16 @@ fun EffortPickerSheet(
     onDismiss: () -> Unit,
     onSelectEffort: (String) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val levels = remember {
         listOf(
-            Triple("low", "Low · 极速响应", "简单问答与快速编辑"),
-            Triple("medium", "Medium · 均衡模式", "日常开发推荐档位"),
-            Triple("high", "High · 深度推理", "复杂排错与架构实现"),
-            Triple("xhigh", "XHigh · 极限思考", "高难度疑难问题与大型重构"),
-            Triple("max", "Max · 最大算力", "不限深度全力推理"),
+            Triple("low", localized.getString(R.string.ai_low_quick_responses), localized.getString(R.string.ai_quick_answers_and_edits)),
+            Triple("medium", localized.getString(R.string.ai_medium_balanced), localized.getString(R.string.ai_recommended_for_everyday_development)),
+            Triple("high", localized.getString(R.string.ai_high_deep_reasoning), localized.getString(R.string.ai_complex_debugging_and_architecture_work)),
+            Triple("xhigh", localized.getString(R.string.ai_xhigh_extended_reasoning), localized.getString(R.string.ai_difficult_problems_and_large_refactors)),
+            Triple("max", localized.getString(R.string.ai_max_maximum_compute), localized.getString(R.string.ai_maximum_reasoning_effort)),
         )
     }
 
@@ -771,9 +777,9 @@ fun EffortPickerSheet(
                     status = "idle",
                 )
                 Column {
-                    Text("推理强度 (/effort)", style = MaterialTheme.typography.titleMedium)
+                    Text(localized.getString(R.string.ai_reasoning_effort_effort), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "静默切换，不产生多余对话气泡",
+                        text = localized.getString(R.string.ai_switch_without_adding_a_chat_message),
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                     )

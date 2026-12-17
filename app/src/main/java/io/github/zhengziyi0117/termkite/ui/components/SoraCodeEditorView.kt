@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -53,6 +54,7 @@ import io.github.rosemoe.sora.widget.EditorSearcher
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
 import io.github.rosemoe.sora.widget.schemes.SchemeGitHub
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
 import java.io.File
 
@@ -208,7 +210,7 @@ fun SoraCodeViewerEditor(
                         decorationBox = { inner ->
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    "文件内查找…",
+                                    stringResource(R.string.workspace_find_in_file),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant,
                                 )
@@ -235,7 +237,7 @@ fun SoraCodeViewerEditor(
                         },
                         modifier = Modifier.size(30.dp),
                     ) {
-                        Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "上一个", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = stringResource(R.string.workspace_previous_result), modifier = Modifier.size(18.dp))
                     }
                     IconButton(
                         onClick = {
@@ -248,7 +250,7 @@ fun SoraCodeViewerEditor(
                         },
                         modifier = Modifier.size(30.dp),
                     ) {
-                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "下一个", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = stringResource(R.string.workspace_next_result), modifier = Modifier.size(18.dp))
                     }
                     IconButton(
                         onClick = {
@@ -257,7 +259,7 @@ fun SoraCodeViewerEditor(
                         },
                         modifier = Modifier.size(30.dp),
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "关闭查找", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.workspace_close_find), modifier = Modifier.size(16.dp))
                     }
                 }
             }

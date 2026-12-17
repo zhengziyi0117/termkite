@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shell_ai" translatable="false">AI</string>
+    <string name="shell_language_english" translatable="false">English</string>
+    <string name="shell_language_chinese" translatable="false">简体中文</string>
+    <string name="shell_language">App language</string>
+    <string name="shell_language_system">Use device language</string>
+    <string name="shell_language_legacy">Uses your device language on this version of Android</string>
+    <string name="shell_dismiss_notice">Dismiss notice</string>
+    <string name="shell_host_key_mismatch_title">SSH host key changed (high risk)</string>
+    <string name="shell_host_key_verify_title">Verify the SSH host fingerprint</string>
+    <string name="shell_host_key_mismatch_body">The server key for %1$s:%2$d does not match the saved fingerprint. The server may have been reinstalled, or someone may be intercepting the connection. No password or private key has been sent.</string>
+    <string name="shell_host_key_verify_body">This is your first connection to %1$s:%2$d. Verify the server’s SHA-256 fingerprint. Once trusted, the fingerprint will be checked on future connections.</string>
+    <string name="shell_server_fingerprint">New server fingerprint (%1$s)</string>
+    <string name="shell_saved_fingerprint">Previously trusted fingerprint</string>
+    <string name="shell_confirm_key_change">Trust new key and connect</string>
+    <string name="shell_trust_key">Trust and connect</string>
+</resources>

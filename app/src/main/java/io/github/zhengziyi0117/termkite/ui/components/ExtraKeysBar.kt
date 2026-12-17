@@ -63,8 +63,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.ModifierKeyState
 import io.github.zhengziyi0117.termkite.data.TerminalKeyKind
 import io.github.zhengziyi0117.termkite.data.TerminalKeySpec
@@ -126,19 +128,20 @@ fun ExtraKeysBar(
 
     @Composable
     fun RenderDynamicKey(spec: TerminalKeySpec, keyModifier: Modifier) {
-        val labelLen = spec.label.length
+        val label = localizedTerminalKeyLabel(spec)
+        val labelLen = label.length
         val fontSize = when {
             labelLen >= 4 -> 10.sp
             labelLen == 3 -> 10.5.sp
-            spec.label in setOf("←", "↓", "↑", "→", "⇧") -> 12.sp
+            label in setOf("←", "↓", "↑", "→", "⇧") -> 12.sp
             else -> 11.sp
         }
-        val desc = TerminalShortcutDefaults.describeKey(spec)
+        val desc = localizedTerminalKeyDescription(spec)
         when (spec.kind) {
             TerminalKeyKind.MODIFIER -> {
                 when (spec.value.uppercase()) {
                     "CTRL" -> ModifierKeyCap(
-                        label = spec.label,
+                        label = label,
                         state = modifierState.ctrlState,
                         contentDesc = desc,
                         fontSize = fontSize,
@@ -153,7 +156,7 @@ fun ExtraKeysBar(
                         },
                     )
                     "ALT" -> ModifierKeyCap(
-                        label = spec.label,
+                        label = label,
                         state = modifierState.altState,
                         contentDesc = desc,
                         fontSize = fontSize,
@@ -168,7 +171,7 @@ fun ExtraKeysBar(
                         },
                     )
                     else -> ModifierKeyCap(
-                        label = spec.label,
+                        label = label,
                         state = modifierState.shiftState,
                         contentDesc = desc,
                         fontSize = fontSize,
@@ -198,7 +201,7 @@ fun ExtraKeysBar(
                 }
                 if (spec.repeatable) {
                     RepeatableKeyCap(
-                        label = spec.label,
+                        label = label,
                         contentDesc = desc,
                         fontSize = fontSize,
                         modifier = keyModifier,
@@ -206,7 +209,7 @@ fun ExtraKeysBar(
                     )
                 } else {
                     ActionKeyCap(
-                        label = spec.label,
+                        label = label,
                         contentDesc = desc,
                         fontSize = fontSize,
                         modifier = keyModifier,
@@ -217,7 +220,7 @@ fun ExtraKeysBar(
 
             TerminalKeyKind.CTRL_CHAR -> {
                 ActionKeyCap(
-                    label = spec.label,
+                    label = label,
                     contentDesc = desc,
                     fontSize = fontSize,
                     modifier = keyModifier,
@@ -231,29 +234,29 @@ fun ExtraKeysBar(
             TerminalKeyKind.ACTION -> {
                 when (spec.value.uppercase()) {
                     "COMPOSE" -> ActionKeyCap(
-                        label = spec.label,
-                        contentDesc = if (composeActive) "关闭中文组合输入浮层" else desc,
+                        label = label,
+                        contentDesc = if (composeActive) stringResource(R.string.workspace_disable_compose_overlay) else desc,
                         active = composeActive,
                         fontSize = fontSize,
                         modifier = keyModifier,
                         onClick = { composeController?.toggleComposeMode() },
                     )
                     "SELECTION" -> ActionKeyCap(
-                        label = spec.label,
+                        label = label,
                         contentDesc = desc,
                         fontSize = fontSize,
                         modifier = keyModifier,
                         onClick = onToggleSelection,
                     )
                     "PASTE" -> ActionKeyCap(
-                        label = spec.label,
+                        label = label,
                         contentDesc = desc,
                         fontSize = fontSize,
                         modifier = keyModifier,
                         onClick = onPaste,
                     )
                     else -> ActionKeyCap(
-                        label = spec.label,
+                        label = label,
                         contentDesc = desc,
                         fontSize = fontSize,
                         modifier = keyModifier,
@@ -264,7 +267,7 @@ fun ExtraKeysBar(
 
             TerminalKeyKind.TEXT -> {
                 ActionKeyCap(
-                    label = spec.label,
+                    label = label,
                     contentDesc = desc,
                     fontSize = fontSize,
                     modifier = keyModifier,
@@ -306,10 +309,10 @@ fun ExtraKeysBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     SelectionActionCap(
-                        label = "复制",
+                        label = stringResource(R.string.workspace_copy),
                         icon = Icons.Rounded.ContentCopy,
                         highlighted = true,
-                        contentDesc = "复制选中文本",
+                        contentDesc = stringResource(R.string.workspace_copy_selection),
                         modifier = Modifier.weight(1.15f),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -317,10 +320,10 @@ fun ExtraKeysBar(
                         },
                     )
                     SelectionActionCap(
-                        label = "字/词/行",
+                        label = stringResource(R.string.workspace_selection_granularity),
                         icon = null,
                         highlighted = false,
-                        contentDesc = "切换按字、按词或按行选择",
+                        contentDesc = stringResource(R.string.workspace_selection_granularity_desc),
                         modifier = Modifier.weight(1.15f),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -328,10 +331,10 @@ fun ExtraKeysBar(
                         },
                     )
                     SelectionActionCap(
-                        label = "全选",
+                        label = stringResource(R.string.workspace_select_all),
                         icon = Icons.Rounded.SelectAll,
                         highlighted = false,
-                        contentDesc = "全选当前屏幕",
+                        contentDesc = stringResource(R.string.workspace_select_current_screen),
                         modifier = Modifier.weight(1f),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -339,10 +342,10 @@ fun ExtraKeysBar(
                         },
                     )
                     SelectionActionCap(
-                        label = "打开",
+                        label = stringResource(R.string.workspace_open),
                         icon = Icons.AutoMirrored.Rounded.OpenInNew,
                         highlighted = false,
-                        contentDesc = "打开选中链接或文件",
+                        contentDesc = stringResource(R.string.workspace_open_selection),
                         modifier = Modifier.weight(1f),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -350,10 +353,10 @@ fun ExtraKeysBar(
                         },
                     )
                     SelectionActionCap(
-                        label = "取消",
+                        label = stringResource(R.string.workspace_cancel),
                         icon = Icons.Rounded.Close,
                         highlighted = false,
-                        contentDesc = "取消文本选择",
+                        contentDesc = stringResource(R.string.workspace_cancel_selection),
                         modifier = Modifier.weight(0.95f),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -377,16 +380,16 @@ fun ExtraKeysBar(
                             )
                         }
                         ActionKeyCap(
-                            label = "符",
+                            label = stringResource(R.string.workspace_symbols_key),
                             active = composeActive,
-                            contentDesc = "更多符号与工具键（长按自定义快捷键）",
+                            contentDesc = stringResource(R.string.workspace_symbols_key_desc),
                             modifier = Modifier.weight(0.9f),
                             onLongClick = onOpenShortcutEditor,
                             onClick = { page = 1 },
                         )
                         IconKeyCap(
                             icon = if (imeVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
-                            contentDesc = if (imeVisible) "收起系统键盘" else "展开系统键盘",
+                            contentDesc = if (imeVisible) stringResource(R.string.workspace_hide_keyboard) else stringResource(R.string.workspace_show_keyboard),
                             active = imeVisible,
                             modifier = Modifier.weight(0.95f),
                             onClick = onToggleKeyboard,
@@ -408,16 +411,16 @@ fun ExtraKeysBar(
                             }
                         }
                         ActionKeyCap(
-                            label = "符",
+                            label = stringResource(R.string.workspace_symbols_key),
                             active = composeActive,
-                            contentDesc = "更多符号与工具键（长按自定义快捷键）",
+                            contentDesc = stringResource(R.string.workspace_symbols_key_desc),
                             modifier = Modifier.width(34.dp),
                             onLongClick = onOpenShortcutEditor,
                             onClick = { page = 1 },
                         )
                         IconKeyCap(
                             icon = if (imeVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
-                            contentDesc = if (imeVisible) "收起系统键盘" else "展开系统键盘",
+                            contentDesc = if (imeVisible) stringResource(R.string.workspace_hide_keyboard) else stringResource(R.string.workspace_show_keyboard),
                             active = imeVisible,
                             modifier = Modifier.width(36.dp),
                             onClick = onToggleKeyboard,
@@ -440,8 +443,8 @@ fun ExtraKeysBar(
                             )
                         }
                         ActionKeyCap(
-                            label = "主",
-                            contentDesc = "返回主快捷键页（长按自定义快捷键）",
+                            label = stringResource(R.string.workspace_main_key),
+                            contentDesc = stringResource(R.string.workspace_main_key_desc),
                             fontSize = 11.sp,
                             modifier = Modifier.weight(0.9f),
                             onLongClick = onOpenShortcutEditor,
@@ -464,8 +467,8 @@ fun ExtraKeysBar(
                             }
                         }
                         ActionKeyCap(
-                            label = "主",
-                            contentDesc = "返回主快捷键页（长按自定义快捷键）",
+                            label = stringResource(R.string.workspace_main_key),
+                            contentDesc = stringResource(R.string.workspace_main_key_desc),
                             fontSize = 11.sp,
                             modifier = Modifier.width(34.dp),
                             onLongClick = onOpenShortcutEditor,
@@ -860,5 +863,67 @@ private fun Modifier.repeatablePress(
                 currentPressChanged(false)
             }
         }
+    }
+}
+
+// Stored shortcut labels and key values are unchanged; only built-in actions get a localized caption.
+@Composable
+internal fun localizedTerminalKeyLabel(spec: TerminalKeySpec): String {
+    if (spec.kind != TerminalKeyKind.ACTION) return spec.label
+    return when (spec.value.uppercase()) {
+        "COMPOSE" -> stringResource(R.string.workspace_key_compose)
+        "SELECTION" -> stringResource(R.string.workspace_key_select)
+        "PASTE" -> stringResource(R.string.workspace_key_paste)
+        else -> spec.label
+    }
+}
+
+@Composable
+internal fun localizedTerminalKeyDescription(spec: TerminalKeySpec): String {
+    val value = spec.value.uppercase()
+    return when (spec.kind) {
+        TerminalKeyKind.MODIFIER -> {
+            val key = when (value) {
+                "CTRL" -> "Ctrl"
+                "ALT" -> "Alt"
+                "SHIFT" -> "Shift"
+                else -> spec.label
+            }
+            stringResource(R.string.workspace_key_modifier_help, key)
+        }
+        TerminalKeyKind.CTRL_CHAR -> stringResource(R.string.workspace_key_ctrl_combo, value)
+        TerminalKeyKind.VTERM_KEY -> {
+            val key = when (value) {
+                "ESCAPE" -> "Escape"
+                "TAB" -> "Tab"
+                "ENTER" -> "Enter"
+                "DEL" -> "Delete"
+                "INS" -> "Insert"
+                "LEFT" -> stringResource(R.string.workspace_key_arrow_left)
+                "DOWN" -> stringResource(R.string.workspace_key_arrow_down)
+                "UP" -> stringResource(R.string.workspace_key_arrow_up)
+                "RIGHT" -> stringResource(R.string.workspace_key_arrow_right)
+                "HOME" -> "Home"
+                "END" -> "End"
+                "PAGEUP" -> "Page Up"
+                "PAGEDOWN" -> "Page Down"
+                else -> value
+            }
+            when {
+                value == "SHIFT_TAB" -> stringResource(R.string.workspace_key_shift_tab_help)
+                spec.repeatable -> stringResource(R.string.workspace_key_repeat_help, key)
+                else -> stringResource(R.string.workspace_key_key_help, key)
+            }
+        }
+        TerminalKeyKind.ACTION -> when (value) {
+            "COMPOSE" -> stringResource(R.string.workspace_key_compose_help)
+            "SELECTION" -> stringResource(R.string.workspace_key_select_help)
+            "PASTE" -> stringResource(R.string.workspace_key_paste_help)
+            else -> spec.label
+        }
+        TerminalKeyKind.TEXT -> stringResource(
+            if (spec.sendEnter) R.string.workspace_key_send_help else R.string.workspace_key_type_help,
+            spec.value.replace("\r", "\\n").replace("\n", "\\n"),
+        )
     }
 }

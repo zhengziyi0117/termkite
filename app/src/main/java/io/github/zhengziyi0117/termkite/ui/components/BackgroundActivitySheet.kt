@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.nativecore.BackgroundActivityDto
+import androidx.compose.ui.platform.LocalResources
+import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
 /**
@@ -70,17 +73,18 @@ fun ActiveBackgroundActivityStrip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val localized = LocalResources.current
     if (runningActivities.isEmpty()) return
     val cs = MaterialTheme.colorScheme
 
     val subagentCount = runningActivities.count { it.kind == "subagent" || it.kind == "swarm" }
     val taskCount = runningActivities.size - subagentCount
     val headline = when {
-        subagentCount > 0 && taskCount > 0 -> "$subagentCount 个 Subagent · $taskCount 个后台任务运行中"
-        subagentCount > 1 -> "$subagentCount 个 Subagent 运行中"
+        subagentCount > 0 && taskCount > 0 -> localized.getString(R.string.ai_subagents_background_tasks_running, subagentCount, taskCount)
+        subagentCount > 1 -> localized.getString(R.string.ai_subagents_running, subagentCount)
         subagentCount == 1 -> "Subagent · ${runningActivities.first().title}"
-        taskCount > 1 -> "$taskCount 个后台任务运行中"
-        else -> "后台任务 · ${runningActivities.first().title}"
+        taskCount > 1 -> localized.getString(R.string.ai_background_tasks_running, taskCount)
+        else -> localized.getString(R.string.ai_background_task, runningActivities.first().title)
     }
 
     Surface(
@@ -115,7 +119,7 @@ fun ActiveBackgroundActivityStrip(
             )
             if (totalCount > runningActivities.size) {
                 Text(
-                    text = "共 $totalCount",
+                    text = localized.getString(R.string.ai_total, totalCount),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.5.sp,
                     color = cs.onSecondaryContainer.copy(alpha = 0.75f),
@@ -123,7 +127,7 @@ fun ActiveBackgroundActivityStrip(
             }
             Icon(
                 Icons.Rounded.ChevronRight,
-                contentDescription = "查看后台任务与子智能体",
+                contentDescription = localized.getString(R.string.ai_view_background_tasks_and_subagents),
                 tint = cs.onSecondaryContainer.copy(alpha = 0.75f),
                 modifier = Modifier.size(16.dp),
             )
@@ -139,6 +143,7 @@ fun BackgroundActivitySheet(
     onDismiss: () -> Unit,
     onOpenLogFile: (String) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var filter by remember { mutableStateOf("all") }
@@ -191,12 +196,12 @@ fun BackgroundActivitySheet(
                     )
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Subagents 与后台任务", style = MaterialTheme.typography.titleMedium)
+                    Text(localized.getString(R.string.ai_subagents_and_background_tasks), style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = if (runningCount > 0) {
-                            "$runningCount 项运行中 · 共 ${activities.size} 项记录"
+                            localized.getString(R.string.ai_running_total, runningCount, activities.size)
                         } else {
-                            "共 ${activities.size} 项记录 · 全部已结束"
+                            localized.getString(R.string.ai_activities_all_finished, activities.size)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
@@ -213,10 +218,10 @@ fun BackgroundActivitySheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val chips = buildList {
-                        add("all" to "全部 ${activities.size}")
-                        if (runningCount > 0) add("running" to "运行中 $runningCount")
+                        add("all" to localized.getString(R.string.ai_all_f3c07c, activities.size))
+                        if (runningCount > 0) add("running" to localized.getString(R.string.ai_running_c219ea, runningCount))
                         if (hasSubagents) add("subagent" to "Subagents")
-                        if (hasTasks) add("task" to "后台任务")
+                        if (hasTasks) add("task" to localized.getString(R.string.ai_background_tasks))
                     }
                     chips.forEach { (key, label) ->
                         val selected = filter == key
@@ -247,7 +252,7 @@ fun BackgroundActivitySheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "当前筛选下暂无活动记录",
+                        text = localized.getString(R.string.ai_no_activities_match_this_filter),
                         style = MaterialTheme.typography.bodyMedium,
                         color = cs.onSurfaceVariant,
                     )
@@ -282,16 +287,17 @@ private fun BackgroundActivityRow(
     codeFont: FontFamily,
     onOpenLogFile: (String) -> Unit,
 ) {
+    val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     var expanded by remember(activity.id) { mutableStateOf(false) }
     val isRunning = activity.status == "running"
 
     val (kindIcon, kindLabel, kindAccent) = activityVisualMeta(activity.kind, cs.primary)
     val (statusLabel, statusColor) = when (activity.status) {
-        "running" -> "运行中" to SemanticColors.Emerald
-        "error" -> "失败" to cs.error
-        "killed" -> "已终止" to cs.onSurfaceVariant
-        else -> "已完成" to cs.primary
+        "running" -> localized.getString(R.string.ai_running) to SemanticColors.Emerald
+        "error" -> localized.getString(R.string.ai_failed) to cs.error
+        "killed" -> localized.getString(R.string.ai_stopped) to cs.onSurfaceVariant
+        else -> localized.getString(R.string.ai_completed) to cs.primary
     }
 
     ExpressiveGroupedRow(
@@ -408,7 +414,7 @@ private fun BackgroundActivityRow(
                                 modifier = Modifier.size(13.dp),
                             )
                             Text(
-                                text = "日志",
+                                text = localized.getString(R.string.ai_log),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = cs.onPrimaryContainer,
@@ -449,10 +455,11 @@ private fun BackgroundActivityRow(
     }
 }
 
+@Composable
 private fun activityVisualMeta(kind: String, primary: Color): Triple<ImageVector, String, Color> = when (kind.lowercase()) {
     "subagent" -> Triple(Icons.Rounded.Hub, "Subagent", SemanticColors.Violet)
     "swarm" -> Triple(Icons.Rounded.Groups, "Swarm", SemanticColors.Indigo)
-    "schedule" -> Triple(Icons.Rounded.Schedule, "定时任务", SemanticColors.Amber)
+    "schedule" -> Triple(Icons.Rounded.Schedule, stringResource(R.string.ai_scheduled_tasks), SemanticColors.Amber)
     "workflow" -> Triple(Icons.Rounded.AccountTree, "Workflow", SemanticColors.Emerald)
-    else -> Triple(Icons.Rounded.Terminal, "后台任务", primary)
+    else -> Triple(Icons.Rounded.Terminal, stringResource(R.string.ai_background_tasks), primary)
 }

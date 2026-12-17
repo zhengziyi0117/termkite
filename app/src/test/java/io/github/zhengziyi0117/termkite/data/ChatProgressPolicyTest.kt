@@ -54,6 +54,20 @@ class ChatProgressPolicyTest {
     }
 
     @Test
+    fun providerProseIsNotACompactionSignal() {
+        val state = resolveChatProgressUiState(
+            liveStatus = "working",
+            statusMessage = "正在计算压缩文件大小…",
+            compactingActive = false,
+            compactingBaselinePct = -1,
+            currentContextPct = 31,
+            commandFeedback = null,
+        )
+        assertFalse(state.showCompactingBanner)
+        assertTrue(state.showThinkingIndicator)
+    }
+
+    @Test
     fun idleStatusNeverShowsStaleCompactingBannerEvenIfStatusMessageMentionsCompact() {
         val state = resolveChatProgressUiState(
             liveStatus = "idle",

@@ -35,7 +35,7 @@
 | --- | --- |
 | 登录服务器、查日志、跑命令 | 一台手机能访问的 SSH 主机，以及密码或 SSH 私钥 |
 | 收发文件、在线改代码 | 同一账号可使用 SFTP，编辑时还要有目标目录的写入权限 |
-| 在手机上继续 AI 对话 | 远端 Linux 或 macOS 主机，Python 3.8+，以及已安装并登录的 Codex、Claude Code、Antigravity 或 Cursor CLI |
+| 在手机上继续 AI 对话 | 远端 Linux 或 macOS 主机，Python 3.8+，以及已安装并登录的 Codex、Claude Code、Antigravity 或 Cursor CLI；开发版还可接入 [ACP v1 stdio](docs/ACP.md) |
 
 1. **添加主机。** 在「主机」点 ＋，填写 IP 或域名、端口（通常是 `22`）和用户名。选择密码或私钥，点「保存并连接」。如果已经在用 Tailscale，也可以填手机能访问的 MagicDNS 名称或地址。
 2. **确认连接的是自己的机器。** 首次连接时，把应用显示的 SSH 主机指纹与可信控制台或管理员提供的指纹核对。以后遇到指纹变化提示时，先查清原因。
@@ -45,11 +45,12 @@
 
 ### 1. 新建或继续 AI 会话
 
-进入「AI」，点「新建对话」，选择工具和项目目录，再点「启动」。TermKite 通过 SSH 在远端用户目录 `~/.cache/termkite/v3/` 部署会话服务。手机断开后，只要远端进程仍在运行，重新连接同一账号即可回到会话。
+进入「AI」，点「新建对话」，选择工具和项目目录，再点「启动」。TermKite 通过 SSH 在远端用户目录部署会话服务。开发版使用 `~/.cache/termkite/v6/`，不会删除、迁移或接管旧版本服务里的会话。手机断开后，只要远端进程仍在运行，重新连接同一账号即可回到会话。
 
 列表显示当前版本服务管理的会话。电脑上单独打开的终端窗口不会出现在这里。要查文件或运行测试，点「打开项目终端」即可在同一目录新开一个 SSH 标签页。
 
 - **选择工具。** Codex 通过 App Server 接入，Claude Code 使用 stream-json，Antigravity（`agy`）和 Cursor（`cursor-agent`）使用 ACP。可用模型、配额与历史会话取决于工具版本和账号。其他 CLI 可在「终端」中运行。
+- **开发版 · 其他 ACP 工具。** 先在远端安装并登录，再到「AI → 新建对话 → 此主机的 ACP 客户端」选择。内置 43 个命令预设（如 Gemini CLI、OpenCode、Kimi、Kiro、Copilot、Pi ACP）；其他工具可在远端按 [ACP 配置和验证范围](docs/ACP.md) 添加。检测到命令不等于已通过协议验证，当前用模拟进程验证了通用链路，未逐一实测第三方工具。
 - **补充上下文。** 从远端目录选文件，或从手机相册选图。手机图片会通过 SFTP 上传到远端，再把路径附到对话。
 - **核对执行过程。** 展开工具调用查看命令、输出和错误。代码块可以复制或全屏阅读，Diff 用颜色区分增删行，长表格可以横向滚动。还支持 Mermaid 图表和数学公式。
 - **处理确认请求。** 工具发来审批时，先核对具体命令和目录，再点「允许一次」或「拒绝」。不提供对应单次选项的 ACP 请求会取消。审批超过 10 分钟会拒绝或取消。工具直接执行的操作不会触发卡片，使用自动模式前请确认权限范围。
@@ -70,6 +71,8 @@
 - **读输出。** 长按拖选文本，打开识别到的 URL，或从选区和最近一次命令输出里提取文件路径。多行粘贴前可以先检查内容。
 - **操作全屏程序。** 在支持鼠标事件的 tmux、Vim 等程序里，可开启触摸鼠标上报，点按定位、滑动滚动。
 - **按习惯调整。** 内置 JetBrains Mono，也可以使用系统等宽字体或导入 `.ttf`、`.otf`。界面支持深浅主题和 Android 12+ 动态取色。
+
+**开发分支：平板与中英文。** 宽窗口使用侧边导航，展开后可并排查看主机；窄屏和分屏缩小时恢复底部导航。Android 13+ 可在「设置 → 外观 → 应用语言」选择简体中文、English 或跟随系统，Android 8–12 跟随系统。
 
 ## 连接、隐私与更新
 
@@ -127,7 +130,7 @@ Android 界面使用 Kotlin 和 Jetpack Compose Material 3，终端仿真使用 
 ```bash
 rustup target add aarch64-linux-android
 cargo test --locked --manifest-path core/Cargo.toml
-(cd core/tests && TMPDIR=/tmp python3 -m unittest -v test_daemon.DaemonMockIntegrationTests test_approvals)
+(cd core/tests && TMPDIR=/tmp python3 -m unittest -v test_daemon.DaemonMockIntegrationTests test_approvals test_acp_providers)
 
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006"
 export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"

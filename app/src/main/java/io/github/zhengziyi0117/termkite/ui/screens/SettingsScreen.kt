@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -59,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,7 +114,8 @@ fun SettingsScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
-    var fontImportStatus by remember { mutableStateOf<String?>(null) }
+    val hasDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    var fontImportResult by remember { mutableStateOf<Result<String>?>(null) }
     var showShortcutEditor by remember { mutableStateOf(false) }
 
     val fontPicker = rememberLauncherForActivityResult(
@@ -120,10 +123,7 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             onImportCustomFont(uri) { result ->
-                fontImportStatus = result.fold(
-                    onSuccess = { name -> "已导入 $name" },
-                    onFailure = { err -> err.message ?: "字体无效" },
-                )
+                fontImportResult = result
             }
         }
     }
@@ -150,10 +150,13 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(cs.background),
     ) {
-        ExpressiveTopBar(title = "设置")
+        ExpressiveTopBar(title = stringResource(R.string.home_settings))
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = 720.dp)
+                .fillMaxSize(),
             contentPadding = PaddingValues(
                 horizontal = ExpressiveTokens.ScreenPadding,
                 vertical = 4.dp,
@@ -162,20 +165,19 @@ fun SettingsScreen(
         ) {
             // 1. Appearance (compact M3E grouped section)
             item(key = "sec_appearance") {
-                ExpressiveSectionHeader("外观")
+                ExpressiveSectionHeader(stringResource(R.string.home_appearance))
             }
             item(key = "theme_mode") {
-                val hasDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                ExpressiveGroupedRow(shape = groupedItemShape(0, if (hasDynamic) 2 else 1)) {
+                ExpressiveGroupedRow(shape = groupedItemShape(0, if (hasDynamicColor) 3 else 2)) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         ExpressiveSegmentedGroup(
                             options = listOf(
-                                SegmentedOption(AppThemeMode.SYSTEM, "自动", Icons.Rounded.BrightnessAuto),
-                                SegmentedOption(AppThemeMode.DARK, "深色", Icons.Rounded.DarkMode),
-                                SegmentedOption(AppThemeMode.LIGHT, "浅色", Icons.Rounded.LightMode),
+                                SegmentedOption(AppThemeMode.SYSTEM, stringResource(R.string.home_auto), Icons.Rounded.BrightnessAuto),
+                                SegmentedOption(AppThemeMode.DARK, stringResource(R.string.home_dark), Icons.Rounded.DarkMode),
+                                SegmentedOption(AppThemeMode.LIGHT, stringResource(R.string.home_light), Icons.Rounded.LightMode),
                             ),
                             selected = preferences.themeMode,
                             onSelect = { mode -> onUpdatePreferences { it.copy(themeMode = mode) } },
@@ -183,13 +185,13 @@ fun SettingsScreen(
                     }
                 }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (hasDynamicColor) {
                 item(key = "dynamic_color") {
                     CompactSwitchRow(
                         icon = Icons.Rounded.Palette,
-                        title = "动态取色",
+                        title = stringResource(R.string.home_dynamic_color),
                         checked = preferences.dynamicColor,
-                        shape = groupedItemShape(1, 2),
+                        shape = groupedItemShape(1, 3),
                         onCheckedChange = { enabled ->
                             onUpdatePreferences { it.copy(dynamicColor = enabled) }
                         },
@@ -197,10 +199,14 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "app_language") {
+                AppLanguageSetting(shape = groupedItemShape(if (hasDynamicColor) 2 else 1, if (hasDynamicColor) 3 else 2))
+            }
+
             // 2. AI Defaults (compact segmented controls)
             item(key = "sec_ai") {
                 Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-                ExpressiveSectionHeader("AI 对话")
+                ExpressiveSectionHeader(stringResource(R.string.home_ai_chats))
             }
             item(key = "ai_agent_mode") {
                 ExpressiveGroupedRow(shape = groupedItemShape(0, 2)) {
@@ -220,9 +226,9 @@ fun SettingsScreen(
                         )
                         ExpressiveSegmentedGroup(
                             options = listOf(
-                                SegmentedOption(AiPermissionMode.DEFAULT, "默认", Icons.Rounded.Security),
-                                SegmentedOption(AiPermissionMode.AUTO, "自动", Icons.Rounded.AutoAwesome),
-                                SegmentedOption(AiPermissionMode.PLAN, "规划", Icons.Rounded.Map),
+                                SegmentedOption(AiPermissionMode.DEFAULT, stringResource(R.string.home_default), Icons.Rounded.Security),
+                                SegmentedOption(AiPermissionMode.AUTO, stringResource(R.string.home_auto), Icons.Rounded.AutoAwesome),
+                                SegmentedOption(AiPermissionMode.PLAN, stringResource(R.string.home_plan), Icons.Rounded.Map),
                                 SegmentedOption(AiPermissionMode.YOLO, "YOLO", Icons.Rounded.Bolt),
                             ),
                             selected = preferences.defaultAiPermissionMode,
@@ -234,7 +240,7 @@ fun SettingsScreen(
             item(key = "ai_continue") {
                 CompactSwitchRow(
                     icon = Icons.Rounded.History,
-                    title = "默认续接上次会话",
+                    title = stringResource(R.string.home_resume_last),
                     checked = preferences.defaultAiContinueLast,
                     shape = groupedItemShape(1, 2),
                     onCheckedChange = { enabled ->
@@ -246,7 +252,7 @@ fun SettingsScreen(
             // 3. Terminal (compact live preview + palette + typography in one clean group)
             item(key = "sec_terminal") {
                 Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-                ExpressiveSectionHeader("终端")
+                ExpressiveSectionHeader(stringResource(R.string.home_terminal))
             }
             item(key = "term_preview_and_palette") {
                 ExpressiveGroupedRow(shape = groupedItemShape(0, 4)) {
@@ -318,11 +324,13 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            val systemFontLabel = stringResource(R.string.home_system_monospace)
+                            val customFontLabel = preferences.customFontName ?: stringResource(R.string.home_custom)
                             val fontOpts = buildList {
                                 add(SegmentedOption(TerminalFontFamily.JETBRAINS_MONO, "JetBrains"))
-                                add(SegmentedOption(TerminalFontFamily.SYSTEM_MONO, "系统等宽"))
+                                add(SegmentedOption(TerminalFontFamily.SYSTEM_MONO, systemFontLabel))
                                 if (preferences.customFontPath != null) {
-                                    add(SegmentedOption(TerminalFontFamily.CUSTOM, preferences.customFontName ?: "自定义"))
+                                    add(SegmentedOption(TerminalFontFamily.CUSTOM, customFontLabel))
                                 }
                             }
                             ExpressiveSegmentedGroup(
@@ -333,16 +341,21 @@ fun SettingsScreen(
                             )
                             ExpressiveIconButton(
                                 icon = Icons.Rounded.UploadFile,
-                                contentDescription = "导入字体",
+                                contentDescription = stringResource(R.string.home_import_font),
                                 containerColor = cs.surfaceContainerHigh,
                                 contentColor = cs.primary,
                                 size = 38.dp,
                                 onClick = { fontPicker.launch(arrayOf("*/*")) },
                             )
                         }
-                        if (fontImportStatus != null) {
+                        fontImportResult?.let { result ->
+                            val message = if (result.isSuccess) {
+                                stringResource(R.string.home_font_imported, result.getOrThrow())
+                            } else {
+                                result.exceptionOrNull()?.message ?: stringResource(R.string.home_font_invalid)
+                            }
                             Text(
-                                text = fontImportStatus.orEmpty(),
+                                text = message,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.primary,
                             )
@@ -350,9 +363,9 @@ fun SettingsScreen(
                         // Cursor style
                         ExpressiveSegmentedGroup(
                             options = listOf(
-                                SegmentedOption(CursorStyle.BAR, "│ 竖线"),
-                                SegmentedOption(CursorStyle.BLOCK, "█ 方块"),
-                                SegmentedOption(CursorStyle.UNDERLINE, "_ 下划线"),
+                                SegmentedOption(CursorStyle.BAR, stringResource(R.string.home_cursor_bar)),
+                                SegmentedOption(CursorStyle.BLOCK, stringResource(R.string.home_cursor_block)),
+                                SegmentedOption(CursorStyle.UNDERLINE, stringResource(R.string.home_cursor_underline)),
                             ),
                             selected = preferences.cursorStyle,
                             onSelect = { style -> onUpdatePreferences { it.copy(cursorStyle = style) } },
@@ -370,7 +383,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(Icons.Rounded.FormatSize, contentDescription = "字号", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.FormatSize, contentDescription = stringResource(R.string.home_font_size), tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         Slider(
                             value = preferences.terminalFontSizeSp,
                             onValueChange = { v -> onUpdatePreferences { it.copy(terminalFontSizeSp = v) } },
@@ -407,12 +420,12 @@ fun SettingsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "自定义终端快捷键",
+                                text = stringResource(R.string.home_terminal_shortcuts),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = cs.onSurface,
                             )
                             Text(
-                                text = "主栏 ${preferences.terminalPrimaryKeys.size} 键 · 扩展 ${preferences.terminalSecondaryKeys.size} 键",
+                                text = stringResource(R.string.home_shortcut_key_counts, preferences.terminalPrimaryKeys.size, preferences.terminalSecondaryKeys.size),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSurfaceVariant,
                             )
@@ -430,12 +443,12 @@ fun SettingsScreen(
             // 4. System & Background Keep-Alive
             item(key = "sec_system") {
                 Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-                ExpressiveSectionHeader("系统与灵动岛")
+                ExpressiveSectionHeader(stringResource(R.string.home_system_live_notifications))
             }
             item(key = "keep_screen_on") {
                 CompactSwitchRow(
                     icon = Icons.Rounded.ScreenLockPortrait,
-                    title = "终端常亮",
+                    title = stringResource(R.string.home_keep_screen_on),
                     checked = preferences.keepScreenOn,
                     shape = groupedItemShape(0, 2),
                     onCheckedChange = { enabled ->
@@ -466,7 +479,7 @@ fun SettingsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "后台保活与灵动岛",
+                                text = stringResource(R.string.home_live_notifications),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = cs.onSurface,
                             )
@@ -478,7 +491,7 @@ fun SettingsScreen(
                         }
                         ExpressiveIconButton(
                             icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "打开通知与灵动岛权限",
+                            contentDescription = stringResource(R.string.home_open_notification_settings),
                             containerColor = cs.surfaceContainerHigh,
                             contentColor = cs.primary,
                             size = 34.dp,
@@ -503,13 +516,13 @@ fun SettingsScreen(
             // 5. App Updates & Version
             item(key = "sec_update") {
                 Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-                ExpressiveSectionHeader("应用更新")
+                ExpressiveSectionHeader(stringResource(R.string.home_app_updates))
             }
             item(key = "auto_check_updates") {
                 CompactSwitchRow(
                     icon = Icons.Rounded.SystemUpdate,
-                    title = "启动时自动检查更新",
-                    subtitle = "通过 GitHub Releases 检查正式版",
+                    title = stringResource(R.string.home_auto_check_updates),
+                    subtitle = stringResource(R.string.home_releases_description),
                     checked = preferences.autoCheckUpdates,
                     shape = groupedItemShape(0, 2),
                     onCheckedChange = { enabled ->
@@ -529,20 +542,20 @@ fun SettingsScreen(
                     is AppUpdateStatus.UpToDate -> onCheckUpdates
                 }
                 val subtitleText = when (updateStatus) {
-                    is AppUpdateStatus.Idle -> "点击检查 GitHub 最新版本 · Compose + Rust"
-                    is AppUpdateStatus.Checking -> "正在检查最新版本…"
-                    is AppUpdateStatus.UpToDate -> "已是最新版本"
-                    is AppUpdateStatus.UpdateAvailable -> "发现新版本 ${updateStatus.release.tagName}，点击查看"
+                    is AppUpdateStatus.Idle -> stringResource(R.string.home_update_idle)
+                    is AppUpdateStatus.Checking -> stringResource(R.string.home_checking_updates)
+                    is AppUpdateStatus.UpToDate -> stringResource(R.string.home_up_to_date)
+                    is AppUpdateStatus.UpdateAvailable -> stringResource(R.string.home_update_found_view, updateStatus.release.tagName)
                     is AppUpdateStatus.Downloading -> {
                         val totalText = if (updateStatus.totalBytes > 0L) {
                             formatUpdateBytes(updateStatus.totalBytes)
                         } else {
-                            "未知大小"
+                            stringResource(R.string.home_unknown_size)
                         }
-                        "正在下载 ${formatUpdateBytes(updateStatus.downloadedBytes)} / $totalText"
+                        stringResource(R.string.home_downloading_status, formatUpdateBytes(updateStatus.downloadedBytes), totalText)
                     }
-                    is AppUpdateStatus.Verifying -> "正在校验安装包 SHA-256…"
-                    is AppUpdateStatus.ReadyToInstall -> "新版本 ${updateStatus.release.tagName} 已就绪，点击安装"
+                    is AppUpdateStatus.Verifying -> stringResource(R.string.home_verifying_apk)
+                    is AppUpdateStatus.ReadyToInstall -> stringResource(R.string.home_update_ready, updateStatus.release.tagName)
                     is AppUpdateStatus.Error -> updateStatus.message
                 }
                 ExpressiveGroupedRow(
@@ -616,7 +629,7 @@ fun SettingsScreen(
                                                 modifier = Modifier.size(14.dp),
                                             )
                                             Text(
-                                                text = "发现 ${updateStatus.release.tagName}",
+                                                text = stringResource(R.string.home_update_found_short, updateStatus.release.tagName),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = cs.onPrimaryContainer,
                                             )
@@ -626,7 +639,7 @@ fun SettingsScreen(
                                 is AppUpdateStatus.Downloading -> {
                                     ExpressiveIconButton(
                                         icon = Icons.Rounded.Close,
-                                        contentDescription = "取消下载",
+                                        contentDescription = stringResource(R.string.home_cancel_download),
                                         containerColor = cs.surfaceContainerHigh,
                                         contentColor = cs.onSurfaceVariant,
                                         size = 34.dp,
@@ -643,7 +656,7 @@ fun SettingsScreen(
                                             .clickable { onInstallUpdate(updateStatus.apkPath) },
                                     ) {
                                         Text(
-                                            text = "立即安装",
+                                            text = stringResource(R.string.home_install_now),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = cs.onPrimaryContainer,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -670,7 +683,7 @@ fun SettingsScreen(
                                                 modifier = Modifier.size(14.dp),
                                             )
                                             Text(
-                                                text = "重试",
+                                                text = stringResource(R.string.home_retry),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = cs.primary,
                                             )
@@ -687,7 +700,7 @@ fun SettingsScreen(
                                             .clickable(onClick = onCheckUpdates),
                                     ) {
                                         Text(
-                                            text = "检查更新",
+                                            text = stringResource(R.string.home_check_updates),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = cs.primary,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
