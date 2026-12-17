@@ -45,6 +45,8 @@
 - [ ] 批量多选操作（批量下载/删除）与大文件传输进度通知增强（规划）。
 
 ## 4 原生终端（`TerminalScreen` + `TermlibTerminalSurface`）
+- **自定义按键**：设置 → 终端 → 自定义终端快捷键，可将 Enter 加到任一排，编辑、排序或移除。选择「按键序列」可依次发送最多 16 个按键；例如 tmux 默认前缀的 `Ctrl+b c`、`Ctrl+b n`、`Ctrl+b p`、`Ctrl+b d`。动作不会自动加回车、粘贴命令或安装 tmux。自定义前缀时编辑序列，空格键用 `Space`，加号键用 `Plus`。
+
 
 - [x] **ConnectBot `termlib`（`libvterm`）原生 Compose 终端底座** Rust 侧通过直接 JNI（`nativeDrainOutput`）输出有界原始 PTY 字节流，`SessionManager`（`TerminalSessionHost`）为每个会话独立维护后台字节泵与 `TerminalEmulator` 状态机，切 Tab / 切页不丢屏与 Scrollback；支持 90 ms 防抖 PTY 尺寸同步、DECCKM、Bracketed Paste、OSC 52 剪贴板同步、OSC 133 最近命令输出提取与 Kitty / iTerm2 内联图片按会话开关。
 - [x] **文本选择、链接与触摸鼠标上报** 支持长按或工具栏触发拖选（水滴手柄与放大镜、按字/词/行切换、全选当前屏）、终端内 URL 自动识别与 OSC 8 超链接点击打开、从选区或最近命令输出识别远端文件路径并直达 Sora 编辑器（`ChatRemoteFileViewerSheet`）；基于 PTY 私有模式跟踪（`?1000`/`?1002`/`?1003`/`?1006`/`?1015`/`?1049`/`?1`）支持终端内单指点击定位与上下滑动/惯性滚动上报（适配 `tmux`、`vim`、`less` 与 AI TUI，并在终端工具栏提供按需开关）。
@@ -64,6 +66,6 @@
 - [x] SSH 主机密钥首次连接（TOFU）SHA-256 指纹核验与密钥变更前高危拦截，使用 `EncryptedSharedPreferences` + Android Keystore 加密存储凭据（Keystore 不可用时仅内存临时态且严禁明文回退，恢复后自动迁移遗留降级数据并读回校验后清理），支持客户端本地生成 Ed25519 密钥对、一键复制公钥、指纹展示与密钥管理。
 - [x] v3.12.1 桌面图标采用命令行提示符。普通模式保留深色背景和白色光标，箭头在 Android 12+ 跟随系统强调色，旧版本显示荧光绿。Android 13+ 支持主题图标的桌面可对整个单色图层统一着色。
 - [x] 外观与偏好设置支持跟随系统 / 深色 / 浅色主题、Android 12+ Material You 动态取色、终端字体与配色预览、AI 默认 Agent / 默认权限模式 / 默认续接会话配置。
-- [x] **应用内自动更新**：支持启动时自动检查（最短间隔 6 小时）与设置页手动检查 GitHub Releases 最新正式版、支持忽略指定版本、流式下载并核对包名，有预期 SHA-256 时比对文件摘要，经 `FileProvider` 与 `REQUEST_INSTALL_PACKAGES` 唤起系统安装器完成原地升级。
+- [x] **应用内更新**：设置 → 应用更新可选择稳定版（默认）或滚动预览版，启动时自动检查（间隔至少 6 小时）与手动检查独立。预览版显示并比较 GitHub 构建号，忽略单个构建不会屏蔽后续版本。切换渠道不重装、不降级；包名、版本、签名和 SHA-256 验证通过后，仍需点「立即安装」并由系统确认。无构建号的本地包不凭不同摘要猜测同版本新旧。
 - [ ] SSH 本地/远程端口转发（`-L` / `-R`）与跳板机（ProxyJump）（规划）。
 - [ ] Tailscale 设备自动发现 & 导入 `~/.ssh/config` 一键同步多台主机（规划）。

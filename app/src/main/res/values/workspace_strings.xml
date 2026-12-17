@@ -124,7 +124,7 @@
     <string name="workspace_send_text_example">Text or command (e.g. git status)</string>
     <string name="workspace_send_then_enter">Press Enter after sending</string>
     <string name="workspace_shortcut_ctrl">Ctrl+key</string>
-    <string name="workspace_shortcut_editor_hint">Keep the main bar to 9 keys or fewer to avoid horizontal scrolling.</string>
+    <string name="workspace_shortcut_editor_hint">Use the arrows below to reorder keys. In the terminal, swipe the bar sideways if not all keys fit.</string>
     <string name="workspace_shortcut_editor_title">Customize terminal keys</string>
     <string name="workspace_shortcut_extra_count">Extra (%1$s)</string>
     <string name="workspace_shortcut_main_count">Main (%1$s)</string>

@@ -149,6 +149,15 @@ class AppUpdateTest {
         assertEquals(AppUpdateStatus.Idle, coordinator1.status.value)
         assertNull(coordinator1.pendingAutoPrompt.value)
 
+        // Failed checks also respect the startup interval; manual checks are not throttled.
+        val immediatelyReopened = createCoordinator(this, transport, { prefs }, { prefs = it(prefs) }) {
+            AppUpdateCoordinator.AUTO_CHECK_INTERVAL_MS + 2L
+        }
+        immediatelyReopened.checkForUpdatesIfDue()
+        advanceUntilIdle()
+        assertEquals(1, transport.fetchCalls)
+        assertEquals(0L, prefs.lastUpdateCheckAt)
+
         // Newer version triggers auto prompt
         transport.textResponses[AppUpdateCoordinator.LATEST_RELEASE_API_URL] =
             Result.success(sampleReleaseJson("v3.13.0"))
@@ -157,7 +166,7 @@ class AppUpdateTest {
             transport = transport,
             getPrefs = { prefs },
             updatePrefs = { prefs = it(prefs) },
-            nowMillis = { AppUpdateCoordinator.AUTO_CHECK_INTERVAL_MS + 2L },
+            nowMillis = { 2L * AppUpdateCoordinator.AUTO_CHECK_INTERVAL_MS + 2L },
         )
         coordinator2.checkForUpdatesIfDue()
         advanceUntilIdle()
@@ -237,11 +246,15 @@ class AppUpdateTest {
             updatesDir = updatesDir,
             currentVersionName = "3.12.3",
             transport = transport,
-            archiveValidator = ApkArchiveValidator { null },
+            archiveValidator = ApkArchiveValidator { _, _ -> null },
             getPreferences = { prefs },
             updatePreferences = { prefs = it(prefs) },
         )
 
+        transport.textResponses[AppUpdateCoordinator.LATEST_RELEASE_API_URL] =
+            Result.success(sampleReleaseJson(release.tagName, sha256 = release.fallbackSha256!!))
+        coordinator.checkForUpdates(true)
+        advanceUntilIdle()
         coordinator.downloadUpdate(release)
         advanceUntilIdle()
 
@@ -257,10 +270,14 @@ class AppUpdateTest {
             updatesDir = updatesDir,
             currentVersionName = "3.12.3",
             transport = transport,
-            archiveValidator = ApkArchiveValidator { null },
+            archiveValidator = ApkArchiveValidator { _, _ -> null },
             getPreferences = { prefs },
             updatePreferences = { prefs = it(prefs) },
         )
+        transport.textResponses[AppUpdateCoordinator.LATEST_RELEASE_API_URL] =
+            Result.success(sampleReleaseJson(release.tagName, sha256 = release.fallbackSha256!!))
+        coordinator2.checkForUpdates(true)
+        advanceUntilIdle()
         coordinator2.downloadUpdate(release)
         advanceUntilIdle()
         assertTrue(coordinator2.status.value is AppUpdateStatus.ReadyToInstall)
@@ -288,10 +305,14 @@ class AppUpdateTest {
             updatesDir = updatesDir,
             currentVersionName = "3.12.3",
             transport = transport1,
-            archiveValidator = ApkArchiveValidator { null },
+            archiveValidator = ApkArchiveValidator { _, _ -> null },
             getPreferences = { prefs },
             updatePreferences = { prefs = it(prefs) },
         )
+        transport1.textResponses[AppUpdateCoordinator.LATEST_RELEASE_API_URL] =
+            Result.success(sampleReleaseJson(release.tagName, sha256 = release.fallbackSha256!!))
+        coord1.checkForUpdates(true)
+        advanceUntilIdle()
         coord1.downloadUpdate(release)
         advanceUntilIdle()
         assertTrue(coord1.status.value is AppUpdateStatus.Error)
@@ -307,10 +328,14 @@ class AppUpdateTest {
             updatesDir = updatesDir,
             currentVersionName = "3.12.3",
             transport = transport2,
-            archiveValidator = ApkArchiveValidator { null },
+            archiveValidator = ApkArchiveValidator { _, _ -> null },
             getPreferences = { prefs },
             updatePreferences = { prefs = it(prefs) },
         )
+        transport2.textResponses[AppUpdateCoordinator.LATEST_RELEASE_API_URL] =
+            Result.success(sampleReleaseJson(release.tagName, sha256 = release.fallbackSha256!!))
+        coord2.checkForUpdates(true)
+        advanceUntilIdle()
         coord2.downloadUpdate(release)
         advanceUntilIdle()
         assertTrue(coord2.status.value is AppUpdateStatus.Error)
@@ -326,15 +351,19 @@ class AppUpdateTest {
             updatesDir = updatesDir,
             currentVersionName = "3.12.3",
             transport = transport3,
-            archiveValidator = ApkArchiveValidator { "安装包损坏" },
+            archiveValidator = ApkArchiveValidator { _, _ -> UpdateIssue.INVALID_APK },
             getPreferences = { prefs },
             updatePreferences = { prefs = it(prefs) },
         )
+        transport3.textResponses[AppUpdateCoordinator.LATEST_RELEASE_API_URL] =
+            Result.success(sampleReleaseJson(release.tagName, sha256 = release.fallbackSha256!!))
+        coord3.checkForUpdates(true)
+        advanceUntilIdle()
         coord3.downloadUpdate(release)
         advanceUntilIdle()
         val err3 = coord3.status.value as? AppUpdateStatus.Error
         assertNotNull(err3)
-        assertEquals("安装包损坏", err3!!.message)
+        assertEquals(UpdateIssue.INVALID_APK, err3!!.issue)
         assertEquals(0, updatesDir.listFiles()?.size ?: 0)
     }
 
@@ -352,7 +381,7 @@ class AppUpdateTest {
             updatesDir = updatesDir,
             currentVersionName = "3.12.3",
             transport = FakeUpdateTransport(),
-            archiveValidator = ApkArchiveValidator { null },
+            archiveValidator = ApkArchiveValidator { _, _ -> null },
             getPreferences = { prefs },
             updatePreferences = { prefs = it(prefs) },
         )
@@ -375,7 +404,7 @@ class AppUpdateTest {
         updatesDir = tempFolder.newFolder("updates-${System.nanoTime()}"),
         currentVersionName = "3.12.3",
         transport = transport,
-        archiveValidator = ApkArchiveValidator { null },
+        archiveValidator = ApkArchiveValidator { _, _ -> null },
         getPreferences = getPrefs,
         updatePreferences = updatePrefs,
         nowMillis = nowMillis,

@@ -40,6 +40,8 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -463,17 +465,23 @@ class SessionManager(private val context: Context) {
         syncLiveService()
     }
 
+    private val fontImportLock = Mutex()
+
     fun importCustomTerminalFont(uri: Uri, onResult: (Result<String>) -> Unit) {
         scope.launch {
-            val res = store.importCustomFont(uri).map { (path, name) ->
-                updatePreferences {
-                    it.copy(
-                        terminalFontFamily = TerminalFontFamily.CUSTOM,
-                        customFontPath = path,
-                        customFontName = name,
-                    )
+            val res = fontImportLock.withLock {
+                store.importCustomFont(uri).map { (path, name) ->
+                    val previousPath = _preferences.value.customFontPath
+                    updatePreferences {
+                        it.copy(
+                            terminalFontFamily = TerminalFontFamily.CUSTOM,
+                            customFontPath = path,
+                            customFontName = name,
+                        )
+                    }
+                    store.pruneOldFontFiles(previousPath, path)
+                    name
                 }
-                name
             }
             withContext(Dispatchers.Main) { onResult(res) }
         }
@@ -1357,6 +1365,8 @@ class SessionManager(private val context: Context) {
     }
 
     fun checkForUpdatesIfDue() = updateManager.checkForUpdatesIfDue()
+
+    fun setPreviewUpdates(enabled: Boolean) = updateManager.setPreviewUpdates(enabled)
 
     fun checkForUpdatesManual() = updateManager.checkForUpdates(manual = true)
 

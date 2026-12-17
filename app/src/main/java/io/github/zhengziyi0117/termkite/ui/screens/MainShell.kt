@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zhengziyi0117.termkite.R
-import io.github.zhengziyi0117.termkite.data.AppReleaseInfo
 import io.github.zhengziyi0117.termkite.data.AppUpdateManager
 import io.github.zhengziyi0117.termkite.data.AppUpdateStatus
 import io.github.zhengziyi0117.termkite.data.HostProfile
@@ -97,17 +96,16 @@ fun MainShell(
     var hostTab by rememberSaveable { mutableStateOf(HostWorkspaceTab.AI) }
     var editingHost by remember { mutableStateOf<HostProfile?>(null) }
     var showKeychain by remember { mutableStateOf(false) }
-    var showUpdateSheet by remember { mutableStateOf(false) }
-    var lastUpdateRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
-    var pendingInstallApkPath by remember { mutableStateOf<String?>(null) }
-    var installPermissionDeniedHint by remember { mutableStateOf(false) }
-    var autoLaunchedInstallTag by remember { mutableStateOf<String?>(null) }
+    var showUpdateSheet by remember(preferences.previewUpdates) { mutableStateOf(false) }
+    var pendingInstallApkPath by remember(preferences.previewUpdates) { mutableStateOf<String?>(null) }
+    var installPermissionDeniedHint by remember(preferences.previewUpdates) { mutableStateOf(false) }
 
     val unknownSourcesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) {
         val apkPath = pendingInstallApkPath
-        if (AppUpdateManager.canInstallPackages(context) && apkPath != null) {
+        if (AppUpdateManager.canInstallPackages(context) && apkPath != null &&
+            (sessionManager.updateStatus.value as? AppUpdateStatus.ReadyToInstall)?.apkPath == apkPath) {
             pendingInstallApkPath = null
             installPermissionDeniedHint = false
             AppUpdateManager.launchApkInstaller(context, apkPath).onFailure {
@@ -119,6 +117,7 @@ fun MainShell(
     }
 
     fun triggerInstall(apkPath: String) {
+        if ((sessionManager.updateStatus.value as? AppUpdateStatus.ReadyToInstall)?.apkPath != apkPath) return
         if (!AppUpdateManager.canInstallPackages(context)) {
             pendingInstallApkPath = apkPath
             installPermissionDeniedHint = false
@@ -135,28 +134,10 @@ fun MainShell(
         sessionManager.checkForUpdatesIfDue()
     }
 
-    LaunchedEffect(pendingUpdatePrompt) {
-        if (pendingUpdatePrompt != null) {
-            lastUpdateRelease = pendingUpdatePrompt
+    LaunchedEffect(pendingUpdatePrompt, workspaceHostId) {
+        if (pendingUpdatePrompt != null && workspaceHostId == null) {
             installPermissionDeniedHint = false
             showUpdateSheet = true
-        }
-    }
-
-    LaunchedEffect(updateStatus, showUpdateSheet) {
-        when (val st = updateStatus) {
-            is AppUpdateStatus.UpdateAvailable -> lastUpdateRelease = st.release
-            is AppUpdateStatus.Downloading -> lastUpdateRelease = st.release
-            is AppUpdateStatus.Verifying -> lastUpdateRelease = st.release
-            is AppUpdateStatus.ReadyToInstall -> {
-                lastUpdateRelease = st.release
-                if (showUpdateSheet && autoLaunchedInstallTag != st.release.tagName) {
-                    autoLaunchedInstallTag = st.release.tagName
-                    triggerInstall(st.apkPath)
-                }
-            }
-            is AppUpdateStatus.Error -> if (st.release != null) lastUpdateRelease = st.release
-            else -> Unit
         }
     }
 
@@ -426,6 +407,7 @@ fun MainShell(
                                 onUpdatePreferences = sessionManager::updatePreferences,
                                 onImportCustomFont = sessionManager::importCustomTerminalFont,
                                 onCheckUpdates = sessionManager::checkForUpdatesManual,
+                                onPreviewUpdates = sessionManager::setPreviewUpdates,
                                 onOpenUpdateSheet = {
                                     installPermissionDeniedHint = false
                                     showUpdateSheet = true
@@ -556,11 +538,10 @@ fun MainShell(
     if (showUpdateSheet) {
         AppUpdateSheet(
             status = updateStatus,
-            fallbackRelease = lastUpdateRelease,
+            previewChannel = preferences.previewUpdates,
             installPermissionDeniedHint = installPermissionDeniedHint,
             onStartDownload = { release ->
                 installPermissionDeniedHint = false
-                autoLaunchedInstallTag = null
                 sessionManager.downloadUpdate(release)
             },
             onCancelDownload = sessionManager::cancelUpdateDownload,

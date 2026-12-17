@@ -266,21 +266,22 @@ class SecureStore(private val context: Context) {
 
     fun saveTrustedHostKeys(keys: Map<String, TrustedHostKey>) = coordinator.saveTrustedHostKeys(keys)
 
+    private val fontDirectory get() = File(context.filesDir, "fonts")
+
     fun importCustomFont(uri: Uri): Result<Pair<String, String>> = runCatching {
-        val displayName = resolveFileName(uri) ?: "custom-terminal-font.ttf"
-        val dir = File(context.filesDir, "fonts").apply { mkdirs() }
-        val ext = displayName.substringAfterLast('.', "ttf").lowercase()
-            .takeIf { it == "ttf" || it == "otf" } ?: "ttf"
-        val dest = File(dir, "user_terminal.$ext")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            dest.outputStream().use { output -> input.copyTo(output) }
-        } ?: error("Cannot read selected font file")
-        val loaded = runCatching { android.graphics.Typeface.createFromFile(dest) }.getOrNull()
-        if (loaded == null || dest.length() < 1024L) {
-            dest.delete()
-            error("所选文件不是有效的 .ttf / .otf 字体")
-        }
-        dest.absolutePath to displayName
+        val name = runCatching { resolveFileName(uri) }.getOrNull()
+        val file = context.contentResolver.openInputStream(uri)?.use { input ->
+            TerminalFontFiles.install(fontDirectory, input) { staged ->
+                // Builder has no fallback, unlike createFromFile, which may return DEFAULT.
+                runCatching { android.graphics.Typeface.Builder(staged).build() != null }.getOrDefault(false)
+            }
+        } ?: throw java.io.IOException("Font stream unavailable")
+        val fallback = "custom-font.${file.extension}"
+        file.absolutePath to TerminalFontFiles.displayName(name, fallback)
+    }
+
+    fun pruneOldFontFiles(previousPath: String?, currentPath: String) {
+        TerminalFontFiles.prune(fontDirectory, setOf(previousPath, currentPath, loadPreferences().customFontPath))
     }
 
     private fun resolveFileName(uri: Uri): String? {

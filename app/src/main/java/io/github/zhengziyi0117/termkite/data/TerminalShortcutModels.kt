@@ -10,6 +10,7 @@ enum class TerminalKeyKind {
     CTRL_CHAR,
     TEXT,
     ACTION,
+    SEQUENCE,
 }
 
 @Serializable
@@ -22,7 +23,7 @@ data class TerminalKeySpec(
     val repeatable: Boolean = false,
 )
 
-enum class TerminalKeyPresetCategory { CONTROLS, NAVIGATION, MODIFIERS, SYMBOLS, TOOLS }
+enum class TerminalKeyPresetCategory { CONTROLS, TMUX, NAVIGATION, MODIFIERS, SYMBOLS, TOOLS }
 
 data class TerminalKeyPresetGroup(
     val category: TerminalKeyPresetCategory,
@@ -79,6 +80,12 @@ object TerminalShortcutDefaults {
                 TerminalKeySpec("ctrl_u", "^U", TerminalKeyKind.CTRL_CHAR, "u"),
             ) + (1..12).map { fn ->
                 TerminalKeySpec("f$fn", "F$fn", TerminalKeyKind.VTERM_KEY, "F$fn")
+            },
+        ),
+        TerminalKeyPresetGroup(
+            category = TerminalKeyPresetCategory.TMUX,
+            keys = listOf("c", "n", "p", "d").map { key ->
+                TerminalKeySpec("tmux_$key", "^B $key", TerminalKeyKind.SEQUENCE, "Ctrl+b $key")
             },
         ),
         TerminalKeyPresetGroup(

@@ -124,7 +124,7 @@
     <string name="workspace_send_text_example">发送文本或命令（如 git status）</string>
     <string name="workspace_send_then_enter">发送后自动回车 (Enter)</string>
     <string name="workspace_shortcut_ctrl">Ctrl+键</string>
-    <string name="workspace_shortcut_editor_hint">主栏建议 ≤ 9 键以保持单行免滚，超出将自动支持横向滑动</string>
+    <string name="workspace_shortcut_editor_hint">用下方箭头调整按键顺序。终端栏放不下所有按键时，可左右滑动查看。</string>
     <string name="workspace_shortcut_editor_title">自定义终端快捷键</string>
     <string name="workspace_shortcut_extra_count">扩展栏 (第 2 页 · %1$s)</string>
     <string name="workspace_shortcut_main_count">主栏 (第 1 页 · %1$s)</string>

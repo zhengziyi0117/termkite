@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_sequence">按键序列</string>
+    <string name="shortcut_sequence_description">按键：%1$s</string>
+    <string name="shortcut_tmux_presets">tmux · Ctrl+B 前缀</string>
+    <string name="shortcut_add_enter">添加 Enter</string>
+    <string name="shortcut_add_tmux_window">添加 tmux 新窗口</string>
+    <string name="shortcut_sequence_hint">按键间用空格分隔，如 Ctrl+b c。回车需显式写 Enter。最多 16 个按键，空格键和加号键写作 Space、Plus。</string>
+    <string name="shortcut_sequence_invalid">无法识别按键或序列。示例：Ctrl+b c 或 Shift+Tab Enter。</string>
+    <string name="shortcut_confirm_reset">将两排快捷键还原为默认布局？自定义按键将被移除。</string>
+    <string name="shortcut_tmux_hint">c：新窗口 · n：下一窗口 · p：上一窗口 · d：分离会话。如果 tmux 前缀不是 Ctrl+b，可编辑序列。</string>
+</resources>

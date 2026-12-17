@@ -1,0 +1,10 @@
+<resources>
+    <string name="font_setting_title">终端字体</string>
+    <string name="font_selected">已选中</string>
+    <string name="font_importing">正在导入…</string>
+    <string name="font_use_default">恢复默认字体</string>
+    <string name="font_import_hint">支持本地 TTF 或 OTF，最大 %1$d MiB。建议选择等宽字体以保持终端列对齐。</string>
+    <string name="font_import_large">请选择不超过 %1$d MiB 的字体。当前字体未更改。</string>
+    <string name="font_import_invalid">请选择有效的 TTF 或 OTF。当前字体未更改。</string>
+    <string name="font_import_failed">未能导入该文件。当前字体未更改。</string>
+</resources>

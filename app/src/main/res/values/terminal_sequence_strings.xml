@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_sequence">Sequence</string>
+    <string name="shortcut_sequence_description">Keys: %1$s</string>
+    <string name="shortcut_tmux_presets">tmux · Ctrl+B prefix</string>
+    <string name="shortcut_add_enter">Add Enter</string>
+    <string name="shortcut_add_tmux_window">Add tmux new window</string>
+    <string name="shortcut_sequence_hint">Separate keys with spaces: Ctrl+b c. Use Enter explicitly. Up to 16 keys; Space and Plus are named keys.</string>
+    <string name="shortcut_sequence_invalid">Unrecognized key or sequence. Try Ctrl+b c, or Shift+Tab Enter.</string>
+    <string name="shortcut_confirm_reset">Replace both shortcut rows with their defaults? This removes your custom keys.</string>
+    <string name="shortcut_tmux_hint">c: new window · n: next · p: previous · d: detach. Edit a sequence if your tmux prefix is not Ctrl+b.</string>
+</resources>

@@ -2,13 +2,13 @@ package io.github.zhengziyi0117.termkite.data
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.github.zhengziyi0117.termkite.BuildConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,9 +18,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -31,194 +28,16 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-data class SemanticVersion(
-    val major: Int,
-    val minor: Int,
-    val patch: Int,
-    val preRelease: String? = null,
-) : Comparable<SemanticVersion> {
-    override fun compareTo(other: SemanticVersion): Int {
-        if (major != other.major) return major.compareTo(other.major)
-        if (minor != other.minor) return minor.compareTo(other.minor)
-        if (patch != other.patch) return patch.compareTo(other.patch)
-
-        val a = preRelease
-        val b = other.preRelease
-        if (a == null && b == null) return 0
-        if (a == null) return 1
-        if (b == null) return -1
-
-        val aParts = a.split('.')
-        val bParts = b.split('.')
-        val count = maxOf(aParts.size, bParts.size)
-        for (i in 0 until count) {
-            if (i >= aParts.size) return -1
-            if (i >= bParts.size) return 1
-            val pa = aParts[i]
-            val pb = bParts[i]
-            val na = pa.toIntOrNull()
-            val nb = pb.toIntOrNull()
-            val cmp = when {
-                na != null && nb != null -> na.compareTo(nb)
-                na != null -> -1 // numeric identifiers have lower precedence than non-numeric
-                nb != null -> 1
-                else -> pa.compareTo(pb)
-            }
-            if (cmp != 0) return cmp
-        }
-        return 0
-    }
-
-    companion object {
-        fun parse(raw: String): SemanticVersion? {
-            val trimmed = raw.trim().removePrefix("v").removePrefix("V")
-            if (trimmed.isEmpty()) return null
-            val withoutBuild = trimmed.substringBefore('+')
-            val dashIdx = withoutBuild.indexOf('-')
-            val corePart = if (dashIdx >= 0) withoutBuild.substring(0, dashIdx) else withoutBuild
-            val prePart = if (dashIdx >= 0) {
-                withoutBuild.substring(dashIdx + 1).takeIf { it.isNotBlank() }
-            } else {
-                null
-            }
-            val segments = corePart.split('.')
-            if (segments.size !in 2..3) return null
-            val major = segments[0].toIntOrNull()?.takeIf { it >= 0 } ?: return null
-            val minor = segments[1].toIntOrNull()?.takeIf { it >= 0 } ?: return null
-            val patch = if (segments.size == 3) {
-                segments[2].toIntOrNull()?.takeIf { it >= 0 } ?: return null
-            } else {
-                0
-            }
-            return SemanticVersion(major = major, minor = minor, patch = patch, preRelease = prePart)
-        }
-    }
-}
-
-fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {
-    val remote = SemanticVersion.parse(remoteTag) ?: return false
-    val current = SemanticVersion.parse(currentVersion) ?: return false
-    return remote > current
-}
-
-private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
-private val RELEASE_BODY_SHA256_REGEX = Regex(
-    """APK\s+SHA-256\*{0,2}\s*:\s*`([0-9a-fA-F]{64})`""",
-    RegexOption.IGNORE_CASE,
-)
-
-fun parseSha256File(content: String): String? {
-    val firstToken = content.trim().split(Regex("\\s+"), limit = 2).firstOrNull()?.lowercase(Locale.US)
-        ?: return null
-    return firstToken.takeIf { SHA256_HEX_REGEX.matches(it) }
-}
-
-fun extractSha256FromReleaseBody(body: String): String? {
-    val match = RELEASE_BODY_SHA256_REGEX.find(body) ?: return null
-    return match.groupValues.getOrNull(1)?.lowercase(Locale.US)?.takeIf { SHA256_HEX_REGEX.matches(it) }
-}
-
-fun formatUpdateBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 B"
-    val kb = bytes / 1024.0
-    if (kb < 1024.0) {
-        return if (bytes < 1024L) "$bytes B" else String.format(Locale.US, "%.1f KB", kb)
-    }
-    val mb = kb / 1024.0
-    return String.format(Locale.US, "%.1f MB", mb)
-}
-
-@Serializable
-data class GitHubReleaseDto(
-    @SerialName("tag_name") val tagName: String = "",
-    val name: String = "",
-    val body: String = "",
-    val draft: Boolean = false,
-    val prerelease: Boolean = false,
-    @SerialName("html_url") val htmlUrl: String = "",
-    @SerialName("published_at") val publishedAt: String = "",
-    val assets: List<GitHubReleaseAssetDto> = emptyList(),
-)
-
-@Serializable
-data class GitHubReleaseAssetDto(
-    val name: String = "",
-    val size: Long = 0L,
-    @SerialName("browser_download_url") val browserDownloadUrl: String = "",
-    @SerialName("content_type") val contentType: String = "",
-)
-
-data class AppReleaseInfo(
-    val tagName: String,
-    val versionName: String,
-    val title: String,
-    val releaseNotes: String,
-    val htmlUrl: String,
-    val publishedAt: String,
-    val apkName: String,
-    val apkDownloadUrl: String,
-    val apkSizeBytes: Long,
-    val sha256AssetUrl: String?,
-    val fallbackSha256: String?,
-)
-
-private val releaseJson = Json {
-    ignoreUnknownKeys = true
-    isLenient = true
-}
-
-fun parseReleaseInfo(jsonText: String): Result<AppReleaseInfo> = runCatching {
-    val dto = releaseJson.decodeFromString<GitHubReleaseDto>(jsonText)
-    if (dto.draft) error("发布尚处于草稿状态")
-    val tag = dto.tagName.trim()
-    if (tag.isEmpty()) error("发布版本标签为空")
-    val versionName = tag.removePrefix("v").removePrefix("V")
-
-    val apkAssets = dto.assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
-    val apkAsset = apkAssets.firstOrNull { it.name.contains("arm64", ignoreCase = true) }
-        ?: apkAssets.firstOrNull()
-        ?: error("当前版本未附带 Android APK 安装包")
-
-    val apkUrl = apkAsset.browserDownloadUrl.trim()
-    if (!apkUrl.startsWith("https://", ignoreCase = true)) {
-        error("安装包下载地址不是安全的 HTTPS 链接")
-    }
-
-    val shaAsset = dto.assets.firstOrNull { it.name.equals("${apkAsset.name}.sha256", ignoreCase = true) }
-        ?: dto.assets.firstOrNull { it.name.endsWith(".sha256", ignoreCase = true) }
-    val shaUrl = shaAsset?.browserDownloadUrl?.trim()?.takeIf {
-        it.startsWith("https://", ignoreCase = true)
-    }
-
-    val safeHtmlUrl = dto.htmlUrl.trim().takeIf {
-        it.startsWith("https://", ignoreCase = true)
-    } ?: AppUpdateCoordinator.RELEASES_PAGE_URL
-
-    AppReleaseInfo(
-        tagName = tag,
-        versionName = versionName,
-        title = dto.name.trim().ifBlank { "TermKite $tag" },
-        releaseNotes = dto.body.trim(),
-        htmlUrl = safeHtmlUrl,
-        publishedAt = dto.publishedAt.trim(),
-        apkName = apkAsset.name,
-        apkDownloadUrl = apkUrl,
-        apkSizeBytes = apkAsset.size.coerceAtLeast(0L),
-        sha256AssetUrl = shaUrl,
-        fallbackSha256 = extractSha256FromReleaseBody(dto.body),
-    )
-}
-
 sealed interface AppUpdateStatus {
     data object Idle : AppUpdateStatus
     data class Checking(val manual: Boolean) : AppUpdateStatus
     data class UpToDate(val checkedAtMillis: Long) : AppUpdateStatus
+    data object UnknownBuild : AppUpdateStatus
     data class UpdateAvailable(val release: AppReleaseInfo) : AppUpdateStatus
     data class Downloading(
         val release: AppReleaseInfo,
@@ -237,6 +56,7 @@ sealed interface AppUpdateStatus {
     data class Error(
         val message: String,
         val release: AppReleaseInfo? = null,
+        val issue: UpdateIssue = UpdateIssue.CHECK,
     ) : AppUpdateStatus
 }
 
@@ -255,8 +75,8 @@ interface UpdateTransport {
 }
 
 fun interface ApkArchiveValidator {
-    /** Returns null when the APK is valid for this app, or a human-readable error message. */
-    fun validate(apkFile: File): String?
+    /** Returns a localized rejection category, or null for a matching APK. */
+    fun validate(apkFile: File, release: AppReleaseInfo): UpdateIssue?
 }
 
 class OkHttpUpdateTransport(
@@ -380,7 +200,7 @@ class OkHttpUpdateTransport(
         if (response.isSuccessful) return
         when (response.code) {
             403, 429 -> error("GitHub API 请求受限，请稍后再试或前往 Releases 页面下载")
-            404 -> error("暂未找到正式版发布记录")
+            404 -> error("GitHub did not find the requested release or asset (HTTP 404)")
             else -> error("请求失败（HTTP ${response.code}）")
         }
     }
@@ -395,6 +215,9 @@ class AppUpdateCoordinator(
     private val getPreferences: () -> AppPreferences,
     private val updatePreferences: ((AppPreferences) -> AppPreferences) -> Unit,
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val currentVersionCode: Long = 0,
+    private val installedPreviewBuild: Long = 0,
+    private val installedSha256: () -> String? = { null },
 ) {
     private val _status = MutableStateFlow<AppUpdateStatus>(AppUpdateStatus.Idle)
     val status: StateFlow<AppUpdateStatus> = _status.asStateFlow()
@@ -403,6 +226,7 @@ class AppUpdateCoordinator(
     val pendingAutoPrompt: StateFlow<AppReleaseInfo?> = _pendingAutoPrompt.asStateFlow()
 
     private val startupChecked = AtomicBoolean(false)
+    private val cacheCleaned = AtomicBoolean(false)
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
 
@@ -418,77 +242,100 @@ class AppUpdateCoordinator(
                 }
                 if (name.endsWith(".apk", ignoreCase = true)) {
                     val verTag = name.removePrefix("TermKite-").removeSuffix(".apk")
-                    if (!isNewerVersion(verTag, currentVersionName)) {
-                        file.delete()
-                    }
+                    // Keep the verified rolling package through a restart. On a new download
+                    // the whole cache is pruned, and unused previews expire after a week.
+                    val obsolete = if (PREVIEW_CACHE_KEY.matches(verTag)) {
+                        nowMillis() - file.lastModified() > PREVIEW_CACHE_TTL_MS
+                    } else !isNewerVersion(verTag, currentVersionName)
+                    if (obsolete) file.delete()
                 }
             }
         }
     }
 
     fun checkForUpdatesIfDue() {
-        scope.launch { cleanupStaleApks() }
         if (!startupChecked.compareAndSet(false, true)) return
         val prefs = getPreferences()
         if (!prefs.autoCheckUpdates) return
-        if (nowMillis() - prefs.lastUpdateCheckAt < AUTO_CHECK_INTERVAL_MS) return
+        val elapsed = nowMillis() - maxOf(prefs.lastUpdateCheckAt, prefs.lastAutoUpdateAttemptAt)
+        if (elapsed in 0 until AUTO_CHECK_INTERVAL_MS) return
         checkForUpdates(manual = false)
     }
 
-    fun checkForUpdates(manual: Boolean) {
-        val current = _status.value
-        if (current is AppUpdateStatus.Checking ||
-            current is AppUpdateStatus.Downloading ||
-            current is AppUpdateStatus.Verifying
-        ) {
-            return
-        }
-        if (checkJob?.isActive == true) return
+    /** Do not retarget an in-flight check, download or verification. UI disables the same switch. */
+    @Synchronized
+    fun setPreviewUpdates(enabled: Boolean) {
+        if (_status.value.busy || checkJob?.isActive == true || downloadJob?.isCompleted == false) return
+        if (getPreferences().previewUpdates == enabled) return
+        _pendingAutoPrompt.value = null
+        _status.value = AppUpdateStatus.Idle
+        updatePreferences { it.copy(previewUpdates = enabled, lastUpdateCheckAt = 0L, lastAutoUpdateAttemptAt = 0L) }
+    }
 
+    private val AppUpdateStatus.busy: Boolean
+        get() = this is AppUpdateStatus.Checking || this is AppUpdateStatus.Downloading || this is AppUpdateStatus.Verifying
+
+    @Synchronized
+    fun checkForUpdates(manual: Boolean) {
+        if (_status.value.busy || checkJob?.isActive == true || downloadJob?.isCompleted == false) return
+        val preview = getPreferences().previewUpdates
+        _pendingAutoPrompt.value = null
+        _status.value = AppUpdateStatus.Checking(manual)
         checkJob = scope.launch {
-            if (manual) {
-                _status.value = AppUpdateStatus.Checking(manual = true)
+            if (!manual) updatePreferences { it.copy(lastAutoUpdateAttemptAt = nowMillis()) }
+            if (cacheCleaned.compareAndSet(false, true)) cleanupStaleApks()
+            var issue = UpdateIssue.CHECK
+            val result = runCatching {
+                val json = transport.fetchText(
+                    if (preview) PREVIEW_RELEASE_API_URL else LATEST_RELEASE_API_URL,
+                    "application/vnd.github+json", MAX_RELEASE_JSON_BYTES,
+                ).getOrThrow()
+                issue = UpdateIssue.METADATA
+                val release = parseReleaseInfo(json, preview).getOrThrow()
+                release to release.compareWithInstalled(
+                    currentVersionName, currentVersionCode, installedPreviewBuild, installedSha256,
+                )
             }
-            val textResult = transport.fetchText(
-                url = LATEST_RELEASE_API_URL,
-                acceptHeader = "application/vnd.github+json",
-                maxBytes = MAX_RELEASE_JSON_BYTES,
-            )
-            val jsonText = textResult.getOrElse { err ->
-                if (manual) {
-                    _status.value = AppUpdateStatus.Error(err.message ?: "检查更新失败")
-                }
+            if (getPreferences().previewUpdates != preview) return@launch
+            val (release, decision) = result.getOrElse {
+                if (it is CancellationException) throw it
+                _status.value = if (manual) AppUpdateStatus.Error(it.message ?: "Update check failed", issue = issue) else AppUpdateStatus.Idle
                 return@launch
             }
-
             val checkedAt = nowMillis()
             updatePreferences { it.copy(lastUpdateCheckAt = checkedAt) }
-
-            val release = parseReleaseInfo(jsonText).getOrElse { err ->
-                if (manual) {
-                    _status.value = AppUpdateStatus.Error(err.message ?: "解析版本信息失败")
+            when (decision) {
+                UpdateDecision.NEWER -> {
+                    _status.value = AppUpdateStatus.UpdateAvailable(release)
+                    val prefs = getPreferences()
+                    if (!manual && prefs.autoCheckUpdates && release.identity != prefs.ignoredUpdateTag &&
+                        release.identity != prefs.lastPromptedUpdateKey) {
+                        updatePreferences { it.copy(lastPromptedUpdateKey = release.identity) }
+                        _pendingAutoPrompt.value = release
+                    }
                 }
-                return@launch
-            }
-
-            if (isNewerVersion(release.tagName, currentVersionName)) {
-                _status.value = AppUpdateStatus.UpdateAvailable(release)
-                if (!manual && release.tagName != getPreferences().ignoredUpdateTag) {
-                    _pendingAutoPrompt.value = release
-                }
-            } else {
-                _status.value = if (manual) AppUpdateStatus.UpToDate(checkedAt) else AppUpdateStatus.Idle
+                UpdateDecision.NO_UPDATE -> _status.value = if (manual) AppUpdateStatus.UpToDate(checkedAt) else AppUpdateStatus.Idle
+                UpdateDecision.UNKNOWN_BUILD -> _status.value = if (manual) AppUpdateStatus.UnknownBuild else AppUpdateStatus.Idle
             }
         }
     }
 
+    @Synchronized
     fun downloadUpdate(release: AppReleaseInfo) {
         val current = _status.value
-        if (current is AppUpdateStatus.Downloading || current is AppUpdateStatus.Verifying) return
-        if (downloadJob?.isActive == true) return
+        if ((release.previewBuild != null) != getPreferences().previewUpdates) return
+        val offered = when (current) {
+            is AppUpdateStatus.UpdateAvailable -> current.release
+            is AppUpdateStatus.ReadyToInstall -> current.release
+            is AppUpdateStatus.Error -> current.release
+            else -> null
+        }
+        if (offered != release) return // stale sheet, unverified offer, or wrong channel
+        if (downloadJob?.isCompleted == false) return
 
+        _status.value = AppUpdateStatus.Downloading(release, 0L, release.apkSizeBytes)
         downloadJob = scope.launch {
-            val safeTag = sanitizeTag(release.tagName)
+            val safeTag = sanitizeTag(release.identity)
             val targetFile = File(updatesDir, "TermKite-$safeTag.apk")
             val partFile = File(updatesDir, "TermKite-$safeTag.apk.part")
 
@@ -501,17 +348,20 @@ class AppUpdateCoordinator(
                 )
 
                 val expectedSha256 = resolveExpectedSha256(release).getOrElse { err ->
+                    currentCoroutineContext().ensureActive()
                     _status.value = AppUpdateStatus.Error(
                         message = err.message ?: "校验文件下载失败，已取消安装",
+                        issue = UpdateIssue.CHECKSUM,
                         release = release,
                     )
                     return@launch
                 }
 
+                currentCoroutineContext().ensureActive()
                 // Reuse cached APK only if its SHA-256 matches and the package archive passes validation.
-                if (targetFile.isFile && expectedSha256 != null) {
+                if (targetFile.isFile) {
                     val cachedSha = computeFileSha256(targetFile)
-                    if (cachedSha == expectedSha256 && archiveValidator.validate(targetFile) == null) {
+                    if (cachedSha == expectedSha256 && archiveValidator.validate(targetFile, release) == null) {
                         _status.value = AppUpdateStatus.ReadyToInstall(
                             release = release,
                             apkPath = targetFile.absolutePath,
@@ -534,35 +384,41 @@ class AppUpdateCoordinator(
                         totalBytes = effectiveTotal,
                     )
                 }.getOrElse { err ->
+                    currentCoroutineContext().ensureActive()
                     partFile.delete()
                     _status.value = AppUpdateStatus.Error(
                         message = err.message ?: "安装包下载失败",
+                        issue = UpdateIssue.DOWNLOAD,
                         release = release,
                     )
                     return@launch
                 }
 
+                currentCoroutineContext().ensureActive()
                 _status.value = AppUpdateStatus.Verifying(release)
 
-                if (expectedSha256 != null && dlResult.sha256Hex != expectedSha256) {
+                if (dlResult.sha256Hex != expectedSha256) {
                     partFile.delete()
                     _status.value = AppUpdateStatus.Error(
                         message = "安装包 SHA-256 校验失败，已取消安装",
+                        issue = UpdateIssue.CHECKSUM,
                         release = release,
                     )
                     return@launch
                 }
 
-                val archiveError = archiveValidator.validate(partFile)
+                val archiveError = archiveValidator.validate(partFile, release)
                 if (archiveError != null) {
                     partFile.delete()
                     _status.value = AppUpdateStatus.Error(
-                        message = archiveError,
+                        message = archiveError.name,
+                        issue = archiveError,
                         release = release,
                     )
                     return@launch
                 }
 
+                currentCoroutineContext().ensureActive()
                 if (targetFile.exists()) {
                     targetFile.delete()
                 }
@@ -570,6 +426,7 @@ class AppUpdateCoordinator(
                     partFile.delete()
                     _status.value = AppUpdateStatus.Error(
                         message = "无法保存校验后的安装包",
+                        issue = UpdateIssue.STORAGE,
                         release = release,
                     )
                     return@launch
@@ -582,34 +439,35 @@ class AppUpdateCoordinator(
                 )
             } catch (ce: CancellationException) {
                 partFile.delete()
-                _status.value = AppUpdateStatus.UpdateAvailable(release)
                 throw ce
             } catch (t: Throwable) {
                 partFile.delete()
                 _status.value = AppUpdateStatus.Error(
                     message = t.message ?: "更新过程中出现异常",
+                    issue = UpdateIssue.DOWNLOAD,
                     release = release,
                 )
             }
         }
     }
 
+    @Synchronized
     fun cancelDownload() {
-        val currentRelease = when (val st = _status.value) {
+        val job = downloadJob ?: return
+        val release = when (val st = _status.value) {
             is AppUpdateStatus.Downloading -> st.release
             is AppUpdateStatus.Verifying -> st.release
-            else -> null
+            else -> return
         }
-        downloadJob?.cancel()
-        downloadJob = null
-        runCatching {
-            updatesDir.listFiles()?.filter { it.name.endsWith(".part", ignoreCase = true) }?.forEach { it.delete() }
+        job.invokeOnCompletion {
+            synchronized(this) {
+                if (downloadJob === job && job.isCancelled) {
+                    File(updatesDir, "TermKite-${sanitizeTag(release.identity)}.apk.part").delete()
+                    _status.value = AppUpdateStatus.UpdateAvailable(release)
+                }
+            }
         }
-        _status.value = if (currentRelease != null) {
-            AppUpdateStatus.UpdateAvailable(currentRelease)
-        } else {
-            AppUpdateStatus.Idle
-        }
+        job.cancel()
     }
 
     fun dismissAutoPrompt() {
@@ -621,7 +479,7 @@ class AppUpdateCoordinator(
         _pendingAutoPrompt.value = null
     }
 
-    private suspend fun resolveExpectedSha256(release: AppReleaseInfo): Result<String?> {
+    private suspend fun resolveExpectedSha256(release: AppReleaseInfo): Result<String> {
         val url = release.sha256AssetUrl
         if (url != null) {
             val text = transport.fetchText(
@@ -633,9 +491,13 @@ class AppUpdateCoordinator(
             }
             val parsed = parseSha256File(text)
                 ?: return Result.failure(IllegalStateException("校验文件格式无效，已取消安装"))
+            if (release.fallbackSha256 != null && release.fallbackSha256 != parsed) {
+                return Result.failure(IllegalStateException("Release checksum changed; check for updates again"))
+            }
             return Result.success(parsed)
         }
-        return Result.success(release.fallbackSha256)
+        return release.fallbackSha256?.let { Result.success(it) }
+            ?: Result.failure(IllegalStateException("No APK checksum is available"))
     }
 
     private fun cleanDirectoryExcept(dir: File, keepFile: File?) {
@@ -651,22 +513,15 @@ class AppUpdateCoordinator(
     private fun sanitizeTag(tag: String): String =
         tag.replace(Regex("[^a-zA-Z0-9._-]"), "_")
 
-    private fun computeFileSha256(file: File): String? = runCatching {
-        val digest = MessageDigest.getInstance("SHA-256")
-        FileInputStream(file).use { input ->
-            val buf = ByteArray(16 * 1024)
-            while (true) {
-                val read = input.read(buf)
-                if (read < 0) break
-                if (read > 0) digest.update(buf, 0, read)
-            }
-        }
-        digest.digest().joinToString("") { "%02x".format(it) }
-    }.getOrNull()
-
     companion object {
+        private val PREVIEW_CACHE_KEY = Regex("preview-[1-9][0-9]*-[0-9a-f]{64}")
+        private const val PREVIEW_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000
         const val LATEST_RELEASE_API_URL =
             "https://api.github.com/repos/zhengziyi0117/termkite/releases/latest"
+        const val PREVIEW_RELEASE_API_URL =
+            "https://api.github.com/repos/zhengziyi0117/termkite/releases/tags/preview"
+        const val PREVIEW_PAGE_URL =
+            "https://github.com/zhengziyi0117/termkite/releases/tag/preview"
         const val RELEASES_PAGE_URL =
             "https://github.com/zhengziyi0117/termkite/releases/latest"
         const val AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
@@ -683,14 +538,16 @@ class AppUpdateManager(
 ) {
     private val appContext = context.applicationContext
 
+    private val installedSha256 by lazy { computeFileSha256(File(appContext.applicationInfo.sourceDir)) }
     private val coordinator = AppUpdateCoordinator(
         scope = scope,
         updatesDir = File(appContext.cacheDir, "updates"),
         currentVersionName = BuildConfig.VERSION_NAME,
         transport = OkHttpUpdateTransport("TermKite/${BuildConfig.VERSION_NAME}"),
-        archiveValidator = ApkArchiveValidator { apkFile ->
-            validateApkArchive(appContext, apkFile)
-        },
+        archiveValidator = ApkArchiveValidator { apkFile, release -> validateUpdateArchive(appContext, apkFile, release) },
+        currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
+        installedPreviewBuild = BuildConfig.PREVIEW_BUILD,
+        installedSha256 = { installedSha256 },
         getPreferences = getPreferences,
         updatePreferences = updatePreferences,
     )
@@ -698,6 +555,7 @@ class AppUpdateManager(
     val status: StateFlow<AppUpdateStatus> = coordinator.status
     val pendingAutoPrompt: StateFlow<AppReleaseInfo?> = coordinator.pendingAutoPrompt
 
+    fun setPreviewUpdates(enabled: Boolean) = coordinator.setPreviewUpdates(enabled)
     fun checkForUpdatesIfDue() = coordinator.checkForUpdatesIfDue()
     fun checkForUpdates(manual: Boolean) = coordinator.checkForUpdates(manual)
     fun downloadUpdate(release: AppReleaseInfo) = coordinator.downloadUpdate(release)
@@ -729,25 +587,18 @@ class AppUpdateManager(
             }
             context.startActivity(intent)
         }
-
-        private fun validateApkArchive(context: Context, apkFile: File): String? {
-            val pm = context.packageManager
-            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getPackageArchiveInfo(
-                    apkFile.absolutePath,
-                    PackageManager.PackageInfoFlags.of(0L),
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
-            }
-            if (info == null) {
-                return "安装包解析失败，文件可能已损坏"
-            }
-            if (info.packageName != context.packageName) {
-                return "安装包包名不匹配（${info.packageName}）"
-            }
-            return null
-        }
     }
 }
+
+private fun computeFileSha256(file: File): String? = runCatching {
+    val digest = MessageDigest.getInstance("SHA-256")
+    FileInputStream(file).use { input ->
+        val buf = ByteArray(16 * 1024)
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            if (read > 0) digest.update(buf, 0, read)
+        }
+    }
+    digest.digest().joinToString("") { "%02x".format(it) }
+}.getOrNull()

@@ -21,6 +21,9 @@
         android:theme="@style/Theme.TermKite"
         android:enableOnBackInvokedCallback="true">
 
+        <meta-data android:name="io.github.zhengziyi0117.termkite.PREVIEW_BUILD"
+            android:value="${termkitePreviewBuild}" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

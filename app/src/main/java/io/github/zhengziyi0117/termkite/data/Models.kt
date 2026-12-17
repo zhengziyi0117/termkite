@@ -106,8 +106,11 @@ data class AppPreferences(
     val defaultAiPermissionMode: AiPermissionMode = AiPermissionMode.YOLO,
     val defaultAiContinueLast: Boolean = false,
     val autoCheckUpdates: Boolean = true,
+    val previewUpdates: Boolean = false,
+    val lastPromptedUpdateKey: String = "",
     val ignoredUpdateTag: String = "",
     val lastUpdateCheckAt: Long = 0L,
+    val lastAutoUpdateAttemptAt: Long = 0L,
 )
 
 data class ActiveSession(

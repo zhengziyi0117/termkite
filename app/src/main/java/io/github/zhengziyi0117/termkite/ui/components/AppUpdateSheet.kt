@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +34,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +46,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.zhengziyi0117.termkite.R
-import io.github.zhengziyi0117.termkite.BuildConfig
+import io.github.zhengziyi0117.termkite.data.installedBuildLabel
 import io.github.zhengziyi0117.termkite.data.AppReleaseInfo
 import io.github.zhengziyi0117.termkite.data.AppUpdateCoordinator
 import io.github.zhengziyi0117.termkite.data.AppUpdateStatus
@@ -54,7 +57,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AppUpdateSheet(
     status: AppUpdateStatus,
-    fallbackRelease: AppReleaseInfo?,
+    previewChannel: Boolean,
     installPermissionDeniedHint: Boolean,
     onStartDownload: (AppReleaseInfo) -> Unit,
     onCancelDownload: () -> Unit,
@@ -72,9 +75,11 @@ fun AppUpdateSheet(
         is AppUpdateStatus.Downloading -> status.release
         is AppUpdateStatus.Verifying -> status.release
         is AppUpdateStatus.ReadyToInstall -> status.release
-        is AppUpdateStatus.Error -> status.release ?: fallbackRelease
-        else -> fallbackRelease
+        is AppUpdateStatus.Error -> status.release
+        else -> null
     }
+
+    var showNotes by rememberSaveable(release?.identity) { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -85,6 +90,7 @@ fun AppUpdateSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -97,19 +103,19 @@ fun AppUpdateSheet(
             )
 
             Text(
-                text = if (release != null) stringResource(R.string.home_update_found, release.tagName) else stringResource(R.string.home_app_updates),
+                text = if (release != null) stringResource(R.string.home_update_found, release.displayVersion) else stringResource(R.string.home_app_updates),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = cs.onSurface,
             )
 
             if (release != null) {
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     UpdateMetaPill(
-                        text = "v${BuildConfig.VERSION_NAME} → ${release.tagName}",
+                        text = "${installedBuildLabel()} → ${release.displayVersion}",
                         containerColor = cs.secondaryContainer,
                         contentColor = cs.onSecondaryContainer,
                     )
@@ -123,25 +129,16 @@ fun AppUpdateSheet(
                 }
 
                 if (release.releaseNotes.isNotBlank()) {
-                    Surface(
-                        color = cs.surfaceContainer,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(14.dp),
-                        ) {
-                            Text(
-                                text = release.releaseNotes,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                            )
-                        }
+                    TextButton(onClick = { showNotes = !showNotes }) {
+                        Text(stringResource(if (showNotes) R.string.update_hide_notes else R.string.update_show_notes))
+                    }
+                    if (showNotes) Surface(color = cs.surfaceContainer, shape = RoundedCornerShape(16.dp)) {
+                        Text(
+                            text = release.releaseNotes,
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
                     }
                 }
 
@@ -268,7 +265,7 @@ fun AppUpdateSheet(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = status.message,
+                                text = stringResource(status.issue.text),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onErrorContainer,
                             )
@@ -290,13 +287,13 @@ fun AppUpdateSheet(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text(stringResource(R.string.home_download_install))
+                        Text(stringResource(R.string.update_download_only))
                     }
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        TextButton(onClick = { onIgnoreVersion(status.release.tagName) }) {
+                        TextButton(onClick = { onIgnoreVersion(status.release.identity) }) {
                             Text(stringResource(R.string.home_skip_version))
                         }
                         TextButton(onClick = { onOpenReleasesPage(status.release.htmlUrl) }) {
@@ -380,7 +377,7 @@ fun AppUpdateSheet(
                     ) {
                         TextButton(
                             onClick = {
-                                onOpenReleasesPage(release?.htmlUrl ?: AppUpdateCoordinator.RELEASES_PAGE_URL)
+                                onOpenReleasesPage(release?.htmlUrl ?: if (previewChannel) AppUpdateCoordinator.PREVIEW_PAGE_URL else AppUpdateCoordinator.RELEASES_PAGE_URL)
                             },
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))

@@ -1,8 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,16 +27,14 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
@@ -47,15 +42,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.R
@@ -63,12 +58,6 @@ import io.github.zhengziyi0117.termkite.data.TerminalKeyKind
 import io.github.zhengziyi0117.termkite.data.TerminalKeyPresetCategory
 import io.github.zhengziyi0117.termkite.data.TerminalKeySpec
 import io.github.zhengziyi0117.termkite.data.TerminalShortcutDefaults
-
-private enum class CustomKeyEditorKind(val labelRes: Int) {
-    TEXT(R.string.workspace_shortcut_text),
-    CTRL(R.string.workspace_shortcut_ctrl),
-    SPECIAL(R.string.workspace_shortcut_special),
-}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -84,19 +73,18 @@ fun TerminalShortcutEditorSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
 
-    var selectedPage by remember { mutableIntStateOf(0) }
-    var editingIndex by remember { mutableStateOf<Int?>(null) }
-    var showCreateDialog by remember { mutableStateOf(false) }
+    var selectedPage by rememberSaveable { mutableIntStateOf(0) }
+    var editingIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
 
-    val resolvedPrimary = primaryKeys.ifEmpty { TerminalShortcutDefaults.defaultPrimaryKeys }
-    val resolvedSecondary = secondaryKeys.ifEmpty { TerminalShortcutDefaults.defaultSecondaryKeys }
-    val activeKeys = if (selectedPage == 0) resolvedPrimary else resolvedSecondary
+    val activeKeys = if (selectedPage == 0) primaryKeys else secondaryKeys
 
     fun updateActiveKeys(next: List<TerminalKeySpec>) {
         if (selectedPage == 0) {
-            onSaveKeys(next, resolvedSecondary)
+            onSaveKeys(next, secondaryKeys)
         } else {
-            onSaveKeys(resolvedPrimary, next)
+            onSaveKeys(primaryKeys, next)
         }
     }
 
@@ -133,12 +121,7 @@ fun TerminalShortcutEditorSheet(
                         )
                     }
                     TextButton(
-                        onClick = {
-                            onSaveKeys(
-                                TerminalShortcutDefaults.defaultPrimaryKeys,
-                                TerminalShortcutDefaults.defaultSecondaryKeys,
-                            )
-                        },
+                        onClick = { confirmReset = true },
                     ) {
                         Icon(
                             Icons.Rounded.RestartAlt,
@@ -154,8 +137,8 @@ fun TerminalShortcutEditorSheet(
             item(key = "page_switch") {
                 ExpressiveSegmentedGroup(
                     options = listOf(
-                        SegmentedOption(0, stringResource(R.string.workspace_shortcut_main_count, resolvedPrimary.size)),
-                        SegmentedOption(1, stringResource(R.string.workspace_shortcut_extra_count, resolvedSecondary.size)),
+                        SegmentedOption(0, stringResource(R.string.workspace_shortcut_main_count, primaryKeys.size)),
+                        SegmentedOption(1, stringResource(R.string.workspace_shortcut_extra_count, secondaryKeys.size)),
                     ),
                     selected = selectedPage,
                     onSelect = { selectedPage = it },
@@ -177,6 +160,20 @@ fun TerminalShortcutEditorSheet(
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.workspace_add_shortcut))
+                }
+            }
+
+            item(key = "quick_keys") {
+                val enter = TerminalShortcutDefaults.presetGroups.first().keys.first { it.id == "enter" }
+                val tmux = TerminalShortcutDefaults.presetGroups.first { it.category == TerminalKeyPresetCategory.TMUX }.keys.first()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((key, title) in listOf(enter to R.string.shortcut_add_enter, tmux to R.string.shortcut_add_tmux_window)) {
+                        AssistChip(
+                            onClick = { updateActiveKeys(activeKeys + key.copy(id = java.util.UUID.randomUUID().toString())) },
+                            label = { Text(stringResource(title)) },
+                            enabled = activeKeys.none { it.kind == key.kind && it.value == key.value },
+                        )
+                    }
                 }
             }
 
@@ -236,7 +233,7 @@ fun TerminalShortcutEditorSheet(
                             )
                         }
 
-                        if (spec.kind == TerminalKeyKind.TEXT || spec.kind == TerminalKeyKind.CTRL_CHAR) {
+                        if (spec.kind !in setOf(TerminalKeyKind.MODIFIER, TerminalKeyKind.ACTION)) {
                             ExpressiveIconButton(
                                 icon = Icons.Rounded.Edit,
                                 contentDescription = stringResource(R.string.workspace_edit_key, localizedTerminalKeyLabel(spec)),
@@ -286,14 +283,9 @@ fun TerminalShortcutEditorSheet(
                             contentDescription = stringResource(R.string.workspace_remove_key, localizedTerminalKeyLabel(spec)),
                             size = 34.dp,
                             iconSize = 17.dp,
-                            enabled = activeKeys.size > 1,
                             contentColor = cs.error,
                             onClick = {
-                                if (activeKeys.size > 1) {
-                                    val mutable = activeKeys.toMutableList()
-                                    mutable.removeAt(idx)
-                                    updateActiveKeys(mutable)
-                                }
+                                updateActiveKeys(activeKeys.filterIndexed { index, _ -> index != idx })
                             },
                         )
                     }
@@ -318,6 +310,7 @@ fun TerminalShortcutEditorSheet(
                         Text(
                             text = stringResource(
                                 when (group.category) {
+                                    TerminalKeyPresetCategory.TMUX -> R.string.shortcut_tmux_presets
                                     TerminalKeyPresetCategory.CONTROLS -> R.string.workspace_preset_controls
                                     TerminalKeyPresetCategory.NAVIGATION -> R.string.workspace_preset_navigation
                                     TerminalKeyPresetCategory.MODIFIERS -> R.string.workspace_preset_modifiers
@@ -329,6 +322,13 @@ fun TerminalShortcutEditorSheet(
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.padding(start = 4.dp),
                         )
+                        if (group.category == TerminalKeyPresetCategory.TMUX) {
+                            Text(
+                                stringResource(R.string.shortcut_tmux_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -336,7 +336,7 @@ fun TerminalShortcutEditorSheet(
                             group.keys.forEach { preset ->
                                 val alreadyPresent = activeKeys.any {
                                     it.kind == preset.kind &&
-                                        it.value.equals(preset.value, ignoreCase = preset.kind != TerminalKeyKind.TEXT)
+                                        it.value.equals(preset.value, ignoreCase = preset.kind !in setOf(TerminalKeyKind.TEXT, TerminalKeyKind.SEQUENCE))
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
@@ -344,7 +344,7 @@ fun TerminalShortcutEditorSheet(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable {
-                                            val suffix = System.nanoTime().toString().takeLast(5)
+                                            val suffix = java.util.UUID.randomUUID().toString()
                                             updateActiveKeys(
                                                 activeKeys + preset.copy(id = "${preset.id}_$suffix"),
                                             )
@@ -372,6 +372,23 @@ fun TerminalShortcutEditorSheet(
         }
     }
 
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text(stringResource(R.string.workspace_restore_defaults)) },
+            text = { Text(stringResource(R.string.shortcut_confirm_reset)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onSaveKeys(TerminalShortcutDefaults.defaultPrimaryKeys, TerminalShortcutDefaults.defaultSecondaryKeys)
+                    confirmReset = false
+                }) { Text(stringResource(R.string.workspace_restore_defaults)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.workspace_cancel)) }
+            },
+        )
+    }
+
     if (showCreateDialog) {
         val editingSpec = editingIndex?.let { activeKeys.getOrNull(it) }
         CustomShortcutDialog(
@@ -394,211 +411,4 @@ fun TerminalShortcutEditorSheet(
             },
         )
     }
-}
-
-@Composable
-private fun CustomShortcutDialog(
-    initial: TerminalKeySpec?,
-    onDismiss: () -> Unit,
-    onConfirm: (TerminalKeySpec) -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val initialKind = when (initial?.kind) {
-        TerminalKeyKind.CTRL_CHAR -> CustomKeyEditorKind.CTRL
-        TerminalKeyKind.VTERM_KEY -> CustomKeyEditorKind.SPECIAL
-        else -> CustomKeyEditorKind.TEXT
-    }
-    var kind by remember { mutableStateOf(initialKind) }
-    var label by remember { mutableStateOf(initial?.label.orEmpty()) }
-    var textValue by remember {
-        mutableStateOf(
-            if (initial?.kind == TerminalKeyKind.TEXT) initial.value else "",
-        )
-    }
-    var ctrlChar by remember {
-        mutableStateOf(
-            if (initial?.kind == TerminalKeyKind.CTRL_CHAR) initial.value else "c",
-        )
-    }
-    var specialKey by remember {
-        mutableStateOf(
-            if (initial?.kind == TerminalKeyKind.VTERM_KEY) initial.value else "ESCAPE",
-        )
-    }
-    var sendEnter by remember { mutableStateOf(initial?.sendEnter == true) }
-
-    val canSave = when (kind) {
-        CustomKeyEditorKind.TEXT -> textValue.isNotEmpty() && label.trim().isNotEmpty()
-        CustomKeyEditorKind.CTRL -> ctrlChar.trim().isNotEmpty()
-        CustomKeyEditorKind.SPECIAL -> specialKey.isNotEmpty()
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial != null) stringResource(R.string.workspace_edit_shortcut) else stringResource(R.string.workspace_add_shortcut)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ExpressiveSegmentedGroup(
-                    options = CustomKeyEditorKind.entries.map { SegmentedOption(it, stringResource(it.labelRes)) },
-                    selected = kind,
-                    onSelect = { selectedKind ->
-                        kind = selectedKind
-                        if (label.isBlank() && selectedKind == CustomKeyEditorKind.SPECIAL) {
-                            label = TerminalShortcutDefaults.specialVTermOptions
-                                .firstOrNull { it.first == specialKey }?.second ?: specialKey
-                        }
-                    },
-                )
-
-                when (kind) {
-                    CustomKeyEditorKind.TEXT -> {
-                        OutlinedTextField(
-                            value = label,
-                            onValueChange = { if (it.length <= 12) label = it },
-                            label = { Text(stringResource(R.string.workspace_key_label_example)) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = textValue,
-                            onValueChange = {
-                                textValue = it
-                                if (label.isBlank() && it.length <= 6) {
-                                    label = it
-                                }
-                            },
-                            label = { Text(stringResource(R.string.workspace_send_text_example)) },
-                            singleLine = false,
-                            maxLines = 3,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { sendEnter = !sendEnter }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.workspace_send_then_enter),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = cs.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Switch(checked = sendEnter, onCheckedChange = { sendEnter = it })
-                        }
-                    }
-
-                    CustomKeyEditorKind.CTRL -> {
-                        OutlinedTextField(
-                            value = ctrlChar,
-                            onValueChange = { next ->
-                                val filtered = next.filter { !it.isWhitespace() }.take(1)
-                                ctrlChar = filtered
-                                if (filtered.isNotEmpty()) {
-                                    label = "^${filtered.uppercase()}"
-                                }
-                            },
-                            label = { Text(stringResource(R.string.workspace_ctrl_example)) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OutlinedTextField(
-                            value = label,
-                            onValueChange = { if (it.length <= 10) label = it },
-                            label = { Text(stringResource(R.string.workspace_key_label)) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    CustomKeyEditorKind.SPECIAL -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            TerminalShortcutDefaults.specialVTermOptions.forEach { (code, optLabel) ->
-                                val selected = specialKey == code
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            specialKey = code
-                                            label = optLabel
-                                        },
-                                ) {
-                                    Text(
-                                        text = optLabel,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) cs.onPrimaryContainer else cs.onSurface,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    )
-                                }
-                            }
-                        }
-                        OutlinedTextField(
-                            value = label,
-                            onValueChange = { if (it.length <= 10) label = it },
-                            label = { Text(stringResource(R.string.workspace_key_label)) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = canSave,
-                onClick = {
-                    val id = initial?.id ?: "custom_${System.currentTimeMillis()}"
-                    val created = when (kind) {
-                        CustomKeyEditorKind.TEXT -> TerminalKeySpec(
-                            id = id,
-                            label = label.trim(),
-                            kind = TerminalKeyKind.TEXT,
-                            value = textValue,
-                            sendEnter = sendEnter,
-                        )
-                        CustomKeyEditorKind.CTRL -> {
-                            val ch = ctrlChar.trim().lowercase().take(1)
-                            TerminalKeySpec(
-                                id = id,
-                                label = label.trim().ifEmpty { "^${ch.uppercase()}" },
-                                kind = TerminalKeyKind.CTRL_CHAR,
-                                value = ch,
-                            )
-                        }
-                        CustomKeyEditorKind.SPECIAL -> TerminalKeySpec(
-                            id = id,
-                            label = label.trim().ifEmpty { specialKey },
-                            kind = TerminalKeyKind.VTERM_KEY,
-                            value = specialKey,
-                            repeatable = specialKey in setOf("UP", "DOWN", "LEFT", "RIGHT", "HOME", "END", "PAGEUP", "PAGEDOWN", "DEL"),
-                        )
-                    }
-                    onConfirm(created)
-                },
-            ) {
-                Text(stringResource(R.string.workspace_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.workspace_cancel))
-            }
-        },
-    )
 }

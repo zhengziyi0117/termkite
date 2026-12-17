@@ -106,7 +106,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             channel=stable
           fi
-          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace -Ptermkite.channel="$channel"
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace -Ptermkite.channel="$channel" -Ptermkite.previewBuild="$GITHUB_RUN_NUMBER"
 
       - name: Sign APK with TermKite preview keystore
         env:
@@ -176,6 +176,8 @@ jobs:
             tag="preview"
             notes="$(cat <<EOF
           Rolling native Android ARM64 preview built from \`main\` (v${app_version}, versionCode ${app_code}, commit \`${short_sha}\`, build #${GITHUB_RUN_NUMBER}).
+
+          <!-- termkite-preview-v1 {"version":"${app_version}","code":${app_code},"run":${GITHUB_RUN_NUMBER}} -->
 
           - **Architecture**: Pure Kotlin + Jetpack Compose Material 3 + ConnectBot \`termlib\` + Rust (\`russh\`)
           - **APK Size**: \`${apk_size}\`

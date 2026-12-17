@@ -1,0 +1,10 @@
+<resources>
+    <string name="font_setting_title">Terminal font</string>
+    <string name="font_selected">Selected</string>
+    <string name="font_importing">Importing…</string>
+    <string name="font_use_default">Use default font</string>
+    <string name="font_import_hint">Import a local TTF or OTF, up to %1$d MiB. Monospaced fonts keep terminal columns aligned.</string>
+    <string name="font_import_large">Choose a font no larger than %1$d MiB. Your current font is unchanged.</string>
+    <string name="font_import_invalid">Choose a valid TTF or OTF. Your current font is unchanged.</string>
+    <string name="font_import_failed">Could not import this file. Your current font is unchanged.</string>
+</resources>

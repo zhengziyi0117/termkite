@@ -1,7 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
 import android.content.Intent
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -34,7 +33,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FormatSize
@@ -43,23 +41,20 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScreenLockPortrait
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,30 +70,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.zhengziyi0117.termkite.BuildConfig
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.AppThemeMode
 import io.github.zhengziyi0117.termkite.data.AppUpdateStatus
 import io.github.zhengziyi0117.termkite.data.CursorStyle
-import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
-import io.github.zhengziyi0117.termkite.data.formatUpdateBytes
+import io.github.zhengziyi0117.termkite.ui.components.loadTerminalTypeface
 import io.github.zhengziyi0117.termkite.service.SshForegroundService
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
-import io.github.zhengziyi0117.termkite.ui.components.ExpressiveLoadingIndicator
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSectionHeader
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSegmentedGroup
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
-import io.github.zhengziyi0117.termkite.ui.components.ExpressiveWavyProgress
 import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
 import io.github.zhengziyi0117.termkite.ui.components.TerminalShortcutEditorSheet
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalTheme
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
-import java.io.File
 import java.util.Locale
 
 @Composable
@@ -108,6 +98,7 @@ fun SettingsScreen(
     onUpdatePreferences: ((AppPreferences) -> AppPreferences) -> Unit,
     onImportCustomFont: (Uri, (Result<String>) -> Unit) -> Unit,
     onCheckUpdates: () -> Unit,
+    onPreviewUpdates: (Boolean) -> Unit,
     onOpenUpdateSheet: () -> Unit,
     onCancelUpdateDownload: () -> Unit,
     onInstallUpdate: (String) -> Unit,
@@ -115,6 +106,7 @@ fun SettingsScreen(
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
     val hasDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    var fontImporting by remember { mutableStateOf(false) }
     var fontImportResult by remember { mutableStateOf<Result<String>?>(null) }
     var showShortcutEditor by remember { mutableStateOf(false) }
 
@@ -122,7 +114,10 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
+            fontImporting = true
+            fontImportResult = null
             onImportCustomFont(uri) { result ->
+                fontImporting = false
                 fontImportResult = result
             }
         }
@@ -133,16 +128,7 @@ fun SettingsScreen(
     }
 
     val previewFontFamily = remember(preferences.terminalFontFamily, preferences.customFontPath) {
-        when (preferences.terminalFontFamily) {
-            TerminalFontFamily.JETBRAINS_MONO -> runCatching {
-                FontFamily(Typeface.createFromAsset(context.assets, "fonts/JetBrainsMono-Regular.ttf"))
-            }.getOrElse { FontFamily.Monospace }
-            TerminalFontFamily.CUSTOM -> preferences.customFontPath
-                ?.takeIf { File(it).isFile }
-                ?.let { runCatching { FontFamily(Typeface.createFromFile(it)) }.getOrNull() }
-                ?: FontFamily.Monospace
-            TerminalFontFamily.SYSTEM_MONO -> FontFamily.Monospace
-        }
+        FontFamily(loadTerminalTypeface(context, preferences.terminalFontFamily, preferences.customFontPath))
     }
 
     Column(
@@ -260,7 +246,7 @@ fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        // Compact 2-line live terminal preview
+                        // Compare cursor, CJK width, ambiguous glyphs and TUI alignment in the selected face.
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -290,12 +276,15 @@ fun SettingsScreen(
                                         },
                                     )
                                 }
+                                withStyle(SpanStyle(color = Color(selectedTerminalTheme.foreground))) {
+                                    append("\n│中文│ 0O Il1\n│ABCD│ 012345")
+                                }
                             }
                             Text(
                                 text = promptText,
                                 fontFamily = previewFontFamily,
                                 fontSize = preferences.terminalFontSizeSp.sp,
-                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
 
@@ -318,48 +307,17 @@ fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        // Font family segmented + import icon
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val systemFontLabel = stringResource(R.string.home_system_monospace)
-                            val customFontLabel = preferences.customFontName ?: stringResource(R.string.home_custom)
-                            val fontOpts = buildList {
-                                add(SegmentedOption(TerminalFontFamily.JETBRAINS_MONO, "JetBrains"))
-                                add(SegmentedOption(TerminalFontFamily.SYSTEM_MONO, systemFontLabel))
-                                if (preferences.customFontPath != null) {
-                                    add(SegmentedOption(TerminalFontFamily.CUSTOM, customFontLabel))
-                                }
-                            }
-                            ExpressiveSegmentedGroup(
-                                options = fontOpts,
-                                selected = preferences.terminalFontFamily,
-                                onSelect = { f -> onUpdatePreferences { it.copy(terminalFontFamily = f) } },
-                                modifier = Modifier.weight(1f),
-                            )
-                            ExpressiveIconButton(
-                                icon = Icons.Rounded.UploadFile,
-                                contentDescription = stringResource(R.string.home_import_font),
-                                containerColor = cs.surfaceContainerHigh,
-                                contentColor = cs.primary,
-                                size = 38.dp,
-                                onClick = { fontPicker.launch(arrayOf("*/*")) },
-                            )
-                        }
-                        fontImportResult?.let { result ->
-                            val message = if (result.isSuccess) {
-                                stringResource(R.string.home_font_imported, result.getOrThrow())
-                            } else {
-                                result.exceptionOrNull()?.message ?: stringResource(R.string.home_font_invalid)
-                            }
-                            Text(
-                                text = message,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.primary,
-                            )
-                        }
+                        TerminalFontSetting(
+                            prefs = preferences,
+                            importing = fontImporting,
+                            importResult = fontImportResult,
+                            onSelect = { family ->
+                                fontImportResult = null
+                                onUpdatePreferences { it.copy(terminalFontFamily = family) }
+                            },
+                            // Some document providers mark valid fonts as application/octet-stream.
+                            onImport = { fontPicker.launch(arrayOf("*/*")) },
+                        )
                         // Cursor style
                         ExpressiveSegmentedGroup(
                             options = listOf(
@@ -513,211 +471,11 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. App Updates & Version
-            item(key = "sec_update") {
-                Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-                ExpressiveSectionHeader(stringResource(R.string.home_app_updates))
-            }
-            item(key = "auto_check_updates") {
-                CompactSwitchRow(
-                    icon = Icons.Rounded.SystemUpdate,
-                    title = stringResource(R.string.home_auto_check_updates),
-                    subtitle = stringResource(R.string.home_releases_description),
-                    checked = preferences.autoCheckUpdates,
-                    shape = groupedItemShape(0, 2),
-                    onCheckedChange = { enabled ->
-                        onUpdatePreferences { it.copy(autoCheckUpdates = enabled) }
-                    },
-                )
-            }
-            item(key = "about_update_row") {
-                val rowOnClick: () -> Unit = when (updateStatus) {
-                    is AppUpdateStatus.Checking,
-                    is AppUpdateStatus.Verifying -> ({})
-                    is AppUpdateStatus.UpdateAvailable,
-                    is AppUpdateStatus.Downloading -> onOpenUpdateSheet
-                    is AppUpdateStatus.ReadyToInstall -> ({ onInstallUpdate(updateStatus.apkPath) })
-                    is AppUpdateStatus.Error -> if (updateStatus.release != null) onOpenUpdateSheet else onCheckUpdates
-                    is AppUpdateStatus.Idle,
-                    is AppUpdateStatus.UpToDate -> onCheckUpdates
-                }
-                val subtitleText = when (updateStatus) {
-                    is AppUpdateStatus.Idle -> stringResource(R.string.home_update_idle)
-                    is AppUpdateStatus.Checking -> stringResource(R.string.home_checking_updates)
-                    is AppUpdateStatus.UpToDate -> stringResource(R.string.home_up_to_date)
-                    is AppUpdateStatus.UpdateAvailable -> stringResource(R.string.home_update_found_view, updateStatus.release.tagName)
-                    is AppUpdateStatus.Downloading -> {
-                        val totalText = if (updateStatus.totalBytes > 0L) {
-                            formatUpdateBytes(updateStatus.totalBytes)
-                        } else {
-                            stringResource(R.string.home_unknown_size)
-                        }
-                        stringResource(R.string.home_downloading_status, formatUpdateBytes(updateStatus.downloadedBytes), totalText)
-                    }
-                    is AppUpdateStatus.Verifying -> stringResource(R.string.home_verifying_apk)
-                    is AppUpdateStatus.ReadyToInstall -> stringResource(R.string.home_update_ready, updateStatus.release.tagName)
-                    is AppUpdateStatus.Error -> updateStatus.message
-                }
-                ExpressiveGroupedRow(
-                    shape = groupedItemShape(1, 2),
-                    onClick = rowOnClick,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        text = "TermKite",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = cs.onSurface,
-                                    )
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = cs.surfaceContainerHigh,
-                                    ) {
-                                        Text(
-                                            text = "v${BuildConfig.VERSION_NAME}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = cs.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = subtitleText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (updateStatus is AppUpdateStatus.Error) cs.error else cs.onSurfaceVariant,
-                                )
-                            }
-
-                            when (updateStatus) {
-                                is AppUpdateStatus.Checking,
-                                is AppUpdateStatus.Verifying -> {
-                                    ExpressiveLoadingIndicator(size = 24.dp)
-                                }
-                                is AppUpdateStatus.UpdateAvailable -> {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = cs.primaryContainer,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable(onClick = onOpenUpdateSheet),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Download,
-                                                contentDescription = null,
-                                                tint = cs.onPrimaryContainer,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.home_update_found_short, updateStatus.release.tagName),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = cs.onPrimaryContainer,
-                                            )
-                                        }
-                                    }
-                                }
-                                is AppUpdateStatus.Downloading -> {
-                                    ExpressiveIconButton(
-                                        icon = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.home_cancel_download),
-                                        containerColor = cs.surfaceContainerHigh,
-                                        contentColor = cs.onSurfaceVariant,
-                                        size = 34.dp,
-                                        iconSize = 17.dp,
-                                        onClick = onCancelUpdateDownload,
-                                    )
-                                }
-                                is AppUpdateStatus.ReadyToInstall -> {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = cs.primaryContainer,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable { onInstallUpdate(updateStatus.apkPath) },
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.home_install_now),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = cs.onPrimaryContainer,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        )
-                                    }
-                                }
-                                is AppUpdateStatus.Error -> {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = cs.surfaceContainerHigh,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable(onClick = rowOnClick),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = null,
-                                                tint = cs.primary,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.home_retry),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = cs.primary,
-                                            )
-                                        }
-                                    }
-                                }
-                                is AppUpdateStatus.Idle,
-                                is AppUpdateStatus.UpToDate -> {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = cs.surfaceContainerHigh,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable(onClick = onCheckUpdates),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.home_check_updates),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = cs.primary,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (updateStatus is AppUpdateStatus.Downloading) {
-                            ExpressiveWavyProgress(progress = updateStatus.progress)
-                        } else if (updateStatus is AppUpdateStatus.Verifying) {
-                            ExpressiveWavyProgress(progress = null)
-                        }
-                    }
-                }
-            }
+            updateSettingsItems(
+                preferences, updateStatus, onPreviewUpdates,
+                { enabled -> onUpdatePreferences { it.copy(autoCheckUpdates = enabled) } },
+                onCheckUpdates, onOpenUpdateSheet, onCancelUpdateDownload, onInstallUpdate,
+            )
 
             item { Spacer(Modifier.height(16.dp)) }
         }
@@ -741,18 +499,19 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun CompactSwitchRow(
+internal fun CompactSwitchRow(
     icon: ImageVector,
     title: String,
     checked: Boolean,
     shape: Shape,
     subtitle: String? = null,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     ExpressiveGroupedRow(
         shape = shape,
-        onClick = { onCheckedChange(!checked) },
+        onClick = if (enabled) ({ onCheckedChange(!checked) }) else null,
     ) {
         Row(
             modifier = Modifier
@@ -781,7 +540,7 @@ private fun CompactSwitchRow(
                     )
                 }
             }
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+            Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
         }
     }
 }

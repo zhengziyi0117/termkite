@@ -66,4 +66,51 @@ class TerminalShortcutTest {
         assertEquals(VTermKey.FUNCTION_12, TerminalShortcutDefaults.resolveVTermKeyCode("F12"))
         assertEquals(null, TerminalShortcutDefaults.resolveVTermKeyCode("unknown"))
     }
+
+    @Test
+    fun tmuxAndEnterAreTypedTerminalEventsNotPastedText() {
+        val tmux = TerminalShortcutDefaults.presetGroups.single { it.category == TerminalKeyPresetCategory.TMUX }
+        assertEquals(listOf("Ctrl+b c", "Ctrl+b n", "Ctrl+b p", "Ctrl+b d"), tmux.keys.map { it.value })
+        for (preset in tmux.keys) {
+            assertEquals(TerminalKeyKind.SEQUENCE, preset.kind)
+            val calls = mutableListOf<String>()
+            assertTrue(TerminalKeySequence.dispatch(
+                preset.value,
+                key = { mods, code -> calls += "key:$mods:$code" },
+                character = { mods, cp -> calls += "$mods:${cp.toChar()}" },
+            ))
+            assertEquals(listOf("4:b", "0:${preset.value.last()}"), calls)
+        }
+        assertEquals(listOf(SequenceStroke.Key(0, VTermKey.ENTER)), TerminalKeySequence.parse("Enter"))
+        assertEquals(
+            listOf(SequenceStroke.Character(4, 'a'.code), SequenceStroke.Key(1, VTermKey.TAB),
+                SequenceStroke.Character(2, '+'.code), SequenceStroke.Character(0, ' '.code)),
+            TerminalKeySequence.parse(" Ctrl+A  Shift+Tab Alt+Plus Space "),
+        )
+    }
+
+    @Test
+    fun rejectsInvalidOrOversizedSequencesBeforeSendingAPrefix() {
+        for (notation in listOf("", "   ", "Ctrl+b unknown", "ctrl++b", "Ctrl+Ctrl+c", "Alt+",
+                "Ctrl+b\nc", "Ctrl+b\tc", "x".repeat(161), List(17) { "x" }.joinToString(" "))) {
+            var calls = 0
+            assertEquals(false, TerminalKeySequence.dispatch(notation, { _, _ -> calls++ }, { _, _ -> calls++ }))
+            assertEquals(0, calls)
+        }
+        assertEquals(16, TerminalKeySequence.parse(List(16) { "F2" }.joinToString(" "))?.size)
+    }
+
+    @Test
+    fun preservesCustomLabelsOrderAndAnIntentionallyEmptyRow() {
+        val prefs = AppPreferences(
+            terminalPrimaryKeys = listOf(
+                TerminalKeySpec("custom1", "New", TerminalKeyKind.SEQUENCE, "Ctrl+a c"),
+                TerminalKeySpec("return", "Go", TerminalKeyKind.VTERM_KEY, "ENTER"),
+            ),
+            terminalSecondaryKeys = emptyList(),
+        )
+        val decoded = json.decodeFromString<AppPreferences>(json.encodeToString(prefs))
+        assertEquals(prefs.terminalPrimaryKeys, decoded.terminalPrimaryKeys)
+        assertTrue(decoded.terminalSecondaryKeys.isEmpty())
+    }
 }

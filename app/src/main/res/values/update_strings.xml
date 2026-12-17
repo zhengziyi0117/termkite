@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_preview_channel">Use preview releases</string>
+    <string name="update_preview_on">Tracking rolling preview builds. Switching channels does not reinstall or downgrade the app.</string>
+    <string name="update_preview_off">Tracking stable releases only. Turn on to check rolling previews instead.</string>
+    <string name="update_auto_hint">Check the selected channel at startup, at most every 6 hours. Downloads and installation are manual.</string>
+    <string name="update_installed_version">Installed: %1$s</string>
+    <string name="update_last_check">Last checked: %1$s</string>
+    <string name="update_none_newer">No newer build on this channel.</string>
+    <string name="update_unknown_build">This installation has no preview build number. A same-version replacement cannot be verified as newer.</string>
+    <string name="update_download_only">Download APK</string>
+    <string name="update_view">View update</string>
+    <string name="update_error_check">Could not reach this GitHub release. Check your connection or try again later.</string>
+    <string name="update_error_metadata">Release details are missing or inconsistent. Wait for publishing to finish, then check again.</string>
+    <string name="update_error_checksum">The APK checksum is missing or does not match. Nothing was installed. Check for updates again.</string>
+    <string name="update_error_download">The APK download did not finish. You can retry.</string>
+    <string name="update_error_invalid">This is not a valid TermKite APK. Nothing was installed.</string>
+    <string name="update_error_signer">This APK has a different signing certificate and cannot update your installation.</string>
+    <string name="update_error_version">This APK does not match the advertised version or would be a downgrade.</string>
+    <string name="update_error_storage">Could not save the verified APK. Check available storage.</string>
+    <string name="update_open_preview">Open preview release</string>
+    <string name="update_show_notes">Show release notes</string>
+    <string name="update_hide_notes">Hide release notes</string>
+</resources>

@@ -30,7 +30,7 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 | 文件浏览、聊天中的文件链接 | [SftpScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SftpScreen.kt)、[Sora 编辑器](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/SoraCodeEditorView.kt) | [sftp.rs](../core/src/sftp.rs) |
 | 终端、快捷键栏、修饰键与链接识别 | [TermlibTerminalSurface](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/NativeTerminalView.kt)、[TerminalSessionHost](../app/src/main/java/io/github/zhengziyi0117/termkite/data/TerminalSessionHost.kt)、[ExtraKeysBar](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ExtraKeysBar.kt) | [ssh.rs](../core/src/ssh.rs) |
 | 审批与提问 | [审批卡片](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ApprovalCard.kt)、[提问卡片](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AcpQuestionCard.kt) | [请求路由与过期处理](../core/src/daemon/tk_server.py) |
-| 应用更新 | [AppUpdateManager](../app/src/main/java/io/github/zhengziyi0117/termkite/data/AppUpdateManager.kt)、[AppUpdateSheet](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AppUpdateSheet.kt) | 仅 Android 端 |
+| 应用更新 | [AppUpdateManager](../app/src/main/java/io/github/zhengziyi0117/termkite/data/AppUpdateManager.kt)、[发布元数据](../app/src/main/java/io/github/zhengziyi0117/termkite/data/UpdateReleaseMetadata.kt)、[预览版本比较](../app/src/main/java/io/github/zhengziyi0117/termkite/data/PreviewUpdates.kt)、[AppUpdateSheet](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AppUpdateSheet.kt) | 仅 Android 端 |
 | 实况通知 | [SshForegroundService](../app/src/main/java/io/github/zhengziyi0117/termkite/service/SshForegroundService.kt)、[SettingsScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SettingsScreen.kt) | 复用会话状态和面板快照 |
 
 **跨语言变更** 同时核对 [RustBridge.kt](../app/src/main/java/io/github/zhengziyi0117/termkite/nativecore/RustBridge.kt) 的方法签名、DTO、序列化字段名和 [lib.rs](../core/src/lib.rs) 的 JNI 导出、返回值与错误封装。多数操作使用 JSON 响应，终端输入与 PTY 原始输出走字节数组（`drainOutput` 无输出时返回空值）。新增字段需测试缺失、空值和未知字段。用同一份脱敏样例覆盖两端。
@@ -74,6 +74,8 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 - `ConversationStateStore` 按来源隔离草稿、附件和发送队列。结果不明时先对账，避免重复发送。
 - `SessionManager` 合并并发刷新。`LiveIslandSelector` 将通知路由到来源会话。
 - `TerminalSessionHost` 管理终端实例，`termlib` 负责仿真与渲染。AI 消息不经过这条路径。
+- [TerminalKeySequence](../app/src/main/java/io/github/zhengziyi0117/termkite/data/TerminalKeySequence.kt) 在发送前验证整段序列；ExtraKeysBar 将显式修饰键与字符/功能键依次交给当前会话的 termlib 实例，不经过粘贴或命令执行。
+
 
 ## 对应的回归场景
 

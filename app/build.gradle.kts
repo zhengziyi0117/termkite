@@ -22,6 +22,11 @@ android {
     }
 
     defaultConfig {
+        val previewBuild = if (termkiteStable) 0L else
+            providers.gradleProperty("termkite.previewBuild").orNull?.toLong() ?: 0L
+        require(previewBuild >= 0L)
+        buildConfigField("long", "PREVIEW_BUILD", "${previewBuild}L")
+        manifestPlaceholders["termkitePreviewBuild"] = "run:$previewBuild"
         applicationId = "io.github.zhengziyi0117.termkite"
         minSdk = 26
         targetSdk = 35
