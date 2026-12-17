@@ -157,8 +157,12 @@ class HarnessCommandAdapterTest {
             HarnessCommandAdapter.resolve(AgentHarness.CURSOR, "/config"),
         )
         assertEquals(
-            HarnessCommandAction.PrefillComposer("/plan "),
+            HarnessCommandAction.OpenModeAndPermissions,
             HarnessCommandAdapter.resolve(AgentHarness.CURSOR, "/plan", fromMenuClick = true),
+        )
+        assertEquals(
+            HarnessCommandAction.SendAsAiTurn("/plan fix the tests"),
+            HarnessCommandAdapter.resolve(AgentHarness.CURSOR, "/plan fix the tests", fromMenuClick = false),
         )
     }
 

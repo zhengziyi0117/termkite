@@ -230,4 +230,15 @@ class ModelCatalogGrouperTest {
         val orchFamily = grouped.first { it.isOrchestrator }
         assertTrue(ModelCatalogGrouper.isFamilySelected(orchFamily, "Orchestrator (Gemini 4 Neon)"))
     }
+
+    @Test
+    fun cursorSummaryKeepsBaseModelAndParametersSeparate() {
+        assertEquals(
+            "Grok 4.7 · High · 256K · Fast",
+            ModelCatalogGrouper.formatCursorModelSummary("Grok 4.7", "high", "256k", true),
+        )
+        assertEquals("auto", ModelCatalogGrouper.cursorCatalogGroup("default", "Auto"))
+        assertEquals("grok", ModelCatalogGrouper.cursorCatalogGroup("grok-4.7", "Grok 4.7"))
+        assertEquals("composer", ModelCatalogGrouper.cursorCatalogGroup("composer-2.5", "Composer 2.5"))
+    }
 }

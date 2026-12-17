@@ -967,6 +967,8 @@ class SessionManager(private val context: Context) {
         targetId: String,
         text: String,
         trackOptimistic: Boolean = true,
+        onAccepted: suspend () -> Unit = {},
+        onUntrackedFailure: ((String) -> Unit)? = null,
     ) {
         conversationStore.dispatchPromptOnce(
             scope = scope,
@@ -979,6 +981,7 @@ class SessionManager(private val context: Context) {
             onAccepted = {
                 delay(550)
                 runCatching { refreshAiDashboard(sessionId, force = true) }
+                onAccepted()
             },
             onReconcileRequested = {
                 delay(650)
@@ -986,7 +989,9 @@ class SessionManager(private val context: Context) {
                     conversationStore.reconcileWithRemote(sessionId, targetId, snap.messages)
                 }
             },
-            onUntrackedFailure = { msg -> _bannerError.value = msg },
+            onUntrackedFailure = { msg ->
+                if (onUntrackedFailure != null) onUntrackedFailure(msg) else _bannerError.value = msg
+            },
         )
     }
 

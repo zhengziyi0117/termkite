@@ -83,6 +83,7 @@ enum class AiPermissionMode(
     AUTO("自动放行安全操作", "🤖 自动", "自动批准常规编辑/命令，高危操作再确认"),
     PLAN("规划模式 (Plan)", "📋 规划", "先制定方案再动手，不直接改动文件"),
     YOLO("权限全放开 (YOLO)", "⚡ 全放开", "自动附带 --dangerously-skip-permissions 等全放行参数"),
+    ASK("提问模式 (Ask)", "💬 提问", "只回答问题，不改文件、不执行命令"),
 }
 
 @Serializable

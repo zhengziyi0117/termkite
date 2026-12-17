@@ -60,6 +60,44 @@ pub struct ChatContextInfo {
     pub turn_count: u32,
     pub permission_mode: String,
     pub available_models: Vec<String>,
+    #[serde(default)]
+    pub model_label: String,
+    #[serde(default)]
+    pub fast_mode: bool,
+    #[serde(default)]
+    pub model_choices: Vec<ModelChoice>,
+    #[serde(default)]
+    pub session_options: Vec<SessionOption>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ModelChoice {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SessionChoice {
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct SessionOption {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub current_value: String,
+    #[serde(default)]
+    pub choices: Vec<SessionChoice>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

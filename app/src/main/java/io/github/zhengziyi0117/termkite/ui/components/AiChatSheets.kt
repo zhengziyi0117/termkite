@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
@@ -114,6 +115,8 @@ import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatToolCallDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredCommandDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredModelDto
+import io.github.zhengziyi0117.termkite.nativecore.ModelChoiceDto
+import io.github.zhengziyi0117.termkite.nativecore.SessionOptionDto
 import io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto
 import io.github.zhengziyi0117.termkite.nativecore.QuotaBucketDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
@@ -132,9 +135,11 @@ data class ModelOption(
 fun normalizePermissionModeKey(rawMode: String): String =
     when (rawMode.trim().lowercase().replace("_", "-")) {
         "yolo", "bypass", "bypasspermissions", "never" -> "yolo"
-        "auto", "full-auto" -> "auto"
+        "auto", "full-auto", "auto-review" -> "auto"
         "accept-edits", "acceptedits" -> "accept-edits"
-        "plan" -> "plan"
+        "plan", "architect" -> "plan"
+        "ask", "chat", "search" -> "ask"
+        "agent", "code" -> "agent"
         else -> "default"
     }
 
@@ -145,7 +150,9 @@ fun permissionModeDisplay(rawMode: String): Triple<String, String, Color> =
     when (normalizePermissionModeKey(rawMode)) {
         "yolo" -> Triple("YOLO 全放开", "自动放行所有工具与命令", SemanticColors.Coral)
         "auto" -> Triple("自动审批", "自动批准常规编辑与安全命令", SemanticColors.Emerald)
-        "plan" -> Triple("规划模式", "先规划方案再执行", SemanticColors.Indigo)
+        "plan" -> Triple("规划模式", "先规划方案，不直接改文件", SemanticColors.Indigo)
+        "ask" -> Triple("提问模式", "只回答问题，不改文件、不执行命令", SemanticColors.Emerald)
+        "agent" -> Triple("Agent", "可以改文件并执行命令", SemanticColors.Indigo)
         "accept-edits" -> Triple("自动改文件", "自动批准工作区文件修改", SemanticColors.Violet)
         else -> Triple("标准审批", "执行前逐步确认", SemanticColors.Indigo)
     }
@@ -154,6 +161,8 @@ fun permissionModeShortBadge(rawMode: String): Triple<ImageVector, String, Color
     when (normalizePermissionModeKey(rawMode)) {
         "yolo" -> Triple(Icons.Rounded.Bolt, "YOLO", SemanticColors.Coral)
         "plan" -> Triple(Icons.Rounded.Map, "规划", SemanticColors.Indigo)
+        "ask" -> Triple(Icons.Rounded.QuestionAnswer, "提问", SemanticColors.Emerald)
+        "agent" -> Triple(Icons.Rounded.Terminal, "Agent", SemanticColors.Indigo)
         "auto" -> Triple(Icons.Rounded.AutoAwesome, "自动", SemanticColors.Emerald)
         "accept-edits" -> Triple(Icons.Rounded.Edit, "自动改文件", SemanticColors.Violet)
         else -> Triple(Icons.Rounded.Security, "默认", SemanticColors.Indigo)
@@ -296,6 +305,7 @@ fun pickHeadlineQuota(quotas: List<QuotaBucketDto>, activeModel: String): QuotaB
 fun ModeControlSheet(
     agentName: String,
     currentPermissionMode: String,
+    executionMode: String = currentPermissionMode,
     onDismiss: () -> Unit,
     onSendCommand: (String) -> Unit,
     onPrefillCommand: (String) -> Unit,
@@ -373,7 +383,84 @@ fun ModeControlSheet(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     )
                 }
-            } else if ((lower.contains("agy") || lower.contains("antigravity") || lower.contains("cursor"))) {
+            } else if (lower.contains("cursor")) {
+                val execution = normalizePermissionModeKey(executionMode)
+                val choices = listOf(
+                    ModeChoiceRow(
+                        id = "agent",
+                        icon = Icons.Rounded.Terminal,
+                        badgeBg = cs.primaryContainer,
+                        badgeTint = cs.onPrimaryContainer,
+                        title = "Agent",
+                        subtitle = "可以改文件并执行命令",
+                    ),
+                    ModeChoiceRow(
+                        id = "plan",
+                        icon = Icons.Rounded.Map,
+                        badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
+                        badgeTint = SemanticColors.Indigo,
+                        title = "规划",
+                        subtitle = "先规划方案，不直接改文件",
+                    ),
+                    ModeChoiceRow(
+                        id = "ask",
+                        icon = Icons.Rounded.QuestionAnswer,
+                        badgeBg = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
+                        badgeTint = SemanticColors.Emerald,
+                        title = "提问",
+                        subtitle = "只回答问题，不改文件、不执行命令",
+                    ),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+                    choices.forEachIndexed { idx, choice ->
+                        val active = execution == choice.id
+                        ExpressiveGroupedRow(
+                            shape = groupedItemShape(idx, choices.size),
+                            containerColor = if (active) cs.primaryContainer else cs.surfaceContainer,
+                            onClick = {
+                                onDismiss()
+                                onSendCommand("/mode ${choice.id}")
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                SheetLeadingIconBadge(
+                                    icon = choice.icon,
+                                    containerColor = choice.badgeBg,
+                                    contentColor = choice.badgeTint,
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = choice.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = choice.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (active) cs.onPrimaryContainer.copy(alpha = 0.85f) else cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (active) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = cs.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (lower.contains("agy") || lower.contains("antigravity")) {
                 val choices = buildList {
                     add(
                         ModeChoiceRow(
@@ -506,25 +593,7 @@ fun ModeControlSheet(
                         modifier = Modifier.weight(1f),
                     )
                 }
-            } else if (lower.contains("cursor")) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ModeActionPill(
-                        icon = Icons.Rounded.Map,
-                        iconTint = SemanticColors.Indigo,
-                        label = "/plan",
-                        onClick = {
-                            onDismiss()
-                            onPrefillCommand("/plan ")
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
             }
-
             // Borderless compact alternate-mode launch row (aligned to exact 14dp + 36dp + 12dp grid)
             val targetMode = if (isYoloNow) AiPermissionMode.DEFAULT else AiPermissionMode.YOLO
             Surface(
@@ -699,7 +768,7 @@ fun ChatContextSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("上下文与用量", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = contextInfo.model.ifBlank { "当前会话" },
+                        text = contextInfo.modelLabel.ifBlank { contextInfo.model }.ifBlank { "当前会话" },
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
@@ -744,9 +813,17 @@ fun ChatContextSheet(
                     ) {
                         Column {
                             Text("当前会话 · 上下文", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                            if (contextInfo.contextWindow > 0L) {
+                            val usageKnown = pct >= 0 || contextInfo.contextTokens > 0L
+                            val usageLine = when {
+                                contextInfo.contextWindow > 0L && usageKnown ->
+                                    "${formatTokenCount(contextInfo.contextTokens)} / ${formatTokenCount(contextInfo.contextWindow)}"
+                                contextInfo.contextWindow > 0L ->
+                                    "窗口 ${formatTokenCount(contextInfo.contextWindow)} · 已用 token 未上报"
+                                else -> ""
+                            }
+                            if (usageLine.isNotBlank()) {
                                 Text(
-                                    text = "${formatTokenCount(contextInfo.contextTokens)} / ${formatTokenCount(contextInfo.contextWindow)}",
+                                    text = usageLine,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.sp,
                                     color = cs.onSurfaceVariant,
@@ -754,7 +831,11 @@ fun ChatContextSheet(
                             }
                         }
                         Text(
-                            text = if (pct >= 0) "$pct%" else "—",
+                            text = when {
+                                pct >= 0 -> "$pct%"
+                                contextInfo.contextWindow > 0L -> formatTokenCount(contextInfo.contextWindow)
+                                else -> "—"
+                            },
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
@@ -1085,12 +1166,15 @@ fun ModelPickerSheet(
     orchestratorConfig: OrchestratorConfigDto = OrchestratorConfigDto(),
     discoveredLive: List<DiscoveredModelDto>,
     transcriptModels: List<String>,
+    modelChoices: List<ModelChoiceDto> = emptyList(),
+    sessionOptions: List<SessionOptionDto> = emptyList(),
     loadingCapabilities: Boolean,
     onRefreshCapabilities: () -> Unit,
     onDismiss: () -> Unit,
     onSelectModelCommand: (command: String, displayLabel: String) -> Unit,
     onSelectEffort: (String) -> Unit = {},
     onToggleFastMode: (Boolean) -> Unit = {},
+    onSelectSessionOption: (id: String, value: String) -> Unit = { _, _ -> },
     onApplyOrchestratorConfig: suspend (planner: ModelOption, executor: ModelOption) -> Result<Unit> = { _, _ ->
         Result.failure(IllegalStateException("Orchestrator role config not supported"))
     },
@@ -1099,8 +1183,19 @@ fun ModelPickerSheet(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val options = remember(agentName, activeModel, discoveredLive, transcriptModels) {
-        modelOptionsForAgent(agentName, activeModel, discoveredLive, transcriptModels)
+    val options = remember(agentName, activeModel, discoveredLive, transcriptModels, modelChoices) {
+        if (AgentHarness.fromAgentKind(agentName) == AgentHarness.CURSOR && modelChoices.isNotEmpty()) {
+            modelChoices.map { choice ->
+                ModelOption(
+                    id = choice.id,
+                    label = choice.label.ifBlank { choice.id },
+                    hint = "Cursor",
+                    commandValue = choice.id,
+                )
+            }
+        } else {
+            modelOptionsForAgent(agentName, activeModel, discoveredLive, transcriptModels)
+        }
     }
     val families = remember(options, agentName) {
         ModelCatalogGrouper.groupModels(options, agentName)
@@ -1119,6 +1214,7 @@ fun ModelPickerSheet(
     val isCodex = harness == AgentHarness.CODEX
     val isAgy = harness == AgentHarness.AGY
     val isClaude = harness == AgentHarness.CLAUDE
+    val isCursor = harness == AgentHarness.CURSOR
     val supportsFastToggle = isClaude || isCodex
 
     val activeFamily = remember(families, activeModel) {
@@ -1148,13 +1244,18 @@ fun ModelPickerSheet(
     var savingOrchestrator by remember { mutableStateOf(false) }
     var orchestratorError by remember { mutableStateOf<String?>(null) }
 
-    val filteredFamilies = remember(families, search, familyFilter) {
+    val filteredFamilies = remember(families, search, familyFilter, isCursor) {
         val q = search.trim().lowercase()
         families.filter { fam ->
+            val cursorGroup = ModelCatalogGrouper.cursorCatalogGroup(
+                fam.standaloneOption?.id ?: fam.variants.firstOrNull()?.option?.id.orEmpty(),
+                fam.displayName,
+            )
             val filterMatch = when (familyFilter) {
-                "gemini" -> fam.brandKey == "gemini" && !fam.isOrchestrator
+                "gemini" -> if (isCursor) cursorGroup == "gemini" else fam.brandKey == "gemini" && !fam.isOrchestrator
                 "orchestrator" -> fam.isOrchestrator
-                "claude" -> fam.brandKey == "claude"
+                "claude" -> if (isCursor) cursorGroup == "claude" else fam.brandKey == "claude"
+                "auto", "composer", "grok", "gpt" -> cursorGroup == familyFilter
                 else -> true
             }
             val queryMatch = q.isEmpty() ||
@@ -1191,12 +1292,24 @@ fun ModelPickerSheet(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text("模型与推理", style = MaterialTheme.typography.titleLarge)
-                    val summary = codexModel?.summary() ?: ModelCatalogGrouper.formatCompactHeaderModel(
-                        activeModel = activeModel,
-                        activeEffort = reasoningEffort,
-                        fastMode = fastEnabled,
-                        orchestratorPlanner = orchestratorConfig.planner,
-                    )
+                    val cursorContext = sessionOptions.firstOrNull { it.id == "context" }?.currentValue.orEmpty()
+                    val cursorName = modelChoices.firstOrNull { it.id.equals(activeModel, ignoreCase = true) }?.label
+                        ?: activeModel
+                    val summary = when {
+                        codexModel != null -> codexModel.summary()
+                        isCursor -> ModelCatalogGrouper.formatCursorModelSummary(
+                            label = cursorName,
+                            effort = reasoningEffort,
+                            contextSize = cursorContext,
+                            fast = fastEnabled,
+                        )
+                        else -> ModelCatalogGrouper.formatCompactHeaderModel(
+                            activeModel = activeModel,
+                            activeEffort = reasoningEffort,
+                            fastMode = fastEnabled,
+                            orchestratorPlanner = orchestratorConfig.planner,
+                        )
+                    }
                     Text(
                         text = summary,
                         fontFamily = FontFamily.Monospace,
@@ -1355,6 +1468,96 @@ fun ModelPickerSheet(
                                         onDismiss()
                                         onToggleFastMode(next)
                                     },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val cursorParameters = if (isCursor) {
+                sessionOptions.filter { opt ->
+                    val cat = opt.category.lowercase()
+                    opt.choices.size > 1 && (
+                        cat == "thought_level" || cat == "reasoning_effort" || cat == "model_config"
+                        )
+                }
+            } else {
+                emptyList()
+            }
+            if (cursorParameters.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = cs.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        cursorParameters.forEach { opt ->
+                            Text(
+                                text = opt.name.ifBlank { opt.id },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.onSurfaceVariant,
+                            )
+                            ExpressiveSegmentedGroup(
+                                options = opt.choices.map { choice ->
+                                    SegmentedOption(choice.value, choice.name.ifBlank { choice.value })
+                                },
+                                selected = opt.currentValue,
+                                onSelect = { value ->
+                                    onDismiss()
+                                    onSelectSessionOption(opt.id, value)
+                                },
+                                height = 34.dp,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isCursor && families.size > 6) {
+                val filterItems = buildList {
+                    add("all" to "全部")
+                    val present = families.map { fam ->
+                        ModelCatalogGrouper.cursorCatalogGroup(
+                            fam.standaloneOption?.id ?: fam.variants.firstOrNull()?.option?.id.orEmpty(),
+                            fam.displayName,
+                        )
+                    }.toSet()
+                    listOf(
+                        "auto" to "Auto",
+                        "composer" to "Composer",
+                        "claude" to "Claude",
+                        "gpt" to "GPT",
+                        "gemini" to "Gemini",
+                        "grok" to "Grok",
+                    ).filter { (key, _) -> key in present }.forEach { add(it) }
+                }
+                if (filterItems.size > 2) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        filterItems.forEach { (key, label) ->
+                            val selected = familyFilter == key
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
+                                    .clickable { familyFilter = key }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                    maxLines = 1,
                                 )
                             }
                         }

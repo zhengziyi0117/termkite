@@ -250,6 +250,20 @@ object HarnessCommandAdapter {
 
             AgentHarness.CURSOR -> {
                 when (cmd) {
+                    "/fast" -> return resolveFastCommand(args)
+                    "/option" -> return if (args.isBlank()) {
+                        HarnessCommandAction.OpenModelPicker
+                    } else {
+                        HarnessCommandAction.RunSilentControl(
+                            commandToSend = "/option $args",
+                            feedbackText = "已更新会话设置",
+                        )
+                    }
+                    "/plan" -> return if (args.isEmpty()) {
+                        HarnessCommandAction.OpenModeAndPermissions
+                    } else {
+                        HarnessCommandAction.SendAsAiTurn(trimmed)
+                    }
                     "/config", "/settings" ->
                         return HarnessCommandAction.OpenHarnessInfo(HarnessInfoKind.CONFIG)
                     "/mcp" ->
@@ -261,12 +275,6 @@ object HarnessCommandAdapter {
                             commandToSend = if (args.isEmpty()) "/compress" else "/compress $args",
                             feedbackText = "已发送 /compress，正在压缩上下文…",
                         )
-                    "/plan" -> {
-                        if (args.isEmpty() && fromMenuClick) {
-                            return HarnessCommandAction.PrefillComposer("$cmd ")
-                        }
-                        return HarnessCommandAction.SendAsAiTurn(trimmed)
-                    }
                 }
             }
 
@@ -397,14 +405,15 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/model", "切换模型", "查看并切换 Cursor 可用模型", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/resume", "历史会话", "从 Cursor 历史对话一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/permissions", "权限模式", "切换默认 / Auto-Review / Plan / YOLO", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/permissions", "权限模式", "切换 Agent / Plan / Ask，或新建 YOLO 会话", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/config", "Cursor 配置", "查看脱敏后的 cli-config.json", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/mcp", "MCP 服务器", "查看 cursor-agent MCP 服务列表", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/plugins", "已装插件", "查看 cursor-agent 已安装插件", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/compact", "压缩上下文", "静默压缩当前对话上下文", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/new", "新建会话", "开启全新 Cursor 对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/clear", "清空对话", "重置当前会话上下文（映射到 /new）", "会话控制", CommandExecutionMode.SILENT_CONTROL),
-            HarnessSlashSpec("/plan", "规划模式", "以规划分析启动当前任务", "AI 技能", CommandExecutionMode.PROMPT_TEMPLATE),
+            HarnessSlashSpec("/fast", "Fast 模式", "切换当前模型的 Fast 输出", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/plan", "规划模式", "打开 Agent / Plan / Ask 模式", "原生面板", CommandExecutionMode.NATIVE_PANEL),
         )
 
         AgentHarness.GENERIC -> listOf(

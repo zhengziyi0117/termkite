@@ -64,6 +64,10 @@ class ManagedSession:
             "turn_count": 0,
             "permission_mode": self.permission_mode,
             "available_models": [],
+            "model_label": model or "",
+            "fast_mode": False,
+            "model_choices": [],
+            "session_options": [],
             "reasoning_effort": None,
             "service_tier": None,
         }

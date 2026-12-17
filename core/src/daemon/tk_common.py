@@ -7,7 +7,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
-DAEMON_VERSION = 4
+DAEMON_VERSION = 5
 RING_CAPACITY = 2000
 DEFAULT_ROOT = os.path.join(os.path.expanduser("~"), ".cache", "termkite", f"v{DAEMON_VERSION}")
 KNOWN_CONTEXT_WINDOWS = (
@@ -71,6 +71,27 @@ def infer_context_window(model: str, explicit: int = 0) -> int:
         if needle in low:
             return win
     return 0
+
+
+def parse_context_token_size(raw: str) -> int:
+    """Turn a Cursor context option such as ``256k`` or ``1m`` into a token count."""
+    text = (raw or "").strip().lower().replace(",", "").replace(" ", "")
+    if not text:
+        return 0
+    mult = 1
+    if text.endswith("k"):
+        mult = 1_000
+        text = text[:-1]
+    elif text.endswith("m"):
+        mult = 1_000_000
+        text = text[:-1]
+    try:
+        value = float(text)
+    except ValueError:
+        return 0
+    if value <= 0:
+        return 0
+    return int(value * mult)
 
 
 def truncate_text(s: str, limit: int = 12_000) -> str:

@@ -412,6 +412,40 @@ object ModelCatalogGrouper {
      * Produces a compact top-bar display string such as `Gemini 4 Neon · High`,
      * `Orchestrator · Neon`, `Orchestrator · Opus 5.5`, or `gpt-6.2-sol · xHigh · Fast`.
      */
+    fun formatCursorModelSummary(
+        label: String,
+        effort: String,
+        contextSize: String,
+        fast: Boolean,
+    ): String {
+        val name = label.trim().ifBlank { "选择模型" }
+        return buildString {
+            append(name)
+            if (effort.isNotBlank()) {
+                append(" · ")
+                append(effortDisplayLabel(effort))
+            }
+            if (contextSize.isNotBlank()) {
+                append(" · ")
+                append(contextSize.trim().uppercase())
+            }
+            if (fast) append(" · Fast")
+        }
+    }
+
+    fun cursorCatalogGroup(id: String, label: String): String {
+        val probe = "$id $label".lowercase()
+        return when {
+            id.equals("default", true) || id.equals("auto", true) || label.equals("Auto", true) -> "auto"
+            probe.contains("composer") -> "composer"
+            probe.contains("grok") -> "grok"
+            probe.contains("claude") || probe.contains("sonnet") || probe.contains("opus") || probe.contains("haiku") -> "claude"
+            probe.contains("gpt") || probe.contains("codex") -> "gpt"
+            probe.contains("gemini") -> "gemini"
+            else -> "other"
+        }
+    }
+
     fun formatCompactHeaderModel(
         activeModel: String,
         activeEffort: String,

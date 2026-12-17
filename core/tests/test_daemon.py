@@ -735,6 +735,21 @@ class CursorAcpArgvTests(unittest.TestCase):
             mod.cursor_acp_argv("cursor-agent", "default"),
             ["cursor-agent", "acp"],
         )
+        self.assertEqual(
+            mod.cursor_acp_argv("cursor-agent", "ask"),
+            ["cursor-agent", "--mode", "ask", "acp"],
+        )
+        self.assertEqual(mod.cursor_mode_id("default"), "agent")
+        self.assertEqual(mod.cursor_mode_id("search"), "ask")
+        self.assertEqual(mod.cursor_mode_id("architect"), "plan")
+        self.assertEqual(mod.cursor_mode_id("yolo"), "yolo")
+
+        common = sys.modules["tk_common"]
+        self.assertEqual(common.parse_context_token_size("256k"), 256_000)
+        self.assertEqual(common.parse_context_token_size("1m"), 1_000_000)
+        self.assertEqual(common.parse_context_token_size("500K"), 500_000)
+        self.assertEqual(common.parse_context_token_size(""), 0)
+        self.assertEqual(common.parse_context_token_size("nope"), 0)
 
 
 if __name__ == "__main__":

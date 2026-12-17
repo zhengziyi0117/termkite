@@ -112,8 +112,33 @@ data class ChatContextInfoDto(
     @SerialName("turn_count") val turnCount: Int = 0,
     @SerialName("permission_mode") val permissionMode: String = "",
     @SerialName("available_models") val availableModels: List<String> = emptyList(),
+    @SerialName("model_label") val modelLabel: String = "",
+    @SerialName("fast_mode") val fastMode: Boolean = false,
+    @SerialName("model_choices") val modelChoices: List<ModelChoiceDto> = emptyList(),
+    @SerialName("session_options") val sessionOptions: List<SessionOptionDto> = emptyList(),
     @SerialName("reasoning_effort") val reasoningEffort: String? = null,
     @SerialName("service_tier") val serviceTier: String? = null,
+)
+
+@Serializable
+data class ModelChoiceDto(
+    val id: String = "",
+    val label: String = "",
+)
+
+@Serializable
+data class SessionChoiceDto(
+    val value: String = "",
+    val name: String = "",
+)
+
+@Serializable
+data class SessionOptionDto(
+    val id: String = "",
+    val name: String = "",
+    val category: String = "",
+    @SerialName("current_value") val currentValue: String = "",
+    val choices: List<SessionChoiceDto> = emptyList(),
 )
 
 @Serializable

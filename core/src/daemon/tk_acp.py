@@ -14,6 +14,7 @@ from tk_common import (
     format_answers_for_prompt,
     format_detail,
     infer_context_window,
+    parse_context_token_size,
     normalize_pending_question,
     now_ms,
     parse_question_answers,
@@ -22,13 +23,32 @@ from tk_common import (
 from tk_session import JsonRpcStdioMixin, ManagedSession
 
 
+def cursor_mode_id(intent: str) -> str:
+    """Map a TermKite permission intent onto cursor-agent ACP mode ids.
+
+    The 2026.12 ACP server accepts only ``agent``, ``plan`` and ``ask``.
+    """
+    cand = (intent or "").strip().lower().replace("_", "-")
+    return {
+        "default": "agent",
+        "code": "agent",
+        "agent": "agent",
+        "plan": "plan",
+        "architect": "plan",
+        "ask": "ask",
+        "chat": "ask",
+        "search": "ask",
+    }.get(cand, cand)
+
+
 def cursor_acp_argv(exe: str, permission_mode: str, model: str = "") -> List[str]:
     """Launch argv for `cursor-agent acp`.
 
-    cursor-agent 2026.12's ACP server only honors the parent `--force` flag
-    (Run Everything). `--yolo` is a separate option and still asks for every
-    tool, including reads. Parent flags must come before the `acp` subcommand.
-    `--auto-review` is accepted by the CLI but this ACP build does not read it.
+    cursor-agent 2026.12's ACP server only honors the parent ``--force`` flag
+    (Run Everything). ``--yolo`` is a separate option and still asks for every
+    tool, including reads. Parent flags must come before the ``acp`` subcommand.
+    In-session modes are ``agent`` / ``plan`` / ``ask``; ``--auto-review`` is
+    accepted by the CLI but this ACP build does not read it.
     """
     cmd = [exe]
     mode = (permission_mode or "default").strip().lower().replace("_", "-")
@@ -38,6 +58,8 @@ def cursor_acp_argv(exe: str, permission_mode: str, model: str = "") -> List[str
         cmd.append("--auto-review")
     elif mode == "plan":
         cmd.append("--plan")
+    elif mode == "ask":
+        cmd.extend(["--mode", "ask"])
     chosen = (model or "").strip()
     if chosen:
         cmd.extend(["--model", chosen])
@@ -70,6 +92,7 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
         self._turn_saw_usage_update = False
         self._turn_tool_calls = 0
         self._yolo_process = (self.permission_mode == "yolo")
+        self._context_size_from_usage = False
 
     def _clear_active_question(self) -> None:
         req_id = ""
@@ -115,11 +138,15 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
         threading.Thread(target=self._read_stdout_loop, daemon=True).start()
         threading.Thread(target=self._drain_stderr_loop, daemon=True).start()
 
+        client_caps: Dict[str, Any] = {}
+        if self.harness == "cursor":
+            # Ask for base models plus Effort / Context / Fast, not one row per variant.
+            client_caps = {"_meta": {"parameterizedModelPicker": True}}
         init_res = self._call_rpc(
             "initialize",
             {
                 "protocolVersion": 1,
-                "clientCapabilities": {},
+                "clientCapabilities": client_caps,
                 "clientInfo": {"name": "termkite-daemon", "version": str(DAEMON_VERSION)},
             },
             timeout=20.0,
@@ -165,16 +192,31 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             models = res.get("models") or {}
             if isinstance(models, dict):
                 cur_m = str(models.get("currentModelId") or "")
-                if cur_m:
-                    self.context["model"] = cur_m
-                    self.context["context_window"] = infer_context_window(cur_m)
+                choices = []
                 avail = []
                 for m in models.get("availableModels") or []:
-                    mid = m.get("modelId") or m.get("id") or m.get("name")
-                    if isinstance(mid, str) and mid:
-                        avail.append(mid)
+                    if isinstance(m, dict):
+                        mid = str(m.get("modelId") or m.get("id") or "").strip()
+                        label = str(m.get("name") or m.get("displayName") or mid).strip()
+                    elif isinstance(m, str):
+                        mid = label = m.strip()
+                    else:
+                        continue
+                    if not mid:
+                        continue
+                    avail.append(mid)
+                    choices.append({"id": mid, "label": label or mid})
+                if cur_m:
+                    self.context["model"] = cur_m
+                    if not self._context_size_from_usage:
+                        inferred = infer_context_window(cur_m)
+                        if inferred > 0:
+                            self.context["context_window"] = inferred
                 if avail:
                     self.context["available_models"] = avail
+                if choices:
+                    self.context["model_choices"] = choices
+                self._refresh_model_label_locked()
             modes = res.get("modes") or {}
             if isinstance(modes, dict):
                 self._available_modes = list(modes.get("availableModes") or [])
@@ -186,7 +228,45 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             cfg = res.get("configOptions")
             if isinstance(cfg, list):
                 self._config_options = cfg
+                self._publish_session_options_locked()
                 self._sync_config_options_into_context()
+
+    def _refresh_model_label_locked(self) -> None:
+        current = str(self.context.get("model") or "")
+        label = ""
+        for choice in self.context.get("model_choices") or []:
+            if not isinstance(choice, dict):
+                continue
+            if str(choice.get("id") or "").lower() == current.lower():
+                label = str(choice.get("label") or "").strip()
+                break
+        self.context["model_label"] = label or current
+
+    def _publish_session_options_locked(self) -> None:
+        options: List[Dict[str, Any]] = []
+        for opt in self._config_options:
+            if not isinstance(opt, dict):
+                continue
+            oid = str(opt.get("id") or "").strip()
+            if not oid or oid == "model":
+                continue
+            choices = []
+            for item in opt.get("options") or []:
+                if not isinstance(item, dict):
+                    continue
+                value = str(item.get("value") or "").strip()
+                if not value:
+                    continue
+                name = str(item.get("name") or value).replace("\u200b", "").strip() or value
+                choices.append({"value": value, "name": name})
+            options.append({
+                "id": oid,
+                "name": str(opt.get("name") or oid).strip() or oid,
+                "category": str(opt.get("category") or "").strip(),
+                "current_value": "" if opt.get("currentValue") is None else str(opt.get("currentValue")),
+                "choices": choices,
+            })
+        self.context["session_options"] = options
 
     def _sync_config_options_into_context(self) -> None:
         for opt in self._config_options:
@@ -199,9 +279,19 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
                 continue
             if cat == "model" or oid == "model":
                 self.context["model"] = str(val)
-                self.context["context_window"] = infer_context_window(str(val))
+                self._refresh_model_label_locked()
+                if not self._context_size_from_usage:
+                    inferred = infer_context_window(str(val))
+                    if inferred > 0:
+                        self.context["context_window"] = inferred
             elif cat in ("thought_level", "reasoning_effort") or "effort" in oid:
                 self.context["reasoning_effort"] = str(val)
+            elif oid == "fast":
+                self.context["fast_mode"] = str(val).strip().lower() in ("true", "on", "1", "fast")
+            elif oid == "context" or (cat == "model_config" and "context" in oid):
+                size = parse_context_token_size(str(val))
+                if size > 0 and not self._context_size_from_usage:
+                    self.context["context_window"] = size
             elif cat == "mode" or oid == "mode":
                 if self._yolo_process:
                     self.context["permission_mode"] = "yolo"
@@ -218,70 +308,118 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             if not self._try_set_mode_by_intent(self.permission_mode):
                 raise ValueError("当前工具未确认所选权限模式")
 
+    def _has_config(self, config_id: str) -> bool:
+        with self.lock:
+            return any(
+                isinstance(opt, dict) and str(opt.get("id") or "") == config_id
+                for opt in self._config_options
+            )
+
+    def _apply_config_result(self, res: Any) -> None:
+        if not isinstance(res, dict) or not isinstance(res.get("configOptions"), list):
+            return
+        with self.lock:
+            self._config_options = res["configOptions"]
+            self._publish_session_options_locked()
+            self._sync_config_options_into_context()
+
+    def _try_set_config_value(self, config_id: str, value: str) -> bool:
+        if not self.native_session_id or not config_id:
+            return False
+        try:
+            res = self._call_rpc(
+                "session/set_config_option",
+                {"sessionId": self.native_session_id, "configId": config_id, "value": value},
+                timeout=12.0,
+            )
+        except Exception:
+            return False
+        self._apply_config_result(res)
+        self.emit_update()
+        return True
+
     def _try_set_model(self, model_id: str) -> bool:
         if not self.native_session_id:
             return False
-        for method, params in (
-            ("session/set_model", {"sessionId": self.native_session_id, "modelId": model_id}),
-            ("session/set_config_option", {"sessionId": self.native_session_id, "configId": "model", "value": model_id}),
-        ):
-            try:
-                self._call_rpc(method, params, timeout=10.0)
-                with self.lock:
-                    self.context["model"] = model_id
-                    self.context["context_window"] = infer_context_window(model_id)
-                self.emit_update()
-                return True
-            except Exception:
-                continue
-        return False
+        if self._has_config("model") and self._try_set_config_value("model", model_id):
+            with self.lock:
+                self.context["model"] = model_id
+                self._refresh_model_label_locked()
+                self._infer_window_if_unset_locked(model_id)
+            self.emit_update()
+            return True
+        try:
+            self._call_rpc(
+                "session/set_model",
+                {"sessionId": self.native_session_id, "modelId": model_id},
+                timeout=12.0,
+            )
+        except Exception:
+            return False
+        with self.lock:
+            self.context["model"] = model_id
+            self._refresh_model_label_locked()
+            self._infer_window_if_unset_locked(model_id)
+        self.emit_update()
+        return True
+
+    def _infer_window_if_unset_locked(self, model_id: str) -> None:
+        if self._context_size_from_usage or int(self.context.get("context_window") or 0) > 0:
+            return
+        inferred = infer_context_window(model_id)
+        if inferred > 0:
+            self.context["context_window"] = inferred
 
     def _try_set_mode_by_intent(self, intent: str) -> bool:
         if not self.native_session_id:
             return False
-        # Mode names are display text. Only use the requested protocol ID.
         cand = intent.strip().lower().replace("_", "-")
+        if self.harness == "cursor":
+            cand = cursor_mode_id(cand)
         for method, params in (
             ("session/set_mode", {"sessionId": self.native_session_id, "modeId": cand}),
             ("session/set_config_option", {"sessionId": self.native_session_id, "configId": "mode", "value": cand}),
         ):
             try:
-                self._call_rpc(method, params, timeout=10.0)
-                with self.lock:
-                    self.context["permission_mode"] = cand
-                self.emit_update()
-                return True
+                res = self._call_rpc(method, params, timeout=12.0)
             except Exception:
                 continue
+            if method == "session/set_config_option":
+                self._apply_config_result(res)
+            with self.lock:
+                if not (self._yolo_process and self.context.get("permission_mode") == "yolo"):
+                    self.context["permission_mode"] = cand
+            self.emit_update()
+            return True
         return False
 
     def _try_set_effort(self, effort: str) -> bool:
         if not self.native_session_id:
             return False
-        effort_opt = next(
-            (
-                opt.get("id")
-                for opt in self._config_options
-                if isinstance(opt, dict)
-                and (
-                    str(opt.get("category") or "").lower() in ("thought_level", "reasoning_effort")
-                    or "effort" in str(opt.get("id") or "").lower()
-                )
-            ),
-            "thought_level",
-        )
-        try:
-            self._call_rpc(
-                "session/set_config_option",
-                {"sessionId": self.native_session_id, "configId": effort_opt, "value": effort},
-                timeout=10.0,
+        with self.lock:
+            effort_opt = next(
+                (
+                    opt.get("id")
+                    for opt in self._config_options
+                    if isinstance(opt, dict)
+                    and (
+                        str(opt.get("category") or "").lower() in ("thought_level", "reasoning_effort")
+                        or "effort" in str(opt.get("id") or "").lower()
+                    )
+                ),
+                "",
             )
-            with self.lock:
-                self.context["reasoning_effort"] = effort
-            self.emit_update()
-            return True
-        except Exception:
+        if not effort_opt:
             return False
+        if not self._try_set_config_value(str(effort_opt), effort):
+            return False
+        with self.lock:
+            self.context["reasoning_effort"] = effort
+        self.emit_update()
+        return True
+
+    def _control_rejected(self, message: str) -> Dict[str, Any]:
+        return {"accepted": False, "message": message}
 
     def _reset_conversation(self) -> None:
         eff_cwd = self.cwd
@@ -298,6 +436,7 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             self.status_message = "已开启新会话"
             self.context["context_tokens"] = 0
             self.context["context_percent"] = -1
+            self._context_size_from_usage = False
             self.context["output_tokens"] = 0
             self.context["total_input_tokens"] = 0
             self.context["cache_read_tokens"] = 0
@@ -326,14 +465,27 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             threading.Thread(target=self._reset_conversation, daemon=True).start()
             return {"accepted": True, "control": "reset"}
         if cmd == "/model" and arg:
-            threading.Thread(target=lambda: self._try_set_model(arg), daemon=True).start()
-            return {"accepted": True, "control": "set_model"}
+            if self._try_set_model(arg):
+                return {"accepted": True, "control": "set_model"}
+            return self._control_rejected("模型没有切换，请从列表里重选")
         if cmd == "/effort" and arg:
-            threading.Thread(target=lambda: self._try_set_effort(arg.lower()), daemon=True).start()
-            return {"accepted": True, "control": "set_effort"}
+            if self._try_set_effort(arg.lower()):
+                return {"accepted": True, "control": "set_effort"}
+            return self._control_rejected("推理强度没有切换")
         if cmd == "/mode" and arg:
-            threading.Thread(target=lambda: self._try_set_mode_by_intent(arg.lower()), daemon=True).start()
-            return {"accepted": True, "control": "set_mode"}
+            if self._try_set_mode_by_intent(arg.lower()):
+                return {"accepted": True, "control": "set_mode"}
+            return self._control_rejected("当前会话不能切换到这个模式")
+        if cmd == "/option":
+            parts = arg.split(None, 1)
+            if len(parts) == 2 and self._has_config(parts[0]) and self._try_set_config_value(parts[0], parts[1]):
+                return {"accepted": True, "control": "set_option"}
+            return self._control_rejected("这项设置没有生效")
+        if cmd == "/fast" and self._has_config("fast"):
+            enabled = arg.lower() not in ("off", "false", "0", "disable")
+            if self._try_set_config_value("fast", "true" if enabled else "false"):
+                return {"accepted": True, "control": "set_fast"}
+            return self._control_rejected("Fast 模式没有切换")
 
         self._clear_active_question()
         with self.lock:
@@ -655,9 +807,12 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
                     with self.lock:
                         if len(self.messages) == 0:
                             ctx_tok = 0
+            window = int(size) if isinstance(size, (int, float)) and int(size) > 0 else None
+            if window:
+                self._context_size_from_usage = True
             self.update_usage(
                 context_tokens=ctx_tok,
-                context_window=int(size) if isinstance(size, (int, float)) and int(size) > 0 else None,
+                context_window=window,
                 cost_usd=float(cost) if isinstance(cost, (int, float)) else None,
             )
             changed = True

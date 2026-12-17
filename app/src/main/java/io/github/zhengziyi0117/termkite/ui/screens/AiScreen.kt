@@ -185,6 +185,7 @@ import io.github.zhengziyi0117.termkite.ui.components.UserMessageAttachmentParse
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.looksLikeFilePath
 import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
+import io.github.zhengziyi0117.termkite.ui.components.formatTokenCount
 import io.github.zhengziyi0117.termkite.ui.components.permissionModeShortBadge
 import io.github.zhengziyi0117.termkite.ui.components.modelOptionsForAgent
 import io.github.zhengziyi0117.termkite.ui.components.pickHeadlineQuota
@@ -828,13 +829,32 @@ private fun AiChatView(
     val safeContextModel = contextInfo.model.takeUnless { ModelCatalogGrouper.isInternalWorkerModel(it) }.orEmpty()
     val activeModel = codexModel?.id ?: optimisticModelLabel?.takeIf { it.isNotBlank() }
         ?: safeContextModel.ifBlank { capabilities?.defaultModel.orEmpty() }
-    val activeEffort = codexModel?.effort ?: optimisticEffort?.takeIf { it.isNotBlank() }
-        ?: ModelCatalogGrouper.extractEffortFromModel(activeModel)
-        ?: capabilities?.defaultEffort.orEmpty()
-    val activeFastMode = codexModel?.fast ?: optimisticFastMode ?: (capabilities?.fastMode == true)
-    val modelSummary = codexModel?.summary() ?: ModelCatalogGrouper.formatCompactHeaderModel(
-        activeModel, activeEffort, activeFastMode, capabilities?.orchestrator?.planner.orEmpty(),
-    )
+    val activeEffort = when {
+        codexModel != null -> codexModel.effort
+        harness == AgentHarness.CURSOR -> optimisticEffort?.takeIf { it.isNotBlank() }
+            ?: contextInfo.reasoningEffort.orEmpty()
+        else -> optimisticEffort?.takeIf { it.isNotBlank() }
+            ?: ModelCatalogGrouper.extractEffortFromModel(activeModel)
+            ?: capabilities?.defaultEffort.orEmpty()
+    }
+    val activeFastMode = when {
+        codexModel != null -> codexModel.fast
+        harness == AgentHarness.CURSOR -> optimisticFastMode ?: contextInfo.fastMode
+        else -> optimisticFastMode ?: (capabilities?.fastMode == true)
+    }
+    val cursorContextSize = contextInfo.sessionOptions.firstOrNull { it.id == "context" }?.currentValue.orEmpty()
+    val modelSummary = when {
+        codexModel != null -> codexModel.summary()
+        harness == AgentHarness.CURSOR -> ModelCatalogGrouper.formatCursorModelSummary(
+            label = contextInfo.modelLabel.ifBlank { activeModel },
+            effort = activeEffort,
+            contextSize = cursorContextSize,
+            fast = activeFastMode,
+        )
+        else -> ModelCatalogGrouper.formatCompactHeaderModel(
+            activeModel, activeEffort, activeFastMode, capabilities?.orchestrator?.planner.orEmpty(),
+        )
+    }
     val progressUiState = resolveChatProgressUiState(
         liveStatus = liveStatus,
         statusMessage = chatSnapshot?.statusMessage,
@@ -886,19 +906,36 @@ private fun AiChatView(
         }
     }
 
-    fun dispatchPrompt(promptText: String, showOptimistic: Boolean = true) {
+    fun dispatchPrompt(
+        promptText: String,
+        showOptimistic: Boolean = true,
+        pendingFeedback: String? = null,
+        successFeedback: String? = null,
+        onFailed: () -> Unit = {},
+    ) {
         val clean = promptText.trim()
         if (clean.isEmpty()) return
+        if (pendingFeedback != null) commandFeedback = pendingFeedback
         sessionManager.sendAiPromptReliable(
             sessionId = session.sessionId,
             hostId = session.hostId,
             targetId = item.id,
             text = clean,
             trackOptimistic = showOptimistic,
+            onAccepted = {
+                if (successFeedback != null) commandFeedback = successFeedback
+                pollChat()
+            },
+            onUntrackedFailure = { message ->
+                onFailed()
+                commandFeedback = message
+            },
         )
-        scope.launch {
-            delay(650)
-            pollChat()
+        if (pendingFeedback == null) {
+            scope.launch {
+                delay(650)
+                pollChat()
+            }
         }
     }
 
@@ -980,36 +1017,50 @@ private fun AiChatView(
                         optimisticEffort = extractedEffort
                     }
                 }
-                commandFeedback = "已切换模型 → $shown"
-                dispatchPrompt(action.commandToSend, showOptimistic = false)
-                scope.launch {
-                    delay(1_100)
-                    pollChat()
-                    refreshCapabilities(force = true)
-                }
+                dispatchPrompt(
+                    action.commandToSend,
+                    showOptimistic = false,
+                    pendingFeedback = "正在切换模型…",
+                    successFeedback = "已切换模型 → $shown",
+                    onFailed = { optimisticModelLabel = null },
+                )
             }
             is HarnessCommandAction.SwitchEffortSilent -> {
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
+                val previousEffort = optimisticEffort
                 optimisticEffort = action.effort
-                commandFeedback = "已设置推理强度 → ${ModelCatalogGrouper.effortDisplayLabel(action.effort)}"
-                dispatchPrompt(action.commandToSend, showOptimistic = false)
-                scope.launch {
-                    delay(900)
-                    refreshCapabilities(force = true)
-                }
+                dispatchPrompt(
+                    action.commandToSend,
+                    showOptimistic = false,
+                    pendingFeedback = "正在设置推理强度…",
+                    successFeedback = "已设置推理强度 → ${ModelCatalogGrouper.effortDisplayLabel(action.effort)}",
+                    onFailed = { optimisticEffort = previousEffort },
+                )
             }
             is HarnessCommandAction.ToggleFastModeSilent -> {
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
+                val previousFast = optimisticFastMode
                 optimisticFastMode = action.explicitEnabled ?: !activeFastMode
-                commandFeedback = action.feedbackText
-                dispatchPrompt(action.commandToSend, showOptimistic = false)
-                scope.launch {
-                    delay(900)
-                    refreshCapabilities(force = true)
-                }
+                dispatchPrompt(
+                    action.commandToSend,
+                    showOptimistic = false,
+                    pendingFeedback = "正在切换 Fast…",
+                    successFeedback = action.feedbackText,
+                    onFailed = { optimisticFastMode = previousFast },
+                )
             }
             is HarnessCommandAction.RunSilentControl -> {
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
+                val head = action.commandToSend.trim().substringBefore(' ').lowercase()
+                if (head == "/mode" || head == "/option" || head == "/fast") {
+                    dispatchPrompt(
+                        action.commandToSend,
+                        showOptimistic = false,
+                        pendingFeedback = "正在更新…",
+                        successFeedback = action.feedbackText,
+                    )
+                    return
+                }
                 val isCompact = action.commandToSend.trim().startsWith("/compact", ignoreCase = true)
                 if (isCompact) {
                     compactingBaselinePct = contextInfo.contextPercent
@@ -1420,6 +1471,11 @@ private fun AiChatView(
                 LiveContextQuotaGauge(
                     contextPercent = contextPct,
                     quotaRemainingPercent = headlineQuota?.remainingPercent ?: -1,
+                    windowLabel = if (contextPct < 0 && contextInfo.contextWindow > 0L) {
+                        formatTokenCount(contextInfo.contextWindow)
+                    } else {
+                        ""
+                    },
                     onClick = { showContextSheet = true },
                 )
                 ExpressiveIconButton(
@@ -2301,6 +2357,8 @@ private fun AiChatView(
             orchestratorConfig = capabilities?.orchestrator ?: OrchestratorConfigDto(),
             discoveredLive = capabilities?.models.orEmpty(),
             transcriptModels = contextInfo.availableModels,
+            modelChoices = contextInfo.modelChoices,
+            sessionOptions = contextInfo.sessionOptions,
             loadingCapabilities = loadingCapabilities,
             onRefreshCapabilities = { refreshCapabilities(force = true) },
             onDismiss = { showModelSheet = false },
@@ -2312,6 +2370,9 @@ private fun AiChatView(
             },
             onToggleFastMode = { enabled ->
                 executeHarnessInput(if (enabled) "/fast on" else "/fast off", fromMenuClick = false)
+            },
+            onSelectSessionOption = { id, value ->
+                executeHarnessInput("/option $id $value", fromMenuClick = false)
             },
             onApplyOrchestratorConfig = { planner, executor ->
                 sessionManager.setAgyOrchestratorConfig(
@@ -2390,6 +2451,8 @@ private fun AiChatView(
         ModeControlSheet(
             agentName = agentName,
             currentPermissionMode = effectivePermissionMode,
+            executionMode = contextInfo.sessionOptions.firstOrNull { it.id == "mode" }?.currentValue
+                ?: effectivePermissionMode,
             onDismiss = { showModeSheet = false },
             onSendCommand = { cmd -> executeHarnessInput(cmd, fromMenuClick = false) },
             onPrefillCommand = { prefill ->

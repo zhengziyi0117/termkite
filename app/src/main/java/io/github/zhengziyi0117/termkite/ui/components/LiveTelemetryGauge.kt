@@ -45,15 +45,18 @@ fun LiveContextQuotaGauge(
     quotaRemainingPercent: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    windowLabel: String = "",
 ) {
     val cs = MaterialTheme.colorScheme
     val hasContext = contextPercent in 0..100
     val hasQuota = quotaRemainingPercent in 0..100
     val lowQuota = quotaRemainingPercent in 0..20
+    val hasWindow = !hasContext && windowLabel.isNotBlank()
 
     val desc = buildString {
         append("上下文与用量")
         if (hasContext) append("，当前上下文已用 $contextPercent%")
+        else if (hasWindow) append("，上下文窗口 $windowLabel，已用 token 未上报")
         if (hasQuota) append("，账号剩余额度 $quotaRemainingPercent%")
     }
 
@@ -65,7 +68,11 @@ fun LiveContextQuotaGauge(
     }
 
     val lowQuotaColor = if (quotaRemainingPercent <= 10) cs.error else SemanticColors.Amber
-    val label = if (hasContext) "$contextPercent%" else "—"
+    val label = when {
+        hasContext -> "$contextPercent%"
+        hasWindow -> windowLabel
+        else -> "—"
+    }
 
     Box(
         modifier = modifier

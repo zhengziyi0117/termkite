@@ -27,6 +27,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.QuestionAnswer
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Button
@@ -113,7 +115,7 @@ internal fun NewAiChatSheet(
                         onStart(AiLaunchRequest(
                             harness = selectedAgent,
                             cwd = cwd.trim().ifBlank { "~" },
-                            permissionMode = permissionMode.name.lowercase(),
+                            permissionMode = launchPermission(selectedAgent, permissionMode).name.lowercase(),
                             resumeSessionId = "",
                             continueLast = continueLast,
                         ))
@@ -145,7 +147,12 @@ internal fun NewAiChatSheet(
                         color = bg,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .clickable { selectedAgent = id },
+                            .clickable {
+                                selectedAgent = id
+                                if (id == "cursor" && permissionMode == AiPermissionMode.AUTO) {
+                                    permissionMode = AiPermissionMode.DEFAULT
+                                }
+                            },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
@@ -170,14 +177,24 @@ internal fun NewAiChatSheet(
                 }
             }
 
-            ExpressiveSegmentedGroup(
-                options = listOf(
+            val modeOptions = if (selectedAgent == "cursor") {
+                listOf(
+                    SegmentedOption(AiPermissionMode.DEFAULT, "Agent", Icons.Rounded.Terminal),
+                    SegmentedOption(AiPermissionMode.PLAN, "规划", Icons.Rounded.Map),
+                    SegmentedOption(AiPermissionMode.ASK, "提问", Icons.Rounded.QuestionAnswer),
+                    SegmentedOption(AiPermissionMode.YOLO, "YOLO", Icons.Rounded.Bolt),
+                )
+            } else {
+                listOf(
                     SegmentedOption(AiPermissionMode.DEFAULT, "默认", Icons.Rounded.Security),
                     SegmentedOption(AiPermissionMode.AUTO, "自动", Icons.Rounded.AutoAwesome),
                     SegmentedOption(AiPermissionMode.PLAN, "规划", Icons.Rounded.Map),
                     SegmentedOption(AiPermissionMode.YOLO, "YOLO", Icons.Rounded.Bolt),
-                ),
-                selected = permissionMode,
+                )
+            }
+            ExpressiveSegmentedGroup(
+                options = modeOptions,
+                selected = launchPermission(selectedAgent, permissionMode),
                 onSelect = { permissionMode = it },
             )
 
@@ -368,6 +385,15 @@ internal fun AiSetupCard(
                 }
         }
     }
+}
+
+private fun launchPermission(agent: String, mode: AiPermissionMode): AiPermissionMode {
+    val allowed = if (agent == "cursor") {
+        setOf(AiPermissionMode.DEFAULT, AiPermissionMode.PLAN, AiPermissionMode.ASK, AiPermissionMode.YOLO)
+    } else {
+        setOf(AiPermissionMode.DEFAULT, AiPermissionMode.AUTO, AiPermissionMode.PLAN, AiPermissionMode.YOLO)
+    }
+    return if (mode in allowed) mode else AiPermissionMode.DEFAULT
 }
 
 @Composable

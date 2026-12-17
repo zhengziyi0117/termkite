@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent_meta::HistorySessionItem;
 use crate::agents::{
     AiChatSnapshot, AiDashboard, AiItem, BackgroundActivity, ChatContextInfo, ChatMessage,
-    ChatToolCall, PendingApproval, PendingQuestion,
+    ChatToolCall, ModelChoice, PendingApproval, PendingQuestion, SessionOption,
 };
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -212,6 +212,14 @@ pub struct DaemonContextDto {
     pub permission_mode: String,
     #[serde(default)]
     pub available_models: Vec<String>,
+    #[serde(default)]
+    pub model_label: String,
+    #[serde(default)]
+    pub fast_mode: bool,
+    #[serde(default)]
+    pub model_choices: Vec<ModelChoice>,
+    #[serde(default)]
+    pub session_options: Vec<SessionOption>,
 }
 
 fn default_neg_one() -> i32 {
@@ -238,6 +246,10 @@ impl From<DaemonContextDto> for ChatContextInfo {
             turn_count: d.turn_count,
             permission_mode: d.permission_mode,
             available_models: d.available_models,
+            model_label: d.model_label,
+            fast_mode: d.fast_mode,
+            model_choices: d.model_choices,
+            session_options: d.session_options,
         }
     }
 }
@@ -418,6 +430,7 @@ pub enum PermissionMode {
     Plan,
     Auto,
     Yolo,
+    Ask,
 }
 
 #[derive(Debug, Default)]

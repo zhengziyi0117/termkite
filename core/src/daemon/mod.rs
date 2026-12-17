@@ -20,7 +20,7 @@ use protocol::{
     DaemonItemDto, DaemonLiveCache, DaemonRpcEnvelope, DaemonSnapshotDto, LaunchRequest,
 };
 
-pub const DAEMON_VERSION: u32 = 4;
+pub const DAEMON_VERSION: u32 = 5;
 
 fn daemon_bundle() -> Vec<u8> {
     serde_json::to_vec(&json!({
@@ -398,7 +398,7 @@ pub(crate) async fn send_input(
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     );
-    let _: Value = daemon_rpc(
+    let value: Value = daemon_rpc(
         handle,
         ensured_flag,
         "daemon/send_prompt",
@@ -407,9 +407,18 @@ pub(crate) async fn send_input(
             "text": trimmed,
             "client_msg_id": client_msg_id,
         }),
-        Duration::from_secs(15),
+        Duration::from_secs(20),
     )
     .await?;
+    if value.get("accepted").and_then(Value::as_bool) == Some(false) {
+        let message = value
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("当前工具没有确认这项设置");
+        return Err(message.to_owned());
+    }
     live_cache.lock().snapshots.remove(target_id);
     Ok(())
 }
