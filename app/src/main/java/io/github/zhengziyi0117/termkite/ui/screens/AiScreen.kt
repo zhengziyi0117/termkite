@@ -1661,7 +1661,7 @@ private fun AiChatView(
                         }
                     }
                 } else {
-                    items(messages, key = { it.id }) { msg ->
+                    itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
                         if (msg.role == "user") {
                             UserChatBubble(
                                 message = msg,
@@ -1671,9 +1671,11 @@ private fun AiChatView(
                                 onOpenFileLink = { link -> previewFileLink = link },
                             )
                         } else {
+                            val continued = index > 0 && messages[index - 1].role != "user"
                             AssistantChatTurn(
                                 agentName = agentName,
                                 message = msg,
+                                showIdentity = !continued,
                                 codeFont = codeFont,
                                 baseCwd = effectiveCwd,
                                 onOpenFileLink = { link -> previewFileLink = link },
@@ -3035,6 +3037,7 @@ private fun PendingUserOutgoingBubble(
 private fun AssistantChatTurn(
     agentName: String,
     message: ChatMessageDto,
+    showIdentity: Boolean,
     codeFont: FontFamily,
     baseCwd: String,
     onOpenFileLink: (ParsedFileLink) -> Unit,
@@ -3051,24 +3054,26 @@ private fun AssistantChatTurn(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val brand = resolveAgentBrand(agentName)
-            AgentBrandAvatar(
-                agentKind = agentName,
-                size = 24.dp,
-                isAgent = true,
-                status = "idle",
-            )
-            // When the branded harness icon is shown, omit redundant harness text.
-            if (!brand.hasDistinctBrandIcon) {
-                Text(
-                    text = brand.displayName,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = cs.onSurface,
+        if (showIdentity) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val brand = resolveAgentBrand(agentName)
+                AgentBrandAvatar(
+                    agentKind = agentName,
+                    size = 24.dp,
+                    isAgent = true,
+                    status = "idle",
                 )
+                // When the branded harness icon is shown, omit redundant harness text.
+                if (!brand.hasDistinctBrandIcon) {
+                    Text(
+                        text = brand.displayName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.onSurface,
+                    )
+                }
             }
         }
 

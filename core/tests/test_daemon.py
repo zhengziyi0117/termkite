@@ -93,6 +93,13 @@ for raw in sys.stdin:
                 print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "usage_update", "used": used, "size": 1048576}}}), flush=True)
             print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "multi-step-ok"}}}}), flush=True)
             print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn", "usage": {"inputTokens": 6000, "cachedReadTokens": 57000, "cachedWriteTokens": 0, "outputTokens": 150, "thoughtTokens": 60, "totalTokens": 63150}}}), flush=True)
+        elif "SHOW_PLAN" in prompt_text:
+            plan_a = [{"content": "Read the file", "status": "completed"}, {"content": "Edit the file", "status": "in_progress"}]
+            plan_b = [{"content": "Read the file", "status": "completed"}, {"content": "Edit the file", "status": "completed"}]
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "plan", "entries": plan_a}}}), flush=True)
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "plan", "entries": plan_b}}}), flush=True)
+            print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "plan-done"}}}}), flush=True)
+            print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
         elif "ASK_QUESTION" in prompt_text or "ASK_DISMISS" in prompt_text:
             cid = "call-ask-1" if "ASK_QUESTION" in prompt_text else "call-ask-2"
             qs = [
@@ -389,6 +396,10 @@ class DaemonMockIntegrationTests(unittest.TestCase):
         self.assertEqual(snap["context"]["context_window"], 1048576)
         self.assertEqual(snap["context"]["context_percent"], 2)
         self.assertEqual(snap["context"]["output_tokens"], prev_out + 150)
+        read_cards = [m for m in snap["messages"] if any(t.get("name") == "read_file" for t in m.get("tools") or [])]
+        self.assertEqual(len(read_cards), 3)
+        self.assertTrue(all(len(m["tools"]) == 1 for m in read_cards))
+        self.assertEqual(snap["messages"][-1]["tools"], [])
 
         # Structured ask_question roundtrip (pending_question + empty-guard + answer + tool completion)
         rpc(self.root_dir, "daemon/send_prompt", {"target_id": tid, "text": "ASK_QUESTION"})
@@ -408,7 +419,11 @@ class DaemonMockIntegrationTests(unittest.TestCase):
         self.assertTrue(pq["questions"][0]["options"][0]["recommended"])
         self.assertFalse(pq["questions"][0]["multi_select"])
         self.assertTrue(pq["questions"][1]["multi_select"])
-        ask_msg_idx = len(snap["messages"]) - 1
+        ask_msg_idx = next(
+            i for i, m in enumerate(snap["messages"])
+            if any(t.get("name") == "ask_question" for t in m.get("tools") or [])
+        )
+        self.assertNotEqual(ask_msg_idx, len(snap["messages"]) - 1)
         self.assertEqual(snap["messages"][ask_msg_idx]["tools"][0]["status"], "running")
 
         # Empty answer must fail cleanly without dropping the pending question
@@ -458,6 +473,19 @@ class DaemonMockIntegrationTests(unittest.TestCase):
         snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
         self.assertIsNone(snap.get("pending_question"))
         self.assertEqual(snap["status"], "done")
+
+        rpc(self.root_dir, "daemon/send_prompt", {"target_id": tid, "text": "SHOW_PLAN"})
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            snap = rpc(self.root_dir, "daemon/get_snapshot", {"target_id": tid})
+            if snap["status"] == "done" and snap["messages"][-1]["text"] == "plan-done":
+                break
+            time.sleep(0.05)
+        plan_msgs = [m for m in snap["messages"] if "Edit the file" in m.get("text", "")]
+        self.assertEqual(len(plan_msgs), 1)
+        self.assertIn("- [x] Read the file", plan_msgs[0]["text"])
+        self.assertIn("- [x] Edit the file", plan_msgs[0]["text"])
+        self.assertNotIn("in_progress", plan_msgs[0]["text"])
 
         # /model, /mode, /new reset, list_history, cancel, close
         rpc(self.root_dir, "daemon/send_prompt", {"target_id": tid, "text": "/model mock-model-2"})

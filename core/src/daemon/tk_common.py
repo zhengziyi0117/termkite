@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from tk_acp_providers import is_provider
 
 
-DAEMON_VERSION = 6
+DAEMON_VERSION = 7
 RING_CAPACITY = 2000
 DEFAULT_ROOT = os.path.join(os.path.expanduser("~"), ".cache", "termkite", f"v{DAEMON_VERSION}")
 KNOWN_CONTEXT_WINDOWS = (

@@ -20,7 +20,7 @@ use protocol::{
     DaemonItemDto, DaemonLiveCache, DaemonRpcEnvelope, DaemonSnapshotDto, LaunchRequest,
 };
 
-pub const DAEMON_VERSION: u32 = 6;
+pub const DAEMON_VERSION: u32 = 7;
 
 fn daemon_bundle() -> Vec<u8> {
     serde_json::to_vec(&json!({

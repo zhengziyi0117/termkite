@@ -43,6 +43,27 @@ def cursor_mode_id(intent: str) -> str:
     }.get(cand, cand)
 
 
+def format_plan_entries(entries: Any) -> str:
+    """Render an ACP ``plan`` update as a Markdown task list."""
+    if not isinstance(entries, list):
+        return ""
+    lines: List[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        content = str(entry.get("content") or entry.get("title") or "").strip()
+        if not content:
+            continue
+        status = str(entry.get("status") or "pending").strip().lower().replace("-", "_")
+        if status in ("completed", "complete", "done"):
+            lines.append(f"- [x] {content}")
+        elif status in ("in_progress", "inprogress", "running"):
+            lines.append(f"- [ ] **{content}**")
+        else:
+            lines.append(f"- [ ] {content}")
+    return "\n".join(lines)
+
+
 def cursor_acp_argv(exe: str, permission_mode: str, model: str = "") -> List[str]:
     """Launch argv for `cursor-agent acp`.
 
@@ -99,6 +120,8 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
         self._tool_inputs: Dict[str, Any] = {}
         self._turn_saw_usage_update = False
         self._turn_tool_calls = 0
+        self._card_kind = ""
+        self._plan_msg_index: Optional[int] = None
         self._yolo_process = (self.permission_mode == "yolo")
         self._context_size_from_usage = False
 
@@ -516,6 +539,8 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             self._tool_inputs.clear()
             self._turn_saw_usage_update = False
             self._turn_tool_calls = 0
+            self._card_kind = ""
+            self._plan_msg_index = None
             self._active_approval = None
             self.status = "idle"
             self.status_message = "已开启新会话"
@@ -600,6 +625,8 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             self._cancelling = False
             self._turn_saw_usage_update = False
             self._turn_tool_calls = 0
+            self._card_kind = ""
+            self._plan_msg_index = None
         self.emit_update("prompt_accepted")
 
         threading.Thread(target=self._run_prompt_turn, args=(clean,), daemon=True).start()
@@ -833,6 +860,63 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
             self.daemon.remove_pending_for_target(self.target_id)
             self.emit_update("session_exited")
 
+    def _blank_assistant(self) -> Dict[str, Any]:
+        return {
+            "id": self.next_msg_id("a"),
+            "role": "assistant",
+            "text": "",
+            "thinking": "",
+            "tools": [],
+            "input_tokens": 0,
+            "cache_read_tokens": 0,
+            "output_tokens": 0,
+            "duration_ms": 0,
+            "tokens_per_second": 0.0,
+        }
+
+    def _continue_card(self, kind: str) -> None:
+        """Keep contiguous prose on one card. Each new tool call opens its own card."""
+        with self.lock:
+            last = self.messages[-1] if self.messages else None
+            same = (
+                isinstance(last, dict)
+                and last.get("role") == "assistant"
+                and self._card_kind == kind
+                and not (kind == "tool" and last.get("tools"))
+                and not (kind == "prose" and last.get("tools"))
+            )
+            if same:
+                return
+            if (
+                isinstance(last, dict)
+                and last.get("role") == "assistant"
+                and not last.get("text")
+                and not last.get("thinking")
+                and not last.get("tools")
+            ):
+                self._card_kind = kind
+                return
+            self.messages.append(self._blank_assistant())
+            self._card_kind = kind
+
+    def _upsert_plan_card(self, text: str) -> None:
+        with self.lock:
+            idx = self._plan_msg_index
+            if (
+                isinstance(idx, int)
+                and 0 <= idx < len(self.messages)
+                and self.messages[idx].get("role") == "assistant"
+                and not self.messages[idx].get("tools")
+            ):
+                self.messages[idx]["text"] = text
+                if idx == len(self.messages) - 1:
+                    self._card_kind = "plan"
+                return
+            self.messages.append(self._blank_assistant())
+            self.messages[-1]["text"] = text
+            self._plan_msg_index = len(self.messages) - 1
+            self._card_kind = "plan"
+
     def _handle_session_update(self, params: Dict[str, Any]) -> None:
         expected = self.native_session_id or self._loading_id
         if not isinstance(params, dict) or not expected or params.get("sessionId") != expected:
@@ -845,19 +929,37 @@ class AcpHarnessAdapter(ManagedSession, JsonRpcStdioMixin):
         if kind == "user_message_chunk" and self._loading_id:
             content = upd.get("content")
             if isinstance(content, dict) and content.get("type") == "text":
-                self.append_user_message(str(content.get("text") or ""))
-                changed = True
+                text = str(content.get("text") or "")
+                if text.strip():
+                    with self.lock:
+                        self._card_kind = ""
+                        self._plan_msg_index = None
+                        self.append_user_message(text)
+                    changed = True
         elif kind == "agent_message_chunk":
             content = upd.get("content") or {}
             if isinstance(content, dict) and content.get("type") == "text":
-                self.append_assistant_text(str(content.get("text") or ""))
-                changed = True
+                text = str(content.get("text") or "")
+                if text:
+                    self._continue_card("prose")
+                    self.append_assistant_text(text)
+                    changed = True
         elif kind == "agent_thought_chunk":
             content = upd.get("content") or {}
             if isinstance(content, dict) and content.get("type") == "text":
-                self.append_assistant_thinking(str(content.get("text") or ""))
+                text = str(content.get("text") or "")
+                if text:
+                    self._continue_card("prose")
+                    self.append_assistant_thinking(text)
+                    changed = True
+        elif kind == "plan":
+            plan_text = format_plan_entries(upd.get("entries"))
+            if plan_text:
+                self._upsert_plan_card(plan_text)
                 changed = True
         elif kind in ("tool_call", "tool_call_update"):
+            if kind == "tool_call":
+                self._continue_card("tool")
             cid = str(upd.get("toolCallId") or "")
             name = str(upd.get("name") or upd.get("kind") or upd.get("title") or "Tool")
             title_sum = str(upd.get("title") or "")
