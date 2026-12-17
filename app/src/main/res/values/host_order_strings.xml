@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="order_title">Reorder hosts</string>
+    <string name="order_custom">Custom order</string>
+    <string name="order_recent_hint">Online hosts appear first. Within each group, the most recently connected hosts appear at the top.</string>
+    <string name="order_custom_hint">Use the arrows to set one order for all hosts. Online and Saved each follow this order, with new hosts last in their group.</string>
+    <string name="order_move_up">Move %1$s up</string>
+    <string name="order_move_down">Move %1$s down</string>
+</resources>

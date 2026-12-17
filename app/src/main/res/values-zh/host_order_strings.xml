@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="order_title">调整主机顺序</string>
+    <string name="order_custom">自定义顺序</string>
+    <string name="order_recent_hint">在线主机优先显示，每组内按最近连接时间排列。</string>
+    <string name="order_custom_hint">用箭头设置所有主机共用的顺序。首页仍分为在线和已保存两组，每组按此顺序显示，新主机排在各组末尾。</string>
+    <string name="order_move_up">上移 %1$s</string>
+    <string name="order_move_down">下移 %1$s</string>
+</resources>

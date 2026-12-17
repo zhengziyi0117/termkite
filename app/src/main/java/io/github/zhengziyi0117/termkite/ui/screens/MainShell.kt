@@ -365,6 +365,8 @@ fun MainShell(
                             RootTab.HOSTS -> HostsScreen(
                                 hosts = hosts,
                                 columnCount = layout.hostColumns,
+                                savedHostOrder = preferences.hostOrderIds,
+                                onSaveHostOrder = sessionManager::setHostOrder,
                                 sessions = sessions,
                                 aiDashboards = aiDashboards,
                                 connectingHostIds = connectingHostIds,

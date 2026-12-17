@@ -159,6 +159,8 @@ pub struct BackgroundActivity {
 #[derive(Debug, Clone, Serialize)]
 pub struct AiChatSnapshot {
     pub target_id: String,
+    /// Monotonic in the local SSH connection; not supplied by the remote agent.
+    pub cache_revision: u64,
     pub source: String,
     pub agent_kind: String,
     pub status: String,

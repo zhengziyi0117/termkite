@@ -354,6 +354,27 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativePeekAiChatSnapshot(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    target_id: JString,
+    after_revision: jlong,
+) -> jstring {
+    let Ok(id) = get_string(&mut env, &target_id) else {
+        return std::ptr::null_mut();
+    };
+    let Some(chat) = registry().peek_ai_chat_snapshot(
+        session_id as u64,
+        &id,
+        after_revision.max(0) as u64,
+    ) else {
+        return std::ptr::null_mut();
+    };
+    to_jstring(&mut env, &ok_json(chat))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiGitDiff(
     mut env: JNIEnv,
     _class: JClass,

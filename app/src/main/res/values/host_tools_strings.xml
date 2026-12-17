@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_tools">Host list options</string>
+    <string name="host_tools_for">More actions for %1$s</string>
+    <string name="host_next">Next</string>
+    <string name="host_order_not_persisted">Host order changed for this session only. Could not save it to storage.</string>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_tools">主机列表选项</string>
+    <string name="host_tools_for">%1$s 的更多操作</string>
+    <string name="host_next">下一步</string>
+    <string name="host_order_not_persisted">主机顺序仅在本次运行中生效，未能保存到存储空间。</string>
+</resources>

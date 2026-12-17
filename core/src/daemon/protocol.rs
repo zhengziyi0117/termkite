@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -321,6 +321,7 @@ impl From<DaemonSnapshotDto> for AiChatSnapshot {
     fn from(d: DaemonSnapshotDto) -> Self {
         Self {
             target_id: d.target_id,
+            cache_revision: 0,
             source: d.source,
             agent_kind: d.agent_kind,
             status: if d.status.is_empty() {
@@ -435,18 +436,42 @@ pub enum PermissionMode {
 
 #[derive(Debug, Default)]
 pub struct DaemonLiveCache {
+    // Last consumed event, not the head announced before the replay.
     pub latest_seq: u64,
+    attached_head_seq: u64,
+    snapshot_revision: u64,
+    pub snapshot_epoch: u64,
+    replay_blocked: HashSet<String>,
     pub dashboard: Option<(Instant, AiDashboard)>,
-    pub snapshots: HashMap<String, (Instant, AiChatSnapshot)>,
+    snapshots: HashMap<String, CachedChatSnapshot>,
     pub subscription_alive_at: Option<Instant>,
+}
+
+#[derive(Debug)]
+struct CachedChatSnapshot {
+    received: Instant,
+    snapshot: AiChatSnapshot,
+    from_rpc: bool,
+    needs_refresh: bool,
 }
 
 impl DaemonLiveCache {
     pub fn apply_attached(&mut self, frame: DaemonAttachedFrame) {
         let now = Instant::now();
         self.subscription_alive_at = Some(now);
-        self.latest_seq = self.latest_seq.max(frame.latest_seq);
+        if frame.latest_seq < self.latest_seq {
+            // A restarted daemon uses a new sequence space. An old --since cursor may
+            // have suppressed this attachment's replay; allow its new live events.
+            self.latest_seq = 0;
+            self.invalidate_all_snapshots();
+            self.replay_blocked.clear();
+        }
+        self.attached_head_seq = frame.latest_seq;
         let items: Vec<AiItem> = frame.items.into_iter().map(AiItem::from).collect();
+        self.snapshots
+            .retain(|id, _| items.iter().any(|item| item.id == *id));
+        self.replay_blocked
+            .retain(|id| items.iter().any(|item| item.id == *id));
         let workspaces = if items.is_empty() {
             Vec::new()
         } else {
@@ -468,6 +493,7 @@ impl DaemonLiveCache {
         if ev.seq > 0 && ev.seq <= self.latest_seq {
             return false;
         }
+        let replay = ev.seq > 0 && ev.seq <= self.attached_head_seq;
         let now = Instant::now();
         self.subscription_alive_at = Some(now);
         if ev.seq > 0 {
@@ -475,15 +501,20 @@ impl DaemonLiveCache {
         }
 
         if ev.kind == "session_closed" {
-            self.snapshots.remove(&ev.target_id);
-            if let Some((ts, dash)) = self.dashboard.as_mut() {
-                dash.items.retain(|i| i.id != ev.target_id);
-                *ts = now;
+            if !replay {
+                self.invalidate_snapshot(&ev.target_id);
+                self.replay_blocked.remove(&ev.target_id);
+                if let Some((ts, dash)) = self.dashboard.as_mut() {
+                    dash.items.retain(|i| i.id != ev.target_id);
+                    *ts = now;
+                }
             }
             return true;
         }
 
-        if let Some(item_dto) = ev.item {
+        // The attached frame already contains the latest dashboard. Historical events
+        // repair missing chat snapshots, but must not resurrect or roll back items.
+        if let Some(item_dto) = ev.item.filter(|_| !replay) {
             let item = AiItem::from(item_dto);
             let dash_entry = self.dashboard.get_or_insert_with(|| {
                 (
@@ -514,9 +545,39 @@ impl DaemonLiveCache {
             } else {
                 snap_dto.target_id.clone()
             };
-            if !tid.is_empty() {
-                self.snapshots
-                    .insert(tid, (now, AiChatSnapshot::from(snap_dto)));
+            if !tid.is_empty()
+                && (ev.target_id.is_empty() || tid == ev.target_id)
+                && (!replay
+                    || self
+                        .dashboard
+                        .as_ref()
+                        .is_some_and(|(_, dash)| dash.items.iter().any(|item| item.id == tid)))
+            {
+                let mut snapshot = AiChatSnapshot::from(snap_dto);
+                snapshot.target_id = tid.clone();
+                if replay {
+                    if self.replay_blocked.contains(&tid) {
+                        return true;
+                    }
+                    if let Some(current) = self.snapshots.get_mut(&tid).filter(|s| s.from_rpc) {
+                        // A catch-up frame may predate an already displayed direct read.
+                        // Ask the recovery path for a fresh view instead of flashing it.
+                        current.needs_refresh = true;
+                        return true;
+                    }
+                } else {
+                    self.replay_blocked.remove(&tid);
+                }
+                self.stamp_snapshot(&mut snapshot);
+                self.snapshots.insert(
+                    tid,
+                    CachedChatSnapshot {
+                        received: now,
+                        snapshot,
+                        from_rpc: false,
+                        needs_refresh: false,
+                    },
+                );
             }
         }
 
@@ -524,6 +585,15 @@ impl DaemonLiveCache {
     }
 
     pub fn fresh_snapshot(&self, target_id: &str, max_age: Duration) -> Option<AiChatSnapshot> {
+        self.fresh_snapshot_after(target_id, max_age, 0)
+    }
+
+    pub fn fresh_snapshot_after(
+        &self,
+        target_id: &str,
+        max_age: Duration,
+        after_revision: u64,
+    ) -> Option<AiChatSnapshot> {
         let alive = self
             .subscription_alive_at
             .is_some_and(|ts| ts.elapsed() <= max_age);
@@ -532,8 +602,60 @@ impl DaemonLiveCache {
         }
         self.snapshots
             .get(target_id)
-            .filter(|(ts, _)| ts.elapsed() <= max_age)
-            .map(|(_, s)| s.clone())
+            .filter(|cached| {
+                !cached.needs_refresh
+                    && cached.received.elapsed() <= max_age
+                    && cached.snapshot.cache_revision > after_revision
+            })
+            .map(|cached| cached.snapshot.clone())
+    }
+
+    fn stamp_snapshot(&mut self, snapshot: &mut AiChatSnapshot) {
+        self.snapshot_revision += 1;
+        snapshot.cache_revision = self.snapshot_revision;
+    }
+
+    pub fn invalidate_snapshot(&mut self, target_id: &str) {
+        self.snapshot_epoch += 1;
+        self.snapshots.remove(target_id);
+        self.replay_blocked.insert(target_id.to_owned());
+    }
+
+    pub fn invalidate_all_snapshots(&mut self) {
+        self.snapshot_epoch += 1;
+        self.replay_blocked.extend(self.snapshots.keys().cloned());
+        self.snapshots.clear();
+    }
+
+    pub fn complete_snapshot_rpc(
+        &mut self,
+        target_id: &str,
+        started: Instant,
+        started_epoch: u64,
+        mut snapshot: AiChatSnapshot,
+    ) -> Option<AiChatSnapshot> {
+        // Don't roll back a live snapshot while the fallback SSH RPC is in flight.
+        if let Some(fresh) = self
+            .snapshots
+            .get(target_id)
+            .filter(|cached| cached.received >= started)
+        {
+            return (!fresh.needs_refresh).then(|| fresh.snapshot.clone());
+        }
+        if self.snapshot_epoch != started_epoch {
+            return None;
+        }
+        self.stamp_snapshot(&mut snapshot);
+        self.snapshots.insert(
+            target_id.to_owned(),
+            CachedChatSnapshot {
+                received: Instant::now(),
+                snapshot: snapshot.clone(),
+                from_rpc: true,
+                needs_refresh: false,
+            },
+        );
+        Some(snapshot)
     }
 
     pub fn fresh_dashboard(&self, max_age: Duration) -> Option<AiDashboard> {
@@ -636,7 +758,10 @@ mod tests {
 
     #[test]
     fn live_cache_enforces_monotonic_seq_and_close_eviction() {
-        let mut cache = DaemonLiveCache::default();
+        let mut cache = DaemonLiveCache {
+            latest_seq: 5,
+            ..Default::default()
+        };
         cache.apply_attached(DaemonAttachedFrame {
             latest_seq: 5,
             items: vec![DaemonItemDto {
@@ -705,5 +830,165 @@ mod tests {
             .unwrap()
             .items
             .is_empty());
+    }
+
+    fn thought_event(seq: u64, id: &str, status: &str, thinking: &str) -> DaemonEventFrame {
+        DaemonEventFrame {
+            seq,
+            kind: "session_update".to_owned(),
+            target_id: id.to_owned(),
+            item: Some(DaemonItemDto {
+                id: id.to_owned(),
+                is_agent: true,
+                status: status.to_owned(),
+                ..Default::default()
+            }),
+            snapshot: Some(DaemonSnapshotDto {
+                target_id: id.to_owned(),
+                status: status.to_owned(),
+                messages: vec![DaemonMessageDto {
+                    id: "assistant-fixture".to_owned(),
+                    role: "assistant".to_owned(),
+                    thinking: thinking.to_owned(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn attachment_replays_new_thought_without_rolling_back_dashboard() {
+        let age = Duration::from_secs(5);
+        let mut cache = DaemonLiveCache::default();
+        cache.apply_event(thought_event(5, "agy-1", "working", "A"));
+        cache.apply_attached(DaemonAttachedFrame {
+            latest_seq: 8,
+            items: vec![DaemonItemDto {
+                id: "agy-1".to_owned(),
+                status: "done".to_owned(),
+                ..Default::default()
+            }],
+        });
+
+        assert_eq!(cache.latest_seq, 5);
+        assert!(cache.apply_event(thought_event(6, "agy-1", "working", "AB")));
+        assert!(cache.apply_event(thought_event(7, "closed-target", "working", "old")));
+        assert!(cache.fresh_snapshot("closed-target", age).is_none());
+        assert_eq!(cache.fresh_dashboard(age).unwrap().items[0].status, "done");
+        assert!(cache.apply_event(thought_event(8, "agy-1", "done", "ABC")));
+        assert!(!cache.apply_event(thought_event(8, "agy-1", "working", "stale")));
+        assert_eq!(
+            cache.fresh_snapshot("agy-1", age).unwrap().messages[0].thinking,
+            "ABC"
+        );
+        assert_eq!(cache.latest_seq, 8);
+        assert!(cache.apply_event(thought_event(9, "agy-1", "working", "next")));
+        assert_eq!(cache.fresh_dashboard(age).unwrap().items[0].status, "working");
+    }
+
+    #[test]
+    fn attachment_discards_old_cache_if_daemon_sequence_restarts() {
+        let age = Duration::from_secs(5);
+        let mut cache = DaemonLiveCache::default();
+        cache.apply_event(thought_event(123, "agy-1", "working", "old"));
+        cache.apply_attached(DaemonAttachedFrame {
+            latest_seq: 1,
+            items: vec![DaemonItemDto {
+                id: "agy-1".to_owned(),
+                ..Default::default()
+            }],
+        });
+
+        assert_eq!(cache.latest_seq, 0);
+        assert!(cache.fresh_snapshot("agy-1", age).is_none());
+        assert!(cache.apply_event(thought_event(2, "agy-1", "working", "new")));
+        assert_eq!(
+            cache.fresh_snapshot("agy-1", age).unwrap().messages[0].thinking,
+            "new"
+        );
+    }
+
+    #[test]
+    fn local_peek_delivers_only_new_versions_of_the_requested_chat() {
+        let age = Duration::from_secs(5);
+        let mut cache = DaemonLiveCache::default();
+        cache.apply_event(thought_event(1, "agy-1", "working", "A"));
+        let first = cache.fresh_snapshot_after("agy-1", age, 0).unwrap();
+        assert_eq!(first.messages[0].thinking, "A");
+        cache.apply_event(thought_event(2, "other-conversation", "working", "other"));
+        assert!(cache
+            .fresh_snapshot_after("agy-1", age, first.cache_revision)
+            .is_none());
+
+        let fallback_started = Instant::now();
+        cache.apply_event(thought_event(3, "agy-1", "working", "AB"));
+        let latest = cache
+            .fresh_snapshot_after("agy-1", age, first.cache_revision)
+            .unwrap();
+        let recovered = cache
+            .complete_snapshot_rpc("agy-1", fallback_started, cache.snapshot_epoch, first)
+            .unwrap();
+        assert_eq!(recovered.cache_revision, latest.cache_revision);
+        assert_eq!(recovered.messages[0].thinking, "AB");
+        assert!(cache
+            .fresh_snapshot_after("agy-1", age, latest.cache_revision)
+            .is_none());
+    }
+
+    #[test]
+    fn replay_never_replaces_an_already_visible_direct_read() {
+        let age = Duration::from_secs(5);
+        let mut cache = DaemonLiveCache::default();
+        cache.apply_event(thought_event(1, "agy-1", "working", "A"));
+        let old_request_started = Instant::now();
+        let newer = AiChatSnapshot::from(thought_event(4, "agy-1", "done", "ABC").snapshot.unwrap());
+        let actual = cache
+            .complete_snapshot_rpc("agy-1", Instant::now(), cache.snapshot_epoch, newer.clone())
+            .unwrap();
+        cache.apply_attached(DaemonAttachedFrame {
+            latest_seq: 3,
+            items: vec![DaemonItemDto {
+                id: "agy-1".to_owned(),
+                status: "done".to_owned(),
+                ..Default::default()
+            }],
+        });
+        cache.apply_event(thought_event(2, "agy-1", "working", "AB"));
+        assert!(cache
+            .fresh_snapshot_after("agy-1", age, actual.cache_revision)
+            .is_none());
+        assert!(cache.fresh_snapshot("agy-1", age).is_none());
+        let older = AiChatSnapshot::from(thought_event(2, "agy-1", "working", "AB").snapshot.unwrap());
+        assert!(cache
+            .complete_snapshot_rpc("agy-1", old_request_started, cache.snapshot_epoch, older)
+            .is_none());
+        let rechecked = cache
+            .complete_snapshot_rpc("agy-1", Instant::now(), cache.snapshot_epoch, newer)
+            .unwrap();
+        assert_eq!(rechecked.messages[0].thinking, "ABC");
+    }
+
+    #[test]
+    fn invalidation_rejects_in_flight_rpc_and_replay_until_new_live_state() {
+        let age = Duration::from_secs(5);
+        let mut cache = DaemonLiveCache::default();
+        cache.apply_event(thought_event(1, "agy-1", "working", "old"));
+        let started = Instant::now();
+        let epoch = cache.snapshot_epoch;
+        let old = cache.fresh_snapshot("agy-1", age).unwrap();
+        cache.invalidate_snapshot("agy-1");
+        cache.apply_attached(DaemonAttachedFrame {
+            latest_seq: 2,
+            items: vec![DaemonItemDto {
+                id: "agy-1".to_owned(),
+                ..Default::default()
+            }],
+        });
+        cache.apply_event(thought_event(2, "agy-1", "working", "old replay"));
+        assert!(cache.fresh_snapshot("agy-1", age).is_none());
+        assert!(cache.complete_snapshot_rpc("agy-1", started, epoch, old).is_none());
+        cache.apply_event(thought_event(3, "agy-1", "working", "new"));
+        assert_eq!(cache.fresh_snapshot("agy-1", age).unwrap().messages[0].thinking, "new");
     }
 }

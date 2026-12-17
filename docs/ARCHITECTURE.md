@@ -39,7 +39,7 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 
 1. 新建和续接共用结构化请求，工具、权限模式、目录、续接 ID 与继续上次的标志分别传递。会话 ID 按原值处理，不拼成 CLI 命令。SSH 连接时探测 Python 3.8+ 和受支持的 CLI。普通 SSH 主机可独立使用终端与文件。AI 工作区不会读取 PTY、会话日志或终端菜单。
 2. Rust 将 [入口](../core/src/daemon/script.py) 和各模块嵌入原生库，按需通过 SSH stdin 交给[安装器](../core/src/daemon/install.py)。安装器原子替换 `~/.cache/termkite/v6/daemon.pyz`。服务监听同目录下权限为 `0600` 的 Unix socket，不开放 TCP 端口。不同版本隔离运行，旧任务不会被自动迁移或终止。
-3. [服务](../core/src/daemon/tk_server.py) 通过 JSON-RPC 处理会话操作，按 `target_id` 路由到对应适配器。订阅按序号重放内存中的近期事件，Rust 合并面板与快照，Android 在重连和刷新时核对状态。进程退出后内存快照消失。
+3. [服务](../core/src/daemon/tk_server.py) 通过 JSON-RPC 处理会话操作，按 `target_id` 路由到对应适配器。订阅按序号重放近期事件，Rust 合并面板与快照。Android 仅在前台读取当前对话的新版 [本地快照](../app/src/main/java/io/github/zhengziyi0117/termkite/data/ChatSnapshotRefresh.kt)，低频请求用于恢复缺失的状态。工具进度与 Agent 通过协议发来的思考片段各自更新。进程退出后内存快照消失。
 4. [公共会话](../core/src/daemon/tk_session.py) 统一消息、工具、用量、提问和审批数据。各适配器分别处理 [ACP](../core/src/daemon/tk_acp.py)、[Codex](../core/src/daemon/tk_codex.py) 和 [Claude](../core/src/daemon/tk_claude.py)。自动续接必须限定在指定目录，禁止跨项目猜测。打开项目终端会新建 SSH 标签页。
 5. 审批只接受当前请求的一次性 ID。并发工具请求按顺序呈现，提交前原子认领，10 分钟后拒绝或取消。ACP 只选明确匹配的 `allow_once` 或 `reject_once`。未知、重复或永久选项不能替代单次选择。Codex 权限配置请求暂时返回空授权，命令和文件变更走单次审批。
 

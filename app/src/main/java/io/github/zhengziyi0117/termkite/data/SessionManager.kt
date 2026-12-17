@@ -36,7 +36,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -94,6 +93,7 @@ class SessionManager(private val context: Context) {
     private val _trustedHostKeys = MutableStateFlow(store.loadTrustedHostKeys())
     val trustedHostKeys: StateFlow<Map<String, TrustedHostKey>> = _trustedHostKeys.asStateFlow()
 
+    private val preferenceWriteLock = Any()
     private val _preferences = MutableStateFlow(store.loadPreferences())
     val preferences: StateFlow<AppPreferences> = _preferences.asStateFlow()
 
@@ -154,7 +154,8 @@ class SessionManager(private val context: Context) {
     val outgoingMessages: StateFlow<Map<String, List<PendingOutgoingMessage>>> = conversationStore.outgoingMessages
 
     private val capabilitiesCache = ConcurrentHashMap<String, AgentCapabilitiesDto>()
-    private val chatSnapshotCache = ConcurrentHashMap<String, AiChatSnapshotDto>()
+    private data class CachedChat(val sessionId: Long, val snapshot: AiChatSnapshotDto)
+    private val chatSnapshotCache = ConcurrentHashMap<String, CachedChat>()
     private val lastAutoReconnectMs = ConcurrentHashMap<String, Long>()
 
     // Single-flight deduplication & monotonic sequence protection for dashboard refreshes
@@ -192,7 +193,16 @@ class SessionManager(private val context: Context) {
     }
 
     fun getCachedChatSnapshot(hostId: String, targetId: String): AiChatSnapshotDto? =
+        chatSnapshotCache[ConversationKeys.draftKey(hostId, targetId)]?.snapshot
+
+    internal fun cachedChatRevision(hostId: String, targetId: String, sessionId: Long): Long =
         chatSnapshotCache[ConversationKeys.draftKey(hostId, targetId)]
+            ?.takeIf { it.sessionId == sessionId }
+            ?.snapshot?.cacheRevision ?: 0L
+
+    internal fun rememberChatSnapshot(hostId: String, sessionId: Long, snapshot: AiChatSnapshotDto) {
+        chatSnapshotCache[ConversationKeys.draftKey(hostId, snapshot.targetId)] = CachedChat(sessionId, snapshot)
+    }
 
     fun clearCachedChatSnapshot(hostId: String, targetId: String) {
         chatSnapshotCache.remove(ConversationKeys.draftKey(hostId, targetId))
@@ -398,11 +408,20 @@ class SessionManager(private val context: Context) {
         }
     }
 
+    fun setHostOrder(ids: List<String>?) {
+        // Resolve against the latest models, never write a snapshot of a host (or its credentials).
+        val normalized = ids?.let { HostListOrder.sorted(_hosts.value, it).map(HostProfile::id) }
+        persistPreferences(reportOrderFailure = true) { it.copy(hostOrderIds = normalized) }
+    }
+
     fun deleteHost(hostId: String) {
         _hosts.update { list ->
             val next = list.filterNot { it.id == hostId }
             store.saveHosts(next)
             next
+        }
+        if (_preferences.value.hostOrderIds?.contains(hostId) == true) {
+            updatePreferences { it.copy(hostOrderIds = it.hostOrderIds?.minus(hostId)) }
         }
         _sessions.value.filter { it.hostId == hostId }.forEach { disconnect(it.sessionId) }
     }
@@ -451,12 +470,24 @@ class SessionManager(private val context: Context) {
     }
 
     fun updatePreferences(transform: (AppPreferences) -> AppPreferences) {
-        var prevPrefs = _preferences.value
-        val nextPrefs = _preferences.updateAndGet { prev ->
-            prevPrefs = prev
-            transform(prev)
+        persistPreferences(reportOrderFailure = false, transform = transform)
+    }
+
+    private fun persistPreferences(reportOrderFailure: Boolean, transform: (AppPreferences) -> AppPreferences) {
+        // UI edits and background update checks share one preferences record. A stale commit must
+        // never land after a newer one, even when a network check finishes while reordering hosts.
+        val (prevPrefs, nextPrefs) = synchronized(preferenceWriteLock) {
+            val prev = _preferences.value
+            val next = transform(prev)
+            val persisted = store.savePreferences(next)
+            _preferences.value = next
+            if (reportOrderFailure || prev.hostOrderIds != next.hostOrderIds) {
+                val warning = context.getString(io.github.zhengziyi0117.termkite.R.string.host_order_not_persisted)
+                if (!persisted) _bannerError.value = warning
+                else _bannerError.compareAndSet(warning, null)
+            }
+            prev to next
         }
-        store.savePreferences(nextPrefs)
         if (prevPrefs.terminalThemeId != nextPrefs.terminalThemeId ||
             prevPrefs.cursorStyle != nextPrefs.cursorStyle
         ) {
@@ -878,17 +909,18 @@ class SessionManager(private val context: Context) {
 
     suspend fun fetchAiChatSnapshot(sessionId: Long, targetId: String): Result<AiChatSnapshotDto> =
         withContext(Dispatchers.IO) {
-            val res = RustBridge.aiChatSnapshot(sessionId, targetId)
-            res.onSuccess { snap ->
-                val hostId = _sessions.value.find { it.sessionId == sessionId }?.hostId
-                if (!hostId.isNullOrBlank()) {
-                    chatSnapshotCache[ConversationKeys.draftKey(hostId, targetId)] = snap
-                }
-            }.onFailure { err ->
+            RustBridge.aiChatSnapshot(sessionId, targetId).onFailure { err ->
                 inspectSessionAfterRpcFailure(sessionId, err.message)
             }
-            res
         }
+
+    internal suspend fun peekAiChatSnapshot(
+        sessionId: Long,
+        targetId: String,
+        afterRevision: Long,
+    ): AiChatSnapshotDto? = withContext(Dispatchers.IO) {
+        RustBridge.peekAiChatSnapshot(sessionId, targetId, afterRevision)
+    }
 
     suspend fun discoverAiAgentCapabilities(
         sessionId: Long,

@@ -288,6 +288,7 @@ data class ApprovalDecisionResultDto(
 @Serializable
 data class AiChatSnapshotDto(
     @SerialName("target_id") val targetId: String = "",
+    @SerialName("cache_revision") val cacheRevision: Long = 0L,
     val source: String = "new_session",
     @SerialName("agent_kind") val agentKind: String = "",
     val status: String = "idle",
@@ -424,6 +425,9 @@ object RustBridge {
     private external fun nativeAiChatSnapshot(sessionId: Long, targetId: String): String
 
     @JvmStatic
+    private external fun nativePeekAiChatSnapshot(sessionId: Long, targetId: String, afterRevision: Long): String?
+
+    @JvmStatic
     private external fun nativeAiAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): String
 
     @JvmStatic
@@ -549,6 +553,11 @@ object RustBridge {
 
     fun aiChatSnapshot(sessionId: Long, targetId: String): Result<AiChatSnapshotDto> =
         decodeResult(nativeAiChatSnapshot(sessionId, targetId), "Failed to fetch AI chat transcript")
+
+    fun peekAiChatSnapshot(sessionId: Long, targetId: String, afterRevision: Long): AiChatSnapshotDto? =
+        nativePeekAiChatSnapshot(sessionId, targetId, afterRevision)?.let { raw ->
+            decodeResult<AiChatSnapshotDto>(raw, "Failed to read cached AI chat transcript").getOrNull()
+        }
 
     fun aiAgentCapabilities(sessionId: Long, agentKind: String, cwd: String): Result<AgentCapabilitiesDto> =
         decodeResult(nativeAiAgentCapabilities(sessionId, agentKind, cwd), "Failed to discover remote agent capabilities")

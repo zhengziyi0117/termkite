@@ -34,6 +34,30 @@ private class InMemoryBacking(
 class SecureStorageCoordinatorTest {
 
     @Test
+    fun hostOrderSurvivesReopeningAndOldPreferencesKeepRecentDefault() {
+        val encrypted = InMemoryBacking(mapOf(SecureStorageCoordinator.KEY_PREFS to """{"dynamicColor":false}"""))
+        fun open() = SecureStorageCoordinator(encryptedBacking = encrypted, nonSensitiveBacking = null)
+        val old = open().loadPreferences()
+        assertNull(old.hostOrderIds)
+        val ids = listOf("b", "a")
+        assertTrue(open().savePreferences(old.copy(hostOrderIds = ids)))
+        val reopened = open().loadPreferences()
+        assertEquals(ids, reopened.hostOrderIds)
+        assertFalse(reopened.dynamicColor)
+        assertTrue(open().savePreferences(reopened.copy(hostOrderIds = null)))
+        assertNull(open().loadPreferences().hostOrderIds)
+    }
+
+    @Test
+    fun hostOrderSaveReportsBackingFailure() {
+        val broken = InMemoryBacking(failWrites = true)
+        val prefs = AppPreferences(hostOrderIds = listOf("a", "b"))
+        assertFalse(SecureStorageCoordinator(broken, null).savePreferences(prefs))
+        assertFalse(SecureStorageCoordinator(null, null).savePreferences(prefs))
+        assertTrue(broken.data.isEmpty())
+    }
+
+    @Test
     fun whenEncryptionUnavailableCredentialsStayInMemoryAndNeverWritePlaintext() {
         val nonSensitive = InMemoryBacking()
         val coordinator = SecureStorageCoordinator(

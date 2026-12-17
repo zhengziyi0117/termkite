@@ -111,6 +111,8 @@ data class AppPreferences(
     val ignoredUpdateTag: String = "",
     val lastUpdateCheckAt: Long = 0L,
     val lastAutoUpdateAttemptAt: Long = 0L,
+    /** Null keeps the original recent-connection ordering. Contains only opaque host IDs. */
+    val hostOrderIds: List<String>? = null,
 )
 
 data class ActiveSession(

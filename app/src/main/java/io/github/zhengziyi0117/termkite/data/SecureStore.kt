@@ -150,11 +150,11 @@ class SecureStorageCoordinator(
         return runCatching { json.decodeFromString<AppPreferences>(raw) }.getOrDefault(AppPreferences())
     }
 
-    fun savePreferences(preferences: AppPreferences) {
+    fun savePreferences(preferences: AppPreferences): Boolean {
         ephemeralPrefs = preferences
         val encoded = json.encodeToString(preferences)
-        val target = encryptedBacking ?: nonSensitiveBacking ?: return
-        runCatching { target.putStringCommit(KEY_PREFS, encoded) }
+        val target = encryptedBacking ?: nonSensitiveBacking ?: return false
+        return runCatching { target.putStringCommit(KEY_PREFS, encoded) }.getOrDefault(false)
     }
 
     fun loadChatDrafts(): Map<String, String> {

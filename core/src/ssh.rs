@@ -613,6 +613,16 @@ impl SessionRegistry {
         .await
     }
 
+    pub fn peek_ai_chat_snapshot(
+        &self,
+        session_id: u64,
+        target_id: &str,
+        after_revision: u64,
+    ) -> Option<AiChatSnapshot> {
+        let session = self.ai_session(session_id).ok()?;
+        daemon::peek_chat_snapshot(&session.daemon_live, target_id, after_revision)
+    }
+
     pub async fn ai_agent_capabilities(
         &self,
         session_id: u64,

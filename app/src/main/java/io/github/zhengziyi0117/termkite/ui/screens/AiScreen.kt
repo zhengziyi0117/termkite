@@ -106,7 +106,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.data.CodexChangeResult
@@ -115,6 +118,7 @@ import io.github.zhengziyi0117.termkite.data.CodexModelState
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.ChatAttachment
+import io.github.zhengziyi0117.termkite.data.ChatSnapshotRefresh
 import io.github.zhengziyi0117.termkite.data.ConversationKeys
 import io.github.zhengziyi0117.termkite.data.ConversationNavigator
 import io.github.zhengziyi0117.termkite.data.HarnessCommandAction
@@ -768,6 +772,11 @@ private fun AiChatView(
     var chatSnapshot by remember(session.hostId, item.id) {
         mutableStateOf<AiChatSnapshotDto?>(sessionManager.getCachedChatSnapshot(session.hostId, item.id))
     }
+    var appliedRevision by remember(memKey) {
+        mutableStateOf(sessionManager.cachedChatRevision(session.hostId, item.id, session.sessionId))
+    }
+    val activeMemKey by rememberUpdatedState(memKey)
+    val isConnected by rememberUpdatedState(session.connected)
     var capabilities by remember(session.hostId, item.id) { mutableStateOf<AgentCapabilitiesDto?>(null) }
     var loadingCapabilities by remember(session.hostId, item.id) { mutableStateOf(false) }
     var uploadingAttachment by remember { mutableStateOf(false) }
@@ -778,6 +787,7 @@ private fun AiChatView(
     var compactingBaselineCompactCount by remember(session.hostId, item.id) { mutableStateOf(0) }
     var changingCodexModel by remember(session.sessionId, item.id) { mutableStateOf(false) }
     var resettingSession by remember(session.sessionId, item.id) { mutableStateOf(false) }
+    var resetGeneration by remember(memKey) { mutableStateOf(0L) }
     var resetClearedItemMeta by remember(session.hostId, item.id) { mutableStateOf(false) }
     var initialScrollDone by remember(item.id) { mutableStateOf(false) }
     var optimisticModelLabel by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
@@ -883,25 +893,37 @@ private fun AiChatView(
         }
     }
 
-    suspend fun pollChat() {
-        if (!session.connected) return
+    fun applyChatSnapshot(snap: AiChatSnapshotDto, requestGeneration: Long) {
+        if (!ChatSnapshotRefresh.accepts(
+                snap,
+                item.id,
+                appliedRevision,
+                isCurrentConnection = isConnected && activeMemKey == memKey,
+                isResetSettled = !resettingSession && requestGeneration == resetGeneration,
+            )
+        ) return
+        appliedRevision = snap.cacheRevision
         val prevModel = chatSnapshot?.context?.model.orEmpty()
         val prevMsgCount = chatSnapshot?.messages?.size ?: 0
+        chatSnapshot = snap
+        sessionManager.rememberChatSnapshot(session.hostId, session.sessionId, snap)
+        if (snap.messages.isNotEmpty() || snap.sessionTitle.isNotBlank()) {
+            resetClearedItemMeta = false
+        }
+        val nextModel = snap.context.model
+        val lastRole = snap.messages.lastOrNull()?.role.orEmpty()
+        val assistantArrived = snap.messages.size > prevMsgCount && lastRole.equals("assistant", ignoreCase = true)
+        if (nextModel.isNotBlank() && (nextModel != prevModel || assistantArrived)) {
+            optimisticModelLabel = null
+        }
+        sessionManager.reconcileOutgoingMessages(session.sessionId, item.id, snap.messages)
+    }
+
+    suspend fun pollChat() {
+        if (!isConnected || activeMemKey != memKey || resettingSession) return
+        val requestGeneration = resetGeneration
         sessionManager.fetchAiChatSnapshot(session.sessionId, item.id)
-            .onSuccess { snap ->
-                chatSnapshot = snap
-                if (snap.messages.isNotEmpty() || snap.sessionTitle.isNotBlank()) {
-                    resetClearedItemMeta = false
-                }
-                val nextModel = snap.context.model
-                val lastRole = snap.messages.lastOrNull()?.role.orEmpty()
-                val assistantArrived = snap.messages.size > prevMsgCount &&
-                    lastRole.equals("assistant", ignoreCase = true)
-                if (nextModel.isNotBlank() && (nextModel != prevModel || assistantArrived)) {
-                    optimisticModelLabel = null
-                }
-                sessionManager.reconcileOutgoingMessages(session.sessionId, item.id, snap.messages)
-            }
+            .onSuccess { applyChatSnapshot(it, requestGeneration) }
     }
 
     fun refreshCapabilities(force: Boolean) {
@@ -1108,11 +1130,15 @@ private fun AiChatView(
                     sessionManager.updateChatDraft(session.hostId, item.id, "")
                 }
                 resettingSession = true
+                resetGeneration += 1L
                 commandFeedback = localized.getString(R.string.ai_creating_session)
                 val sent = sessionManager.sendSessionReset(session.sessionId, item.id, action.commandToSend)
                 scope.launch {
+                    var refreshAfterReset = false
                     try {
-                        when (val outcome = SessionResetPolicy.classifySendOutcome(sent.await())) {
+                        val outcome = SessionResetPolicy.classifySendOutcome(sent.await())
+                        if (!isConnected || activeMemKey != memKey) return@launch
+                        when (outcome) {
                             SessionResetSendOutcome.Confirmed -> {
                                 sessionManager.clearCachedChatSnapshot(session.hostId, item.id)
                                 sessionManager.clearOutgoingMessages(session.sessionId, item.id)
@@ -1132,15 +1158,11 @@ private fun AiChatView(
                                     fallbackPermissionMode = effectivePermissionMode,
                                 )
                                 commandFeedback = action.feedbackText
-                                sessionManager.refreshAiDashboard(session.sessionId, force = true)
-                                pollChat()
-                                delay(700)
-                                pollChat()
+                                refreshAfterReset = true
                             }
                             SessionResetSendOutcome.Ambiguous -> {
                                 commandFeedback = localized.getString(R.string.ai_waiting_to_confirm_the_new_session_refresh_in_a_moment)
-                                sessionManager.refreshAiDashboard(session.sessionId, force = true)
-                                pollChat()
+                                refreshAfterReset = true
                             }
                             is SessionResetSendOutcome.Failed -> {
                                 commandFeedback = localized.getString(R.string.ai_could_not_create_session, outcome.message)
@@ -1148,6 +1170,10 @@ private fun AiChatView(
                         }
                     } finally {
                         resettingSession = false
+                    }
+                    if (refreshAfterReset) {
+                        sessionManager.refreshAiDashboard(session.sessionId, force = true)
+                        pollChat()
                     }
                 }
             }
@@ -1196,12 +1222,24 @@ private fun AiChatView(
     }
 
     val currentLiveStatus by rememberUpdatedState(liveStatus)
-    LaunchedEffect(session.sessionId, session.connected, item.id) {
+    val chatLifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(chatLifecycle, session.sessionId, session.connected, item.id) {
         if (!session.connected) return@LaunchedEffect
-        pollChat()
-        while (isActive) {
-            delay(if (currentLiveStatus == "working") 450L else 1_500L)
-            pollChat()
+        chatLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            launch {
+                while (isActive) {
+                    if (!resettingSession) {
+                        val requestGeneration = resetGeneration
+                        sessionManager.peekAiChatSnapshot(session.sessionId, item.id, appliedRevision)
+                            ?.let { applyChatSnapshot(it, requestGeneration) }
+                    }
+                    delay(ChatSnapshotRefresh.peekIntervalMs(currentLiveStatus == "working"))
+                }
+            }
+            while (isActive) {
+                pollChat()
+                delay(ChatSnapshotRefresh.RECOVERY_INTERVAL_MS)
+            }
         }
     }
 
@@ -1367,8 +1405,12 @@ private fun AiChatView(
         if (!initialScrollDone) {
             listState.scrollToItem(anchorIdx)
             initialScrollDone = true
-        } else if (isNearBottom || outgoingForItem.isNotEmpty()) {
-            listState.animateScrollToItem(anchorIdx)
+        } else if (isNearBottom && !listState.isScrollInProgress) {
+            if (liveStatus == "working") {
+                listState.scrollToItem(anchorIdx)
+            } else {
+                listState.animateScrollToItem(anchorIdx)
+            }
         }
     }
 

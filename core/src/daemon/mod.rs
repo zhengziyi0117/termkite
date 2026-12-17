@@ -233,7 +233,7 @@ pub(crate) fn spawn_event_subscriber(
                 }
             }
 
-            let mut buf = String::new();
+            let mut buf = Vec::new();
             loop {
                 tokio::select! {
                     _ = cancel_rx.changed() => {
@@ -244,15 +244,7 @@ pub(crate) fn spawn_event_subscriber(
                     msg = channel.wait() => {
                         match msg {
                             Some(ChannelMsg::Data { data }) => {
-                                buf.push_str(&String::from_utf8_lossy(&data));
-                                while let Some(pos) = buf.find('\n') {
-                                    let line = buf[..pos].trim().to_owned();
-                                    buf.drain(..=pos);
-                                    if line.is_empty() {
-                                        continue;
-                                    }
-                                    apply_subscription_line(&live_cache, &line);
-                                }
+                                apply_subscription_bytes(&live_cache, &mut buf, &data);
                             }
                             Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
                             _ => {}
@@ -270,6 +262,23 @@ pub(crate) fn spawn_event_subscriber(
             }
         }
     });
+}
+
+fn apply_subscription_bytes(
+    live_cache: &Mutex<DaemonLiveCache>,
+    partial: &mut Vec<u8>,
+    data: &[u8],
+) {
+    // An SSH ChannelMsg boundary can split a UTF-8 code point, even within JSON text.
+    for chunk in data.split_inclusive(|byte| *byte == b'\n') {
+        partial.extend_from_slice(chunk);
+        if chunk.last() == Some(&b'\n') {
+            if let Ok(line) = std::str::from_utf8(partial) {
+                apply_subscription_line(live_cache, line.trim());
+            }
+            partial.clear();
+        }
+    }
 }
 
 fn apply_subscription_line(live_cache: &Mutex<DaemonLiveCache>, line: &str) {
@@ -316,12 +325,14 @@ pub(crate) async fn fetch_chat_snapshot(
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
 ) -> Result<AiChatSnapshot, String> {
-    if let Some(cached) = live_cache
-        .lock()
-        .fresh_snapshot(target_id, LIVE_CACHE_MAX_AGE)
-    {
-        return Ok(cached);
-    }
+    let started = Instant::now();
+    let started_epoch = {
+        let cache = live_cache.lock();
+        if let Some(cached) = cache.fresh_snapshot(target_id, LIVE_CACHE_MAX_AGE) {
+            return Ok(cached);
+        }
+        cache.snapshot_epoch
+    };
     let dto: DaemonSnapshotDto = daemon_rpc(
         handle,
         ensured_flag,
@@ -330,12 +341,23 @@ pub(crate) async fn fetch_chat_snapshot(
         Duration::from_secs(12),
     )
     .await?;
-    let snap = AiChatSnapshot::from(dto);
+    if dto.target_id != target_id {
+        return Err("Daemon snapshot does not match the requested session".to_owned());
+    }
     live_cache
         .lock()
-        .snapshots
-        .insert(target_id.to_owned(), (Instant::now(), snap.clone()));
-    Ok(snap)
+        .complete_snapshot_rpc(target_id, started, started_epoch, AiChatSnapshot::from(dto))
+        .ok_or_else(|| "Chat changed while refreshing".to_owned())
+}
+
+pub(crate) fn peek_chat_snapshot(
+    live_cache: &Mutex<DaemonLiveCache>,
+    target_id: &str,
+    after_revision: u64,
+) -> Option<AiChatSnapshot> {
+    live_cache
+        .lock()
+        .fresh_snapshot_after(target_id, LIVE_CACHE_MAX_AGE, after_revision)
 }
 
 pub(crate) async fn create_session(
@@ -422,7 +444,7 @@ pub(crate) async fn send_input(
             .unwrap_or("当前工具没有确认这项设置");
         return Err(message.to_owned());
     }
-    live_cache.lock().snapshots.remove(target_id);
+    live_cache.lock().invalidate_snapshot(target_id);
     Ok(())
 }
 
@@ -440,7 +462,7 @@ pub(crate) async fn cancel_turn(
         Duration::from_secs(8),
     )
     .await?;
-    live_cache.lock().snapshots.remove(target_id);
+    live_cache.lock().invalidate_snapshot(target_id);
     Ok(())
 }
 
@@ -459,7 +481,7 @@ pub(crate) async fn kill_item(
     )
     .await?;
     let mut cache = live_cache.lock();
-    cache.snapshots.remove(target_id);
+    cache.invalidate_snapshot(target_id);
     if let Some((_, dash)) = cache.dashboard.as_mut() {
         dash.items.retain(|i| i.id != target_id);
     }
@@ -486,7 +508,7 @@ pub(crate) async fn respond_approval(
         Duration::from_secs(10),
     )
     .await?;
-    live_cache.lock().snapshots.clear();
+    live_cache.lock().invalidate_all_snapshots();
     Ok(res)
 }
 
@@ -517,6 +539,29 @@ pub(crate) async fn list_history(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subscribed_thought_survives_ssh_frames_splitting_cjk_and_emoji() {
+        let cache = Mutex::new(DaemonLiveCache::default());
+        let expected = "中📚";
+        let updates = [
+            "{\"type\":\"attached\",\"latest_seq\":0}\n".to_owned(),
+            format!(
+                "{{\"type\":\"event\",\"kind\":\"session_update\",\"seq\":1,\"target_id\":\"agy\",\"snapshot\":{{\"target_id\":\"agy\",\"messages\":[{{\"thinking\":\"{expected}\"}}]}}}}\n"
+            ),
+        ]
+        .concat();
+        let middle = updates.find(expected).unwrap();
+        let bytes = updates.as_bytes();
+        let mut partial = Vec::new();
+        apply_subscription_bytes(&cache, &mut partial, &bytes[..middle + 1]);
+        apply_subscription_bytes(&cache, &mut partial, &bytes[middle + 1..middle + 5]);
+        assert_eq!(cache.lock().latest_seq, 0);
+        apply_subscription_bytes(&cache, &mut partial, &bytes[middle + 5..]);
+        assert!(partial.is_empty());
+        let snapshot = cache.lock().fresh_snapshot("agy", Duration::from_secs(1)).unwrap();
+        assert_eq!(snapshot.messages[0].thinking, expected);
+    }
 
     #[test]
     fn embedded_daemon_includes_all_modules_and_matches_runtime_version() {
