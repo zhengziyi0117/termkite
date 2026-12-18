@@ -1,4 +1,6 @@
+pub mod deployment;
 pub mod probe;
+use deployment::RemoteDaemon;
 pub mod protocol;
 
 use std::sync::Arc;
@@ -9,33 +11,18 @@ use russh::client::Handle;
 use russh::ChannelMsg;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use tokio::sync::{watch, Mutex as AsyncMutex};
+use tokio::sync::watch;
 
 use crate::agent_meta::HistorySessionItem;
 use crate::agents::{AiChatSnapshot, AiDashboard, AiItem, ApprovalDecisionResult};
-use crate::ssh::{exec_on_handle, exec_on_handle_with_stdin, ClientHandler};
+use crate::ssh::{exec_on_handle_status, exec_on_handle_with_stdin, ClientHandler};
 
 use protocol::{
     DaemonAttachedFrame, DaemonDashboardDto, DaemonEventFrame, DaemonHealth, DaemonHistoryListDto,
     DaemonItemDto, DaemonLiveCache, DaemonRpcEnvelope, DaemonSnapshotDto, LaunchRequest,
 };
 
-pub const DAEMON_VERSION: u32 = 7;
-
-fn daemon_bundle() -> Vec<u8> {
-    serde_json::to_vec(&json!({
-        "__main__.py": include_str!("script.py"),
-        "tk_acp.py": include_str!("tk_acp.py"),
-        "tk_acp_protocol.py": include_str!("tk_acp_protocol.py"),
-        "tk_acp_providers.py": include_str!("tk_acp_providers.py"),
-        "tk_claude.py": include_str!("tk_claude.py"),
-        "tk_codex.py": include_str!("tk_codex.py"),
-        "tk_common.py": include_str!("tk_common.py"),
-        "tk_server.py": include_str!("tk_server.py"),
-        "tk_session.py": include_str!("tk_session.py"),
-    }))
-    .expect("daemon sources are UTF-8")
-}
+pub const DAEMON_VERSION: u32 = 1;
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(35);
 const LIVE_CACHE_MAX_AGE: Duration = Duration::from_secs(8);
@@ -44,115 +31,61 @@ pub(crate) fn daemon_path_prefix() -> &'static str {
     r#"PATH="$PATH:/usr/bin:/usr/local/bin:/opt/homebrew/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.npm-global/bin:$HOME/bin:$HOME/.gemini/antigravity-cli/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/snap/bin""#
 }
 
-fn daemon_script_path_expr() -> String {
-    format!(r#""$HOME/.cache/termkite/v{DAEMON_VERSION}/daemon.pyz""#)
+fn valid_instance(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
-
+fn health(output: &str) -> Result<DaemonHealth, String> {
+    let env: DaemonRpcEnvelope<DaemonHealth> =
+        serde_json::from_str(output.trim()).map_err(|_| "Invalid Rust daemon health")?;
+    let h = env
+        .result
+        .filter(|h| {
+            env.error.is_none()
+                && h.version == DAEMON_VERSION
+                && h.implementation == "termkite-rust-preview"
+                && valid_instance(&h.instance_id)
+        })
+        .ok_or("Unexpected Rust daemon identity or wire version")?;
+    Ok(h)
+}
 pub(crate) async fn ensure_daemon_running(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &AsyncMutex<Option<Instant>>,
+    daemon: &RemoteDaemon,
 ) -> Result<(), String> {
-    let mut guard = ensured_flag.lock().await;
-    if guard.is_some_and(|ts| ts.elapsed() < Duration::from_secs(20)) {
-        // Fast socket check only
-        let check_cmd = format!(
-            "/bin/sh -c '{} && python3 {} --health >/dev/null 2>&1'",
-            daemon_path_prefix(),
-            daemon_script_path_expr(),
+    let mut guard = daemon.ensured.lock().await;
+    if guard.is_some_and(|t| t.elapsed() < Duration::from_secs(20)) {
+        let o = exec_on_handle_status(handle, &daemon.command("--health")?, Duration::from_secs(4))
+            .await?;
+        if o.exit_code == Some(0) && health(&o.stdout).is_ok() {
+            return Ok(());
+        }
+    }
+    // Only an explicit "refresh AI" provisions bytes. Opening a chat never replaces
+    // binaries, switches protocols, or stops old Python processes.
+    daemon.verify(handle, false).await?;
+    let start = exec_on_handle_status(
+        handle,
+        &daemon.command("--serve --daemonize")?,
+        Duration::from_secs(10),
+    )
+    .await?;
+    if start.exit_code != Some(0) {
+        return Err(
+            "Rust daemon did not start (check private runtime path length and permissions)".into(),
         );
-        if let Ok(out) =
-            crate::ssh::exec_on_handle_status(handle, &check_cmd, Duration::from_secs(4)).await
-        {
-            if out.exit_code == Some(0) {
-                return Ok(());
-            }
-        }
     }
-
-    let inspect_cmd = format!("test -r {}", daemon_script_path_expr());
-    let installed =
-        crate::ssh::exec_on_handle_status(handle, &inspect_cmd, Duration::from_secs(5)).await?;
-    if installed.exit_code != Some(0) {
-        let install_cmd = format!(
-            "{} && python3 -c {} {}",
-            daemon_path_prefix(),
-            crate::ssh::shell_quote(include_str!("install.py")),
-            daemon_script_path_expr()
-        );
-        let res = exec_on_handle_with_stdin(
-            handle,
-            &install_cmd,
-            &daemon_bundle(),
-            Duration::from_secs(12),
-        )
-        .await?;
-        if let Some(code) = res.exit_code {
-            if code != 0 {
-                return Err(format!(
-                    "Failed to install TermKite daemon (exit {code}): {}",
-                    res.stderr.trim()
-                ));
-            }
-        }
+    let o =
+        exec_on_handle_status(handle, &daemon.command("--health")?, Duration::from_secs(5)).await?;
+    if o.exit_code != Some(0) {
+        return Err("Rust daemon did not answer health request".into());
     }
-
-    let start_cmd = format!(
-        "/bin/sh -c '{} && python3 {} --serve --daemonize'",
-        daemon_path_prefix(),
-        daemon_script_path_expr(),
-    );
-    let started =
-        crate::ssh::exec_on_handle_status(handle, &start_cmd, Duration::from_secs(8)).await?;
-    if let Some(code) = started.exit_code {
-        if code != 0 {
-            return Err(format!(
-                "Failed to start TermKite daemon (exit {code}): {}",
-                started.stderr.trim().if_empty(&started.stdout)
-            ));
-        }
-    }
-
-    // Confirm health & version
-    let health_cmd = format!(
-        "/bin/sh -c '{} && python3 {} --health'",
-        daemon_path_prefix(),
-        daemon_script_path_expr(),
-    );
-    let out = exec_on_handle(handle, &health_cmd, Duration::from_secs(5)).await?;
-    let env: DaemonRpcEnvelope<DaemonHealth> =
-        serde_json::from_str(out.trim()).map_err(|e| format!("Daemon health parse failed: {e}"))?;
-    if let Some(err) = env.error {
-        return Err(format!("Daemon health error: {}", err.message));
-    }
-    if let Some(health) = env.result {
-        if health.version != DAEMON_VERSION {
-            return Err(format!(
-                "Daemon version mismatch: expected {}, got {}",
-                DAEMON_VERSION, health.version
-            ));
-        }
-    }
+    health(&o.stdout)?;
     *guard = Some(Instant::now());
     Ok(())
 }
-
-trait StrExt {
-    fn if_empty<'a>(&'a self, fallback: &'a str) -> &'a str;
-}
-
-impl StrExt for str {
-    fn if_empty<'a>(&'a self, fallback: &'a str) -> &'a str {
-        if self.trim().is_empty() {
-            fallback
-        } else {
-            self
-        }
-    }
-}
-
 pub(crate) async fn daemon_rpc<T: DeserializeOwned>(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &AsyncMutex<Option<Instant>>,
+    ensured_flag: &RemoteDaemon,
     method: &str,
     params: Value,
     timeout: Duration,
@@ -168,12 +101,11 @@ pub(crate) async fn daemon_rpc<T: DeserializeOwned>(
     let mut stdin_payload = req_bytes;
     stdin_payload.push(b'\n');
 
-    let cmd = format!(
-        "/bin/sh -c '{} && python3 {} --rpc'",
-        daemon_path_prefix(),
-        daemon_script_path_expr(),
-    );
+    let cmd = ensured_flag.command("--rpc")?;
     let out = exec_on_handle_with_stdin(handle, &cmd, &stdin_payload, timeout).await?;
+    if out.exit_code != Some(0) {
+        return Err(format!("Rust daemon RPC {method} failed"));
+    }
     let line = out
         .stdout
         .lines()
@@ -198,7 +130,7 @@ pub(crate) async fn daemon_rpc<T: DeserializeOwned>(
 pub(crate) fn spawn_event_subscriber(
     handle: Arc<Handle<ClientHandler>>,
     live_cache: Arc<Mutex<DaemonLiveCache>>,
-    ensured_flag: Arc<AsyncMutex<Option<Instant>>>,
+    ensured_flag: Arc<RemoteDaemon>,
     mut cancel_rx: watch::Receiver<bool>,
 ) {
     tokio::spawn(async move {
@@ -213,13 +145,19 @@ pub(crate) fn spawn_event_subscriber(
                 }
             }
 
-            let since_seq = live_cache.lock().latest_seq;
-            let cmd = format!(
-                "/bin/sh -c '{} && exec python3 {} --subscribe --since {}'",
-                daemon_path_prefix(),
-                daemon_script_path_expr(),
-                since_seq,
-            );
+            let args = {
+                let cache = live_cache.lock();
+                let mut a = format!("--subscribe --since {}", cache.latest_seq);
+                // Never interpolate arbitrary event data in an SSH exec command.
+                if let Some(id) = cache.instance_id.as_deref().filter(|id| valid_instance(id)) {
+                    a.push_str(" --instance ");
+                    a.push_str(id);
+                }
+                a
+            };
+            let Ok(cmd) = ensured_flag.command(&args) else {
+                break;
+            };
             let Ok(mut channel) = handle.channel_open_session().await else {
                 tokio::select! {
                     _ = cancel_rx.changed() => break,
@@ -234,6 +172,7 @@ pub(crate) fn spawn_event_subscriber(
             }
 
             let mut buf = Vec::new();
+            let mut attached = false;
             loop {
                 tokio::select! {
                     _ = cancel_rx.changed() => {
@@ -244,7 +183,7 @@ pub(crate) fn spawn_event_subscriber(
                     msg = channel.wait() => {
                         match msg {
                             Some(ChannelMsg::Data { data }) => {
-                                apply_subscription_bytes(&live_cache, &mut buf, &data);
+                                if !apply_subscription_bytes(&live_cache, &mut attached, &mut buf, &data) { let _=channel.close().await; break; }
                             }
                             Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
                             _ => {}
@@ -266,40 +205,75 @@ pub(crate) fn spawn_event_subscriber(
 
 fn apply_subscription_bytes(
     live_cache: &Mutex<DaemonLiveCache>,
+    attached: &mut bool,
     partial: &mut Vec<u8>,
     data: &[u8],
-) {
+) -> bool {
     // An SSH ChannelMsg boundary can split a UTF-8 code point, even within JSON text.
     for chunk in data.split_inclusive(|byte| *byte == b'\n') {
+        if partial.len().saturating_add(chunk.len()) > 4 * 1024 * 1024 {
+            return false;
+        }
         partial.extend_from_slice(chunk);
         if chunk.last() == Some(&b'\n') {
             if let Ok(line) = std::str::from_utf8(partial) {
-                apply_subscription_line(live_cache, line.trim());
+                if !apply_subscription_line(live_cache, attached, line.trim()) {
+                    return false;
+                }
+            } else {
+                return false;
             }
             partial.clear();
         }
     }
+    true
 }
 
-fn apply_subscription_line(live_cache: &Mutex<DaemonLiveCache>, line: &str) {
-    let Ok(val) = serde_json::from_str::<Value>(line) else {
-        return;
+fn apply_subscription_line(
+    live_cache: &Mutex<DaemonLiveCache>,
+    attached: &mut bool,
+    line: &str,
+) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return false;
     };
-    let kind = val.get("type").and_then(Value::as_str).unwrap_or_default();
-    if kind == "attached" {
-        if let Ok(frame) = serde_json::from_value::<DaemonAttachedFrame>(val) {
-            live_cache.lock().apply_attached(frame);
+    match v["type"].as_str() {
+        Some("attached")
+            if !*attached
+                && v["version"] == DAEMON_VERSION
+                && v["instance_id"].as_str().is_some_and(valid_instance)
+                && v["reset_required"].is_boolean() =>
+        {
+            let Ok(f) = serde_json::from_value::<DaemonAttachedFrame>(v) else {
+                return false;
+            };
+            live_cache.lock().apply_attached(f);
+            *attached = true;
+            true
         }
-    } else if kind == "event" {
-        if let Ok(frame) = serde_json::from_value::<DaemonEventFrame>(val) {
-            live_cache.lock().apply_event(frame);
+        Some("event") if *attached => {
+            let Ok(f) = serde_json::from_value::<DaemonEventFrame>(v) else {
+                return false;
+            };
+            if f.seq == 0
+                || f.target_id.is_empty()
+                || f.snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.target_id != f.target_id)
+                || f.item.as_ref().is_some_and(|i| i.id != f.target_id)
+            {
+                return false;
+            }
+            live_cache.lock().apply_event(f);
+            true
         }
+        _ => false,
     }
 }
 
 pub(crate) async fn fetch_dashboard(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &AsyncMutex<Option<Instant>>,
+    ensured_flag: &RemoteDaemon,
     live_cache: &Mutex<DaemonLiveCache>,
 ) -> Result<AiDashboard, String> {
     if let Some(cached) = live_cache.lock().fresh_dashboard(LIVE_CACHE_MAX_AGE) {
@@ -319,20 +293,12 @@ pub(crate) async fn fetch_dashboard(
     Ok(dash)
 }
 
-pub(crate) async fn fetch_chat_snapshot(
+/// One direct host RPC for a sensitive decision. No subscription or cached fallback.
+pub(crate) async fn direct_chat_snapshot(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &AsyncMutex<Option<Instant>>,
-    live_cache: &Mutex<DaemonLiveCache>,
+    ensured_flag: &RemoteDaemon,
     target_id: &str,
 ) -> Result<AiChatSnapshot, String> {
-    let started = Instant::now();
-    let started_epoch = {
-        let cache = live_cache.lock();
-        if let Some(cached) = cache.fresh_snapshot(target_id, LIVE_CACHE_MAX_AGE) {
-            return Ok(cached);
-        }
-        cache.snapshot_epoch
-    };
     let dto: DaemonSnapshotDto = daemon_rpc(
         handle,
         ensured_flag,
@@ -344,9 +310,27 @@ pub(crate) async fn fetch_chat_snapshot(
     if dto.target_id != target_id {
         return Err("Daemon snapshot does not match the requested session".to_owned());
     }
+    Ok(AiChatSnapshot::from(dto))
+}
+
+pub(crate) async fn fetch_chat_snapshot(
+    handle: &Handle<ClientHandler>,
+    ensured_flag: &RemoteDaemon,
+    live_cache: &Mutex<DaemonLiveCache>,
+    target_id: &str,
+) -> Result<AiChatSnapshot, String> {
+    let started = Instant::now();
+    let started_epoch = {
+        let cache = live_cache.lock();
+        if let Some(cached) = cache.fresh_snapshot(target_id, LIVE_CACHE_MAX_AGE) {
+            return Ok(cached);
+        }
+        cache.snapshot_epoch
+    };
+    let snapshot = direct_chat_snapshot(handle, ensured_flag, target_id).await?;
     live_cache
         .lock()
-        .complete_snapshot_rpc(target_id, started, started_epoch, AiChatSnapshot::from(dto))
+        .complete_snapshot_rpc(target_id, started, started_epoch, snapshot)
         .ok_or_else(|| "Chat changed while refreshing".to_owned())
 }
 
@@ -362,7 +346,7 @@ pub(crate) fn peek_chat_snapshot(
 
 pub(crate) async fn create_session(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &AsyncMutex<Option<Instant>>,
+    ensured_flag: &RemoteDaemon,
     live_cache: &Mutex<DaemonLiveCache>,
     request: LaunchRequest,
 ) -> Result<AiItem, String> {
@@ -407,7 +391,7 @@ pub(crate) async fn create_session(
 
 pub(crate) async fn send_input(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &AsyncMutex<Option<Instant>>,
+    ensured_flag: &RemoteDaemon,
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
     text: &str,
@@ -450,7 +434,7 @@ pub(crate) async fn send_input(
 
 pub(crate) async fn cancel_turn(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &AsyncMutex<Option<Instant>>,
+    ensured_flag: &RemoteDaemon,
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
 ) -> Result<(), String> {
@@ -468,7 +452,7 @@ pub(crate) async fn cancel_turn(
 
 pub(crate) async fn kill_item(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &AsyncMutex<Option<Instant>>,
+    ensured_flag: &RemoteDaemon,
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
 ) -> Result<(), String> {
@@ -490,17 +474,22 @@ pub(crate) async fn kill_item(
 
 pub(crate) async fn respond_approval(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &AsyncMutex<Option<Instant>>,
+    ensured_flag: &RemoteDaemon,
     live_cache: &Mutex<DaemonLiveCache>,
+    target_id: &str,
     request_id: &str,
     decision: &str,
     message: &str,
 ) -> Result<ApprovalDecisionResult, String> {
+    if target_id.is_empty() || request_id.is_empty() {
+        return Err("Missing approval target or request ID".into());
+    }
     let res: ApprovalDecisionResult = daemon_rpc(
         handle,
         ensured_flag,
         "daemon/respond_permission",
         json!({
+            "target_id": target_id,
             "request_id": request_id,
             "decision": decision,
             "message": message,
@@ -508,13 +497,13 @@ pub(crate) async fn respond_approval(
         Duration::from_secs(10),
     )
     .await?;
-    live_cache.lock().invalidate_all_snapshots();
+    live_cache.lock().invalidate_snapshot(target_id);
     Ok(res)
 }
 
 pub(crate) async fn list_history(
     handle: &Handle<ClientHandler>,
-    ensured_flag: &AsyncMutex<Option<Instant>>,
+    ensured_flag: &RemoteDaemon,
     agent_kind: &str,
     cwd: &str,
 ) -> Result<Vec<HistorySessionItem>, String> {
@@ -545,7 +534,7 @@ mod tests {
         let cache = Mutex::new(DaemonLiveCache::default());
         let expected = "中📚";
         let updates = [
-            "{\"type\":\"attached\",\"latest_seq\":0}\n".to_owned(),
+            "{\"type\":\"attached\",\"latest_seq\":0,\"version\":1,\"instance_id\":\"0123456789abcdef0123456789abcdef\",\"reset_required\":false}\n".to_owned(),
             format!(
                 "{{\"type\":\"event\",\"kind\":\"session_update\",\"seq\":1,\"target_id\":\"agy\",\"snapshot\":{{\"target_id\":\"agy\",\"messages\":[{{\"thinking\":\"{expected}\"}}]}}}}\n"
             ),
@@ -554,30 +543,29 @@ mod tests {
         let middle = updates.find(expected).unwrap();
         let bytes = updates.as_bytes();
         let mut partial = Vec::new();
-        apply_subscription_bytes(&cache, &mut partial, &bytes[..middle + 1]);
-        apply_subscription_bytes(&cache, &mut partial, &bytes[middle + 1..middle + 5]);
+        let mut attached = false;
+        apply_subscription_bytes(&cache, &mut attached, &mut partial, &bytes[..middle + 1]);
+        apply_subscription_bytes(
+            &cache,
+            &mut attached,
+            &mut partial,
+            &bytes[middle + 1..middle + 5],
+        );
         assert_eq!(cache.lock().latest_seq, 0);
-        apply_subscription_bytes(&cache, &mut partial, &bytes[middle + 5..]);
+        apply_subscription_bytes(&cache, &mut attached, &mut partial, &bytes[middle + 5..]);
         assert!(partial.is_empty());
-        let snapshot = cache.lock().fresh_snapshot("agy", Duration::from_secs(1)).unwrap();
+        let snapshot = cache
+            .lock()
+            .fresh_snapshot("agy", Duration::from_secs(1))
+            .unwrap();
         assert_eq!(snapshot.messages[0].thinking, expected);
     }
 
     #[test]
-    fn embedded_daemon_includes_all_modules_and_matches_runtime_version() {
-        let bundle: Value = serde_json::from_slice(&daemon_bundle()).unwrap();
-        assert!(bundle["__main__.py"].is_string());
-        assert!(bundle["tk_common.py"]
-            .as_str()
-            .unwrap()
-            .lines()
-            .any(|line| line == format!("DAEMON_VERSION = {DAEMON_VERSION}")));
-        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/daemon")).unwrap() {
-            let name = file.unwrap().file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with("tk_") && name.ends_with(".py") {
-                assert!(bundle[name.as_ref()].is_string(), "Missing module: {name}");
-            }
-        }
+    fn never_accept_legacy_or_absent_health_identity() {
+        assert!(health(r#"{"result":{"version":7}}"#).is_err());
+        assert!(health("{}").is_err());
+        assert!(health(r#"{"result":{"version":1,"implementation":"termkite-rust-preview","instance_id":"0000000000000000000000000000000a"}}"#).is_ok());
+        assert!(!valid_instance("'; echo not-allowed; '"));
     }
 }

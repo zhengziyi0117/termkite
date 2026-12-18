@@ -21,7 +21,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  host_bundle:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/remote-daemon.yml
+
   build:
+    needs: host_bundle
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -77,9 +84,19 @@ jobs:
             ~/.cargo/git
             core/target
 
-      - name: Test packaged AI daemon with mock clients
-        working-directory: core/tests
-        run: python3 -m unittest -v test_daemon.DaemonMockIntegrationTests test_approvals
+      - name: Obtain the four tested native host binaries from THIS workflow run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: termkite-host-*
+          path: ${{ runner.temp }}/incoming-host-artifacts
+          merge-multiple: false
+
+      - name: Require exact source commit, CPU/OS, size and SHA-256 before embedding
+        run: |
+          python3 remote-daemon/packaging/bundle.py stage \
+            --artifacts "$RUNNER_TEMP/incoming-host-artifacts" --commit "$(git rev-parse "$GITHUB_SHA^{commit}")" \
+            --out "$RUNNER_TEMP/verified-termkite-hosts"
+          echo "TERMKITE_HOST_BUNDLE_DIR=$RUNNER_TEMP/verified-termkite-hosts" >> "$GITHUB_ENV"
 
       - name: Run Rust unit tests
         run: cargo test --locked --manifest-path core/Cargo.toml

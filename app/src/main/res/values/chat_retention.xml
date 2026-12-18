@@ -1,0 +1,7 @@
+<resources>
+    <string name="chat_omitted_history">Earlier messages not shown: %1$s</string>
+    <string name="chat_partial_message">Not shown in full: %1$s</string>
+    <string name="chat_partial_text">message text</string>
+    <string name="chat_partial_thinking">thinking</string>
+    <string name="chat_partial_tools">tool details</string>
+</resources>

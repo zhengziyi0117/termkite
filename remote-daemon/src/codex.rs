@@ -1,0 +1,500 @@
+//! Native Codex App Server over stdio. No ACP bridge, shell command or PTY fallback.
+mod history;
+mod question;
+mod settings;
+mod setup;
+use setup::configure;
+#[cfg(test)]
+use setup::connected;
+pub use setup::{history, launch, launch_configured};
+#[cfg(test)]
+mod tests;
+mod wire;
+use crate::api::{Backend, Event, Sink};
+use crate::provider::wire::{receive_object, Pipe};
+use serde_json::{json, Value};
+use settings::Settings;
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, SyncSender},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+const MAX_FRAME: usize = 1 << 20;
+
+const TTL: Duration = Duration::from_secs(600);
+const START_TIMEOUT: Duration = Duration::from_secs(20);
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default)]
+enum Turn {
+    #[default]
+    Idle,
+    Starting {
+        rpc: u64,
+        since: Instant,
+        early: Vec<Value>,
+        bytes: usize,
+    },
+    Active(String),
+}
+struct Approval {
+    question: Option<question::Question>,
+    rpc: Value,
+    turn: String,
+    until: Instant,
+}
+#[derive(Default)]
+struct State {
+    closed: bool,
+    reservation: Option<history::Reservation>,
+    settings: Settings,
+    reported: Value,
+    catalog: Vec<settings::Model>,
+    switching: bool,
+    startup_sandbox: Option<Value>,
+    restore_sandbox: bool,
+    thread: String,
+    turn: Turn,
+    interrupting: bool,
+    pending: HashMap<String, Approval>,
+    // A reused RPC id must not let an old mobile answer authorize a later callback.
+    seen: std::collections::HashSet<String>,
+    calls: HashMap<u64, SyncSender<Result<Value, String>>>,
+}
+struct Core {
+    sink: Sink,
+    cwd: String,
+    pipe: Pipe,
+    st: Mutex<State>,
+}
+
+struct Codex(Arc<Core>);
+
+fn next() -> u64 {
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+impl Core {
+    fn send(&self, message: Value) -> Result<(), String> {
+        self.pipe.send(&message)
+    }
+    fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        let id = next();
+        let (tx, rx) = mpsc::sync_channel(1);
+        {
+            let mut s = self.st.lock().unwrap();
+            if s.closed {
+                return Err("Codex session closed".into());
+            }
+            s.calls.insert(id, tx);
+        }
+        let result = self
+            .send(json!({"id":id,"method":method,"params":params}))
+            .and_then(|_| {
+                rx.recv_timeout(START_TIMEOUT)
+                    .map_err(|_| format!("Codex {method} not acknowledged"))?
+            });
+        self.st.lock().unwrap().calls.remove(&id);
+        result.map_err(|msg| format!("{method}: {msg}"))
+    }
+    fn stop(&self) {
+        {
+            let mut s = self.st.lock().unwrap();
+            if s.closed {
+                return;
+            }
+            s.closed = true;
+            s.calls.clear();
+            s.reservation.take();
+            self.clear_approvals(&mut s);
+            s.turn = Turn::Idle;
+        }
+        // No blocking I/O while holding the provider state.
+        self.pipe.stop();
+        self.sink.emit(Event::Closed);
+    }
+    fn clear_approvals(&self, s: &mut State) {
+        for (id, _) in s.pending.drain() {
+            self.sink.emit(Event::Resolved(id));
+        }
+        s.seen.clear();
+    }
+    fn receive(&self, msg: Value) -> Result<(), String> {
+        let mut s = self.st.lock().unwrap();
+        if s.closed {
+            return Err("closed".into());
+        }
+        if msg.get("method").is_none() {
+            let Some(id) = msg["id"].as_u64() else {
+                return Ok(());
+            };
+            if let Some(waiter) = s.calls.remove(&id) {
+                let value = if msg.get("error").is_some() {
+                    Err(wire::native_error(&msg["error"]).into())
+                } else {
+                    msg.get("result")
+                        .cloned()
+                        .ok_or_else(|| "invalid Codex response".into())
+                };
+                let _ = waiter.try_send(value);
+            } else if matches!(&s.turn, Turn::Starting { rpc,.. } if *rpc == id) {
+                if msg.get("error").is_some() {
+                    // No successful start: fail closed if the peer already sent turn events.
+                    if matches!(&s.turn, Turn::Starting { early,.. } if !early.is_empty()) {
+                        return Err("ambiguous turn startup".into());
+                    }
+                    s.turn = Turn::Idle;
+                    self.sink.emit(Event::Failed);
+                    return Ok(());
+                }
+                let tid = msg
+                    .pointer("/result/turn/id")
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.is_empty() && v.len() <= 1024)
+                    .ok_or("ambiguous turn startup")?
+                    .to_owned();
+                let old = std::mem::replace(&mut s.turn, Turn::Active(tid));
+                if let Turn::Starting { early, .. } = old {
+                    for m in early {
+                        self.dispatch(&mut s, m)?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        if let Turn::Starting { early, bytes, .. } = &mut s.turn {
+            let size = msg.to_string().len();
+            if early.len() >= 128 || bytes.saturating_add(size) > MAX_FRAME {
+                return Err("too many pre-acknowledgement Codex events".into());
+            }
+            *bytes += size;
+            early.push(msg);
+            return Ok(());
+        }
+        self.dispatch(&mut s, msg)
+    }
+    fn dispatch(&self, s: &mut State, msg: Value) -> Result<(), String> {
+        let method = msg["method"].as_str().ok_or("invalid method")?;
+        let p = &msg["params"];
+        let same_thread = !s.thread.is_empty() && p["threadId"].as_str() == Some(s.thread.as_str());
+        let active = match &s.turn {
+            Turn::Active(t) => Some(t.as_str()),
+            _ => None,
+        };
+        let same_turn = same_thread && active.is_some() && p["turnId"].as_str() == active;
+        if let Some(id) = msg.get("id") {
+            if !id.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 256)
+                && !id.is_i64()
+                && !id.is_u64()
+            {
+                return Err("invalid server RPC id".into());
+            }
+            // A colliding native callback ID is ambiguous even if this frame has a wrong turn.
+            if s.pending.values().any(|a| a.rpc == *id) {
+                return Err("duplicate pending RPC id".into());
+            }
+            return self.request(s, method, p, id, same_turn && !s.interrupting);
+        }
+        if !same_thread {
+            return Ok(());
+        }
+        match method {
+            "serverRequest/resolved" => {
+                let id = s
+                    .pending
+                    .iter()
+                    .find(|(_, a)| a.rpc == p["requestId"])
+                    .map(|(id, _)| id.clone());
+                if let Some(id) = id {
+                    s.pending.remove(&id);
+                    self.sink.emit(Event::Resolved(id));
+                }
+            }
+            "turn/completed"
+                if active.is_some() && p.pointer("/turn/id").and_then(Value::as_str) == active =>
+            {
+                let status = p
+                    .pointer("/turn/status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if status == "inProgress" {
+                    return Ok(());
+                }
+                self.clear_approvals(s);
+                s.turn = Turn::Idle;
+                self.sink
+                    .emit(if matches!(status, "completed" | "interrupted") {
+                        Event::Finished
+                    } else {
+                        Event::Failed
+                    });
+            }
+            "item/agentMessage/delta" | "item/reasoning/summaryTextDelta" if same_turn => {
+                if let Some(delta) = p["delta"].as_str().filter(|s| !s.is_empty()) {
+                    self.sink.emit(if method == "item/agentMessage/delta" {
+                        Event::Text(delta.into())
+                    } else {
+                        Event::Thought(delta.into())
+                    });
+                }
+            }
+            "thread/tokenUsage/updated" if same_turn => {
+                let u = &p["tokenUsage"];
+                let mut context = json!({});
+                for (path, k) in [
+                    ("/last/inputTokens", "context_tokens"),
+                    ("/modelContextWindow", "context_window"),
+                    ("/last/outputTokens", "output_tokens"),
+                    ("/total/inputTokens", "total_input_tokens"),
+                    ("/total/cachedInputTokens", "cache_read_tokens"),
+                ] {
+                    if let Some(n) = u.pointer(path).and_then(Value::as_u64) {
+                        context[k] = json!(n.min(i32::MAX as u64));
+                    }
+                }
+                if let (Some(n), Some(w)) = (
+                    context["context_tokens"].as_u64(),
+                    context["context_window"].as_u64().filter(|w| *w != 0),
+                ) {
+                    context["context_percent"] = json!((100 * n / w).min(100));
+                }
+                if context.as_object().is_some_and(|o| !o.is_empty()) {
+                    self.sink.emit(Event::Context(context));
+                }
+            }
+            "turn/plan/updated" if same_turn => {
+                let mut lines = Vec::new();
+                for row in p["plan"].as_array().into_iter().flatten().take(32) {
+                    let Some(step) = row["step"].as_str() else {
+                        continue;
+                    };
+                    let mark = match row["status"].as_str() {
+                        Some("completed") => "✓",
+                        Some("inProgress") => "›",
+                        Some("pending") => "·",
+                        _ => continue,
+                    };
+                    lines.push(format!(
+                        "{mark} {}",
+                        step.chars().take(256).collect::<String>()
+                    ));
+                }
+                if !lines.is_empty() {
+                    self.sink.emit(Event::Plan(lines.join("\n")));
+                }
+            }
+            "item/started" | "item/completed" if same_turn => {
+                if let Some(tool) = wire::tool(method, &p["item"]) {
+                    self.sink.emit(Event::Tool(tool));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn request(
+        &self,
+        s: &mut State,
+        method: &str,
+        p: &Value,
+        id: &Value,
+        same_turn: bool,
+    ) -> Result<(), String> {
+        let response = match method {
+            "item/permissions/requestApproval" => json!({"permissions":{},"scope":"turn"}),
+            "item/tool/requestUserInput" => return self.new_question(s, p, id, same_turn),
+            "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
+                let (tool, summary) = wire::review(method, p);
+                if !same_turn || summary.is_none() {
+                    json!({"decision":"decline"})
+                } else {
+                    if s.pending.len() >= 32 || s.seen.len() >= 1024 {
+                        return Err("too many Codex approvals".into());
+                    }
+                    if !s.seen.insert(id.to_string()) {
+                        return Err("reused Codex approval id".into());
+                    }
+                    let printable = summary.unwrap();
+                    let key = format!("codex:{}:{}", self.sink.target(), next());
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64;
+                    let turn = p["turnId"].as_str().unwrap().to_owned();
+                    let detail = wire::details(p);
+                    let card = json!({"request_id":key,"target_id":self.sink.target(),"session_id":s.thread,
+                        "harness":"codex","cwd":p["cwd"].as_str().unwrap_or(&self.cwd),"tool_name":tool,"summary":printable,
+                        "input_detail":detail,"turn_id":turn,"item_id":p["itemId"],"created_at_ms":now,"expires_at_ms":now+TTL.as_millis() as u64});
+                    if card.to_string().len() > 16384 {
+                        return self.send(json!({"id":id,"result":{"decision":"decline"}}));
+                    }
+                    s.pending.insert(
+                        key.clone(),
+                        Approval {
+                            question: None,
+                            rpc: id.clone(),
+                            turn: turn.clone(),
+                            until: Instant::now() + TTL,
+                        },
+                    );
+                    self.sink.emit(Event::Approval(card));
+                    return Ok(());
+                }
+            }
+            _ => {
+                return self.send(
+                    json!({"id":id,"error":{"code":-32601,"message":"Unsupported Codex request"}}),
+                )
+            }
+        };
+        self.send(json!({"id":id,"result":response}))
+    }
+    fn claim(&self, s: &mut State, key: &str, allow: bool) -> Result<(), String> {
+        if s.pending.get(key).is_some_and(|p| p.question.is_some()) {
+            return Err("not a Codex approval".into());
+        }
+        let p = s
+            .pending
+            .remove(key)
+            .ok_or("unknown or resolved Codex approval")?;
+        let valid = !s.closed
+            && !s.interrupting
+            && matches!(&s.turn, Turn::Active(t) if *t==p.turn)
+            && Instant::now() < p.until;
+        self.sink.emit(Event::Resolved(key.to_owned()));
+        self.send(
+            json!({"id":p.rpc,"result":{"decision":if allow&&valid {"accept"}else{"decline"}}}),
+        )?;
+        if valid {
+            Ok(())
+        } else {
+            Err("expired Codex approval".into())
+        }
+    }
+}
+
+impl Backend for Codex {
+    fn prompt(&self, text: &str) -> Result<(), String> {
+        if text.trim().is_empty() || text.len() > MAX_FRAME / 2 {
+            return Err("invalid prompt size".into());
+        }
+        // Do not let backend control commands become unintended chat messages.
+        if matches!(
+            text.split_whitespace().next(),
+            Some("/new" | "/clear" | "/reset" | "/model" | "/mode")
+        ) {
+            return Err("Codex controls not supported by this preview".into());
+        }
+        let mut s = self.0.st.lock().unwrap();
+        if s.closed || s.switching || s.thread.is_empty() || !matches!(s.turn, Turn::Idle) {
+            return Err("Codex is busy or closed".into());
+        }
+        let id = next();
+        let mut params = s.settings.turn(&s.thread, text);
+        if s.restore_sandbox && s.settings.mode != "plan" {
+            if let Some(policy) = &s.startup_sandbox {
+                params["sandboxPolicy"] = policy.clone();
+            }
+        }
+        self.0
+            .send(json!({"id":id,"method":"turn/start","params":params}))?;
+        s.interrupting = false;
+        s.turn = Turn::Starting {
+            rpc: id,
+            since: Instant::now(),
+            early: Vec::new(),
+            bytes: 0,
+        };
+        Ok(())
+    }
+    fn control(&self, command: &str, arg: &str) -> Result<(), String> {
+        let mut s = self.0.st.lock().unwrap();
+        if s.closed || s.switching || !matches!(s.turn, Turn::Idle) || !s.pending.is_empty() {
+            return Err("Codex is busy or closed".into());
+        }
+        match command {
+            "/new" | "/clear" | "/reset" if arg.trim().is_empty() => {
+                s.switching = true;
+                let settings = s.settings.clone();
+                drop(s);
+                let result = configure(self, settings, None, false);
+                self.0.st.lock().unwrap().switching = false;
+                return result;
+            }
+            "/model" => s.settings.model(arg)?,
+            "/mode" => {
+                if s.settings.mode == "plan"
+                    && arg != "plan"
+                    && s.startup_sandbox.as_ref().and_then(|v| v["type"].as_str())
+                        != Some("workspaceWrite")
+                {
+                    return Err("cannot widen the native thread's sandbox".into());
+                }
+                s.settings.mode(arg)?;
+                s.restore_sandbox = true;
+            }
+            _ => return Err("unsupported Codex control".into()),
+        }
+        self.0.sink.emit(Event::Context(settings::view(&s)));
+        Ok(())
+    }
+    fn cancel(&self) -> Result<(), String> {
+        let (thread, turn) = {
+            let mut s = self.0.st.lock().unwrap();
+            let ids = match &s.turn {
+                Turn::Active(t) if !s.closed => (s.thread.clone(), t.clone()),
+                _ => return Err("no confirmed Codex turn to interrupt".into()),
+            };
+            s.interrupting = true;
+            let keys: Vec<_> = s.pending.keys().cloned().collect();
+            for key in keys {
+                // Deny waiting approvals before the interrupt. Do not drop the native
+                // callback before resolving it: some peers wait on it to process input.
+                self.0.reject_any(&mut s, &key);
+            }
+            ids
+        };
+        self.0
+            .call("turn/interrupt", json!({"threadId":thread,"turnId":turn}))
+            .map(|_| ())
+    }
+    fn answer(&self, key: &str, answers: Option<&Value>) -> Result<(), String> {
+        let mut s = self.0.st.lock().unwrap();
+        self.0.claim_question(&mut s, key, answers)
+    }
+    fn respond(&self, request_id: &str, allow: bool) -> Result<(), String> {
+        let mut s = self.0.st.lock().unwrap();
+        self.0.claim(&mut s, request_id, allow)
+    }
+    fn close(&self) {
+        self.0.stop();
+    }
+    fn tick(&self) {
+        let mut s = self.0.st.lock().unwrap();
+        if matches!(&s.turn,Turn::Starting{since,..} if since.elapsed() >= START_TIMEOUT) {
+            drop(s);
+            self.0.stop();
+            return;
+        }
+        let keys: Vec<_> = s
+            .pending
+            .iter()
+            .filter(|(_, a)| Instant::now() >= a.until)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in keys {
+            self.0.reject_any(&mut s, &key);
+        }
+    }
+}
+impl Drop for Codex {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}

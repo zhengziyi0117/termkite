@@ -1,0 +1,25 @@
+<resources>
+    <string name="batch_title">File transfer</string>
+    <string name="batch_finished">Batch finished</string>
+    <string name="batch_selected">%1$d selected</string>
+    <string name="batch_download">Download selected</string>
+    <string name="batch_delete">Delete selected</string>
+    <string name="batch_delete_info">Delete these %1$d paths? Only empty directories can be removed. A link is removed, not its target.</string>
+    <string name="batch_download_info">Save these %1$d files to one folder. Existing names will not be overwritten.</string>
+    <string name="batch_destination">Choose folder</string>
+    <string name="batch_name_exists">A document with this name already exists</string>
+    <string name="batch_not_enough_space">Not enough temporary storage</string>
+    <string name="batch_partial_destination">A partial file remains in the destination; check it before retrying</string>
+    <string name="batch_summary">%1$d completed · %2$d failed · %3$d remaining</string>
+    <string name="batch_bytes">%1$s / %2$s</string>
+    <string name="batch_details">Details</string>
+    <string name="batch_done_path">Completed: %1$s</string>
+    <string name="batch_failed_path">Failed: %1$s\n%2$s</string>
+    <string name="batch_skipped_path">Not processed: %1$s</string>
+    <string name="batch_cancelled">Batch stopped</string>
+    <string name="batch_limit">Select up to %1$d items</string>
+    <string name="batch_invalid">These names or file types cannot be used for this action</string>
+    <string name="batch_busy">Another batch is active or this connection has closed</string>
+    <string name="batch_select">Select for batch</string>
+    <string name="batch_destination_too_large">Destination folder is too large to check safely</string>
+</resources>

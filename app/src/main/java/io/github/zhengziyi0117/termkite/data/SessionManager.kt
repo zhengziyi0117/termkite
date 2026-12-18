@@ -62,9 +62,9 @@ data class PendingHostKeyPrompt(
     val initialCommand: String?,
     val onConnected: (ActiveSession) -> Unit,
     val payload: HostKeyVerifyPayloadDto,
+    val hostPortKey: String = "${payload.host.lowercase()}:${payload.port}",
 ) {
     val isMismatch: Boolean get() = payload.status == "mismatch"
-    val hostPortKey: String get() = "${payload.host.lowercase()}:${payload.port}"
 }
 
 data class NotificationNavTarget(
@@ -99,6 +99,10 @@ class SessionManager(private val context: Context) {
 
     private val _sessions = MutableStateFlow<List<ActiveSession>>(emptyList())
     val sessions: StateFlow<List<ActiveSession>> = _sessions.asStateFlow()
+
+    internal val sftpBatches by lazy { SftpBatchController(context.applicationContext, scope) { owner ->
+        sessions.value.any { it.hostId == owner.hostId && it.sessionId == owner.sessionId && it.connected }
+    } }
 
     private val _activeSessionId = MutableStateFlow<Long?>(null)
     val activeSessionId: StateFlow<Long?> = _activeSessionId.asStateFlow()
@@ -543,6 +547,7 @@ class SessionManager(private val context: Context) {
             profile = pending.profile,
             initialCommand = pending.initialCommand,
             approvedFingerprint = pending.payload.fingerprint,
+            approvedScope = key,
             onConnected = pending.onConnected,
         )
     }
@@ -609,7 +614,13 @@ class SessionManager(private val context: Context) {
             val privateKey = keyEntry?.privateKeyPem ?: profile.privateKeyInline
             val passphrase = keyEntry?.passphrase?.ifEmpty { profile.passphrase } ?: profile.passphrase
             val port = if (profile.port <= 0) 22 else profile.port
-            val hostPortKey = "${profile.host.trim().lowercase()}:$port"
+            val route = resolveJumpRoute(profile, _hosts.value, _sessions.value).getOrElse {
+                _reconnectingHostIds.update { ids -> ids - profile.id }
+                _connectingHostIds.update { ids -> ids - profile.id }
+                if (!silent) _bannerError.value = context.getString(io.github.zhengziyi0117.termkite.R.string.route_jump_unavailable)
+                return@launch
+            }
+            val hostPortKey = route.trustScope
             val expectedHostKey = _trustedHostKeys.value[hostPortKey]?.fingerprint
 
             val request = ConnectRequestDto(
@@ -623,6 +634,7 @@ class SessionManager(private val context: Context) {
                 rows = 32,
                 cols = 80,
                 initialCommand = null,
+                jump = route.binding,
                 expectedHostKey = expectedHostKey,
                 trustedFingerprint = null,
             )
@@ -648,6 +660,9 @@ class SessionManager(private val context: Context) {
                 val newSessionId = resp.sessionId
                 val replacement = deadSession.copy(
                     sessionId = newSessionId,
+                    verifiedFingerprint = resp.hostKeyFingerprint,
+                    hostKeyScope = hostPortKey,
+                    address = profile.addressLine,
                     connected = true,
                     latencyMs = resp.latencyMs,
                     error = null,
@@ -710,6 +725,7 @@ class SessionManager(private val context: Context) {
                         initialCommand = null,
                         onConnected = {},
                         payload = hostKeyPrompt,
+                        hostPortKey = hostPortKey,
                     )
                 } else {
                     val msg = err.message ?: "重连 ${profile.displayTitle} 失败"
@@ -726,6 +742,7 @@ class SessionManager(private val context: Context) {
         profile: HostProfile,
         initialCommand: String?,
         approvedFingerprint: String?,
+        approvedScope: String? = null,
         onConnected: (ActiveSession) -> Unit,
     ) {
         if (_connectingHostIds.value.contains(profile.id) && initialCommand == null && approvedFingerprint == null) return
@@ -738,7 +755,17 @@ class SessionManager(private val context: Context) {
             val passphrase = keyEntry?.passphrase?.ifEmpty { profile.passphrase } ?: profile.passphrase
             val cmd = initialCommand ?: profile.startupCommand.trim().ifEmpty { null }
             val port = if (profile.port <= 0) 22 else profile.port
-            val hostPortKey = "${profile.host.trim().lowercase()}:$port"
+            val route = resolveJumpRoute(profile, _hosts.value, _sessions.value).getOrElse {
+                _connectingHostIds.update { ids -> ids - profile.id }
+                _bannerError.value = context.getString(io.github.zhengziyi0117.termkite.R.string.route_jump_unavailable)
+                return@launch
+            }
+            val hostPortKey = route.trustScope
+            if (approvedFingerprint != null && approvedScope != hostPortKey) {
+                _connectingHostIds.update { ids -> ids - profile.id }
+                _bannerError.value = context.getString(io.github.zhengziyi0117.termkite.R.string.route_jump_unavailable)
+                return@launch
+            }
             val expectedHostKey = _trustedHostKeys.value[hostPortKey]?.fingerprint
 
             val request = ConnectRequestDto(
@@ -752,6 +779,7 @@ class SessionManager(private val context: Context) {
                 rows = 32,
                 cols = 80,
                 initialCommand = cmd,
+                jump = route.binding,
                 expectedHostKey = expectedHostKey,
                 trustedFingerprint = approvedFingerprint,
             )
@@ -780,6 +808,8 @@ class SessionManager(private val context: Context) {
                 val session = ActiveSession(
                     sessionId = resp.sessionId,
                     hostId = profile.id,
+                    verifiedFingerprint = resp.hostKeyFingerprint,
+                    hostKeyScope = hostPortKey,
                     label = when {
                         liveShellCount > 0 -> "${profile.displayTitle} · ${liveShellCount + 1}"
                         else -> profile.displayTitle
@@ -824,6 +854,7 @@ class SessionManager(private val context: Context) {
                         initialCommand = initialCommand,
                         onConnected = onConnected,
                         payload = hostKeyPrompt,
+                        hostPortKey = hostPortKey,
                     )
                 } else {
                     _bannerError.value = err.message ?: "连接 ${profile.displayTitle} 失败"
@@ -832,8 +863,13 @@ class SessionManager(private val context: Context) {
         }
     }
 
+    private val probingHosts = ConcurrentHashMap.newKeySet<Long>()
+
     suspend fun refreshAi(sessionId: Long) {
-        RustBridge.probeAi(sessionId).onSuccess { probe ->
+        if (!probingHosts.add(sessionId)) return
+        try {
+            val probe = withContext(Dispatchers.IO) { RustBridge.probeAi(sessionId) }
+                .getOrElse { io.github.zhengziyi0117.termkite.nativecore.AiProbeDto(probeError = "probe_failed") }
             _sessions.update { list ->
                 list.map { if (it.sessionId == sessionId) it.copy(ai = probe) else it }
             }
@@ -842,6 +878,8 @@ class SessionManager(private val context: Context) {
             } else {
                 _aiDashboards.update { it - sessionId }
             }
+        } finally {
+            probingHosts.remove(sessionId)
         }
     }
 
@@ -913,6 +951,10 @@ class SessionManager(private val context: Context) {
                 inspectSessionAfterRpcFailure(sessionId, err.message)
             }
         }
+
+    /** Notification decisions must re-read the exact current request from the host, not the chat cache. */
+    internal suspend fun fetchLiveApprovalReview(sessionId: Long, targetId: String): Result<AiChatSnapshotDto> =
+        withContext(Dispatchers.IO) { RustBridge.liveApprovalReview(sessionId, targetId) }
 
     internal suspend fun peekAiChatSnapshot(
         sessionId: Long,
@@ -1139,11 +1181,12 @@ class SessionManager(private val context: Context) {
 
     suspend fun respondAiApproval(
         sessionId: Long,
+        targetId: String,
         requestId: String,
         decision: String,
         message: String = "",
     ): Result<ApprovalDecisionResultDto> = withContext(Dispatchers.IO) {
-        val res = RustBridge.aiRespondApproval(sessionId, requestId, decision, message)
+        val res = RustBridge.aiRespondApproval(sessionId, targetId, requestId, decision, message)
         res.onFailure { err -> inspectSessionAfterRpcFailure(sessionId, err.message) }
         res
     }

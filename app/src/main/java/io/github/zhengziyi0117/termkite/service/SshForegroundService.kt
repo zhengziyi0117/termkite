@@ -58,16 +58,28 @@ data class IslandDiagnostics(
             isXiaomiRom -> "澎湃设备 · 请开启焦点通知权限"
             Build.VERSION.SDK_INT >= 36 && android16PromotedAllowed -> "Android 16 实况通知已就绪"
             Build.VERSION.SDK_INT >= 36 -> "Android 16 · 请开启实况更新权限"
-            else -> "$romFamily · 实况通知已适配"
+            else -> "$romFamily · 使用标准通知，厂商专属展示未验证"
         }
 }
 
 class SshForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
+    private var quickController:NotificationApprovalController?=null
+
+    override fun onDestroy(){
+        quickController?.close()
+        quickController=null
+        super.onDestroy()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            NotificationApprovalController.ACTION -> {
+                val controller=quickController
+                if(controller!=null)controller.submit(intent.data) else stopSelf(startId)
+                return START_NOT_STICKY
+            }
             ACTION_DISCONNECT_ALL -> {
                 (application as? TermKiteApp)?.sessionManager?.disconnectAll()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -108,6 +120,14 @@ class SshForegroundService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        if(quickController==null){
+            (application as? TermKiteApp)?.sessionManager?.let { manager ->
+                quickController=NotificationApprovalController(applicationContext,manager){ current,actions ->
+                    runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, buildLiveNotification(this,current,actions)) }
+                }
+            }
+        }
+        quickController?.update(state)
         return START_STICKY
     }
 
@@ -218,7 +238,7 @@ class SshForegroundService : Service() {
             manager.createNotificationChannel(channel)
         }
 
-        private fun buildLiveNotification(context: Context, state: LiveIslandState): Notification {
+        private fun buildLiveNotification(context: Context, state: LiveIslandState, quickActions:List<NotificationCompat.Action> = emptyList()): Notification {
             val hasAgent = state.agentKind.isNotBlank() || state.agentTitle.isNotBlank()
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -399,7 +419,8 @@ class SshForegroundService : Service() {
                 .setContentIntent(openPending)
                 .addExtras(extras)
                 .addAction(0, if (isWaiting) "立即审批" else "打开", openPending)
-                .addAction(0, stopLabel, stopPending)
+            if (quickActions.isEmpty()) builder.addAction(0, stopLabel, stopPending)
+            else quickActions.forEach { builder.addAction(it) }
 
             if (isWorking) {
                 if (hasRealTaskProgress) {

@@ -145,7 +145,6 @@
     <string name="ai_images_and_files">"Images and files"</string>
     <string name="ai_initializing_session">"Initializing session…"</string>
     <string name="ai_input">"Input"</string>
-    <string name="ai_install_python_3_8_or_later_and_configure_agy_codex_clau">"Install Python 3.8 or later and configure agy, codex, claude or cursor-agent on the remote host, then detect again."</string>
     <string name="ai_jump_to_folder">"Jump to folder"</string>
     <string name="ai_jump_to_reply">"Jump to reply"</string>
     <string name="ai_latest_reply">"Latest reply"</string>

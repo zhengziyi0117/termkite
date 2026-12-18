@@ -4,7 +4,7 @@
 
 ## 从用户动作找到实现
 
-当前工程只有 Android `:app` 和 Rust `core` 两个主要构建单元。下图展示运行时调用。界面通过 StateFlow 观察状态，终端高频帧有独立路径。
+当前 Android 应用使用 `:app` 和 Rust `core` 两个主要构建单元。[Rust 主机服务](../remote-daemon/README.md) 按 SSH 主机平台独立构建并嵌入 Android 包；不会回退到旧 Python 服务。下图展示运行时调用。界面通过 StateFlow 观察状态，终端高频帧有独立路径。
 
 ```text
 TermKiteApp 创建 SessionManager
@@ -17,7 +17,7 @@ TerminalSessionHost ⇄ RustBridge.kt（原始 PTY 字节流 drainOutput、输�
 
 RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有界原始字节缓冲）
                                               ├── SFTP
-                                              └── SSH exec ⇄ daemon.pyz ⇄ Unix socket
+                                              └── SSH exec ⇄ termkite-daemon ⇄ Unix socket
                                                                    ├── Codex App Server
                                                                    ├── Claude Code stream-json
                                                                    └── ACP v1 (agy / cursor-agent / acp:<id>)
@@ -29,7 +29,7 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 | 聊天、工具详情、模型与额度 | [AiScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/AiScreen.kt)、[AiChatSheets](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AiChatSheets.kt) | [探测](../core/src/daemon/probe.rs)、[部署与订阅](../core/src/daemon/mod.rs)、[协议](../core/src/daemon/protocol.rs)、[能力发现](../core/src/agent_meta.rs) |
 | 文件浏览、聊天中的文件链接 | [SftpScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SftpScreen.kt)、[Sora 编辑器](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/SoraCodeEditorView.kt) | [sftp.rs](../core/src/sftp.rs) |
 | 终端、快捷键栏、修饰键与链接识别 | [TermlibTerminalSurface](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/NativeTerminalView.kt)、[TerminalSessionHost](../app/src/main/java/io/github/zhengziyi0117/termkite/data/TerminalSessionHost.kt)、[ExtraKeysBar](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ExtraKeysBar.kt) | [ssh.rs](../core/src/ssh.rs) |
-| 审批与提问 | [审批卡片](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ApprovalCard.kt)、[提问卡片](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AcpQuestionCard.kt) | [请求路由与过期处理](../core/src/daemon/tk_server.py) |
+| 审批与提问 | [审批卡片](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ApprovalCard.kt)、[提问卡片](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AcpQuestionCard.kt) | [请求路由与过期处理](../remote-daemon/src/state.rs) |
 | 应用更新 | [AppUpdateManager](../app/src/main/java/io/github/zhengziyi0117/termkite/data/AppUpdateManager.kt)、[发布元数据](../app/src/main/java/io/github/zhengziyi0117/termkite/data/UpdateReleaseMetadata.kt)、[预览版本比较](../app/src/main/java/io/github/zhengziyi0117/termkite/data/PreviewUpdates.kt)、[AppUpdateSheet](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AppUpdateSheet.kt) | 仅 Android 端 |
 | 实况通知 | [SshForegroundService](../app/src/main/java/io/github/zhengziyi0117/termkite/service/SshForegroundService.kt)、[SettingsScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SettingsScreen.kt) | 复用会话状态和面板快照 |
 
@@ -37,23 +37,23 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 
 ## AI 会话如何运行
 
-1. 新建和续接共用结构化请求，工具、权限模式、目录、续接 ID 与继续上次的标志分别传递。会话 ID 按原值处理，不拼成 CLI 命令。SSH 连接时探测 Python 3.8+ 和受支持的 CLI。普通 SSH 主机可独立使用终端与文件。AI 工作区不会读取 PTY、会话日志或终端菜单。
-2. Rust 将 [入口](../core/src/daemon/script.py) 和各模块嵌入原生库，按需通过 SSH stdin 交给[安装器](../core/src/daemon/install.py)。安装器原子替换 `~/.cache/termkite/v6/daemon.pyz`。服务监听同目录下权限为 `0600` 的 Unix socket，不开放 TCP 端口。不同版本隔离运行，旧任务不会被自动迁移或终止。
-3. [服务](../core/src/daemon/tk_server.py) 通过 JSON-RPC 处理会话操作，按 `target_id` 路由到对应适配器。订阅按序号重放近期事件，Rust 合并面板与快照。Android 仅在前台读取当前对话的新版 [本地快照](../app/src/main/java/io/github/zhengziyi0117/termkite/data/ChatSnapshotRefresh.kt)，低频请求用于恢复缺失的状态。工具进度与 Agent 通过协议发来的思考片段各自更新。进程退出后内存快照消失。
-4. [公共会话](../core/src/daemon/tk_session.py) 统一消息、工具、用量、提问和审批数据。各适配器分别处理 [ACP](../core/src/daemon/tk_acp.py)、[Codex](../core/src/daemon/tk_codex.py) 和 [Claude](../core/src/daemon/tk_claude.py)。自动续接必须限定在指定目录，禁止跨项目猜测。打开项目终端会新建 SSH 标签页。
+1. 新建和续接共用结构化请求，工具、权限模式、目录、续接 ID 与继续上次的标志分别传递。会话 ID 按原值处理，不拼成 CLI 命令。SSH 连接时只读探测远端平台及匹配包，已部署时用离线探测列出可用 CLI。普通 SSH 主机可独立使用终端与文件。AI 工作区不会读取 PTY、会话日志或终端菜单。
+2. [Android 部署端](../core/src/daemon/deployment.rs) 按 OS/CPU 从受信 APK 内选包。用户在 AI 工作区主动刷新时，经 SSH 传入二进制，[原子安装](../core/src/daemon/deploy.sh)前核对 SHA-256。旧 Python v7 的二进制、socket 和会话不会被修改。常驻服务只使用私有 Unix socket，通过 `--health` 核验实例与 wire 版本，不开 TCP 端口。
+3. [服务](../remote-daemon/src/state.rs) 通过 JSON-RPC 处理会话操作，按 `target_id` 路由到对应适配器。订阅按序号重放近期事件，Rust 合并面板与快照。Android 仅在前台读取当前对话的新版 [本地快照](../app/src/main/java/io/github/zhengziyi0117/termkite/data/ChatSnapshotRefresh.kt)，低频请求用于恢复缺失的状态。工具进度与 Agent 通过协议发来的思考片段各自更新。进程退出后内存快照消失。
+4. [公共会话](../remote-daemon/src/session.rs) 统一消息、工具、用量、提问和审批数据。各适配器分别处理 [ACP](../remote-daemon/src/provider.rs)、[Codex](../remote-daemon/src/codex.rs) 和 [Claude](../remote-daemon/src/claude.rs)。自动续接必须限定在指定目录，禁止跨项目猜测。打开项目终端会新建 SSH 标签页。
 5. 审批只接受当前请求的一次性 ID。并发工具请求按顺序呈现，提交前原子认领，10 分钟后拒绝或取消。ACP 只选明确匹配的 `allow_once` 或 `reject_once`。未知、重复或永久选项不能替代单次选择。Codex 权限配置请求暂时返回空授权，命令和文件变更走单次审批。
 
 ### 当前开发版的通用 ACP
 
-[命令注册表](../core/src/daemon/tk_acp_providers.py) 是探测和启动共用的唯一命令源。Rust SSH 探测以内嵌 Python 隔离执行，仅返回已发现的客户端 ID 和配置错误标志。Android 的 [选择和控制组件](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/AcpSessionControls.kt) 使用本连接的结果；原始 ID 在创建、面板、快照和历史续接中保持不变，不通过品牌字符串猜测工具。远端服务按 ID 重新解析可信命令，不接受手机提供的命令或环境变量。能力协商和消息交互沿用 ACP 适配器，[选择项与历史解析](../core/src/daemon/tk_acp_protocol.py) 只读取本会话实际暴露的结构化字段。
+[命令注册表](../remote-daemon/src/catalog.rs) 是探测和启动共用的唯一命令源。宿主二进制的离线 --probe 不启动供应商进程，仅返回已发现的客户端 ID 和配置错误标志。Android 的 [选择和控制组件](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/AcpSessionControls.kt) 使用本连接的结果；原始 ID 在创建、面板、快照和历史续接中保持不变，不通过品牌字符串猜测工具。远端服务按 ID 重新解析可信命令，不接受手机提供的命令或环境变量。能力协商和消息交互沿用 ACP 适配器，[选择项与历史解析](../remote-daemon/src/provider/options.rs) 只读取本会话实际暴露的结构化字段。
 
 ## 接入一个新的 AI CLI
 
-符合标准 ACP v1 stdio 的客户端优先用[主机配置](ACP.md)，不必改代码。新增预设只改命令注册表并同步运行时版本、[回归测试](../core/tests/test_acp_providers.py)和文档。需要额外原生协议时：
+符合标准 ACP v1 stdio 的客户端优先用[主机配置](ACP.md)，不必改代码。新增预设只改命令注册表并同步运行时版本、[回归测试](../remote-daemon/qa/test_acp_history.py)和文档。需要额外原生协议时：
 
-1. 在 [注册表](../core/src/agents/registry.rs) 与探测逻辑中声明可执行文件，并同步 Android 的启动选项和 Python 服务的路由。
+1. 在 [注册表](../core/src/agents/registry.rs) 与探测逻辑中声明可执行文件，并同步 Android 的启动选项和 Rust 主机服务路由。
 2. 使用 CLI 的结构化协议，明确支持的操作和失败状态。复用现有适配器或新增独立模块，将文件加入 `daemon_bundle()`。同步更新两端版本号和安装目录说明。
-3. 在 [模拟集成测试](../core/tests/test_daemon.py) 提供无外部依赖的进程样例，覆盖打包、断线重放和项目隔离。在[审批测试](../core/tests/test_approvals.py)覆盖错误决定、过期和重复提交。
+3. 在 [模拟集成测试](../remote-daemon/qa/test_native.py) 提供无外部依赖的进程样例，覆盖打包、断线重放和项目隔离。在[审批测试](../remote-daemon/src/state/queue_race.rs)覆盖错误决定、过期和重复提交。
 
 ## 选择状态的生命周期
 

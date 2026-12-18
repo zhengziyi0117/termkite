@@ -1,0 +1,51 @@
+//! Provider-to-host boundary: the host constructs the sink, never a remote client.
+use crate::state::Hub;
+use serde_json::Value;
+use std::sync::Weak;
+
+pub trait Backend: Send + Sync {
+    fn control(&self, _cmd: &str, _arg: &str) -> Result<(), String> {
+        Err("provider does not support this control".into())
+    }
+    fn answer(&self, _key: &str, _answers: Option<&Value>) -> Result<(), String> {
+        Err("provider does not accept user input".into())
+    }
+    fn prompt(&self, text: &str) -> Result<(), String>;
+    fn cancel(&self) -> Result<(), String>;
+    fn respond(&self, request_id: &str, allow: bool) -> Result<(), String>;
+    fn close(&self);
+    fn tick(&self) {}
+}
+
+pub enum Event {
+    Question(Value),
+    UserReply(String),
+    Context(Value),
+    HistoryMessage(Value),
+    Reset,
+    Plan(String),
+    Text(String),
+    Thought(String),
+    Tool(Value),
+    Finished,
+    Failed,
+    Closed,
+    Approval(Value),
+    Resolved(String),
+}
+
+#[derive(Clone)]
+pub struct Sink {
+    pub(crate) hub: Weak<Hub>,
+    pub(crate) target: String,
+}
+impl Sink {
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+    pub fn emit(&self, event: Event) {
+        if let Some(hub) = self.hub.upgrade() {
+            hub.receive(&self.target, event);
+        }
+    }
+}

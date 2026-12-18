@@ -1,0 +1,8 @@
+<resources>
+    <string name="daemon_diagnostic">Export diagnostic summary</string>
+    <string name="daemon_host_menu">Host options</string>
+    <string name="daemon_diag_note">This is the entire file. It reflects the last check and contains no host or account identifiers, paths, commands, messages or logs. Nothing is sent automatically.</string>
+    <string name="daemon_diag_save">Save as…</string>
+    <string name="daemon_diag_saved">Summary saved</string>
+    <string name="daemon_diag_failed">Could not save the summary</string>
+</resources>

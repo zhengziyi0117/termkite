@@ -1,0 +1,140 @@
+use super::{
+    daemon_path_prefix,
+    probe::{parse_probe_output, AiProbeResult},
+};
+use crate::ssh::{exec_on_handle_status, exec_on_handle_with_stdin, shell_quote, ClientHandler};
+use russh::client::Handle;
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
+pub struct Asset {
+    pub platform: &'static str,
+    pub sha: &'static str,
+    pub bytes: &'static [u8],
+}
+include!(concat!(env!("OUT_DIR"), "/host_assets.rs"));
+
+pub struct RemoteDaemon {
+    asset: Result<&'static Asset, &'static str>,
+    pub ensured: Mutex<Option<Instant>>,
+}
+fn platform(s: &str) -> Option<&'static str> {
+    let mut it = s.trim().lines().map(str::trim);
+    let key = match (it.next()?, it.next()?) {
+        ("Linux", "x86_64" | "amd64") => "linux-x86_64",
+        ("Linux", "aarch64" | "arm64") => "linux-aarch64",
+        ("Darwin", "x86_64") => "darwin-x86_64",
+        ("Darwin", "arm64" | "aarch64") => "darwin-aarch64",
+        _ => return None,
+    };
+    it.next().is_none().then_some(key)
+}
+fn inspect_cmd(op: &str, asset: &Asset) -> String {
+    format!(
+        "/bin/sh -c {} termkite {} {}",
+        shell_quote(include_str!("deploy.sh")),
+        op,
+        asset.sha
+    )
+}
+impl RemoteDaemon {
+    pub async fn detect(h: &Handle<ClientHandler>) -> Self {
+        let res = exec_on_handle_status(
+            h,
+            "PATH=/usr/bin:/bin; export PATH; uname -s && uname -m",
+            Duration::from_secs(5),
+        )
+        .await;
+        let asset = res
+            .ok()
+            .filter(|r| r.exit_code == Some(0))
+            .ok_or("probe_failed")
+            .and_then(|r| platform(&r.stdout).ok_or("unsupported_platform"))
+            .and_then(|id| {
+                ASSETS
+                    .iter()
+                    .find(|v| v.platform == id)
+                    .ok_or("bundle_unavailable")
+            });
+        Self {
+            asset,
+            ensured: Mutex::new(None),
+        }
+    }
+    pub fn command(&self, arg: &str) -> Result<String, String> {
+        let asset = self.asset?;
+        let sha = asset.sha;
+        let short = &sha[..24]; // generated and validated by the local build, never remotely supplied.
+        Ok(format!(
+            r#"{}; export PATH; exec "$HOME/.local/lib/termkite/rust-v1/{sha}/termkite-daemon" {arg} --root "$HOME/.cache/termkite/r1/{short}""#,
+            daemon_path_prefix()
+        ))
+    }
+    pub async fn verify(&self, h: &Handle<ClientHandler>, install: bool) -> Result<(), String> {
+        let a = self.asset?;
+        let out = exec_on_handle_status(h, &inspect_cmd("inspect", a), Duration::from_secs(10))
+            .await
+            .map_err(|_| "probe_failed")?;
+        match out.exit_code {
+            Some(0) => Ok(()),
+            Some(41) if install => {
+                let out = exec_on_handle_with_stdin(
+                    h,
+                    &inspect_cmd("install", a),
+                    a.bytes,
+                    Duration::from_secs(150),
+                )
+                .await
+                .map_err(|_| "probe_failed")?;
+                if out.exit_code == Some(0) {
+                    Ok(())
+                } else {
+                    Err("untrusted_install".into())
+                }
+            }
+            Some(41) => Err("needs_deploy".into()),
+            Some(42) => Err("untrusted_install".into()),
+            _ => Err("probe_failed".into()),
+        }
+    }
+    pub async fn probe(&self, h: &Handle<ClientHandler>, install: bool) -> AiProbeResult {
+        let mut result = match self.try_probe(h, install).await {
+            Ok(v) => v,
+            Err(e) => AiProbeResult {
+                probe_error: e,
+                ..Default::default()
+            },
+        };
+        result.host_platform = self.asset.as_ref().map_or("unknown", |a| a.platform).into();
+        result
+    }
+    async fn try_probe(
+        &self,
+        h: &Handle<ClientHandler>,
+        install: bool,
+    ) -> Result<AiProbeResult, String> {
+        self.verify(h, install).await?;
+        let out = exec_on_handle_status(h, &self.command("--probe")?, Duration::from_secs(10))
+            .await
+            .map_err(|_| "probe_failed")?;
+        if out.exit_code != Some(0) {
+            return Err("probe_failed".into());
+        }
+        parse_probe_output(&out.stdout).ok_or_else(|| "probe_failed".into())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn strict_architecture_mapping() {
+        for (s, id) in [
+            ("Linux\nx86_64\n", "linux-x86_64"),
+            ("Darwin\narm64", "darwin-aarch64"),
+        ] {
+            assert_eq!(platform(s), Some(id));
+        }
+        for s in ["Linux\narmv7", "Linux\nx86_64\nextra", "WinNT\nx86_64"] {
+            assert!(platform(s).is_none())
+        }
+    }
+}

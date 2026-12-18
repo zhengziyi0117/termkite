@@ -53,6 +53,7 @@ import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
 fun HostEditorSheet(
     initial: HostProfile,
     keys: List<SshKeyEntry>,
+    jumpCandidates: List<HostProfile> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (HostProfile, connectNow: Boolean) -> Unit,
 ) {
@@ -67,6 +68,8 @@ fun HostEditorSheet(
     var selectedKeyId by remember { mutableStateOf(initial.keyId) }
     var inlineKey by remember { mutableStateOf(initial.privateKeyInline) }
     var passphrase by remember { mutableStateOf(initial.passphrase) }
+
+    var jumpHostId by remember(initial.id) { mutableStateOf(initial.jumpHostId) }
 
     val canSave = host.isNotBlank() && username.isNotBlank()
 
@@ -84,6 +87,7 @@ fun HostEditorSheet(
 
     fun buildProfile(): HostProfile = initial.copy(
         name = name.trim(),
+        jumpHostId = jumpHostId,
         host = host.trim(),
         port = port.trim().toIntOrNull()?.coerceIn(1, 65535) ?: 22,
         username = username.trim(),
@@ -155,6 +159,8 @@ fun HostEditorSheet(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            JumpHostPicker(jumpHostId, jumpCandidates.filter { it.id != initial.id }) { jumpHostId = it }
 
             ExpressiveSegmentedGroup(
                 options = listOf(

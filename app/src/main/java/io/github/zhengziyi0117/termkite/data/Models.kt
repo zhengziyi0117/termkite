@@ -24,6 +24,7 @@ data class HostProfile(
     val passphrase: String = "",
     val isTailscale: Boolean = false,
     val startupCommand: String = "",
+    val jumpHostId: String? = null,
     val lastConnectedAt: Long = 0L,
 ) {
     val displayTitle: String
@@ -102,6 +103,7 @@ data class AppPreferences(
     val terminalSecondaryKeys: List<TerminalKeySpec> = TerminalShortcutDefaults.defaultSecondaryKeys,
     val keepScreenOn: Boolean = true,
     val liveNotificationEnabled: Boolean = true,
+    val quickNotificationApproval: Boolean = false,
     val defaultAiAgent: String = "agy",
     val defaultAiPermissionMode: AiPermissionMode = AiPermissionMode.YOLO,
     val defaultAiContinueLast: Boolean = false,
@@ -120,6 +122,8 @@ data class ActiveSession(
     val hostId: String,
     val label: String,
     val address: String,
+    val verifiedFingerprint: String = "",
+    val hostKeyScope: String = "",
     val connected: Boolean = true,
     val latencyMs: Long? = null,
     val ai: AiProbeDto = AiProbeDto(),

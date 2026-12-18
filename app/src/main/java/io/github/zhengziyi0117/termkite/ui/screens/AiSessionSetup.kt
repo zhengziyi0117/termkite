@@ -21,16 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.QuestionAnswer
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -39,7 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -57,16 +50,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.R
+import io.github.zhengziyi0117.termkite.data.DaemonUiPolicy
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
-import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.SessionManager
-import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSegmentedGroup
 import io.github.zhengziyi0117.termkite.ui.components.RemoteDirectoryPickerSheet
 import androidx.compose.ui.platform.LocalResources
-import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,7 +67,6 @@ internal fun NewAiChatSheet(
     preferences: AppPreferences,
     sessionManager: SessionManager,
     initialAgent: String?,
-    initialPermissionMode: AiPermissionMode?,
     initialCwd: String,
     recentCwds: List<String>,
     onDismiss: () -> Unit,
@@ -85,12 +75,12 @@ internal fun NewAiChatSheet(
     val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val providers = remember(probe) { probe.acpProviders.filter { AgentHarness.isAcpProvider(it) }.distinct() }
-    var selectedAgent by remember(sessionId) { mutableStateOf(initialAgent ?: preferences.defaultAiAgent) }
-    val isAcp = AgentHarness.isAcpProvider(selectedAgent)
-    val canLaunch = selectedAgent in setOf("agy", "claude", "codex", "cursor") || selectedAgent in providers
-    var permissionMode by remember(sessionId) { mutableStateOf(initialPermissionMode ?: preferences.defaultAiPermissionMode) }
-    var continueLast by remember(sessionId, selectedAgent) { mutableStateOf(!isAcp && preferences.defaultAiContinueLast) }
+    val available = remember(probe) { DaemonUiPolicy.launchable(probe) }
+    val providers = available.filter { AgentHarness.isAcpProvider(it) }
+    var selectedAgent by remember(sessionId, available, initialAgent) {
+        mutableStateOf(initialAgent ?: preferences.defaultAiAgent.takeIf { it in available } ?: available.firstOrNull().orEmpty())
+    }
+    val canLaunch = selectedAgent in available
     var cwd by remember(sessionId) { mutableStateOf(initialCwd) }
     var showDirPicker by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
@@ -120,13 +110,7 @@ internal fun NewAiChatSheet(
                     onClick = {
                         if (submitting) return@Button
                         submitting = true
-                        onStart(AiLaunchRequest(
-                            harness = selectedAgent,
-                            cwd = cwd.trim().ifBlank { "~" },
-                            permissionMode = launchPermission(selectedAgent, permissionMode).name.lowercase(),
-                            resumeSessionId = "",
-                            continueLast = continueLast,
-                        ))
+                        onStart(DaemonUiPolicy.freshSession(selectedAgent, cwd))
                     },
                 ) {
                     Text(localized.getString(R.string.ai_start))
@@ -146,7 +130,7 @@ internal fun NewAiChatSheet(
                     Triple("codex", "Codex", R.drawable.ic_agent_codex),
                     Triple("cursor", "Cursor", R.drawable.ic_agent_cursor),
                 )
-                agents.forEach { (id, label, resId) ->
+                agents.filter { it.first in available }.forEach { (id, label, resId) ->
                     val selected = selectedAgent == id
                     val bg = if (selected) cs.primaryContainer else cs.surfaceContainerHigh
                     val fg = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
@@ -157,9 +141,6 @@ internal fun NewAiChatSheet(
                             .clip(CircleShape)
                             .clickable {
                                 selectedAgent = id
-                                if (id == "cursor" && permissionMode == AiPermissionMode.AUTO) {
-                                    permissionMode = AiPermissionMode.DEFAULT
-                                }
                             },
                     ) {
                         Row(
@@ -192,27 +173,8 @@ internal fun NewAiChatSheet(
                 onSelect = { selectedAgent = it },
             )
 
-            val modeOptions = if (selectedAgent == "cursor") {
-                listOf(
-                    SegmentedOption(AiPermissionMode.DEFAULT, "Agent", Icons.Rounded.Terminal),
-                    SegmentedOption(AiPermissionMode.PLAN, localized.getString(R.string.ai_plan), Icons.Rounded.Map),
-                    SegmentedOption(AiPermissionMode.ASK, localized.getString(R.string.ai_ask), Icons.Rounded.QuestionAnswer),
-                    SegmentedOption(AiPermissionMode.YOLO, "YOLO", Icons.Rounded.Bolt),
-                )
-            } else {
-                listOf(
-                    SegmentedOption(AiPermissionMode.DEFAULT, localized.getString(R.string.ai_default), Icons.Rounded.Security),
-                    SegmentedOption(AiPermissionMode.AUTO, localized.getString(R.string.ai_auto), Icons.Rounded.AutoAwesome),
-                    SegmentedOption(AiPermissionMode.PLAN, localized.getString(R.string.ai_plan), Icons.Rounded.Map),
-                    SegmentedOption(AiPermissionMode.YOLO, "YOLO", Icons.Rounded.Bolt),
-                )
-            }
-            if (!isAcp) {
-                ExpressiveSegmentedGroup(
-                    options = modeOptions,
-                    selected = launchPermission(selectedAgent, permissionMode),
-                    onSelect = { permissionMode = it },
-                )
+            if (available.isEmpty()) {
+                Text(localized.getString(R.string.daemon_no_agents), style = MaterialTheme.typography.bodySmall)
             }
 
             // SFTP Directory Picker Row (1-tap remote folder browser, aligned to 14dp + 36dp + 12dp grid)
@@ -300,46 +262,7 @@ internal fun NewAiChatSheet(
                 }
             }
 
-            if (canLaunch) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = cs.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { continueLast = !continueLast },
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(cs.surfaceContainerHighest),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.History,
-                                contentDescription = null,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        Text(
-                            text = localized.getString(R.string.ai_resume_previous_session),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Switch(checked = continueLast, onCheckedChange = { continueLast = it })
-                    }
-                }
-            }
+
         }
     }
 
@@ -357,6 +280,7 @@ internal fun NewAiChatSheet(
 @Composable
 internal fun AiSetupCard(
     session: ActiveSession,
+    loading: Boolean,
     onRetry: () -> Unit,
 ) {
     val localized = LocalResources.current
@@ -393,7 +317,14 @@ internal fun AiSetupCard(
                 color = cs.onSurface,
             )
             Text(
-                text = localized.getString(R.string.ai_install_python_3_8_or_later_and_configure_agy_codex_clau),
+                text = localized.getString(when (session.ai.probeError) {
+                    "needs_deploy" -> R.string.daemon_needs_deploy
+                    "unsupported_platform" -> R.string.daemon_unsupported
+                    "bundle_unavailable" -> R.string.daemon_no_bundle
+                    "untrusted_install" -> R.string.daemon_untrusted
+                    "no_agents" -> R.string.daemon_no_agents
+                    else -> R.string.daemon_probe_failed
+                }),
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant,
             )
@@ -402,23 +333,13 @@ internal fun AiSetupCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = if (session.ai.acpConfigError) cs.error else cs.onSurfaceVariant,
             )
-            OutlinedButton(onClick = onRetry, shape = CircleShape) {
+            OutlinedButton(onClick = onRetry, enabled = !loading && session.connected, shape = CircleShape) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(localized.getString(R.string.ai_detect_again))
+                    Text(localized.getString(if (session.ai.probeError == "needs_deploy") R.string.daemon_deploy else R.string.ai_detect_again))
                 }
         }
     }
-}
-
-internal fun launchPermission(agent: String, mode: AiPermissionMode): AiPermissionMode {
-    if (AgentHarness.isAcpProvider(agent)) return AiPermissionMode.DEFAULT
-    val allowed = if (agent == "cursor") {
-        setOf(AiPermissionMode.DEFAULT, AiPermissionMode.PLAN, AiPermissionMode.ASK, AiPermissionMode.YOLO)
-    } else {
-        setOf(AiPermissionMode.DEFAULT, AiPermissionMode.AUTO, AiPermissionMode.PLAN, AiPermissionMode.YOLO)
-    }
-    return if (mode in allowed) mode else AiPermissionMode.DEFAULT
 }
 
 @Composable

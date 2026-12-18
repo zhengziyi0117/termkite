@@ -12,6 +12,10 @@ use crate::agents::{
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct DaemonHealth {
     #[serde(default)]
+    pub implementation: String,
+    #[serde(default)]
+    pub instance_id: String,
+    #[serde(default)]
     pub version: u32,
 }
 
@@ -144,6 +148,12 @@ pub struct DaemonMessageDto {
     #[serde(default)]
     pub tools: Vec<DaemonToolCallDto>,
     #[serde(default)]
+    pub text_truncated: bool,
+    #[serde(default)]
+    pub thinking_truncated: bool,
+    #[serde(default)]
+    pub tools_truncated: bool,
+    #[serde(default)]
     pub input_tokens: u64,
     #[serde(default)]
     pub cache_read_tokens: u64,
@@ -167,6 +177,9 @@ impl From<DaemonMessageDto> for ChatMessage {
             text: d.text,
             thinking: d.thinking,
             tools: d.tools.into_iter().map(ChatToolCall::from).collect(),
+            text_truncated: d.text_truncated,
+            thinking_truncated: d.thinking_truncated,
+            tools_truncated: d.tools_truncated,
             input_tokens: d.input_tokens,
             cache_read_tokens: d.cache_read_tokens,
             output_tokens: d.output_tokens,
@@ -219,6 +232,8 @@ pub struct DaemonContextDto {
     #[serde(default)]
     pub model_choices: Vec<ModelChoice>,
     #[serde(default)]
+    pub supported_controls: Vec<String>,
+    #[serde(default)]
     pub session_options: Vec<SessionOption>,
 }
 
@@ -249,6 +264,7 @@ impl From<DaemonContextDto> for ChatContextInfo {
             model_label: d.model_label,
             fast_mode: d.fast_mode,
             model_choices: d.model_choices,
+            supported_controls: d.supported_controls,
             session_options: d.session_options,
         }
     }
@@ -308,6 +324,8 @@ pub struct DaemonSnapshotDto {
     #[serde(default)]
     pub messages: Vec<DaemonMessageDto>,
     #[serde(default)]
+    pub omitted_messages: u64,
+    #[serde(default)]
     pub context: DaemonContextDto,
     #[serde(default)]
     pub pending_approval: Option<PendingApproval>,
@@ -333,6 +351,7 @@ impl From<DaemonSnapshotDto> for AiChatSnapshot {
             session_title: d.session_title,
             session_summary: d.session_summary,
             messages: d.messages.into_iter().map(ChatMessage::from).collect(),
+            omitted_messages: d.omitted_messages,
             context: ChatContextInfo::from(d.context),
             pending_question: d.pending_question,
             pending_approval: d.pending_approval,
@@ -382,6 +401,10 @@ pub struct DaemonHistoryListDto {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct DaemonAttachedFrame {
+    #[serde(default)]
+    pub instance_id: Option<String>,
+    #[serde(default)]
+    pub reset_required: bool,
     #[serde(default)]
     pub latest_seq: u64,
     #[serde(default)]
@@ -436,6 +459,7 @@ pub enum PermissionMode {
 
 #[derive(Debug, Default)]
 pub struct DaemonLiveCache {
+    pub instance_id: Option<String>,
     // Last consumed event, not the head announced before the replay.
     pub latest_seq: u64,
     attached_head_seq: u64,
@@ -459,13 +483,25 @@ impl DaemonLiveCache {
     pub fn apply_attached(&mut self, frame: DaemonAttachedFrame) {
         let now = Instant::now();
         self.subscription_alive_at = Some(now);
-        if frame.latest_seq < self.latest_seq {
+        if frame.reset_required
+            || self
+                .instance_id
+                .as_ref()
+                .zip(frame.instance_id.as_ref())
+                .is_some_and(|(old, new)| old != new)
+        {
+            // Rust sent an authoritative baseline, not a replay for the old boot.
+            self.latest_seq = frame.latest_seq;
+            self.invalidate_all_snapshots();
+            self.replay_blocked.clear();
+        } else if frame.latest_seq < self.latest_seq {
             // A restarted daemon uses a new sequence space. An old --since cursor may
             // have suppressed this attachment's replay; allow its new live events.
             self.latest_seq = 0;
             self.invalidate_all_snapshots();
             self.replay_blocked.clear();
         }
+        self.instance_id = frame.instance_id;
         self.attached_head_seq = frame.latest_seq;
         let items: Vec<AiItem> = frame.items.into_iter().map(AiItem::from).collect();
         self.snapshots
@@ -677,6 +713,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn history_loss_survives_host_to_jni_and_only_marks_reported_fields() {
+        let raw = serde_json::json!({"omitted_messages":u64::MAX, "messages":[
+            {"id":"t:9", "text":"开🪁", "text_truncated":true, "tools_truncated":true},
+            {"id":"t:10", "thinking":"设想🌍", "thinking_truncated":true}, {"id":"t:11"}
+        ]});
+        let value = serde_json::to_value(AiChatSnapshot::from(
+            serde_json::from_value::<DaemonSnapshotDto>(raw).unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(value["omitted_messages"].as_u64(), Some(u64::MAX));
+        let rows = value["messages"].as_array().unwrap();
+        assert_eq!(rows[0]["id"], "t:9");
+        assert_eq!(rows[0]["text"], "开🪁");
+        assert_eq!(rows[1]["thinking"], "设想🌍");
+        for (row, flags) in rows
+            .iter()
+            .zip([[true, false, true], [false, true, false], [false; 3]])
+        {
+            for (k, f) in ["text_truncated", "thinking_truncated", "tools_truncated"]
+                .iter()
+                .zip(flags)
+            {
+                assert_eq!(row[k].as_bool(), Some(f));
+            }
+        }
+        assert_eq!(
+            AiChatSnapshot::from(DaemonSnapshotDto::default()).omitted_messages,
+            0
+        );
+    }
+
+    #[test]
     fn launch_request_preserves_opaque_ids() {
         let raw = r#"{"harness":"codex","cwd":"/work space","permission_mode":"plan",
             "resume_session_id":"abc --yolo","continue_last":false}"#;
@@ -763,6 +831,8 @@ mod tests {
             ..Default::default()
         };
         cache.apply_attached(DaemonAttachedFrame {
+            instance_id: None,
+            reset_required: false,
             latest_seq: 5,
             items: vec![DaemonItemDto {
                 id: "agy-1".to_owned(),
@@ -863,6 +933,8 @@ mod tests {
         let mut cache = DaemonLiveCache::default();
         cache.apply_event(thought_event(5, "agy-1", "working", "A"));
         cache.apply_attached(DaemonAttachedFrame {
+            instance_id: None,
+            reset_required: false,
             latest_seq: 8,
             items: vec![DaemonItemDto {
                 id: "agy-1".to_owned(),
@@ -884,7 +956,10 @@ mod tests {
         );
         assert_eq!(cache.latest_seq, 8);
         assert!(cache.apply_event(thought_event(9, "agy-1", "working", "next")));
-        assert_eq!(cache.fresh_dashboard(age).unwrap().items[0].status, "working");
+        assert_eq!(
+            cache.fresh_dashboard(age).unwrap().items[0].status,
+            "working"
+        );
     }
 
     #[test]
@@ -893,6 +968,8 @@ mod tests {
         let mut cache = DaemonLiveCache::default();
         cache.apply_event(thought_event(123, "agy-1", "working", "old"));
         cache.apply_attached(DaemonAttachedFrame {
+            instance_id: None,
+            reset_required: false,
             latest_seq: 1,
             items: vec![DaemonItemDto {
                 id: "agy-1".to_owned(),
@@ -942,11 +1019,14 @@ mod tests {
         let mut cache = DaemonLiveCache::default();
         cache.apply_event(thought_event(1, "agy-1", "working", "A"));
         let old_request_started = Instant::now();
-        let newer = AiChatSnapshot::from(thought_event(4, "agy-1", "done", "ABC").snapshot.unwrap());
+        let newer =
+            AiChatSnapshot::from(thought_event(4, "agy-1", "done", "ABC").snapshot.unwrap());
         let actual = cache
             .complete_snapshot_rpc("agy-1", Instant::now(), cache.snapshot_epoch, newer.clone())
             .unwrap();
         cache.apply_attached(DaemonAttachedFrame {
+            instance_id: None,
+            reset_required: false,
             latest_seq: 3,
             items: vec![DaemonItemDto {
                 id: "agy-1".to_owned(),
@@ -959,7 +1039,8 @@ mod tests {
             .fresh_snapshot_after("agy-1", age, actual.cache_revision)
             .is_none());
         assert!(cache.fresh_snapshot("agy-1", age).is_none());
-        let older = AiChatSnapshot::from(thought_event(2, "agy-1", "working", "AB").snapshot.unwrap());
+        let older =
+            AiChatSnapshot::from(thought_event(2, "agy-1", "working", "AB").snapshot.unwrap());
         assert!(cache
             .complete_snapshot_rpc("agy-1", old_request_started, cache.snapshot_epoch, older)
             .is_none());
@@ -979,6 +1060,8 @@ mod tests {
         let old = cache.fresh_snapshot("agy-1", age).unwrap();
         cache.invalidate_snapshot("agy-1");
         cache.apply_attached(DaemonAttachedFrame {
+            instance_id: None,
+            reset_required: false,
             latest_seq: 2,
             items: vec![DaemonItemDto {
                 id: "agy-1".to_owned(),
@@ -987,8 +1070,33 @@ mod tests {
         });
         cache.apply_event(thought_event(2, "agy-1", "working", "old replay"));
         assert!(cache.fresh_snapshot("agy-1", age).is_none());
-        assert!(cache.complete_snapshot_rpc("agy-1", started, epoch, old).is_none());
+        assert!(cache
+            .complete_snapshot_rpc("agy-1", started, epoch, old)
+            .is_none());
         cache.apply_event(thought_event(3, "agy-1", "working", "new"));
-        assert_eq!(cache.fresh_snapshot("agy-1", age).unwrap().messages[0].thinking, "new");
+        assert_eq!(
+            cache.fresh_snapshot("agy-1", age).unwrap().messages[0].thinking,
+            "new"
+        );
+    }
+}
+
+#[cfg(test)]
+mod negotiated_controls {
+    use super::*;
+
+    #[test]
+    fn missing_capabilities_remain_unknown_and_advertised_controls_reach_android() {
+        let empty: DaemonContextDto = serde_json::from_str("{}").unwrap();
+        assert!(ChatContextInfo::from(empty).supported_controls.is_empty());
+        let dto = serde_json::from_value::<DaemonContextDto>(serde_json::json!({
+            "supported_controls": ["model", "history"]
+        }))
+        .unwrap();
+        let outgoing = serde_json::to_value(ChatContextInfo::from(dto)).unwrap();
+        assert_eq!(
+            outgoing["supported_controls"],
+            serde_json::json!(["model", "history"])
+        );
     }
 }

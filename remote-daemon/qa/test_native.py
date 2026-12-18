@@ -1,0 +1,411 @@
+"""Black-box tests: fake native agents, real TermKite CLI. Unittest fails (never silently skips) on a broken transport.
+TERMKITE_QA_BIN=/absolute/path/to/termkite-daemon python3 -m unittest discover -s qa -p test_native.py
+"""
+
+import json, os, selectors, stat, subprocess, sys, tempfile, time, unittest
+from pathlib import Path
+
+
+class RustQA(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="tk-native-qa-"))
+        self.addCleanup(__import__("shutil").rmtree, self.base)
+        self.root = self.base / "service"
+        self.root.mkdir(mode=0o700)
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        self.cwd = self.base / "project"
+        self.cwd.mkdir()
+        self.trace = self.base / "trace.ndjson"
+        self.trace.touch()
+        self.exe = str(Path(os.environ["TERMKITE_QA_BIN"]).resolve())
+        self.env = dict(
+            os.environ,
+            PATH=str(self.bin),
+            HOME=str(self.base),
+            TK_QA_TRACE=str(self.trace),
+        )
+        for name in ("agy", "codex", "claude"):
+            file = self.bin / name
+            file.write_text(
+                "#!"
+                + sys.executable
+                + "\n"
+                + Path(__file__).with_name("fixture_native.py").read_text()
+            )
+            file.chmod(0o700)
+        self.launch()
+
+    def launch(self):
+        self.runner = subprocess.Popen(
+            self.argv("--serve"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=self.env,
+        )
+        self.addCleanup(self.stop)
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            if self.runner.poll() is not None:
+                self.fail(
+                    "Rust --serve exited before health: "
+                    + self.runner.stderr.read().decode()[:300]
+                )
+            result = subprocess.run(
+                self.argv("--health"), env=self.env, capture_output=True, timeout=2
+            )
+            if result.returncode == 0:
+                break
+            time.sleep(0.025)
+        else:
+            self.fail("Rust --health was not ready within 5 seconds")
+
+    def stop(self):
+        if self.runner.poll() is None:
+            try:
+                self.rpc("shutdown")
+            except Exception:
+                pass
+        if self.runner.poll() is None:
+            try:
+                self.runner.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.runner.terminate()
+                self.runner.wait(timeout=3)
+        self.runner.stderr.close()
+
+    def argv(self, *args):
+        return [self.exe, *args, "--root", str(self.root)]
+
+    def request(self, method, **params):
+        js = {
+            "jsonrpc": "2.0",
+            "id": "qa-42",
+            "method": "daemon/" + method,
+            "params": params,
+        }
+        p = subprocess.run(
+            self.argv("--rpc"),
+            env=self.env,
+            input=json.dumps(js) + "\n",
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+        v = json.loads(p.stdout)
+        self.assertEqual(v.get("id"), "qa-42")
+        return v
+
+    def rpc(self, method, **params):
+        v = self.request(method, **params)
+        self.assertNotIn("error", v, v)
+        return v["result"]
+
+    def rows(self):
+        return [json.loads(line) for line in self.trace.read_text().splitlines()]
+
+    def create(self, kind):
+        return self.rpc(
+            "create_session", harness=kind, cwd=str(self.cwd), permission_mode="default"
+        )["id"]
+
+    def prompt(self, tid, text, nonce):
+        return self.rpc("send_prompt", target_id=tid, text=text, client_msg_id=nonce)
+
+    def until(self, tid, check):
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            s = self.rpc("get_snapshot", target_id=tid)
+            if check(s):
+                return s
+            time.sleep(0.02)
+        self.fail("Timed out awaiting fixture for target " + tid)
+
+    def approve(self, tid, req, decision):
+        return self.request(
+            "respond_permission", target_id=tid, request_id=req, decision=decision
+        )
+
+    def not_delivered(self, reply):
+        self.assertTrue(
+            "error" in reply or reply.get("result", {}).get("delivered") is False, reply
+        )
+
+    def test_local_private_runtime_and_explicit_backend(self):
+        h = self.rpc("health")
+        self.assertIn("version", h)
+        self.assertEqual(h["session_count"], 0)
+        self.assertEqual(stat.S_IMODE(self.root.stat().st_mode), 0o700)
+        observed = [p for p in self.root.iterdir() if stat.S_ISSOCK(p.stat().st_mode)]
+        self.assertEqual(len(observed), 1)
+        self.assertNotEqual(observed[0].name, "daemon.sock")
+        self.assertEqual(stat.S_IMODE(observed[0].stat().st_mode), 0o600)
+        self.assertIn(
+            "error",
+            self.request(
+                "create_session", harness="unknown-fixture", cwd=str(self.cwd)
+            ),
+        )
+        self.assertEqual(self.rpc("list_sessions")["items"], [])
+        self.assertEqual(self.rows(), [])
+
+    def test_approval_identity_and_fail_closed_replay(self):
+        a = self.create("agy")
+        b = self.create("agy")
+        self.assertNotEqual(a, b)
+        p = self.prompt(a, "permission", "ui-test-nonce")
+        self.assertTrue(p["accepted"])
+        s = self.until(a, lambda x: x.get("pending_approval"))
+        req = s["pending_approval"]["request_id"]
+        self.not_delivered(self.approve(b, req, "allow"))
+        self.not_delivered(self.approve(a, req, "always"))
+        self.assertIsNone(self.rpc("get_snapshot", target_id=b).get("pending_approval"))
+        self.assertTrue(self.approve(a, req, "deny")["result"]["delivered"])
+        self.not_delivered(self.approve(a, req, "allow"))
+        self.until(a, lambda x: x["status"] == "done")
+        self.assertTrue(
+            self.prompt(a, "permission", "ui-test-nonce").get("deduplicated")
+        )
+        dump = self.rows()
+        self.assertEqual(dump.count(["agy", "prompt", "permission"]), 1)
+        self.assertIn(
+            ["agy", "response", {"outcome": "selected", "optionId": "decline"}], dump
+        )
+        self.assertFalse(any(r[0] == "codex" for r in dump))
+
+    def test_parallel_approval_queue(self):
+        tid = self.create("agy")
+        self.prompt(tid, "parallel", "parallel-1")
+        first = self.until(tid, lambda x: x.get("pending_approval"))["pending_approval"]
+        self.assertEqual(first["summary"], "fixture 51")
+        req = first["request_id"]
+        # Stdio is deliberately sequential. On Unix, separate CLI processes race on
+        # the same one-shot id, as two independent phone channels might.
+        if isinstance(self, RustPipes):
+            replies = [self.approve(tid, req, "deny") for _ in range(2)]
+        else:
+            import threading
+            from concurrent.futures import ThreadPoolExecutor
+
+            gate = threading.Barrier(2)
+
+            def click():
+                gate.wait(timeout=2)
+                return self.approve(tid, req, "deny")
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                jobs = [pool.submit(click) for _ in range(2)]
+                replies = [j.result(timeout=10) for j in jobs]
+        self.assertEqual(
+            sum(r.get("result", {}).get("delivered") is True for r in replies), 1
+        )
+        second = self.until(
+            tid,
+            lambda x: x.get("pending_approval")
+            and x["pending_approval"]["request_id"] != req,
+        )["pending_approval"]
+        self.assertEqual(second["summary"], "fixture 52")
+        self.assertTrue(
+            self.approve(tid, second["request_id"], "allow")["result"]["delivered"]
+        )
+        self.until(tid, lambda x: x["status"] == "done")
+        self.assertEqual(
+            [r[2:] for r in self.rows() if r[1] == "queue-response"],
+            [
+                [51, {"outcome": "selected", "optionId": "no"}],
+                [52, {"outcome": "selected", "optionId": "yes"}],
+            ],
+        )
+
+    def test_native_codex_only(self):
+        tid = self.create("codex")
+        self.prompt(tid, "hello", "cx-test")
+        s = self.until(tid, lambda x: x.get("pending_approval"))
+        r = s["pending_approval"]["request_id"]
+        detail = json.loads(s["pending_approval"]["input_detail"])
+        self.assertEqual(detail["availableDecisions"], ["accept", "decline"])
+        self.assertEqual(detail["environmentId"], "fixture-env")
+        self.assertEqual(detail["startedAtMs"], 7)
+        self.assertTrue(self.approve(tid, r, "deny")["result"]["delivered"])
+        self.until(tid, lambda x: x["status"] == "done")
+        rows = self.rows()
+        self.assertIn(["codex", "response", "decline"], rows)
+        methods = [r[2] for r in rows if r[:2] == ["codex", "method"]]
+        self.assertIn("thread/start", methods)
+        self.assertIn("turn/start", methods)
+        self.assertNotIn("session/new", methods)
+        self.assertFalse(any(r[0] == "agy" for r in rows))
+
+    def test_unknown_native_grant_never_offers_mobile_approval(self):
+        tid = self.create("codex")
+        self.prompt(tid, "extra grant fixture", "denied-shape")
+        s = self.until(tid, lambda snap: snap["status"] == "done")
+        self.assertIsNone(s.get("pending_approval"))
+        self.assertIn(["codex", "response", "decline"], self.rows())
+
+    def attached(self, args):
+        sub = subprocess.Popen(
+            self.argv("--subscribe", *args),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=self.env,
+            bufsize=0,
+        )
+
+        def cleanup():
+            if sub.poll() is None:
+                sub.terminate()
+                sub.wait(timeout=3)
+            sub.stdout.close()
+            sub.stderr.close()
+
+        self.addCleanup(cleanup)
+        return sub
+
+    def frame(self, sub):
+        with selectors.DefaultSelector() as sel:
+            sel.register(sub.stdout, selectors.EVENT_READ)
+            self.assertTrue(sel.select(4), "subscription timed out")
+        line = sub.stdout.readline()
+        self.assertTrue(line, "subscription closed")
+        return json.loads(line)
+
+    def test_subscriber_disconnect_and_replay(self):
+        a = self.create("agy")
+        orig = self.attached(["--since", "0", "--target", a])
+        hdr = self.frame(orig)
+        self.assertEqual(hdr["type"], "attached")
+        orig.terminate()
+        orig.wait(timeout=2)
+        seq = hdr["latest_seq"]
+        self.prompt(a, "plain", "ui-test-first")
+        self.until(a, lambda x: x["status"] == "done")
+        end = self.rpc("health")["latest_seq"]
+        sub = self.attached(["--since", str(seq), "--target", a])
+        self.assertEqual(self.frame(sub)["type"], "attached")
+        seen = []
+        while not seen or seen[-1] < end:
+            ev = self.frame(sub)
+            self.assertEqual(ev["target_id"], a)
+            seen.append(ev["seq"])
+        self.assertEqual(seen, list(range(seq + 1, end + 1)))
+        self.assertEqual(self.rows().count(["agy", "prompt", "plain"]), 1)
+
+
+class RustPipes(RustQA):
+    """This is a fresh RPC process, *not* a Unix socket or an SSH reconnect test."""
+
+    test_subscriber_disconnect_and_replay = None
+    test_local_private_runtime_and_explicit_backend = None
+
+    def launch(self):
+        self.idx = 0
+        self.runner = subprocess.Popen(
+            self.argv("--stdio"),
+            env=self.env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+        )
+        self.addCleanup(self.stop)
+
+    def stop(self):
+        try:
+            self.runner.stdin.close()
+            self.runner.wait(timeout=4)
+        except (BrokenPipeError, subprocess.TimeoutExpired):
+            if self.runner.poll() is None:
+                self.runner.terminate()
+                self.runner.wait(timeout=3)
+        finally:
+            self.runner.stdout.close()
+            self.runner.stderr.close()
+
+    def request(self, method, **params):
+        self.idx += 1
+        rid = "qa-" + str(self.idx)
+        self.runner.stdin.write(
+            (
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rid,
+                        "method": "daemon/" + method,
+                        "params": params,
+                    }
+                )
+                + "\n"
+            ).encode()
+        )
+        self.runner.stdin.flush()
+        with selectors.DefaultSelector() as sel:
+            sel.register(self.runner.stdout, selectors.EVENT_READ)
+            self.assertTrue(sel.select(16), "no stdio RPC reply")
+        line = self.runner.stdout.readline()
+        if not line:
+            self.fail("no JSON response: " + self.runner.stderr.read().decode()[:300])
+        v = json.loads(line)
+        self.assertEqual(v.get("id"), rid)
+        return v
+
+    def test_version_identity_and_default_limits(self):
+        h = self.rpc("health")
+        self.assertEqual(h["version"], 1)
+        self.assertEqual(h["implementation"], "termkite-rust-preview")
+        self.assertEqual(h["session_count"], 0)
+        self.assertTrue(h["instance_id"])
+        self.assertEqual(self.rpc("health")["instance_id"], h["instance_id"])
+        for args in [
+            dict(harness="unknown-fixture"),
+            dict(harness="agy", resume_session_id="id", continue_last=True),
+            dict(harness="acp:fixture", permission_mode="yolo"),
+            dict(harness="agy", cwd="not-absolute"),
+        ]:
+            result = self.request(
+                "create_session", **dict({"cwd": str(self.cwd)}, **args)
+            )
+            self.assertIn("error", result)
+        self.assertEqual(self.rpc("list_sessions")["items"], [])
+        self.assertEqual(self.rows(), [])
+
+    def test_stale_request_after_target_close(self):
+        a = self.create("agy")
+        self.prompt(a, "permission", "request-A")
+        r = self.until(a, lambda x: x.get("pending_approval"))["pending_approval"][
+            "request_id"
+        ]
+        self.assertTrue(self.rpc("close_session", target_id=a)["closed"])
+        b = self.create("agy")
+        self.prompt(b, "permission", "request-B")
+        r2 = self.until(b, lambda x: x.get("pending_approval"))["pending_approval"][
+            "request_id"
+        ]
+        self.assertNotEqual(r, r2)
+        self.not_delivered(self.approve(b, r, "allow"))
+        self.assertEqual(
+            self.rpc("get_snapshot", target_id=b)["pending_approval"]["request_id"], r2
+        )
+        self.assertTrue(self.approve(b, r2, "allow")["result"]["delivered"])
+        self.assertIn(
+            ["agy", "response", {"outcome": "selected", "optionId": "once"}],
+            self.until_response(b),
+        )
+
+    def until_response(self, tid):
+        self.until(tid, lambda x: x["status"] == "done")
+        return self.rows()
+
+    def test_native_claude_only(self):
+        tid = self.create("claude")
+        self.prompt(tid, "hello", "cl-test")
+        r = self.until(tid, lambda x: x.get("pending_approval"))["pending_approval"][
+            "request_id"
+        ]
+        self.assertTrue(self.approve(tid, r, "deny")["result"]["delivered"])
+        self.assertIn(["claude", "response", "deny"], self.until_response(tid))
+        self.assertTrue(all(r[0] == "claude" for r in self.rows()))
+
+
+if __name__ == "__main__":
+    unittest.main()

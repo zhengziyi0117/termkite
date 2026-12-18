@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -106,6 +107,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zhengziyi0117.termkite.R
+import io.github.zhengziyi0117.termkite.data.BatchAction
+import io.github.zhengziyi0117.termkite.data.BatchOwner
+import io.github.zhengziyi0117.termkite.data.BatchPlan
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.RemoteFileEditorController
@@ -170,11 +174,12 @@ fun SftpScreen(
             ?: sessionsByHost.firstOrNull()
     }
 
-    var currentPath by remember(currentSession?.hostId) { mutableStateOf("~") }
-    var entries by remember(currentSession?.hostId) { mutableStateOf<List<SftpEntryDto>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var toastMsg by remember { mutableStateOf<String?>(null) }
+    val owner = currentSession?.let { BatchOwner(it.hostId,it.sessionId) }
+    var currentPath by remember(owner) { mutableStateOf("~") }
+    var entries by remember(owner) { mutableStateOf<List<SftpEntryDto>>(emptyList()) }
+    var loading by remember(owner) { mutableStateOf(false) }
+    var errorMsg by remember(owner) { mutableStateOf<String?>(null) }
+    var toastMsg by remember(owner) { mutableStateOf<String?>(null) }
 
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -183,31 +188,61 @@ fun SftpScreen(
     var hostMenuOpen by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
 
-    var previewEntry by remember { mutableStateOf<SftpEntryDto?>(null) }
-    var pendingDownloadEntry by remember { mutableStateOf<SftpEntryDto?>(null) }
-    var showMkdirDialog by remember { mutableStateOf(false) }
-    var renameTarget by remember { mutableStateOf<SftpEntryDto?>(null) }
-    var deleteTarget by remember { mutableStateOf<SftpEntryDto?>(null) }
+    var previewEntry by remember(owner) { mutableStateOf<SftpEntryDto?>(null) }
+    var pendingDownloadEntry by remember(owner) { mutableStateOf<SftpEntryDto?>(null) }
+    var showMkdirDialog by remember(owner) { mutableStateOf(false) }
+    var renameTarget by remember(owner) { mutableStateOf<SftpEntryDto?>(null) }
+    var deleteTarget by remember(owner) { mutableStateOf<SftpEntryDto?>(null) }
 
+    var selected by remember(owner,currentPath){mutableStateOf(emptyMap<String,SftpEntryDto>())}
+    var confirmation by remember(owner,currentPath){mutableStateOf<BatchPlan?>(null)}
+    var treePlan by remember(owner){mutableStateOf<BatchPlan?>(null)}
+    val controller=sessionManager.sftpBatches
+    val batches by controller.state.collectAsStateWithLifecycle()
+    val report=batches[owner]
+    val pendingBusy=batches.values.any { it.running }
+    val destinationPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->
+        val plan=treePlan;treePlan=null
+        if(uri!=null && plan!=null && plan.owner==owner){
+            if(controller.start(plan,uri)){selected=emptyMap()}else{toastMsg=resources.getString(R.string.batch_busy)}
+        }
+    }
+    fun toggle(entry:SftpEntryDto){
+        if(selected.containsKey(entry.path)){selected=selected-entry.path;return}
+        if(selected.size>=BatchPlan.MAX_ITEMS){toastMsg=resources.getString(R.string.batch_limit,BatchPlan.MAX_ITEMS);return}
+        selected=selected+(entry.path to entry)
+    }
+    fun review(action:BatchAction){
+        val source=owner ?: return
+        val plan=BatchPlan.create(source,currentPath,action,selected.values.toList())
+        if(plan==null){toastMsg=resources.getString(R.string.batch_invalid);return}
+        confirmation=plan
+    }
+    var listingGeneration by remember(owner){mutableStateOf(0L)}
     fun loadDirectory(path: String) {
         val sess = currentSession ?: return
         if (!sess.connected) return
         val sid = sess.sessionId
+        val generation=++listingGeneration
         scope.launch {
             loading = true
             errorMsg = null
             sessionManager.sftpListDir(sid, path)
                 .onSuccess { listing ->
+                    if(generation!=listingGeneration)return@onSuccess
                     currentPath = listing.path
                     entries = listing.entries
                 }
                 .onFailure { err ->
-                    errorMsg = err.message ?: resources.getString(R.string.workspace_read_dir_failed)
+                    if(generation==listingGeneration)errorMsg = err.message ?: resources.getString(R.string.workspace_read_dir_failed)
                 }
-            loading = false
+            if(generation==listingGeneration)loading = false
         }
     }
 
+    LaunchedEffect(report?.plan,report?.running){
+        if(report?.running==false && report.plan.action==BatchAction.DELETE && report.plan.folder==currentPath)loadDirectory(currentPath)
+    }
     LaunchedEffect(currentSession?.sessionId, currentSession?.connected) {
         val sess = currentSession ?: return@LaunchedEffect
         if (sess.connected) {
@@ -531,6 +566,18 @@ fun SftpScreen(
             }
         }
 
+        if(selected.isNotEmpty() && !pendingBusy){
+            SftpSelectionActions(selected.size,selected.values.none{it.isDir||it.isSymlink},
+                clear={selected=emptyMap()},download={review(BatchAction.DOWNLOAD)},delete={review(BatchAction.DELETE)})
+        }
+        if(report!=null && owner!=null)SftpBatchStatus(report,stop={controller.cancel(owner)},clear={controller.clear(owner)})
+        confirmation?.let{plan-> SftpBatchConfirm(plan,listOfNotNull(currentSession?.label,currentSession?.address).distinct().joinToString(" · "),accept={
+            confirmation=null
+            if(owner==plan.owner && currentPath==plan.folder){
+                if(plan.action==BatchAction.DOWNLOAD){treePlan=plan;destinationPicker.launch(null)}
+                else if(controller.start(plan))selected=emptyMap() else toastMsg=resources.getString(R.string.batch_busy)
+            }
+        },dismiss={confirmation=null}) }
         val hasParent = currentPath != "/" && currentPath != "~"
         val totalRows = visibleEntries.size + if (hasParent) 1 else 0
 
@@ -607,8 +654,11 @@ fun SftpScreen(
                         entry = entry,
                         isDark = isDark,
                         shape = groupedItemShape(groupIdx, totalRows),
+                        selecting=selected.isNotEmpty() && !pendingBusy, selected=entry.path in selected, canSelect=!pendingBusy,
+                        onSelect={toggle(entry)},
                         onOpen = {
-                            if (entry.isDir) loadDirectory(entry.path)
+                            if(selected.isNotEmpty()&&!pendingBusy) toggle(entry)
+                            else if (entry.isDir) loadDirectory(entry.path)
                             else previewEntry = entry
                         },
                         onDownload = {
@@ -765,6 +815,7 @@ private fun SftpEntryRow(
     entry: SftpEntryDto,
     isDark: Boolean,
     shape: Shape,
+    selecting:Boolean, selected:Boolean, canSelect:Boolean, onSelect:()->Unit,
     onOpen: () -> Unit,
     onDownload: () -> Unit,
     onRename: () -> Unit,
@@ -785,7 +836,8 @@ private fun SftpEntryRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
+            if(selecting) Checkbox(checked=selected,onCheckedChange={onSelect()})
+            else Box(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
@@ -831,6 +883,7 @@ private fun SftpEntryRow(
                     )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text={Text(stringResource(R.string.batch_select))},enabled=canSelect,onClick={menuOpen=false;onSelect()})
                     if (!entry.isDir) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.workspace_download)) },

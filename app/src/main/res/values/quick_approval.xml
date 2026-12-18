@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="tk_quick_title">Approval buttons in notifications</string>
+  <string name="tk_quick_summary">When unlocked, deny one verified request from the notification. Open the session to review and allow any request.</string>
+  <string name="tk_quick_deny">Deny once</string>
+</resources>

@@ -80,6 +80,9 @@ fun ChatControlSheet(
     runningActivities: Int,
     onDismiss: () -> Unit,
     onReconnectHost: () -> Unit,
+    canPickModel: Boolean,
+    canPickOptions: Boolean,
+    canResume: Boolean,
     onOpenModelPicker: () -> Unit,
     onOpenModeControl: () -> Unit,
     onOpenContextUsage: () -> Unit,
@@ -174,7 +177,7 @@ fun ChatControlSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                QuickStatusTile(
+                if (canPickModel) QuickStatusTile(
                     icon = Icons.Rounded.Tune,
                     iconTint = cs.primary,
                     label = localized.getString(R.string.ai_model),
@@ -185,7 +188,7 @@ fun ChatControlSheet(
                     },
                     modifier = Modifier.weight(1f),
                 )
-                QuickStatusTile(
+                if (canPickOptions) QuickStatusTile(
                     icon = permIcon,
                     iconTint = permTint,
                     label = localized.getString(R.string.ai_permissions),
@@ -218,7 +221,7 @@ fun ChatControlSheet(
                     modifier = Modifier.padding(start = 14.dp, bottom = 4.dp),
                 )
                 val showActivitiesRow = totalActivities > 0
-                val toolCount = if (showActivitiesRow) 4 else 3
+                val toolCount = 2 + (if (showActivitiesRow) 1 else 0) + (if (canResume) 1 else 0)
                 var idx = 0
                 ControlSheetRow(
                     icon = Icons.Rounded.Code,
@@ -268,7 +271,7 @@ fun ChatControlSheet(
                         onOpenGitDiff()
                     },
                 )
-                ControlSheetRow(
+                if (canResume) ControlSheetRow(
                     icon = Icons.Rounded.History,
                     badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
                     badgeTint = SemanticColors.Indigo,

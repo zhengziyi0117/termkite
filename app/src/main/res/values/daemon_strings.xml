@@ -1,0 +1,11 @@
+<resources>
+    <string name="daemon_needs_deploy">This host needs the TermKite service. Deploy it over the current SSH connection. This does not install any AI tools.</string>
+    <string name="daemon_unsupported">The Rust AI service is not available for this host platform. Terminal and files still work.</string>
+    <string name="daemon_no_bundle">This app build has no matching service binary for this host. Terminal and files still work.</string>
+    <string name="daemon_untrusted">The service installation could not be verified. Nothing was launched. Check the installation and its permissions.</string>
+    <string name="daemon_no_agents">No supported AI tool was found. Install the CLI you want on this host and check again.</string>
+    <string name="daemon_probe_failed">The AI service could not be checked. Verify the SSH connection, then check again.</string>
+    <string name="daemon_deploy">Deploy AI service</string>
+    <string name="daemon_control_unavailable">This session does not offer that control.</string>
+    <string name="daemon_settings_hint">New chats use the CLI’s default approval policy. After launch, only settings offered by that session are available.</string>
+</resources>

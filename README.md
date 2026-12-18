@@ -35,7 +35,7 @@
 | --- | --- |
 | 登录服务器、查日志、跑命令 | 一台手机能访问的 SSH 主机，以及密码或 SSH 私钥 |
 | 收发文件、在线改代码 | 同一账号可使用 SFTP，编辑时还要有目标目录的写入权限 |
-| 在手机上继续 AI 对话 | 远端 Linux 或 macOS 主机，Python 3.8+，以及已安装并登录的 Codex、Claude Code、Antigravity 或 Cursor CLI；开发版还可接入 [ACP v1 stdio](docs/ACP.md) |
+| 在手机上继续 AI 对话 | 远端 Linux 或 macOS 主机，适配的 Rust 主机服务，以及已安装并登录的 Codex、Claude Code、Antigravity 或 Cursor CLI；开发版还可接入 [ACP v1 stdio](docs/ACP.md) |
 
 1. **添加主机。** 在「主机」点 ＋，填写 IP 或域名、端口（通常是 `22`）和用户名。选择密码或私钥，点「保存并连接」。如果已经在用 Tailscale，也可以填手机能访问的 MagicDNS 名称或地址。
 2. **确认连接的是自己的机器。** 首次连接时，把应用显示的 SSH 主机指纹与可信控制台或管理员提供的指纹核对。以后遇到指纹变化提示时，先查清原因。
@@ -45,7 +45,7 @@
 
 ### 1. 新建或继续 AI 会话
 
-进入「AI」，点「新建对话」，选择工具和项目目录，再点「启动」。TermKite 通过 SSH 在远端用户目录部署会话服务。开发版使用 `~/.cache/termkite/v6/`，不会删除、迁移或接管旧版本服务里的会话。手机断开后，只要远端进程仍在运行，重新连接同一账号即可回到会话。
+进入「AI」，点「新建对话」，选择工具和项目目录，再点「启动」。TermKite 通过 SSH 在远端用户目录部署会话服务。开发树的 Rust 服务使用按二进制摘要隔离的私有目录，不会删除、迁移或接管旧版本服务里的会话。手机断开后，只要远端进程仍在运行，重新连接同一账号即可回到会话。
 
 列表显示当前版本服务管理的会话。电脑上单独打开的终端窗口不会出现在这里。要查文件或运行测试，点「打开项目终端」即可在同一目录新开一个 SSH 标签页。
 
@@ -111,7 +111,7 @@ apksigner verify --print-certs TermKite-arm64.apk
 
 **能打开终端，为什么看不到 AI 会话？**
 
-用同一个 SSH 账号检查 `python3 --version` 和目标 CLI，例如 `command -v codex`，确认工具已登录，再到「AI」点「重测」。如果使用过旧版本，请在原来的环境中完成旧任务。新版不会接管旧进程，也不会修改已有的 CLI Hook 配置。
+用同一个 SSH 账号检查远端 OS/CPU 是否受支持 和目标 CLI，例如 `command -v codex`，确认工具已登录，再到「AI」点「重测」。如果使用过旧版本，请在原来的环境中完成旧任务。新版不会接管旧进程，也不会修改已有的 CLI Hook 配置。
 
 **SSH 登录成功，文件页却打不开？**
 
@@ -123,14 +123,15 @@ apksigner verify --print-certs TermKite-arm64.apk
 
 ## 本地构建
 
-Android 界面使用 Kotlin 和 Jetpack Compose Material 3，终端仿真使用 ConnectBot `termlib`（libvterm）。Rust 通过 JNI 提供 SSH、PTY、SFTP 和 AI 会话通信。远端服务只依赖 Python 标准库，详见[数据流与模块边界](docs/ARCHITECTURE.md)。
+Android 界面使用 Kotlin 和 Jetpack Compose Material 3，终端仿真使用 ConnectBot `termlib`（libvterm）。Rust 通过 JNI 提供 SSH、PTY、SFTP 和 AI 会话通信。开发树的远端服务为 Rust 二进制，不依赖 Python，首次进入 AI 工作区主动部署，详见[数据流与模块边界](docs/ARCHITECTURE.md)。
 
 按 [Android CI](.github/workflows/android.yml) 准备 JDK 21、Android SDK 37.1、Build Tools 36.0.0、NDK 27.1.12297006 和 Rust stable。将 `ANDROID_HOME` 指向 SDK 根目录，在 Linux x86_64 或 macOS 的仓库根目录运行以下命令。
 
 ```bash
 rustup target add aarch64-linux-android
 cargo test --locked --manifest-path core/Cargo.toml
-(cd core/tests && TMPDIR=/tmp python3 -m unittest -v test_daemon.DaemonMockIntegrationTests test_approvals test_acp_providers)
+cargo test --locked --manifest-path remote-daemon/Cargo.toml
+# Android 本地构建还须设置 TERMKITE_HOST_BUNDLE_DIR，见 remote-daemon/packaging/README.md
 
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006"
 export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
@@ -158,6 +159,6 @@ cp core/target/aarch64-linux-android/release/libtermkite_core.so app/src/main/jn
 
 ## 参与项目
 
-- [报告问题](https://github.com/zhengziyi0117/termkite/issues)时请附应用版本、Android 版本、复现步骤、实际结果和期望结果。涉及 AI 会话时，请同时提供 Python 与 CLI 版本。
+- [报告问题](https://github.com/zhengziyi0117/termkite/issues)时请附应用版本、Android 版本、复现步骤、实际结果和期望结果。涉及 AI 会话时，请同时提供远端 OS/CPU、TermKite 构建和 CLI 版本。
 - 开发前先看 [开发约定](AGENTS.md)、[架构与数据流](docs/ARCHITECTURE.md)、[工具选型](docs/TOOLS.md)和[功能回归清单](docs/FEATURES.md)。后续计划见[路线图](ROADMAP.md)。
 - 项目采用 [AGPL-3.0-or-later](LICENSE) 许可证。

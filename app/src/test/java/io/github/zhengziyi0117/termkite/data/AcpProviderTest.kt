@@ -1,7 +1,6 @@
 package io.github.zhengziyi0117.termkite.data
 
 import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
-import io.github.zhengziyi0117.termkite.ui.screens.launchPermission
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,9 +26,10 @@ class AcpProviderTest {
         assertEquals(AgentHarness.ACP, AgentHarness.fromAgentKind("acp:codex-acp"))
         assertEquals(AgentHarness.ACP, AgentHarness.fromAgentKind("acp:claude-acp"))
         assertEquals(AgentHarness.CODEX, AgentHarness.fromAgentKind("Codex"))
-        for (mode in AiPermissionMode.entries) {
-            assertEquals(AiPermissionMode.DEFAULT, launchPermission("acp:custom", mode))
-        }
+        val fresh = DaemonUiPolicy.freshSession("acp:custom", "/project")
+        assertEquals("default", fresh.permissionMode)
+        assertEquals("acp:custom", fresh.harness)
+        assertFalse(fresh.continueLast)
         for (bad in listOf("acp:", "acp:../codex", "acp:abc --force", "acp:Test", "acp:" + "x".repeat(49))) {
             assertEquals(AgentHarness.GENERIC, AgentHarness.fromAgentKind(bad))
             assertNull(HarnessCommandAdapter.resumeRequest(AgentHarness.ACP, "id", "/work", AiPermissionMode.YOLO, bad))

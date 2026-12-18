@@ -509,6 +509,7 @@ fun MainShell(
         HostEditorSheet(
             initial = draft,
             keys = keys,
+            jumpCandidates = hosts,
             onDismiss = { editingHost = null },
             onSave = { saved, connectNow ->
                 sessionManager.saveHost(saved)

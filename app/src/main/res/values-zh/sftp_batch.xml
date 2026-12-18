@@ -1,0 +1,25 @@
+<resources>
+    <string name="batch_title">文件批量操作</string>
+    <string name="batch_finished">批量操作已结束</string>
+    <string name="batch_selected">已选 %1$d 项</string>
+    <string name="batch_download">批量下载</string>
+    <string name="batch_delete">删除所选项目</string>
+    <string name="batch_delete_info">确认删除以下 %1$d 个路径？文件夹必须为空；符号链接只删除链接本身。</string>
+    <string name="batch_download_info">将以下 %1$d 个文件下载到同一目录，不覆盖已有同名文件。</string>
+    <string name="batch_destination">选择保存目录</string>
+    <string name="batch_name_exists">目标目录中已有同名文件</string>
+    <string name="batch_not_enough_space">临时空间不足</string>
+    <string name="batch_partial_destination">目标目录可能留有未完整写入的文件，请检查后再试</string>
+    <string name="batch_summary">已完成 %1$d · 失败 %2$d · 未完成 %3$d</string>
+    <string name="batch_bytes">%1$s / %2$s</string>
+    <string name="batch_details">查看明细</string>
+    <string name="batch_done_path">已完成：%1$s</string>
+    <string name="batch_failed_path">失败：%1$s\n%2$s</string>
+    <string name="batch_skipped_path">未处理：%1$s</string>
+    <string name="batch_cancelled">批量操作已停止</string>
+    <string name="batch_limit">一次最多选择 %1$d 项</string>
+    <string name="batch_invalid">所选名称或文件类型不支持此操作</string>
+    <string name="batch_busy">其他批量任务正在执行，或当前连接已断开</string>
+    <string name="batch_select">加入多选</string>
+    <string name="batch_destination_too_large">目标目录条目过多，无法安全核对同名文件</string>
+</resources>

@@ -62,7 +62,13 @@ mod tests {
     #[test]
     fn provider_ids_cannot_impersonate_native_agents() {
         assert_eq!(Agent::identify("acp:codex-acp"), Some(Agent::Acp));
-        for invalid in ["acp:", "acp:../codex", "acp:hi --force", "acp:ABC", "acp:-x"] {
+        for invalid in [
+            "acp:",
+            "acp:../codex",
+            "acp:hi --force",
+            "acp:ABC",
+            "acp:-x",
+        ] {
             assert_eq!(Agent::identify(invalid), None);
         }
         assert!(!Agent::is_acp_provider(&format!("acp:{}", "x".repeat(49))));

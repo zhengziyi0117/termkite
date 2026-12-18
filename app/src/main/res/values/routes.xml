@@ -1,0 +1,21 @@
+<resources>
+    <string name="route_forwards">Port forwarding</string>
+    <string name="route_forwards_hint">Manage this connection’s loopback listeners</string>
+    <string name="route_jump_format">Connect via: %1$s</string>
+    <string name="route_direct">Direct SSH</string>
+    <string name="route_missing">Unavailable jump host</string>
+    <string name="route_jump_hint">Connect the jump host first. Each hop verifies its own host key; there is no direct fallback.</string>
+    <string name="route_jump_unavailable">The selected jump route is disconnected, has changed, or contains a loop. Connect its hosts in order and try again.</string>
+    <string name="route_warning">Opening this listener lets other apps on this device reach the chosen port on the SSH host. Only IPv4 loopback is used. Closing the SSH connection stops it.</string>
+    <string name="route_listen">Device port (0 = automatic)</string>
+    <string name="route_destination">SSH host loopback port</string>
+    <string name="route_start">Open listener</string>
+    <string name="route_stop">Stop</string>
+    <string name="route_mapping">Device :%1$d → host :%2$d</string>
+    <string name="route_device_side">Listen on device</string>
+    <string name="route_host_side">Listen on host</string>
+    <string name="route_warning_remote">Other users on the SSH host can reach this port and the chosen device service. The verified TermKite helper binds only 127.0.0.1 and serves one client at a time. Closing SSH stops it.</string>
+    <string name="route_remote_listen">SSH host port (0 = automatic)</string>
+    <string name="route_device_destination">Device loopback port</string>
+    <string name="route_reverse_mapping">Host :%1$d → device :%2$d</string>
+</resources>

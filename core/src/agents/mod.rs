@@ -24,6 +24,9 @@ pub struct ChatMessage {
     pub text: String,
     pub thinking: String,
     pub tools: Vec<ChatToolCall>,
+    pub text_truncated: bool,
+    pub thinking_truncated: bool,
+    pub tools_truncated: bool,
     #[serde(default)]
     pub input_tokens: u64,
     #[serde(default)]
@@ -38,6 +41,7 @@ pub struct ChatMessage {
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct ChatContextInfo {
+    pub supported_controls: Vec<String>,
     pub model: String,
     pub reasoning_effort: Option<String>,
     pub service_tier: Option<String>,
@@ -170,6 +174,7 @@ pub struct AiChatSnapshot {
     #[serde(default)]
     pub session_summary: String,
     pub messages: Vec<ChatMessage>,
+    pub omitted_messages: u64,
     pub context: ChatContextInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_question: Option<PendingQuestion>,

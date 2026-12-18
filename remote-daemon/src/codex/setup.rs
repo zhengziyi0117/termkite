@@ -1,0 +1,167 @@
+//! Native setup, scoped reattachment and metadata-only history connections.
+use super::*;
+fn native_command() -> Result<std::process::Command, String> {
+    let mut cmd = crate::catalog::native_command("codex")?;
+    cmd.args(["app-server", "--stdio"]);
+    Ok(cmd)
+}
+pub(super) fn connected(
+    cmd: std::process::Command,
+    cwd: &Path,
+    sink: Sink,
+) -> Result<Codex, String> {
+    let (pipe, stdout) = Pipe::spawn(cmd, cwd)?;
+    let core = Arc::new(Core {
+        sink,
+        cwd: cwd.to_string_lossy().into_owned(),
+        pipe,
+        st: Mutex::new(State::default()),
+    });
+    let r = Arc::clone(&core);
+    thread::Builder::new()
+        .name("termkite-codex".into())
+        .spawn(move || {
+            receive_object(stdout, |msg| r.receive(msg).is_ok());
+            r.stop();
+        })
+        .map_err(|_| "cannot start Codex reader")?;
+    let client = Codex(core);
+    let init=client.0.call("initialize",json!({"clientInfo":{"name":"termkite-daemon","title":"TermKite","version":env!("CARGO_PKG_VERSION")},"capabilities":{}}))?;
+    if !init.is_object() {
+        return Err("invalid Codex initialization".into());
+    }
+    client.0.send(json!({"method":"initialized","params":{}}))?;
+    Ok(client)
+}
+
+pub fn history(cwd: &Path) -> Result<Value, String> {
+    // A metadata-only connection must never create a thread or register a target.
+    let sink = Sink {
+        hub: std::sync::Weak::new(),
+        target: String::new(),
+    };
+    let c = connected(native_command()?, cwd, sink)?;
+    history::list(&c.0)
+}
+
+pub fn launch(harness: &str, cwd: &Path, sink: Sink) -> Result<Box<dyn Backend>, String> {
+    launch_configured(harness, cwd, sink, None, false, "", "default")
+}
+
+pub fn launch_configured(
+    harness: &str,
+    cwd: &Path,
+    sink: Sink,
+    resume: Option<&str>,
+    continue_last: bool,
+    model: &str,
+    mode: &str,
+) -> Result<Box<dyn Backend>, String> {
+    if harness != "codex" {
+        return Err("not the native Codex harness".into());
+    }
+    let settings = Settings::new(model, mode)?;
+    let c = connected(native_command()?, cwd, sink)?;
+    configure(&c, settings, resume, continue_last)?;
+    let peer = Arc::clone(&c.0);
+    let _ = thread::Builder::new()
+        .name("termkite-codex-models".into())
+        .spawn(move || {
+            let Ok(v) = peer.call("model/list", json!({"includeHidden":false,"limit":32})) else {
+                return;
+            };
+            let models = settings::catalog(&v);
+            let mut s = peer.st.lock().unwrap();
+            if !s.closed {
+                s.catalog = models;
+                peer.sink.emit(Event::Context(settings::view(&s)));
+            }
+        });
+    Ok(Box::new(c))
+}
+pub(super) fn configure(
+    c: &Codex,
+    settings: Settings,
+    resume: Option<&str>,
+    continue_last: bool,
+) -> Result<(), String> {
+    let core = &c.0;
+    let chosen = history::choose(core, resume.filter(|s| !s.is_empty()), continue_last)?;
+    let reserve = chosen
+        .as_deref()
+        .map(history::Reservation::acquire)
+        .transpose()?;
+    let mut params = settings.startup();
+    let v = if let Some(id) = &chosen {
+        // Do not substitute the new cwd into a resume: both the existing native
+        // record and the resumed thread must independently confirm its ownership.
+        params["threadId"] = json!(id);
+        params["excludeTurns"] = json!(true);
+        core.call("thread/resume", params)?
+    } else {
+        params["cwd"] = json!(core.cwd);
+        core.call("thread/start", params)?
+    };
+    if v.get("approvalPolicy")
+        .is_some_and(|x| x != "on-request" && x != "untrusted")
+        || v.get("approvalsReviewer").is_some_and(|x| x != "user")
+        || v.get("sandbox")
+            .is_some_and(|x| !matches!(x["type"].as_str(), Some("workspaceWrite" | "readOnly")))
+        || settings.mode == "plan"
+            && v.pointer("/sandbox/type").and_then(Value::as_str) != Some("readOnly")
+        || v["cwd"].as_str().is_some_and(|actual| actual != core.cwd)
+        || v.pointer("/thread/cwd")
+            .and_then(Value::as_str)
+            .is_some_and(|actual| actual != core.cwd)
+    {
+        return Err("Codex returned incompatible project or approval settings".into());
+    }
+    let id = v
+        .pointer("/thread/id")
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty() && v.len() <= 256)
+        .ok_or("missing Codex thread ID")?;
+    let mut history_messages = vec![];
+    if let Some(expected) = chosen {
+        history::verify_resume(&v, &core.cwd, &expected)?;
+        history_messages = history::load_messages(core, &v, id)?;
+    }
+    let reserve = match reserve {
+        Some(r) => r,
+        None => history::Reservation::acquire(id)?,
+    };
+    let mut s = core.st.lock().unwrap();
+    if s.closed {
+        return Err("Codex closed during startup".into());
+    }
+    if !s.thread.is_empty() {
+        core.sink.emit(Event::Reset);
+    }
+    s.restore_sandbox = false;
+    s.thread = id.into();
+    s.reservation = Some(reserve);
+    s.settings = settings;
+    s.startup_sandbox = v["sandbox"].as_object().map(|_| v["sandbox"].clone());
+    let mut context = s.settings.context();
+    context["session_id"] = json!(id);
+    context["cwd"] = json!(core.cwd);
+    for (from, to) in [
+        ("model", "model"),
+        ("reasoningEffort", "reasoning_effort"),
+        ("serviceTier", "service_tier"),
+    ] {
+        if let Some(val) = v[from].as_str().filter(|v| v.len() <= 160) {
+            context[to] = json!(match (to, val) {
+                ("service_tier", "priority") => "fast",
+                ("service_tier", "default") => "standard",
+                _ => val,
+            });
+        }
+    }
+    s.reported = context;
+    core.sink.emit(Event::Context(settings::view(&s)));
+    for msg in history_messages {
+        core.sink.emit(Event::HistoryMessage(msg));
+    }
+    Ok(())
+}

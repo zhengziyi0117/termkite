@@ -29,25 +29,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FormatSize
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.ScreenLockPortrait
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -71,7 +64,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.R
-import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.AppThemeMode
 import io.github.zhengziyi0117.termkite.data.AppUpdateStatus
@@ -195,7 +187,7 @@ fun SettingsScreen(
                 ExpressiveSectionHeader(stringResource(R.string.home_ai_chats))
             }
             item(key = "ai_agent_mode") {
-                ExpressiveGroupedRow(shape = groupedItemShape(0, 2)) {
+                ExpressiveGroupedRow(shape = groupedItemShape(0, 1)) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -210,31 +202,14 @@ fun SettingsScreen(
                             selected = preferences.defaultAiAgent,
                             onSelect = { id -> onUpdatePreferences { it.copy(defaultAiAgent = id) } },
                         )
-                        ExpressiveSegmentedGroup(
-                            options = listOf(
-                                SegmentedOption(AiPermissionMode.DEFAULT, stringResource(R.string.home_default), Icons.Rounded.Security),
-                                SegmentedOption(AiPermissionMode.AUTO, stringResource(R.string.home_auto), Icons.Rounded.AutoAwesome),
-                                SegmentedOption(AiPermissionMode.PLAN, stringResource(R.string.home_plan), Icons.Rounded.Map),
-                                SegmentedOption(AiPermissionMode.YOLO, "YOLO", Icons.Rounded.Bolt),
-                            ),
-                            selected = preferences.defaultAiPermissionMode,
-                            onSelect = { mode -> onUpdatePreferences { it.copy(defaultAiPermissionMode = mode) } },
+                        Text(
+                            text = stringResource(R.string.daemon_settings_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             }
-            item(key = "ai_continue") {
-                CompactSwitchRow(
-                    icon = Icons.Rounded.History,
-                    title = stringResource(R.string.home_resume_last),
-                    checked = preferences.defaultAiContinueLast,
-                    shape = groupedItemShape(1, 2),
-                    onCheckedChange = { enabled ->
-                        onUpdatePreferences { it.copy(defaultAiContinueLast = enabled) }
-                    },
-                )
-            }
-
             // 3. Terminal (compact live preview + palette + typography in one clean group)
             item(key = "sec_terminal") {
                 Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
@@ -468,6 +443,20 @@ fun SettingsScreen(
                             },
                         )
                     }
+                }
+            }
+
+            if (preferences.liveNotificationEnabled && android.os.Build.VERSION.SDK_INT>=31) {
+                item {
+                    androidx.compose.material3.ListItem(
+                        headlineContent = { Text(stringResource(R.string.tk_quick_title)) },
+                        supportingContent = { Text(stringResource(R.string.tk_quick_summary)) },
+                        trailingContent = {
+                            Switch(checked=preferences.quickNotificationApproval,onCheckedChange={ enabled ->
+                                onUpdatePreferences { it.copy(quickNotificationApproval=enabled) }
+                            })
+                        },
+                    )
                 }
             }
 

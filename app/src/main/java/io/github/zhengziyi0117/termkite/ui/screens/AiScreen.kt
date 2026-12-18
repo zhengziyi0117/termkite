@@ -110,6 +110,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.zhengziyi0117.termkite.data.DaemonUiPolicy
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.data.CodexChangeResult
@@ -145,7 +146,6 @@ import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
-import io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.ui.components.localizeDaemonStatus
 import io.github.zhengziyi0117.termkite.ui.components.AcpQuestionCard
@@ -160,7 +160,6 @@ import io.github.zhengziyi0117.termkite.ui.components.ChatRemoteFileViewerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ConnectionStateBanner
 import io.github.zhengziyi0117.termkite.ui.components.ConnectionStatusPill
 import io.github.zhengziyi0117.termkite.ui.components.ConversationStickyHeader
-import io.github.zhengziyi0117.termkite.ui.components.EffortPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
@@ -176,8 +175,6 @@ import io.github.zhengziyi0117.termkite.ui.components.HarnessInfoSheet
 import io.github.zhengziyi0117.termkite.ui.components.ImagePreviewRequest
 import io.github.zhengziyi0117.termkite.ui.components.LiveContextQuotaGauge
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
-import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
-import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ApprovalCard
 import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
 import io.github.zhengziyi0117.termkite.ui.components.RemoteFilePickerSheet
@@ -241,10 +238,10 @@ fun AiScreen(
     var cachedOpenedItem by remember(currentSession?.hostId) { mutableStateOf<AiItemDto?>(null) }
     var loading by remember { mutableStateOf(false) }
     var hostMenuOpen by remember { mutableStateOf(false) }
+    var showDiagnostic by remember(currentSession?.sessionId) { mutableStateOf(false) }
     var showNewChatSheet by remember(currentSession?.sessionId) { mutableStateOf(false) }
     var prefillNewChatCwd by remember(currentSession?.sessionId) { mutableStateOf("") }
     var prefillNewChatAgent by remember(currentSession?.sessionId) { mutableStateOf<String?>(null) }
-    var prefillNewChatPerm by remember(currentSession?.sessionId) { mutableStateOf<AiPermissionMode?>(null) }
     val context = LocalContext.current
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
@@ -328,18 +325,10 @@ fun AiScreen(
                     sessionManager.setActiveAiConversation(null, null)
                 }
             },
-            onStartNewSessionWithMode = { agentId, cwd, mode ->
-                cachedOpenedItem = null
-                sessionManager.setActiveAiConversation(null, null)
-                prefillNewChatAgent = agentId
-                prefillNewChatCwd = cwd
-                prefillNewChatPerm = mode
-                showNewChatSheet = true
-            },
             onResumeHistorySession = { agentKind, historyItem ->
                 val request = HarnessCommandAdapter.resumeRequest(
                     AgentHarness.fromAgentKind(agentKind), historyItem.id, historyItem.cwd,
-                    preferences.defaultAiPermissionMode, agentKind,
+                    AiPermissionMode.DEFAULT, agentKind,
                 )
                 if (request == null) {
                     Toast.makeText(context, localized.getString(R.string.ai_session_id_or_project_folder_is_missing_cannot_resume), Toast.LENGTH_LONG).show()
@@ -384,14 +373,12 @@ fun AiScreen(
                     )
                 },
                 titleExtra = {
-                    if (sessionsByHost.size > 1) {
-                        Icon(
-                            Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = localized.getString(R.string.ai_switch_host),
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = localized.getString(R.string.daemon_host_menu),
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
                     ConnectionStatusPill(
                         connected = currentSession.connected,
                         reconnecting = isCurrentReconnecting,
@@ -408,7 +395,7 @@ fun AiScreen(
                         ExpressiveMiniStat(SemanticColors.Amber, "$waitingCount")
                     }
                 },
-                onTitleClick = if (sessionsByHost.size > 1) ({ hostMenuOpen = true }) else null,
+                onTitleClick = { hostMenuOpen = true },
                 actions = {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Refresh,
@@ -425,7 +412,7 @@ fun AiScreen(
                             }
                         },
                     )
-                    if (probe.installed || dashboard?.running == true) {
+                    if (DaemonUiPolicy.launchable(probe).isNotEmpty()) {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Add,
                             contentDescription = localized.getString(R.string.ai_new_ai_chat),
@@ -469,6 +456,13 @@ fun AiScreen(
                         },
                     )
                 }
+                DropdownMenuItem(
+                    text = { Text(localized.getString(R.string.daemon_diagnostic)) },
+                    onClick = { hostMenuOpen = false; showDiagnostic = true },
+                )
+            }
+            if (showDiagnostic) {
+                DaemonDiagnosticDialog(currentSession.connected, currentSession.ai) { showDiagnostic = false }
             }
         }
 
@@ -513,9 +507,10 @@ fun AiScreen(
             }
         }
 
-        if (!probe.installed && dashboard?.running != true) {
+        if (DaemonUiPolicy.launchable(probe).isEmpty() && allItems.isEmpty()) {
             AiSetupCard(
                 session = currentSession,
+                loading = loading,
                 onRetry = {
                     scope.launch {
                         loading = true
@@ -590,19 +585,16 @@ fun AiScreen(
                 preferences = preferences,
                 sessionManager = sessionManager,
                 initialAgent = prefillNewChatAgent,
-                initialPermissionMode = prefillNewChatPerm,
                 initialCwd = prefillNewChatCwd,
                 recentCwds = recentCwds,
                 onDismiss = {
                     showNewChatSheet = false
                     prefillNewChatAgent = null
-                    prefillNewChatPerm = null
                     prefillNewChatCwd = ""
                 },
                 onStart = { request ->
                     showNewChatSheet = false
                     prefillNewChatAgent = null
-                    prefillNewChatPerm = null
                     prefillNewChatCwd = ""
                     statusBanner = localized.getString(R.string.ai_starting, request.harness)
                     scope.launch {
@@ -734,6 +726,32 @@ private fun ConversationRowItem(
 private val ChatContentMaxWidth = 840.dp
 
 @Composable
+private fun OmittedHistoryNotice(count: ULong) {
+    Text(
+        text = LocalResources.current.getString(R.string.chat_omitted_history, count.toString()),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun TruncatedMessageNotice(msg: ChatMessageDto) {
+    val res = LocalResources.current
+    val parts = buildList {
+        if (msg.textTruncated) add(res.getString(R.string.chat_partial_text))
+        if (msg.thinkingTruncated) add(res.getString(R.string.chat_partial_thinking))
+        if (msg.toolsTruncated) add(res.getString(R.string.chat_partial_tools))
+    }
+    Text(
+        text = res.getString(R.string.chat_partial_message, parts.joinToString(" · ")),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+}
+
+@Composable
 private fun AiChatView(
     session: ActiveSession,
     isReconnecting: Boolean,
@@ -745,7 +763,6 @@ private fun AiChatView(
     onOpenHostFiles: () -> Unit,
     onOpenProjectTerminal: () -> Unit,
     onKillConversation: () -> Unit,
-    onStartNewSessionWithMode: (agentId: String, cwd: String, mode: AiPermissionMode) -> Unit,
     onResumeHistorySession: (String, HistorySessionDto) -> Unit,
 ) {
     val localized = LocalResources.current
@@ -775,6 +792,7 @@ private fun AiChatView(
     var appliedRevision by remember(memKey) {
         mutableStateOf(sessionManager.cachedChatRevision(session.hostId, item.id, session.sessionId))
     }
+    var verifiedSnapshot by remember(memKey) { mutableStateOf<AiChatSnapshotDto?>(null) }
     val activeMemKey by rememberUpdatedState(memKey)
     val isConnected by rememberUpdatedState(session.connected)
     var capabilities by remember(session.hostId, item.id) { mutableStateOf<AgentCapabilitiesDto?>(null) }
@@ -832,6 +850,11 @@ private fun AiChatView(
     val agentName = (chatSnapshot?.agentKind?.ifBlank { null } ?: item.agentKind.ifBlank { null } ?: "AI")
     val harness = remember(agentName) { AgentHarness.fromAgentKind(agentName) }
     val contextInfo = chatSnapshot?.context ?: ChatContextInfoDto(cwd = item.cwd)
+    val liveContext = verifiedSnapshot?.takeIf { isConnected && it.targetId == item.id }?.context ?: ChatContextInfoDto()
+    val pickerContext = remember(liveContext) { DaemonUiPolicy.picker(liveContext) }
+    val controls = liveContext.supportedControls
+    val canPickModel = pickerContext.modelChoices.isNotEmpty()
+    val canPickOptions = pickerContext.sessionOptions.isNotEmpty()
     val effectiveCwd = contextInfo.cwd.ifBlank { item.cwd }
     val snapSessionTitle = chatSnapshot?.sessionTitle.orEmpty()
     val effectiveTitle = when {
@@ -897,11 +920,13 @@ private fun AiChatView(
         if (!ChatSnapshotRefresh.accepts(
                 snap,
                 item.id,
-                appliedRevision,
+                // Reopening an unchanged waiting card still needs one live verification.
+                if (verifiedSnapshot == null && snap.cacheRevision == appliedRevision) appliedRevision - 1 else appliedRevision,
                 isCurrentConnection = isConnected && activeMemKey == memKey,
                 isResetSettled = !resettingSession && requestGeneration == resetGeneration,
             )
         ) return
+        verifiedSnapshot = snap
         appliedRevision = snap.cacheRevision
         val prevModel = chatSnapshot?.context?.model.orEmpty()
         val prevMsgCount = chatSnapshot?.messages?.size ?: 0
@@ -978,7 +1003,13 @@ private fun AiChatView(
         fromMenuClick: Boolean = false,
         displayModelOverride: String? = null,
     ) {
-        when (val action = HarnessCommandAdapter.resolve(harness, rawText, fromMenuClick = fromMenuClick)) {
+        if (!DaemonUiPolicy.permitsControl(rawText, controls)) {
+            commandFeedback = localized.getString(R.string.daemon_control_unavailable)
+            return
+        }
+        val nativeAcpControl = chatSnapshot?.source == "acp_daemon" &&
+            rawText.trimStart().substringBefore(' ') in setOf("/model", "/mode", "/option")
+        when (val action = HarnessCommandAdapter.resolve(if (nativeAcpControl) AgentHarness.ACP else harness, rawText, fromMenuClick = fromMenuClick)) {
             is HarnessCommandAction.OpenContextAndUsage -> {
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
                 showContextSheet = true
@@ -1285,8 +1316,8 @@ private fun AiChatView(
         }
     }
 
-    val allSlashCommands = remember(agentName, capabilities) {
-        mergeSlashCommands(agentName, capabilities?.commands.orEmpty())
+    val allSlashCommands = remember(agentName, capabilities, controls) {
+        mergeSlashCommands(agentName, capabilities?.commands.orEmpty()).filter { DaemonUiPolicy.permitsControl(it.command, controls) }
     }
     val inlineSlashMatches = remember(composerText, allSlashCommands) {
         val trimmed = composerText.trimStart()
@@ -1372,6 +1403,7 @@ private fun AiChatView(
     val runningActivities = remember(activities) {
         activities.filter { it.status == "running" }
     }
+    val omittedMessages = chatSnapshot?.omittedMessages ?: 0uL
     val conversationTurns = remember(messages) {
         ConversationNavigator.buildTurns(messages)
     }
@@ -1468,7 +1500,7 @@ private fun AiChatView(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { showModelSheet = true }
+                        .clickable(enabled = canPickModel || canPickOptions) { showModelSheet = true }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -1610,6 +1642,8 @@ private fun AiChatView(
                         item(key = "chat_shimmer") {
                             ShimmerChatSkeleton()
                         }
+                    } else if (omittedMessages != 0uL) {
+                        item(key = "chat_omitted_only") { OmittedHistoryNotice(omittedMessages) }
                     } else {
                         item(key = "chat_welcome") {
                             Column(
@@ -1662,25 +1696,31 @@ private fun AiChatView(
                     }
                 } else {
                     itemsIndexed(messages, key = { _, msg -> msg.id }) { index, msg ->
-                        if (msg.role == "user") {
-                            UserChatBubble(
-                                message = msg,
-                                sessionId = session.sessionId,
-                                sessionManager = sessionManager,
-                                onOpenImagePreview = { req -> previewImageRequest = req },
-                                onOpenFileLink = { link -> previewFileLink = link },
-                            )
-                        } else {
-                            val continued = index > 0 && messages[index - 1].role != "user"
-                            AssistantChatTurn(
-                                agentName = agentName,
-                                message = msg,
-                                showIdentity = !continued,
-                                codeFont = codeFont,
-                                baseCwd = effectiveCwd,
-                                onOpenFileLink = { link -> previewFileLink = link },
-                                onInspectTool = { tool -> selectedToolDetail = tool },
-                            )
+                        // Keep notices inside the existing keyed item: navigator indices stay
+                        // stable and a snapshot update never initiates an extra scroll.
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (index == 0 && omittedMessages != 0uL) OmittedHistoryNotice(omittedMessages)
+                            if (msg.role == "user") {
+                                UserChatBubble(
+                                    message = msg,
+                                    sessionId = session.sessionId,
+                                    sessionManager = sessionManager,
+                                    onOpenImagePreview = { req -> previewImageRequest = req },
+                                    onOpenFileLink = { link -> previewFileLink = link },
+                                )
+                            } else {
+                                val continued = index > 0 && messages[index - 1].role != "user"
+                                AssistantChatTurn(
+                                    agentName = agentName,
+                                    message = msg,
+                                    showIdentity = !continued,
+                                    codeFont = codeFont,
+                                    baseCwd = effectiveCwd,
+                                    onOpenFileLink = { link -> previewFileLink = link },
+                                    onInspectTool = { tool -> selectedToolDetail = tool },
+                                )
+                            }
+                            if (msg.hasTruncatedContent) TruncatedMessageNotice(msg)
                         }
                     }
                     items(outgoingForItem, key = { it.id }) { pending ->
@@ -1765,19 +1805,22 @@ private fun AiChatView(
             }
         }
 
-        val activeApproval = chatSnapshot?.pendingApproval
+        val decisionSnapshot = verifiedSnapshot?.takeIf { isConnected && it.targetId == item.id }
+        val activeApproval = decisionSnapshot?.pendingApproval?.takeIf { it.targetId == item.id }
         fun submitApproval(
             requestId: String,
             decision: String,
             message: String = "",
             successFeedback: String,
         ) {
-            if (submittingApprovalId != null) return
+            if (submittingApprovalId != null || !isConnected || activeMemKey != memKey ||
+                !DaemonUiPolicy.permitsDecision(item.id, verifiedSnapshot, requestId, decision)) return
             submittingApprovalId = requestId
             submittingApprovalDecision = decision
             scope.launch {
                 sessionManager.respondAiApproval(
                     session.sessionId,
+                    item.id,
                     requestId,
                     decision,
                     message,
@@ -1822,7 +1865,7 @@ private fun AiChatView(
         }
 
         val displayed = chatSnapshot
-        val activeQuestion = displayed?.pendingQuestion
+        val activeQuestion = decisionSnapshot?.pendingQuestion
         AnimatedVisibility(visible = activeApproval == null && activeQuestion != null) {
             if (activeQuestion != null) {
                 AcpQuestionCard(
@@ -2250,7 +2293,7 @@ private fun AiChatView(
                         modifier = Modifier
                             .height(34.dp)
                             .clip(CircleShape)
-                            .clickable { showModeSheet = true },
+                            .clickable(enabled = canPickOptions) { showModeSheet = true },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp),
@@ -2363,6 +2406,7 @@ private fun AiChatView(
             cwd = effectiveCwd,
             modelSummary = modelSummary,
             permissionMode = effectivePermissionMode,
+            canPickModel = canPickModel, canPickOptions = canPickOptions, canResume = "history" in controls,
             contextPercent = contextPct,
             quotaRemainingPercent = headlineQuota?.remainingPercent ?: -1,
             totalActivities = activities.size,
@@ -2398,7 +2442,8 @@ private fun AiChatView(
         ChatContextSheet(
             agentName = agentName,
             source = chatSnapshot?.source ?: "ai",
-            contextInfo = if (codexModel != null) contextInfo.copy(model = modelSummary) else contextInfo,
+            canPickModel = canPickModel,
+            contextInfo = contextInfo.copy(model = if (codexModel != null) modelSummary else contextInfo.model, supportedControls = controls),
             quotas = capabilities?.quotas.orEmpty(),
             loadingQuotas = loadingCapabilities,
             onRefreshQuotas = { refreshCapabilities(force = true) },
@@ -2410,86 +2455,13 @@ private fun AiChatView(
         )
     }
 
-    if (harness == AgentHarness.ACP && (showModelSheet || showModeSheet)) {
+    if (showModelSheet || showModeSheet || showEffortSheet) {
         AcpSessionOptionsSheet(
             provider = agentName,
-            context = contextInfo,
-            onDismiss = {
-                showModelSheet = false
-                showModeSheet = false
-            },
-            onCommand = { cmd -> executeHarnessInput(cmd, fromMenuClick = false) },
-        )
-    }
-
-    if (showModelSheet && harness != AgentHarness.ACP) {
-        ModelPickerSheet(
-            agentName = agentName,
-            activeModel = activeModel,
-            activeEffort = activeEffort,
-            activeFastMode = activeFastMode,
-            codexModel = codexModel,
-            cliVersion = capabilities?.cliVersion.orEmpty(),
-            orchestratorConfig = capabilities?.orchestrator ?: OrchestratorConfigDto(),
-            discoveredLive = capabilities?.models.orEmpty(),
-            transcriptModels = contextInfo.availableModels,
-            modelChoices = contextInfo.modelChoices,
-            sessionOptions = contextInfo.sessionOptions,
-            loadingCapabilities = loadingCapabilities,
-            onRefreshCapabilities = { refreshCapabilities(force = true) },
-            onDismiss = { showModelSheet = false },
-            onSelectModelCommand = { cmd, label ->
-                executeHarnessInput(cmd, fromMenuClick = false, displayModelOverride = label)
-            },
-            onSelectEffort = { level ->
-                executeHarnessInput("/effort $level", fromMenuClick = false)
-            },
-            onToggleFastMode = { enabled ->
-                executeHarnessInput(if (enabled) "/fast on" else "/fast off", fromMenuClick = false)
-            },
-            onSelectSessionOption = { id, value ->
-                executeHarnessInput("/option $id $value", fromMenuClick = false)
-            },
-            onApplyOrchestratorConfig = { planner, executor ->
-                sessionManager.setAgyOrchestratorConfig(
-                    sessionId = session.sessionId,
-                    planner = planner.id,
-                    executor = executor.id,
-                ).map { saved ->
-                    capabilities = capabilities?.copy(orchestrator = saved)
-                    val allOpts = modelOptionsForAgent(
-                        agentKind = agentName,
-                        activeModel = activeModel,
-                        discoveredLive = capabilities?.models.orEmpty(),
-                        transcriptModels = contextInfo.availableModels,
-                        stringValue = localized::getString,
-                    )
-                    val orchFam = ModelCatalogGrouper.groupModels(allOpts, agentName)
-                        .firstOrNull { it.isOrchestrator }
-                    val (cmd, label) = ModelCatalogGrouper.resolveOrchestratorCommand(
-                        orchestratorFamily = orchFam,
-                        plannerOption = planner,
-                        executorOption = executor,
-                    )
-                    executeHarnessInput(cmd, fromMenuClick = false, displayModelOverride = label)
-                    commandFeedback = if (planner.id.equals(executor.id, ignoreCase = true)) {
-                        localized.getString(R.string.ai_switched_to_one_model, planner.label)
-                    } else {
-                        localized.getString(R.string.ai_orchestrator_updated, planner.label, executor.label)
-                    }
-                }
-            },
-        )
-    }
-
-    if (showEffortSheet) {
-        EffortPickerSheet(
-            agentName = agentName,
-            activeEffort = activeEffort,
-            onDismiss = { showEffortSheet = false },
-            onSelectEffort = { level ->
-                executeHarnessInput("/effort $level", fromMenuClick = false)
-            },
+            context = pickerContext,
+            codex = harness == AgentHarness.CODEX,
+            onDismiss = { showModelSheet = false; showModeSheet = false; showEffortSheet = false },
+            onCommand = { cmd -> executeHarnessInput(cmd) },
         )
     }
 
@@ -2524,25 +2496,6 @@ private fun AiChatView(
         )
     }
 
-    if (showModeSheet && harness != AgentHarness.ACP) {
-        ModeControlSheet(
-            agentName = agentName,
-            currentPermissionMode = effectivePermissionMode,
-            executionMode = contextInfo.sessionOptions.firstOrNull { it.id == "mode" }?.currentValue
-                ?: effectivePermissionMode,
-            onDismiss = { showModeSheet = false },
-            onSendCommand = { cmd -> executeHarnessInput(cmd, fromMenuClick = false) },
-            onPrefillCommand = { prefill ->
-                sessionManager.updateChatDraft(session.hostId, item.id, prefill)
-            },
-            onStartNewSessionWithMode = { mode ->
-                if (harness != AgentHarness.GENERIC) {
-                    onStartNewSessionWithMode(harness.id, effectiveCwd, mode)
-                }
-            },
-        )
-    }
-
     if (showGitDiffSheet) {
         GitDiffSheet(
             sessionId = session.sessionId,
@@ -2553,7 +2506,7 @@ private fun AiChatView(
         )
     }
 
-    if (showResumeSheet) {
+    if (showResumeSheet && "history" in controls) {
         ResumeHistorySheet(
             sessionId = session.sessionId,
             agentName = agentName,

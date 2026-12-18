@@ -17,9 +17,15 @@ data class ConnectRequestDto(
     val rows: Int = 32,
     val cols: Int = 80,
     @SerialName("initial_command") val initialCommand: String? = null,
+    val jump: JumpBindingDto? = null,
     @SerialName("expected_host_key") val expectedHostKey: String? = null,
     @SerialName("trusted_fingerprint") val trustedFingerprint: String? = null,
 )
+
+@Serializable
+data class JumpBindingDto(@SerialName("session_id") val sessionId: Long, val fingerprint: String)
+@Serializable
+data class LoopbackForwardDto(val id: Long, val direction: String, @SerialName("listen_port") val listenPort: Int, @SerialName("destination_port") val destinationPort: Int)
 
 @Serializable
 data class HostKeyVerifyPayloadDto(
@@ -42,6 +48,9 @@ data class AiLaunchRequest(
 
 @Serializable
 data class AiProbeDto(
+    @SerialName("host_platform") val hostPlatform: String = "",
+    @SerialName("installed_harnesses") val installedHarnesses: List<String> = emptyList(),
+    @SerialName("probe_error") val probeError: String = "",
     val installed: Boolean = false,
     @SerialName("acp_providers") val acpProviders: List<String> = emptyList(),
     @SerialName("acp_config_error") val acpConfigError: Boolean = false,
@@ -95,10 +104,16 @@ data class ChatMessageDto(
     @SerialName("output_tokens") val outputTokens: Long = 0L,
     @SerialName("duration_ms") val durationMs: Long = 0L,
     @SerialName("tokens_per_second") val tokensPerSecond: Double = 0.0,
-)
+    @SerialName("text_truncated") val textTruncated: Boolean = false,
+    @SerialName("thinking_truncated") val thinkingTruncated: Boolean = false,
+    @SerialName("tools_truncated") val toolsTruncated: Boolean = false,
+) {
+    val hasTruncatedContent: Boolean get() = textTruncated || thinkingTruncated || toolsTruncated
+}
 
 @Serializable
 data class ChatContextInfoDto(
+    @SerialName("supported_controls") val supportedControls: List<String> = emptyList(),
     val model: String = "",
     @SerialName("session_id") val sessionId: String = "",
     val cwd: String = "",
@@ -300,6 +315,7 @@ data class AiChatSnapshotDto(
     @SerialName("pending_question") val pendingQuestion: PendingQuestionDto? = null,
     @SerialName("pending_approval") val pendingApproval: PendingApprovalDto? = null,
     val activities: List<BackgroundActivityDto> = emptyList(),
+    @SerialName("omitted_messages") val omittedMessages: ULong = 0uL,
 )
 
 @Serializable
@@ -369,6 +385,11 @@ private data class ApiEnvelope<T>(
     val error: String? = null,
 )
 
+@Serializable
+data class TailPeerDto(val name:String, val address:String, val online:Boolean)
+@Serializable
+data class TailPeersDto(val peers:List<TailPeerDto>)
+
 object RustBridge {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -400,6 +421,19 @@ object RustBridge {
     @JvmStatic
     private external fun nativePing(sessionId: Long): String
 
+    @JvmStatic private external fun nativeStartRemoteForward(sessionId: Long, listen: Int, destination: Int): String
+    @JvmStatic private external fun nativeStartLocalForward(sessionId: Long, listen: Int, destination: Int): String
+    @JvmStatic private external fun nativeStopLocalForward(sessionId: Long, forward: Long): String
+    @JvmStatic private external fun nativeListLocalForwards(sessionId: Long): String
+    fun startRemoteForward(id: Long, listen: Int, dest: Int) =
+        decodeResult<LoopbackForwardDto>(nativeStartRemoteForward(id, listen, dest), "Could not start remote forwarding")
+    fun startLocalForward(id: Long, listen: Int, dest: Int) =
+        decodeResult<LoopbackForwardDto>(nativeStartLocalForward(id, listen, dest), "Could not start forwarding")
+    fun stopLocalForward(id: Long, forward: Long) =
+        decodeResult<Boolean>(nativeStopLocalForward(id, forward), "Could not stop forwarding")
+    fun listLocalForwards(id: Long) =
+        decodeResult<List<LoopbackForwardDto>>(nativeListLocalForwards(id), "Could not list forwarding")
+
     @JvmStatic
     private external fun nativeDisconnect(sessionId: Long)
 
@@ -422,6 +456,7 @@ object RustBridge {
     private external fun nativeAiKillItem(sessionId: Long, targetId: String): String
 
     @JvmStatic
+    private external fun nativeLiveApprovalReview(sessionId: Long, targetId: String): String
     private external fun nativeAiChatSnapshot(sessionId: Long, targetId: String): String
 
     @JvmStatic
@@ -450,6 +485,7 @@ object RustBridge {
     @JvmStatic
     private external fun nativeAiRespondApproval(
         sessionId: Long,
+        targetId: String,
         requestId: String,
         decision: String,
         message: String,
@@ -518,6 +554,11 @@ object RustBridge {
         if (envelope.ok) envelope.data else null
     }.getOrNull()
 
+    @JvmStatic
+    private external fun nativeTailscalePeers(sessionId: Long): String
+    fun discoverTailscalePeers(sessionId: Long): Result<TailPeersDto> =
+        decodeResult(nativeTailscalePeers(sessionId), "Tailscale discovery unavailable")
+
     fun probeAi(sessionId: Long): Result<AiProbeDto> =
         decodeResult(nativeProbeAi(sessionId), "Ai probe failed")
 
@@ -551,6 +592,9 @@ object RustBridge {
     fun aiKillItem(sessionId: Long, targetId: String): Result<Unit> =
         decodeResult<Boolean>(nativeAiKillItem(sessionId, targetId), "Failed to stop Ai item").map { }
 
+    internal fun liveApprovalReview(sessionId: Long, targetId: String): Result<AiChatSnapshotDto> =
+        decodeResult(nativeLiveApprovalReview(sessionId, targetId), "Cannot verify current approval")
+
     fun aiChatSnapshot(sessionId: Long, targetId: String): Result<AiChatSnapshotDto> =
         decodeResult(nativeAiChatSnapshot(sessionId, targetId), "Failed to fetch AI chat transcript")
 
@@ -581,12 +625,13 @@ object RustBridge {
 
     fun aiRespondApproval(
         sessionId: Long,
+        targetId: String,
         requestId: String,
         decision: String,
         message: String = "",
     ): Result<ApprovalDecisionResultDto> =
         decodeResult(
-            nativeAiRespondApproval(sessionId, requestId, decision, message),
+            nativeAiRespondApproval(sessionId, targetId, requestId, decision, message),
             "Failed to send approval decision",
         )
 

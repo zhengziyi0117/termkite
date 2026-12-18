@@ -26,3 +26,6 @@ lto = "thin"
 codegen-units = 4
 strip = "symbols"
 panic = "abort"
+
+[build-dependencies]
+sha2 = "0.11"

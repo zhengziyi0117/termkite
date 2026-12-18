@@ -145,7 +145,6 @@
     <string name="ai_images_and_files">"图片与文件"</string>
     <string name="ai_initializing_session">"正在初始化会话…"</string>
     <string name="ai_input">"输入"</string>
-    <string name="ai_install_python_3_8_or_later_and_configure_agy_codex_clau">"请在远端安装 Python 3.8 或更高版本，并配置 agy、codex、claude 或 cursor-agent 中的任意一个，然后重新检测。"</string>
     <string name="ai_jump_to_folder">"快速跳转目录"</string>
     <string name="ai_jump_to_reply">"直达回复"</string>
     <string name="ai_latest_reply">"最新回复"</string>

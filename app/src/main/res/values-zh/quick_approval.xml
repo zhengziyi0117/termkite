@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="tk_quick_title">通知快捷审批</string>
+  <string name="tk_quick_summary">解锁后可在通知中拒绝一次经过核对的请求。所有允许操作都必须打开会话，查看完整请求后再决定。</string>
+  <string name="tk_quick_deny">拒绝一次</string>
+</resources>

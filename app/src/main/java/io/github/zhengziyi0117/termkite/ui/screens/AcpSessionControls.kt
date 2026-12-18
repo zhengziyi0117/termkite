@@ -70,6 +70,7 @@ internal fun AcpProviderPicker(
 internal fun AcpSessionOptionsSheet(
     provider: String,
     context: ChatContextInfoDto,
+    codex: Boolean = false,
     onDismiss: () -> Unit,
     onCommand: (String) -> Unit,
 ) {
@@ -115,7 +116,12 @@ internal fun AcpSessionOptionsSheet(
                     current = option.currentValue,
                     onSelect = { value ->
                         onDismiss()
-                        onCommand(if (option.id == "mode") "/mode $value" else "/option " + option.id + " $value")
+                        onCommand(when {
+                            option.id == "mode" -> "/mode $value"
+                            codex && option.id == "effort" -> "/model --reasoning=$value"
+                            codex && option.id == "service_tier" -> "/model --speed=$value"
+                            else -> "/option " + option.id + " $value"
+                        })
                     },
                 )
             }

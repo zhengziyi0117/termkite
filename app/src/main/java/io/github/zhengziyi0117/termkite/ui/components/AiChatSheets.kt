@@ -735,6 +735,7 @@ fun ChatContextSheet(
     onRunSlashCommand: (String) -> Unit,
     onOpenGitDiff: () -> Unit,
     onOpenResumeHistory: () -> Unit,
+    canPickModel: Boolean,
     onOpenModelPicker: () -> Unit,
 ) {
     val localized = LocalResources.current
@@ -790,7 +791,7 @@ fun ChatContextSheet(
                     enabled = !loadingQuotas,
                     onClick = onRefreshQuotas,
                 )
-                FilledTonalButton(
+                if (canPickModel) FilledTonalButton(
                     onClick = {
                         onDismiss()
                         onOpenModelPicker()
@@ -1011,7 +1012,7 @@ fun ChatContextSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                ModeActionPill(
+                if ("compact" in contextInfo.supportedControls) ModeActionPill(
                     icon = Icons.Rounded.Compress,
                     label = localized.getString(R.string.ai_compact),
                     onClick = {
@@ -1020,7 +1021,7 @@ fun ChatContextSheet(
                     },
                     modifier = Modifier.weight(1f),
                 )
-                ModeActionPill(
+                if ("reset" in contextInfo.supportedControls) ModeActionPill(
                     icon = Icons.Rounded.DeleteSweep,
                     label = localized.getString(R.string.ai_new_session),
                     onClick = {
@@ -1038,7 +1039,7 @@ fun ChatContextSheet(
                     },
                     modifier = Modifier.weight(1f),
                 )
-                ModeActionPill(
+                if ("history" in contextInfo.supportedControls) ModeActionPill(
                     icon = Icons.Rounded.History,
                     label = localized.getString(R.string.ai_history),
                     onClick = {

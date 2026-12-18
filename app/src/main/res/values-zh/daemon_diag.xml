@@ -1,0 +1,8 @@
+<resources>
+    <string name="daemon_diagnostic">导出诊断摘要</string>
+    <string name="daemon_host_menu">主机选项</string>
+    <string name="daemon_diag_note">下方是完整文件内容，来自上一次检测。不含主机或账号标识、路径、命令、对话和日志，不会自动发送。</string>
+    <string name="daemon_diag_save">另存为…</string>
+    <string name="daemon_diag_saved">已保存诊断摘要</string>
+    <string name="daemon_diag_failed">无法保存诊断摘要</string>
+</resources>

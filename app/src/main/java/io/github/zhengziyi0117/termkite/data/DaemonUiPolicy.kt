@@ -1,0 +1,67 @@
+package io.github.zhengziyi0117.termkite.data
+
+import io.github.zhengziyi0117.termkite.nativecore.AiLaunchRequest
+import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
+import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
+import io.github.zhengziyi0117.termkite.nativecore.ModelChoiceDto
+import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
+
+internal object DaemonUiPolicy {
+    private val nativeOrder = listOf("agy", "claude", "codex", "cursor")
+
+    fun launchable(probe: AiProbeDto): List<String> =
+        if (!probe.installed) emptyList() else nativeOrder.filter { it in probe.installedHarnesses } +
+            probe.acpProviders.filter(AgentHarness::isAcpProvider).distinct()
+
+    fun freshSession(harness: String, cwd: String) = AiLaunchRequest(
+        harness = harness, cwd = cwd.trim().ifBlank { "~" }, permissionMode = "default", resumeSessionId = "", continueLast = false,
+    )
+
+    // Do not invent model IDs or normalize an opaque ACP choice before returning it.
+    private fun id(value: String) = value.length in 1..256 && value.none { it.isWhitespace() || it.isISOControl() }
+    fun picker(context: ChatContextInfoDto): ChatContextInfoDto {
+        val controls = context.supportedControls.toSet()
+        val models = if ("model" in controls)
+            (context.modelChoices + context.availableModels.map { ModelChoiceDto(it, it) })
+                .filter { id(it.id) && !it.id.startsWith("-") }.distinctBy { it.id } else emptyList()
+        val options = context.sessionOptions.filter {
+            id(it.id) && (it.id in controls || ("option" in controls && it.id !in setOf("mode", "model")))
+        }.map { opt -> opt.copy(choices = opt.choices.filter { id(it.value) }.distinctBy { it.value }) }
+            .filter { it.choices.isNotEmpty() }.distinctBy { it.id }
+        return context.copy(modelChoices = models, sessionOptions = options)
+    }
+
+    fun permitsControl(raw: String, controls: List<String>): Boolean {
+        val head = raw.trimStart().takeWhile { !it.isWhitespace() }.lowercase()
+        return when (head) {
+            "/model" -> {
+                val args = raw.trim().split(Regex("\\s+")).drop(1)
+                ("model" in controls || (args.isNotEmpty() && args.all { it.startsWith("--") })) &&
+                    args.all { when {
+                        it.startsWith("--reasoning=") -> "effort" in controls
+                        it.startsWith("--speed=") -> "service_tier" in controls || "fast" in controls
+                        it.startsWith("--") -> false
+                        else -> "model" in controls
+                    } }
+            }
+            "/mode", "/approvals", "/permissions" -> "mode" in controls || "option" in controls
+            "/effort" -> "effort" in controls
+            "/fast" -> "service_tier" in controls || "fast" in controls
+            "/option" -> "option" in controls
+            "/resume", "/history", "/conversations" -> "history" in controls
+            "/compact" -> "compact" in controls
+            "/new", "/clear", "/reset" -> "reset" in controls
+            else -> true // Local presentation and ordinary prompts are not daemon controls.
+        }
+    }
+
+    // An approval carries an explicit target; a question is scoped by its enclosing live snapshot.
+    fun permitsDecision(targetId: String, snapshot: AiChatSnapshotDto?, requestId: String, decision: String): Boolean {
+        if (targetId.isBlank() || requestId.isBlank() || snapshot == null || snapshot.targetId != targetId) return false
+        return when (decision) {
+            "allow", "deny" -> snapshot.pendingApproval?.let { it.targetId == targetId && it.requestId == requestId } == true
+            "answer", "cancel" -> snapshot.pendingQuestion?.requestId == requestId
+            else -> false
+        }
+    }
+}

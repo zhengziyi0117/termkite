@@ -1,104 +1,65 @@
 use crate::agents::Agent;
-use crate::ssh::shell_quote;
-use serde::Serialize;
-
+use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct AiProbeResult {
+    pub host_platform: String,
     pub installed: bool,
     pub acp_providers: Vec<String>,
     pub acp_config_error: bool,
+    pub installed_harnesses: Vec<String>,
+    pub probe_error: String,
 }
-
-pub fn probe_script() -> String {
-    // The probe is the daemon's registry, not a second list of guessed aliases.
-    // Isolated mode prevents importing Python modules from a project directory.
-    let script = format!(
-        "{}\npython3 -I -S -c {} 2>/dev/null",
-        super::daemon_path_prefix(),
-        shell_quote(include_str!("tk_acp_providers.py"))
-    );
-    format!("/bin/sh -c {}", shell_quote(&script))
+#[derive(Deserialize)]
+struct Wire {
+    implementation: String,
+    version: u32,
+    installed: Vec<String>,
+    acp_providers: Vec<String>,
+    acp_config_error: bool,
 }
-
-pub fn parse_probe_output(raw: &str) -> AiProbeResult {
-    let mut result = AiProbeResult::default();
-    for line in raw.lines().map(str::trim) {
-        match line {
-            "TERMKITE_AI_READY" => result.installed = true,
-            "TERMKITE_ACP_CONFIG_ERROR" => result.acp_config_error = true,
-            _ => {
-                if let Some(id) = line.strip_prefix("TERMKITE_ACP=") {
-                    if Agent::is_acp_provider(id)
-                        && result.acp_providers.len() < 96
-                        && !result.acp_providers.iter().any(|p| p == id)
-                    {
-                        result.acp_providers.push(id.to_owned());
-                    }
-                }
-            }
+pub fn parse_probe_output(raw: &str) -> Option<AiProbeResult> {
+    if raw.len() > 32 * 1024 {
+        return None;
+    }
+    let w: Wire = serde_json::from_str(raw.trim()).ok()?;
+    if w.version != super::DAEMON_VERSION || w.implementation != "termkite-rust-preview" {
+        return None;
+    }
+    let mut r = AiProbeResult {
+        acp_config_error: w.acp_config_error,
+        ..Default::default()
+    };
+    for id in w.installed {
+        if matches!(id.as_str(), "agy" | "cursor" | "claude" | "codex")
+            && !r.installed_harnesses.contains(&id)
+        {
+            r.installed_harnesses.push(id);
         }
     }
-    if !result.installed {
-        result.acp_providers.clear();
+    for id in w.acp_providers {
+        if Agent::is_acp_provider(&id)
+            && !r.acp_providers.contains(&id)
+            && r.acp_providers.len() < 96
+        {
+            r.acp_providers.push(id);
+        }
     }
-    result
+    r.installed = !r.installed_harnesses.is_empty() || !r.acp_providers.is_empty();
+    if !r.installed {
+        r.probe_error = "no_agents".into();
+    }
+    Some(r)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn requires_explicit_readiness() {
-        assert!(!parse_probe_output("welcome\nrunning=1").installed);
-        assert!(parse_probe_output("welcome\nTERMKITE_AI_READY\r\n").installed);
-        assert!(parse_probe_output("TERMKITE_ACP=acp:x")
-            .acp_providers
-            .is_empty());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn probe_finds_installed_argv_without_running_it() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-        use std::process::Command;
-
-        if Command::new("python3").arg("--version").output().is_err() {
-            return;
-        }
-        let root = std::env::temp_dir().join(format!("termkite-acp-{}", std::process::id()));
-        fs::create_dir(&root).unwrap();
-        let bin = root.join("bin");
-        let config = root.join(".config/termkite");
-        fs::create_dir_all(&bin).unwrap();
-        fs::create_dir_all(&config).unwrap();
-        let exe = bin.join("pi-acp");
-        fs::write(&exe, "#!/bin/sh\ntouch \"$HOME/ran\"\n").unwrap();
-        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
-        fs::write(config.join("acp.json"), r#"{"fixture":["pi-acp"]}"#).unwrap();
-        let output = Command::new("/bin/sh")
-            .args(["-c", &probe_script()])
-            .env("HOME", &root)
-            .env("PATH", &bin)
-            .output()
-            .unwrap();
-        let result = parse_probe_output(&String::from_utf8_lossy(&output.stdout));
-        assert!(result.installed);
-        assert!(result.acp_providers.iter().any(|p| p == "acp:pi-acp"));
-        assert!(result.acp_providers.iter().any(|p| p == "acp:fixture"));
-        assert!(!root.join("ran").exists());
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn only_accepts_distinct_opaque_ids() {
-        let result = parse_probe_output(
-            "TERMKITE_AI_READY\nTERMKITE_ACP_CONFIG_ERROR\nTERMKITE_ACP=acp:pi-acp\r\n\
-             TERMKITE_ACP=acp:pi-acp\nTERMKITE_ACP=acp:../codex\nTERMKITE_ACP=claude\n\
-             TERMKITE_ACP=acp:custom-2.1\nTERMKITE_ACP=acp:test run",
-        );
-        assert_eq!(result.acp_providers, ["acp:pi-acp", "acp:custom-2.1"]);
-        assert!(result.acp_config_error);
+    fn require_identity_and_filter_opaque_ids() {
+        let data = r#"{"version":1,"implementation":"termkite-rust-preview","installed":["codex","other","codex"],"acp_providers":["acp:test","acp:../../same","codex"],"acp_config_error":false}"#;
+        let r = parse_probe_output(data).unwrap();
+        assert_eq!(r.installed_harnesses, ["codex"]);
+        assert_eq!(r.acp_providers, ["acp:test"]);
+        assert!(parse_probe_output(&data.replace("preview", "other")).is_none());
+        assert!(parse_probe_output("TERMKITE_AI_READY").is_none());
     }
 }

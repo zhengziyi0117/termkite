@@ -181,6 +181,7 @@ fun TerminalScreen(
     var wantSoftKeyboard by remember { mutableStateOf(false) }
     var imeVisible by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
+    var showForwards by remember(activeSession.sessionId) { mutableStateOf(false) }
     var showShortcutEditor by remember { mutableStateOf(false) }
     var inlineImagesEnabled by remember(activeSession.sessionId) { mutableStateOf(false) }
     var pendingMultiLinePaste by remember { mutableStateOf<String?>(null) }
@@ -557,6 +558,10 @@ fun TerminalScreen(
         )
     }
 
+    if (showForwards && activeSession.connected && activeSessionId == activeSession.sessionId) {
+        RouteForwardSheet(activeSession.sessionId) { showForwards = false }
+    }
+
     if (showToolsSheet) {
         val lastCommandOutput = remember(showToolsSheet, activeSession.sessionId) {
             runCatching { emulator.getLastCommandOutput() }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -582,6 +587,9 @@ fun TerminalScreen(
                 showToolsSheet = false
                 composeController?.toggleComposeMode()
             },
+            onOpenForwards = if (activeSession.connected && activeSessionId == activeSession.sessionId) {
+                { showToolsSheet = false; showForwards = true }
+            } else null,
             onOpenShortcutEditor = {
                 showToolsSheet = false
                 showShortcutEditor = true
@@ -813,6 +821,7 @@ private fun TerminalToolsSheet(
     onAdjustFontSize: (Float) -> Unit,
     onToggleSelection: () -> Unit,
     onToggleComposeMode: () -> Unit,
+    onOpenForwards: (() -> Unit)?,
     onOpenShortcutEditor: () -> Unit,
     onPaste: () -> Unit,
     onClearScreen: () -> Unit,
@@ -839,6 +848,7 @@ private fun TerminalToolsSheet(
 
     val resources = LocalResources.current
     val actions = buildList {
+        if (session.connected && onOpenForwards != null) add(QuickAction(Icons.Rounded.Dns, resources.getString(R.string.route_forwards), resources.getString(R.string.route_forwards_hint), onOpenForwards))
         add(QuickAction(Icons.Rounded.Tune, resources.getString(R.string.workspace_customize_shortcut_bar), resources.getString(R.string.workspace_customize_shortcut_hint), onOpenShortcutEditor))
         add(QuickAction(Icons.Rounded.SelectAll, resources.getString(R.string.workspace_selection_mode), resources.getString(R.string.workspace_selection_mode_hint), onToggleSelection))
         add(

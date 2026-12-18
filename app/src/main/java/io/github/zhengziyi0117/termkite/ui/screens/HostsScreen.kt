@@ -82,6 +82,7 @@ fun HostsScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var tailscaleQuickOpen by rememberSaveable { mutableStateOf(false) }
+    var importKind by remember { mutableStateOf<HostImportKind?>(null) }
     var orderOpen by rememberSaveable { mutableStateOf(false) }
 
     val liveSessionsByHost = remember(sessions) {
@@ -106,6 +107,12 @@ fun HostsScreen(
         filteredHosts.filterNot { liveSessionsByHost.containsKey(it.id) }
     }
 
+    importKind?.let { kind ->
+        HostImportDialog(kind, sessions, onDismiss = { importKind = null }) { draft ->
+            importKind = null
+            onEditHost(draft) // Fresh ID; saving and connecting remain separate, explicit actions.
+        }
+    }
     if (orderOpen) {
         HostOrderSheet(hosts, savedHostOrder, onSave = { ids ->
             onSaveHostOrder(ids)
@@ -145,6 +152,7 @@ fun HostsScreen(
                     onAdd = { onAddHost(null, false) },
                     onKeychain = onOpenKeychain,
                     onTailscale = { tailscaleQuickOpen = true },
+                    onImport = { importKind = it },
                     onOrder = { orderOpen = true },
                     orderEnabled = hosts.size > 1 || savedHostOrder != null,
                 )

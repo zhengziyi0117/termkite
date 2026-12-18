@@ -2,7 +2,9 @@ mod agent_meta;
 mod agents;
 mod daemon;
 mod keygen;
+mod route_jni;
 mod sftp;
+mod sftp_batch;
 mod ssh;
 #[allow(dead_code)]
 mod terminal;
@@ -71,6 +73,20 @@ fn get_string(env: &mut JNIEnv, input: &JString) -> Result<String, String> {
     env.get_string(input)
         .map(|s| s.into())
         .map_err(|e| format!("Invalid JNI string: {e}"))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeTailscalePeers(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+) -> jstring {
+    let response = match runtime().block_on(registry().discover_tailscale_peers(session_id as u64))
+    {
+        Ok(v) => ok_json(v),
+        Err(_) => err_json("Tailscale discovery unavailable"),
+    };
+    to_jstring(&mut env, &response)
 }
 
 #[no_mangle]
@@ -337,6 +353,24 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeLiveApprovalReview(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    target_id: JString,
+) -> jstring {
+    let json = match get_string(&mut env, &target_id) {
+        Ok(id) => match runtime().block_on(registry().live_approval_review(session_id as u64, &id))
+        {
+            Ok(chat) => ok_json(chat),
+            Err(e) => err_json(e),
+        },
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiChatSnapshot(
     mut env: JNIEnv,
     _class: JClass,
@@ -364,11 +398,9 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
     let Ok(id) = get_string(&mut env, &target_id) else {
         return std::ptr::null_mut();
     };
-    let Some(chat) = registry().peek_ai_chat_snapshot(
-        session_id as u64,
-        &id,
-        after_revision.max(0) as u64,
-    ) else {
+    let Some(chat) =
+        registry().peek_ai_chat_snapshot(session_id as u64, &id, after_revision.max(0) as u64)
+    else {
         return std::ptr::null_mut();
     };
     to_jstring(&mut env, &ok_json(chat))
@@ -445,18 +477,21 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
     mut env: JNIEnv,
     _class: JClass,
     session_id: jlong,
+    target_id: JString,
     request_id: JString,
     decision: JString,
     message: JString,
 ) -> jstring {
     let json = match (
+        get_string(&mut env, &target_id),
         get_string(&mut env, &request_id),
         get_string(&mut env, &decision),
         get_string(&mut env, &message),
     ) {
-        (Ok(req_id), Ok(dec), Ok(msg)) => {
+        (Ok(target), Ok(req_id), Ok(dec), Ok(msg)) => {
             match runtime().block_on(registry().ai_respond_approval(
                 session_id as u64,
+                &target,
                 &req_id,
                 &dec,
                 &msg,
@@ -465,7 +500,9 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
                 Err(e) => err_json(e),
             }
         }
-        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => err_json(e),
+        (Err(e), _, _, _) | (_, Err(e), _, _) | (_, _, Err(e), _) | (_, _, _, Err(e)) => {
+            err_json(e)
+        }
     };
     to_jstring(&mut env, &json)
 }

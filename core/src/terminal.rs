@@ -180,7 +180,9 @@ fn encode_color(color: Color) -> u32 {
     match color {
         Color::Default => 0,
         Color::Idx(idx) => u32::from(idx) + 1,
-        Color::Rgb(r, g, b) => 0x0100_0000 | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
+        Color::Rgb(r, g, b) => {
+            0x0100_0000 | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+        }
     }
 }
 
@@ -196,7 +198,9 @@ mod tests {
         assert_eq!(snap.rows, 24);
         assert_eq!(snap.cols, 80);
         let row0 = &snap.lines[0];
-        assert!(row0.iter().any(|s| s.text.contains("hello") && (s.flags & FLAG_BOLD) != 0));
+        assert!(row0
+            .iter()
+            .any(|s| s.text.contains("hello") && (s.flags & FLAG_BOLD) != 0));
         assert!(row0.iter().any(|s| s.col == 5 && s.text == " 中文"));
     }
 

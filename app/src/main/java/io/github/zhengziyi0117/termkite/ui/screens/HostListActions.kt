@@ -42,6 +42,7 @@ internal fun HostListActions(
     onAdd: () -> Unit,
     onKeychain: () -> Unit,
     onTailscale: () -> Unit,
+    onImport: (HostImportKind) -> Unit,
     onOrder: () -> Unit,
     orderEnabled: Boolean,
 ) {
@@ -78,6 +79,14 @@ internal fun HostListActions(
                 text = { Text(stringResource(R.string.home_tailscale_connect)) },
                 leadingIcon = { Icon(Icons.Rounded.Hub, null) },
                 onClick = { menuOpen = false; onTailscale() },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.host_import_config)) },
+                onClick = { menuOpen = false; onImport(HostImportKind.SSH_CONFIG) },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.host_discover_peers)) },
+                onClick = { menuOpen = false; onImport(HostImportKind.TAILNET) },
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.home_keychain)) },

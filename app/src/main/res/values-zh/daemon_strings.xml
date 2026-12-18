@@ -1,0 +1,11 @@
+<resources>
+    <string name="daemon_needs_deploy">这台主机尚未部署 TermKite 服务。可通过当前 SSH 连接部署；不会安装任何 AI 工具。</string>
+    <string name="daemon_unsupported">Rust AI 服务暂不支持这台主机的平台。终端和文件仍然可用。</string>
+    <string name="daemon_no_bundle">当前应用未包含适配这台主机的服务程序。终端和文件仍然可用。</string>
+    <string name="daemon_untrusted">远端服务未通过校验，未启动。请检查安装文件及其权限。</string>
+    <string name="daemon_no_agents">未检测到支持的 AI 工具。请先在远端安装需要的 CLI，再重新检测。</string>
+    <string name="daemon_probe_failed">无法检测 AI 服务，请确认 SSH 连接后重试。</string>
+    <string name="daemon_deploy">部署 AI 服务</string>
+    <string name="daemon_control_unavailable">当前会话没有提供这个操作。</string>
+    <string name="daemon_settings_hint">新会话使用 CLI 的默认审批策略。启动后，只能选择当前会话实际支持的设置。</string>
+</resources>

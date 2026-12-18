@@ -34,7 +34,7 @@
 - 新功能先明确状态归属、取消时机和回到哪个页面。按主机与会话隔离任务，切换连接后丢弃迟到结果。刷新前查已有循环，避免页面、后台和弹层各起一份轮询。
 - `SessionManager` 协调跨页面状态。草稿和发送队列归 `ConversationStateStore`，终端实例由 `TerminalSessionHost` 持有。输入、快捷键、鼠标和路径识别各自维护，页面不直接解析 PTY 数据。
 - `AiScreen` 负责会话导航与展示，`AiSessionSetup` 负责创建会话，`ApprovalCard` 展示待审批请求。审批必须绑定当前主机、会话和一次性请求 ID，拒绝、过期或缺少匹配选项时不能授权。保留文件页和聊天链接共用的编辑与保存策略。
-- 新增 AI CLI 时同步检查 `agents/registry.rs`、`daemon/probe.rs` 和 `tk_server.py`。适配器只处理本协议，公共状态归 `tk_session.py`。模块须加入 `daemon_bundle()`，更新远端代码时同步递增 Rust 和 Python 的 `DAEMON_VERSION`。用模拟进程验证请求失败、重放、过期和项目隔离。
+- 新增 AI CLI 时同步检查 `core/src/agents/registry.rs`、`remote-daemon/src/catalog.rs` 和协议适配器。公共内存状态归 `remote-daemon/src/state.rs`；按 [Rust 主机打包规范](remote-daemon/packaging/README.md) 构建和验证。
 - 检查和下载更新沿用 `AppUpdateManager` 与 `AppUpdateCoordinator`，更新交互归 `AppUpdateSheet` 和系统安装入口。保持更新流程独立于 SSH，检查版本、下载异常、校验失败、取消和安装授权返回。
 - 修改手写文件接近 500 行或函数接近 100 行时复查职责，超过 1,000 行的文件优先抽离本次涉及的独立逻辑。行数仅用来提醒，避免机械分段。新解析规则和状态迁移要有独立测试，拆分后更新[架构索引](docs/ARCHITECTURE.md)。
 - README 与官网按实际入口说明前置条件，区分已发布版本、主分支与计划。示例使用虚构数据并注明示意。官网保留静态正式版链接，接口失败时不得降级到 Preview。检查中英文、深浅色、窄屏与安装包校验入口。
@@ -51,7 +51,7 @@
 | 改动 | 在仓库根目录执行 | 补充验证 |
 | --- | --- | --- |
 | 文档 | `git diff --check`，暂存后再跑 `git diff --cached --check` | 相对链接、示例命令、实际路径和声明 |
-| Daemon | `(cd core/tests && TMPDIR=/tmp python3 -m unittest -v test_daemon.DaemonMockIntegrationTests test_approvals)` | 只运行模拟测试。真实 CLI 冒烟会创建会话，按需单独运行。 |
+| Daemon | `cargo test --locked --manifest-path remote-daemon/Cargo.toml`，另跑 [二进制回归](remote-daemon/README.md#回归测试不使用真实账号) | 只运行模拟 CLI。真实 CLI 冒烟会创建会话，按需单独运行。 |
 | Rust | `cargo test --locked --manifest-path core/Cargo.toml` | 失败、超时、边界数据及新增编译警告 |
 | Kotlin / Compose | `./gradlew :app:compileDebugKotlin :app:testDebugUnitTest` | 确认测试实际执行，`NO-SOURCE` 表示没有测试。交互改动按功能清单验证 |
 | JNI、依赖、R8 或发布 | 两端检查，加 [ARM64 构建](README.md#本地构建) | 检查 APK 内的原生库、包名、签名及受影响入口 |

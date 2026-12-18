@@ -1,0 +1,15 @@
+<resources>
+<string name="host_import_config">Import SSH config</string>
+<string name="host_discover_peers">Discover Tailscale peers</string>
+<string name="host_import_hint">Select a config file, then review one address before saving. Keys and passwords are not imported. Entries requiring proxy or execution settings are excluded.</string>
+<string name="host_discover_hint">Choose a connected host to read its existing Tailscale peer list. No network scan, login, or connection to a peer is performed.</string>
+<string name="host_pick_config">Choose config file</string>
+<string name="host_no_candidates">No supported addresses found.</string>
+<string name="host_no_sources">Connect to a trusted host with Tailscale first.</string>
+<string name="host_source_gone">The selected host disconnected. Reopen to choose another host.</string>
+<string name="host_import_error">Could not import this file. Choose a UTF-8 config under 64 KiB without Include or Match sections.</string>
+<string name="host_discover_error">Could not read peers. Check the original SSH connection and that Tailscale is installed, running, and signed in on that host.</string>
+<string name="host_import_excluded">Excluded %1$d unsupported entries.</string>
+<string name="peer_online">Tailscale: online</string>
+<string name="peer_offline">Tailscale: offline</string>
+</resources>

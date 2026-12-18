@@ -250,7 +250,9 @@ pub async fn write_text_safe(
                 OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
             )
             .await
-            .map_err(|e| format!("无法在同目录创建临时文件 `{tmp_path}`（请检查目录写权限）：{e}"))?;
+            .map_err(|e| {
+                format!("无法在同目录创建临时文件 `{tmp_path}`（请检查目录写权限）：{e}")
+            })?;
         file.write_all(expected_bytes)
             .await
             .map_err(|e| format!("写入临时文件失败（原文件未受影响）：{e}"))?;

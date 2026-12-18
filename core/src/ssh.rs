@@ -1,3 +1,4 @@
+pub mod routes;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -16,7 +17,8 @@ use crate::agent_meta::{
     OrchestratorConfig,
 };
 use crate::agents::{AiChatSnapshot, AiDashboard, ApprovalDecisionResult};
-use crate::daemon::probe::{parse_probe_output, probe_script, AiProbeResult};
+use crate::daemon::deployment::RemoteDaemon;
+use crate::daemon::probe::AiProbeResult;
 use crate::daemon::{self, protocol::DaemonLiveCache};
 use crate::sftp::{self, SftpDirListing, SftpFileContent, SftpWriteResult};
 
@@ -48,6 +50,8 @@ pub(crate) fn drain_bounded_bytes(buf: &mut VecDeque<u8>, max_bytes: usize) -> V
 
 #[derive(Debug, Deserialize)]
 pub struct ConnectRequest {
+    #[serde(default)]
+    pub jump: Option<routes::JumpBinding>,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -212,6 +216,9 @@ impl client::Handler for ClientHandler {
 }
 
 struct ActiveSession {
+    verified_fingerprint: String,
+    route_depth: u8,
+    forwards: Arc<routes::Forwards>,
     handle: Arc<Handle<ClientHandler>>,
     raw_output: Arc<Mutex<VecDeque<u8>>>,
     control_tx: mpsc::UnboundedSender<ShellControl>,
@@ -219,7 +226,7 @@ struct ActiveSession {
     ai_probe: Mutex<AiProbeResult>,
     sftp: tokio::sync::Mutex<Option<Arc<SftpSession>>>,
     daemon_live: Arc<Mutex<DaemonLiveCache>>,
-    daemon_ensured: Arc<tokio::sync::Mutex<Option<Instant>>>,
+    daemon_ensured: Arc<RemoteDaemon>,
     daemon_sub_cancel: Mutex<Option<watch::Sender<bool>>>,
 }
 
@@ -268,12 +275,17 @@ impl SessionRegistry {
         };
 
         let started = Instant::now();
-        let connect_attempt = tokio::time::timeout(
-            Duration::from_secs(15),
-            client::connect(config, (host, port), handler),
-        )
+        let (jump, route_depth) = self.jump_parent(req.jump.as_ref())?;
+        // The destination handshake, fingerprint dialog and authentication are
+        // identical in both cases. A rejected/missing hop is never retried directly.
+        let connect_attempt = tokio::time::timeout(Duration::from_secs(15), async move {
+            if let Some(hop) = jump {
+                routes::through_hop(&hop.handle, host, port, config, handler).await
+            } else {
+                client::connect(config, (host, port), handler).await
+            }
+        })
         .await;
-
         let mut handle = match connect_attempt {
             Ok(Ok(h)) => h,
             Ok(Err(e)) => {
@@ -295,6 +307,9 @@ impl SessionRegistry {
             )
         };
 
+        if verified_fingerprint.is_empty() {
+            return Err("SSH server key was not verified".into());
+        }
         let authenticated = if req.auth_mode == "key" {
             let passphrase = if req.passphrase.is_empty() {
                 None
@@ -376,6 +391,8 @@ impl SessionRegistry {
         }));
         let (control_tx, mut control_rx) = mpsc::unbounded_channel::<ShellControl>();
 
+        let forwards = Arc::new(routes::Forwards::default());
+        let teardown = forwards.clone();
         let raw_output_clone = raw_output.clone();
         let status_clone = status.clone();
         tokio::spawn(async move {
@@ -423,6 +440,7 @@ impl SessionRegistry {
                     }
                 }
             }
+            teardown.close();
             let mut st = status_clone.lock();
             st.state = "closed".to_owned();
             if st.error.is_none() {
@@ -431,12 +449,12 @@ impl SessionRegistry {
         });
 
         // Probe Ai right away over a separate exec channel (non-fatal if probe fails).
-        let ai = match exec_on_handle(&handle, &probe_script(), Duration::from_secs(6)).await {
-            Ok(out) => parse_probe_output(&out),
-            Err(_) => parse_probe_output(""),
-        };
-
+        let daemon_ensured = Arc::new(RemoteDaemon::detect(&handle).await);
+        let ai = daemon_ensured.probe(&handle, false).await;
         let session = Arc::new(ActiveSession {
+            verified_fingerprint: verified_fingerprint.clone(),
+            route_depth,
+            forwards,
             handle: handle.clone(),
             raw_output,
             control_tx,
@@ -444,7 +462,7 @@ impl SessionRegistry {
             ai_probe: Mutex::new(ai.clone()),
             sftp: tokio::sync::Mutex::new(None),
             daemon_live: Arc::new(Mutex::new(DaemonLiveCache::default())),
-            daemon_ensured: Arc::new(tokio::sync::Mutex::new(None)),
+            daemon_ensured,
             daemon_sub_cancel: Mutex::new(None),
         });
         if ai.installed {
@@ -514,10 +532,9 @@ impl SessionRegistry {
     pub async fn probe_ai(&self, session_id: u64) -> Result<AiProbeResult, String> {
         let session = self.get(session_id)?;
         let started = Instant::now();
-        let out = exec_on_handle(&session.handle, &probe_script(), Duration::from_secs(8)).await?;
+        let probe = session.daemon_ensured.probe(&session.handle, true).await;
         let rtt = started.elapsed().as_millis() as u64;
         session.status.lock().latency_ms = Some(rtt);
-        let probe = parse_probe_output(&out);
         *session.ai_probe.lock() = probe.clone();
         if probe.installed {
             self.ensure_daemon_subscriber(&session);
@@ -528,10 +545,25 @@ impl SessionRegistry {
     fn ai_session(&self, session_id: u64) -> Result<Arc<ActiveSession>, String> {
         let session = self.get(session_id)?;
         if !session.ai_probe.lock().installed {
-            return Err("未检测到 Python 3.8+ 或受支持的 AI 工具".into());
+            return Err("Rust AI 服务尚未就绪；在 AI 工作区刷新以部署或重新检测".into());
         }
         self.ensure_daemon_subscriber(&session);
         Ok(session)
+    }
+
+    pub async fn discover_tailscale_peers(
+        &self,
+        session_id: u64,
+    ) -> Result<serde_json::Value, String> {
+        let session = self.get(session_id)?;
+        daemon::daemon_rpc(
+            &session.handle,
+            &session.daemon_ensured,
+            "daemon/discover_tailscale_peers",
+            serde_json::json!({}),
+            Duration::from_secs(8),
+        )
+        .await
     }
 
     pub async fn ai_dashboard(&self, session_id: u64) -> Result<AiDashboard, String> {
@@ -596,6 +628,15 @@ impl SessionRegistry {
             target_id,
         )
         .await
+    }
+
+    pub async fn live_approval_review(
+        &self,
+        session_id: u64,
+        target_id: &str,
+    ) -> Result<AiChatSnapshot, String> {
+        let session = self.ai_session(session_id)?;
+        daemon::direct_chat_snapshot(&session.handle, &session.daemon_ensured, target_id).await
     }
 
     pub async fn ai_chat_snapshot(
@@ -672,6 +713,7 @@ impl SessionRegistry {
     pub async fn ai_respond_approval(
         &self,
         session_id: u64,
+        target_id: &str,
         request_id: &str,
         decision: &str,
         message: &str,
@@ -681,6 +723,7 @@ impl SessionRegistry {
             &session.handle,
             &session.daemon_ensured,
             &session.daemon_live,
+            target_id,
             request_id,
             decision,
             message,
@@ -696,6 +739,11 @@ impl SessionRegistry {
         let opened = sftp::open_sftp(&session.handle).await?;
         *guard = Some(opened.clone());
         Ok(opened)
+    }
+
+    pub(crate) async fn batch_sftp(&self, id: u64) -> Result<Arc<SftpSession>, String> {
+        let session = self.get(id)?;
+        self.get_sftp(&session).await
     }
 
     async fn reset_sftp(&self, session: &ActiveSession) {
@@ -841,6 +889,7 @@ impl SessionRegistry {
     pub async fn disconnect(&self, session_id: u64) {
         let session = self.sessions.lock().remove(&session_id);
         if let Some(session) = session {
+            session.forwards.close();
             if let Some(tx) = session.daemon_sub_cancel.lock().take() {
                 let _ = tx.send(true);
             }
@@ -1072,3 +1121,7 @@ mod tests {
         assert_eq!(out2.exit_code, Some(2));
     }
 }
+
+#[cfg(test)]
+#[path = "ssh_fixture.rs"]
+mod ssh_fixture;
