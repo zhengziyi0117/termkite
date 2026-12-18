@@ -25,7 +25,7 @@ TERMKITE_HOST_BUNDLE_DIR 指向已校验目录，内含上述四个文件及相�
 ~/.local/lib/termkite/rust-v1/<完整 SHA-256>/termkite-daemon
 ~~~
 
-先验证文件权限与完整 SHA，再执行 --probe 获取版本、独立原生 CLI 标识和 ACP ID。**探测不启动 daemon 或 CLI**，也不表示已登录。常驻进程使用独立 --root：$HOME/.cache/termkite/r1/<SHA 前 24 个字符>；特别长的 HOME 仍可能超出 Unix socket 限制。启动后用 --health 校验身份和版本。失败请看 SSH、权限、架构或协议提示，**不改走 Python**。旧 v7 进程、目录和历史不删除、不接管，也不会自动出现在新服务内。安装新哈希不能覆盖旧二进制。请先保存/结束旧任务。
+先验证文件权限与完整 SHA，再执行 --probe 获取版本、独立原生 CLI 标识和 ACP ID。**探测不启动 daemon 或 CLI**，也不表示已登录。常驻进程使用独立 --root：$HOME/.cache/termkite/r1/<SHA 前 24 个字符>；各 CLI 在启动线程前进入已验证的私有目录，仅以文件名访问 Unix socket；较长的 HOME 不会占用 socket 地址长度。启动后用 --health 校验身份和版本。失败请看 SSH、权限、架构或协议提示，**不改走 Python**。旧 v7 进程、目录和历史不删除、不接管，也不会自动出现在新服务内。安装新哈希不能覆盖旧二进制。请先保存/结束旧任务。
 
 ## 开发者手动离线验收
 

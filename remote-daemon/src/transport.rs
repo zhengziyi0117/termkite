@@ -4,7 +4,7 @@ use crate::{state::Hub, wire, Args};
 use serde_json::{json, Value};
 use std::{
     env,
-    fs::{self, DirBuilder, OpenOptions},
+    fs::{self, DirBuilder, File, OpenOptions},
     io::{self, BufReader, Write},
     os::{
         fd::AsRawFd,
@@ -27,23 +27,16 @@ use std::{
 fn err(msg: &'static str) -> io::Error {
     io::Error::other(msg)
 }
-fn secure_root(root: &Path, create: bool) -> io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
+fn secure_root(root: &Path, create: bool) -> io::Result<File> {
     use std::path::Component;
     if !root.is_absolute() || root.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(err(
             "expected an absolute runtime directory without parent traversal",
         ));
     }
-    // Reserve the trailing NUL on both Darwin and Linux.
-    let sockaddr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    if socket(root).as_os_str().as_bytes().len() >= sockaddr.sun_path.len() {
-        return Err(err(
-            "runtime socket path is too long for this operating system",
-        ));
-    }
     let uid = unsafe { libc::geteuid() };
     let mut prefix = PathBuf::new();
+    let mut verified = None;
     for part in root.components() {
         prefix.push(part.as_os_str());
         let read = || fs::symlink_metadata(&prefix);
@@ -76,19 +69,31 @@ fn secure_root(root: &Path, create: bool) -> io::Result<()> {
         if !m.is_dir() || !safe_owner || (m.mode() & 0o022 != 0 && !protected_temp) {
             return Err(err("untrusted owner or writable ancestor in runtime path"));
         }
-        if prefix == root && (m.uid() != uid || m.mode() & 0o077 != 0) {
-            return Err(err("runtime directory must be user-owned and private"));
+        if prefix == root {
+            if m.uid() != uid || m.mode() & 0o077 != 0 {
+                return Err(err("runtime directory must be user-owned and private"));
+            }
+            verified = Some((m.dev(), m.ino()));
         }
     }
-    Ok(())
+    // Pin the exact checked directory: do not chdir by pathname after the checks.
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .open(root)?;
+    let actual = dir.metadata()?;
+    if verified != Some((actual.dev(), actual.ino()))
+        || actual.uid() != uid
+        || actual.mode() & 0o077 != 0
+    {
+        return Err(err("runtime directory changed during verification"));
+    }
+    Ok(dir)
 }
-fn socket(root: &Path) -> PathBuf {
-    root.join("rust-daemon.sock")
-}
-fn connect(root: &Path) -> io::Result<UnixStream> {
-    secure_root(root, false)?;
-    let path = socket(root);
-    let m = fs::symlink_metadata(&path)?;
+const SOCKET: &str = "rust-daemon.sock";
+fn connect() -> io::Result<UnixStream> {
+    let path = Path::new(SOCKET);
+    let m = fs::symlink_metadata(path)?;
     if !m.file_type().is_socket() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0
     {
         return Err(err("refusing unsafe socket"));
@@ -97,16 +102,16 @@ fn connect(root: &Path) -> io::Result<UnixStream> {
     s.set_write_timeout(Some(Duration::from_secs(5)))?;
     Ok(s)
 }
-fn rpc_timeout(root: &Path, req: &Value, timeout: Duration) -> io::Result<Value> {
-    let mut s = connect(root)?;
+fn rpc_timeout(req: &Value, timeout: Duration) -> io::Result<Value> {
+    let mut s = connect()?;
     s.set_read_timeout(Some(timeout))?;
     wire::put(&mut s, req)?;
     let raw = wire::frame(&mut BufReader::new(s), wire::MAX_RESPONSE)?
         .ok_or_else(|| err("missing response"))?;
     Ok(serde_json::from_slice(&raw)?)
 }
-fn rpc(root: &Path, req: &Value) -> io::Result<Value> {
-    rpc_timeout(root, req, Duration::from_secs(45))
+fn rpc(req: &Value) -> io::Result<Value> {
+    rpc_timeout(req, Duration::from_secs(45))
 }
 fn request(method: &str, params: Value) -> Value {
     json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})
@@ -118,12 +123,27 @@ pub fn run(args: Args) -> io::Result<()> {
         None => PathBuf::from(env::var_os("HOME").ok_or_else(|| err("HOME unavailable"))?)
             .join(".cache/termkite/rust-preview-1"),
     };
+    // Each SSH operation has its own process. Enter once, before starting threads.
+    // AF_UNIX then sees only SOCKET, not an arbitrarily long absolute home path.
+    // All filesystem checks/locks/socket cleanup remain in the same private directory.
+    let reexec = if args.mode == "--serve" && args.detach {
+        Some(env::current_exe()?.canonicalize()?)
+    } else {
+        None
+    };
+    let dir = secure_root(&root, args.mode == "--serve")?;
+    // SAFETY: the verified directory fd is live and no other thread changes the cwd.
+    if unsafe { libc::fchdir(dir.as_raw_fd()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if let Some(exe) = reexec {
+        return daemonize(&root, &exe);
+    }
     match args.mode.as_str() {
-        "--serve" if args.detach => daemonize(&root),
-        "--serve" => serve(&root),
+        "--serve" => serve(),
         "--health" => wire::put(
             &mut io::stdout().lock(),
-            &rpc(&root, &request("daemon/health", json!({})))?,
+            &rpc(&request("daemon/health", json!({})))?,
         ),
         "--rpc" => {
             let mut line = Vec::new();
@@ -137,10 +157,10 @@ pub fn run(args: Args) -> io::Result<()> {
                 return Err(err("request too large"));
             }
             let req = serde_json::from_slice(&line)?;
-            wire::put(&mut io::stdout().lock(), &rpc(&root, &req)?)
+            wire::put(&mut io::stdout().lock(), &rpc(&req)?)
         }
         "--subscribe" => {
-            let mut s = connect(&root)?;
+            let mut s = connect()?;
             wire::put(
                 &mut s,
                 &request(
@@ -159,11 +179,9 @@ pub fn run(args: Args) -> io::Result<()> {
         _ => Err(err("invalid mode")),
     }
 }
-fn daemonize(root: &Path) -> io::Result<()> {
-    secure_root(root, true)?;
+fn daemonize(root: &Path, exe: &Path) -> io::Result<()> {
     let ready = || {
         rpc_timeout(
-            root,
             &request("daemon/health", json!({})),
             Duration::from_millis(550),
         )
@@ -172,7 +190,7 @@ fn daemonize(root: &Path) -> io::Result<()> {
     if ready() {
         return Ok(());
     }
-    let mut cmd = Command::new(env::current_exe()?);
+    let mut cmd = Command::new(exe);
     cmd.arg("--serve")
         .arg("--root")
         .arg(root)
@@ -213,8 +231,7 @@ impl Drop for OwnedSocket {
         let _ = fs::remove_file(&self.0);
     }
 }
-fn serve(root: &Path) -> io::Result<()> {
-    secure_root(root, true)?;
+fn serve() -> io::Result<()> {
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -222,7 +239,7 @@ fn serve(root: &Path) -> io::Result<()> {
         .write(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(root.join("rust-daemon.lock"))?;
+        .open("rust-daemon.lock")?;
     let md = lock.metadata()?;
     if !md.is_file()
         || md.uid() != unsafe { libc::geteuid() }
@@ -235,7 +252,7 @@ fn serve(root: &Path) -> io::Result<()> {
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(err("preview already running or lock unavailable"));
     }
-    let path = socket(root);
+    let path = PathBuf::from(SOCKET);
     match fs::symlink_metadata(&path) {
         Ok(md) if md.file_type().is_socket() && md.uid() == unsafe { libc::geteuid() } => {
             match UnixStream::connect(&path) {
@@ -350,9 +367,11 @@ mod root_tests {
     fn directory_chain_is_verified_before_creation() {
         let mut id = [0u8; 8];
         getrandom::fill(&mut id).unwrap();
-        let dir = std::env::temp_dir().join(format!("tk-root-{}", u64::from_ne_bytes(id)));
+        let dir = fs::canonicalize("/tmp")
+            .unwrap()
+            .join(format!("tk-root-{}", u64::from_ne_bytes(id)));
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
-        let good = dir.join("cache/termkite/runtime");
+        let good = dir.join("cache").join("r".repeat(120)).join("runtime");
         assert!(secure_root(&good, false).is_err() && !good.exists());
         secure_root(&good, true).unwrap();
         secure_root(&good, false).unwrap();

@@ -10,7 +10,10 @@ class RustQA(unittest.TestCase):
     def setUp(self):
         self.base = Path(tempfile.mkdtemp(prefix="tk-native-qa-"))
         self.addCleanup(__import__("shutil").rmtree, self.base)
-        self.root = self.base / "service"
+        # Force a real pathname longer than both 104-byte Darwin and 108-byte Linux sun_path.
+        # Every SSH-style CLI invocation must use the same verified directory and basename.
+        self.root = self.base / ("service-" + "r" * 112)
+        self.assertGreater(len(os.fsencode(self.root / "rust-daemon.sock")), 108)
         self.root.mkdir(mode=0o700)
         self.bin = self.base / "bin"
         self.bin.mkdir()
@@ -136,6 +139,19 @@ class RustQA(unittest.TestCase):
         self.assertIn("version", h)
         self.assertEqual(h["session_count"], 0)
         self.assertEqual(stat.S_IMODE(self.root.stat().st_mode), 0o700)
+        # Starting a detached daemon in another deep root must use that root, not ours.
+        second = self.root / "detached"
+        def cli(*args, **opts):
+            return subprocess.run([self.exe, *args, "--root", str(second)], env=self.env,
+                                  timeout=8, capture_output=True, text=True, **opts)
+        try:
+            cli("--serve", "--daemonize", check=True)
+            instance = json.loads(cli("--health", check=True).stdout)["result"]["instance_id"]
+            self.assertNotEqual(instance, h["instance_id"])
+            cli("--serve", "--daemonize", check=True)
+            self.assertEqual(json.loads(cli("--health", check=True).stdout)["result"]["instance_id"], instance)
+        finally:
+            cli("--rpc", input=json.dumps({"jsonrpc":"2.0","id":1,"method":"daemon/shutdown","params":{}}))
         observed = [p for p in self.root.iterdir() if stat.S_ISSOCK(p.stat().st_mode)]
         self.assertEqual(len(observed), 1)
         self.assertNotEqual(observed[0].name, "daemon.sock")
