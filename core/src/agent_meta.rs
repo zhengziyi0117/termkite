@@ -120,29 +120,39 @@ pub async fn discover_agent_capabilities(
     if matches!(agent, crate::agents::Agent::Agy) {
         let mut agy_quotas = Vec::new();
         let mut agy_version = String::new();
+        let mut agy_orchestrator = OrchestratorConfig::default();
         tokio::join!(
             discover_remote_commands_and_skills(handle, agent_kind, cwd, &mut caps),
-            discover_agy_usage_and_version(handle, &mut agy_quotas, &mut agy_version),
+            discover_agy_metadata(
+                handle,
+                &mut agy_quotas,
+                &mut agy_version,
+                &mut agy_orchestrator
+            ),
         );
         caps.quotas = agy_quotas;
         caps.cli_version = agy_version;
+        caps.orchestrator = agy_orchestrator;
     } else {
         discover_remote_commands_and_skills(handle, agent_kind, cwd, &mut caps).await;
     }
     Ok(caps)
 }
 
-async fn discover_agy_usage_and_version(
+async fn discover_agy_metadata(
     handle: &Handle<ClientHandler>,
     quotas: &mut Vec<QuotaBucket>,
     cli_version: &mut String,
+    orchestrator: &mut OrchestratorConfig,
 ) {
     let prefix = crate::daemon::daemon_path_prefix();
     let usage_cmd = format!("{prefix} && agy usage --json 2>/dev/null");
     let version_cmd = format!("{prefix} && agy --version 2>/dev/null");
-    let (usage_res, version_res) = tokio::join!(
+    let settings_cmd = r#"cat "$HOME/.gemini/antigravity-cli/settings.json" 2>/dev/null"#;
+    let (usage_res, version_res, settings_res) = tokio::join!(
         exec_on_handle(handle, &usage_cmd, Duration::from_secs(12)),
         exec_on_handle(handle, &version_cmd, Duration::from_secs(4)),
+        exec_on_handle(handle, settings_cmd, Duration::from_secs(3)),
     );
     if let Ok(raw) = usage_res {
         *quotas = parse_agy_usage_json(&raw);
@@ -150,6 +160,12 @@ async fn discover_agy_usage_and_version(
     if let Ok(raw) = version_res {
         *cli_version = parse_agy_version_output(&raw);
     }
+    if let Ok(raw) = settings_res {
+        parse_agy_orchestrator_settings_json(&raw, orchestrator);
+    }
+    orchestrator.supports_role_config = agy_version_supports_orchestrator_roles(cli_version)
+        || !orchestrator.planner.is_empty()
+        || !orchestrator.executor.is_empty();
 }
 
 pub fn parse_agy_version_output(raw: &str) -> String {
@@ -247,12 +263,176 @@ fn format_usage_reset_time(raw: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+pub fn agy_version_supports_orchestrator_roles(version: &str) -> bool {
+    parse_semver_triplet(version).is_some_and(|triplet| triplet >= (1, 5, 14))
+}
+
+fn normalize_effort_token(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "low" | "minimal" => "low".to_owned(),
+        "medium" | "med" => "medium".to_owned(),
+        "high" => "high".to_owned(),
+        "xhigh" | "extra_high" | "extra-high" => "xhigh".to_owned(),
+        "max" => "max".to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn extract_orchestrator_role_value(val: &Value) -> String {
+    if let Some(s) = val.as_str() {
+        return s.trim().to_owned();
+    }
+    if let Some(obj) = val.as_object() {
+        let model = obj
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        if model.is_empty() {
+            return String::new();
+        }
+        let effort = obj
+            .get("effort")
+            .and_then(Value::as_str)
+            .map(normalize_effort_token)
+            .unwrap_or_default();
+        if effort.is_empty()
+            || model.to_ascii_lowercase().ends_with(&format!("-{effort}"))
+            || model.to_ascii_lowercase().ends_with(&format!("({effort})"))
+        {
+            return model.to_owned();
+        }
+        return format!("{model}-{effort}");
+    }
+    String::new()
+}
+
+pub fn parse_agy_orchestrator_settings_json(raw: &str, orchestrator: &mut OrchestratorConfig) {
+    let Ok(val) = serde_json::from_str::<Value>(raw.trim()) else {
+        return;
+    };
+    if let Some(orch) = val.get("orchestrator").and_then(Value::as_object) {
+        if let Some(p) = orch.get("planner") {
+            orchestrator.planner = extract_orchestrator_role_value(p);
+        }
+        if let Some(e) = orch.get("executor") {
+            orchestrator.executor = extract_orchestrator_role_value(e);
+        }
+    }
+}
+
+fn sanitize_orchestrator_model_arg(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Model identifier cannot be empty".to_owned());
+    }
+    if trimmed.len() > 160 {
+        return Err("Model identifier is too long".to_owned());
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("Model identifier contains control characters".to_owned());
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub fn build_update_agy_orchestrator_script(
+    planner: &str,
+    executor: &str,
+) -> Result<String, String> {
+    let p = sanitize_orchestrator_model_arg(planner)?;
+    let e = sanitize_orchestrator_model_arg(executor)?;
+    let q_planner = shell_quote(&p);
+    let q_executor = shell_quote(&e);
+    Ok(format!(
+        r#"python3 - {q_planner} {q_executor} <<'PY'
+import json, os, stat, sys
+
+planner = sys.argv[1].strip()
+executor = sys.argv[2].strip()
+cfg_dir = os.path.expanduser("~/.gemini/antigravity-cli")
+cfg_path = os.path.join(cfg_dir, "settings.json")
+os.makedirs(cfg_dir, exist_ok=True)
+
+data = {{}}
+mode = 0o600
+if os.path.exists(cfg_path):
+    try:
+        mode = stat.S_IMODE(os.stat(cfg_path).st_mode)
+    except OSError:
+        pass
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        raw = f.read().strip()
+    if raw:
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            sys.stderr.write("settings.json root is not a JSON object\n")
+            sys.exit(2)
+        data = parsed
+
+orch = data.get("orchestrator")
+if not isinstance(orch, dict):
+    orch = {{}}
+orch["planner"] = planner
+orch["executor"] = executor
+data["orchestrator"] = orch
+
+tmp_path = f"{{cfg_path}}.termkite.{{os.getpid()}}.tmp"
+fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump(data, out, indent=2, ensure_ascii=False)
+        out.write("\n")
+        out.flush()
+        os.fsync(out.fileno())
+    try:
+        os.chmod(tmp_path, mode)
+    except OSError:
+        pass
+    os.replace(tmp_path, cfg_path)
+except Exception:
+    try:
+        os.unlink(tmp_path)
+    except OSError:
+        pass
+    raise
+
+print(f"TK_OK\t{{planner}}\t{{executor}}")
+PY"#
+    ))
+}
+
+pub fn parse_update_agy_orchestrator_output(raw: &str) -> Result<OrchestratorConfig, String> {
+    for line in raw.lines().rev() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("TK_OK\t") {
+            let mut parts = rest.splitn(2, '\t');
+            let planner = parts.next().unwrap_or_default().trim().to_owned();
+            let executor = parts.next().unwrap_or_default().trim().to_owned();
+            return Ok(OrchestratorConfig {
+                planner,
+                executor,
+                supports_role_config: true,
+            });
+        }
+    }
+    let detail = raw.trim();
+    if detail.is_empty() {
+        Err("Failed to update ~/.gemini/antigravity-cli/settings.json".to_owned())
+    } else {
+        Err(format!(
+            "Failed to update Agy orchestrator settings: {detail}"
+        ))
+    }
+}
+
 pub async fn update_agy_orchestrator_config(
-    _: &Handle<ClientHandler>,
-    _: &str,
-    _: &str,
+    handle: &Handle<ClientHandler>,
+    planner: &str,
+    executor: &str,
 ) -> Result<OrchestratorConfig, String> {
-    Err("This provider did not negotiate writable orchestrator settings".into())
+    let script = build_update_agy_orchestrator_script(planner, executor)?;
+    let out = exec_on_handle(handle, &script, Duration::from_secs(8)).await?;
+    parse_update_agy_orchestrator_output(&out)
 }
 
 async fn discover_remote_commands_and_skills(
@@ -717,6 +897,63 @@ mod tests {
         assert!(parse_agy_usage_json("Gemini 5h 99%").is_empty());
         assert_eq!(parse_agy_version_output("agy v1.5.30\n"), "1.5.30");
         assert_eq!(parse_agy_version_output("1.6.0\n"), "1.6.0");
+    }
+
+    #[test]
+    fn parses_agy_orchestrator_settings_and_update_output() {
+        assert!(!agy_version_supports_orchestrator_roles("1.5.13"));
+        assert!(agy_version_supports_orchestrator_roles("1.5.14"));
+        assert!(agy_version_supports_orchestrator_roles("1.6.0"));
+        assert!(!agy_version_supports_orchestrator_roles(""));
+
+        let mut orch = OrchestratorConfig::default();
+        parse_agy_orchestrator_settings_json(
+            r#"{
+                "orchestrator": {
+                    "planner": "Gemini Neon (XHigh)",
+                    "executor": "Gemini Hydrogen (Medium)"
+                }
+            }"#,
+            &mut orch,
+        );
+        assert_eq!(orch.planner, "Gemini Neon (XHigh)");
+        assert_eq!(orch.executor, "Gemini Hydrogen (Medium)");
+
+        let mut obj_orch = OrchestratorConfig::default();
+        parse_agy_orchestrator_settings_json(
+            r#"{
+                "orchestrator": {
+                    "planner": { "model": "gemini-4-neon", "effort": "xhigh" },
+                    "executor": { "model": "gemini-4-hydrogen-low", "effort": "low" }
+                }
+            }"#,
+            &mut obj_orch,
+        );
+        assert_eq!(obj_orch.planner, "gemini-4-neon-xhigh");
+        assert_eq!(obj_orch.executor, "gemini-4-hydrogen-low");
+
+        assert!(build_update_agy_orchestrator_script(
+            "Gemini Neon (High)",
+            "Gemini Hydrogen (Medium)"
+        )
+        .is_ok());
+        assert!(build_update_agy_orchestrator_script("", "Gemini Hydrogen (Medium)").is_err());
+        assert!(
+            build_update_agy_orchestrator_script("bad\nmodel", "Gemini Hydrogen (Medium)").is_err()
+        );
+
+        let parsed = parse_update_agy_orchestrator_output(
+            "TK_OK\tGemini Neon (XHigh)\tGemini Hydrogen (Medium)\n",
+        )
+        .expect("should parse ok marker");
+        assert_eq!(parsed.planner, "Gemini Neon (XHigh)");
+        assert_eq!(parsed.executor, "Gemini Hydrogen (Medium)");
+        assert!(parsed.supports_role_config);
+
+        assert!(
+            parse_update_agy_orchestrator_output("settings.json root is not a JSON object")
+                .is_err()
+        );
     }
 
     #[test]

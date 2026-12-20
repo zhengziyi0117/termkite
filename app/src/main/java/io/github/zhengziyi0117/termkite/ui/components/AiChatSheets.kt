@@ -89,6 +89,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -338,8 +340,17 @@ fun ModeControlSheet(
     val effectiveCurrentRaw = negotiatedModeOption?.currentValue?.takeIf { it.isNotBlank() } ?: currentPermissionMode
     val normMode = normalizePermissionModeKey(effectiveCurrentRaw)
     val isYoloNow = normMode == "yolo"
-    val (badgeIcon, _, _) = permissionModeShortBadge(normMode)
-    val (badge, desc, accent) = permissionModeDisplay(normMode)
+    val codex = AgentHarness.fromAgentKind(agentName) == AgentHarness.CODEX
+    val access = if (codex) CodexAccess.from(effectiveCurrentRaw) else null
+    val (badgeIcon, _, _) = if (codex) codexAccessBadge(effectiveCurrentRaw) else permissionModeShortBadge(normMode)
+    val (badge, desc, accent) = if (access != null) {
+        val applied = CodexAccess.from(currentPermissionMode)
+        val title = stringResource(access.title)
+        val detail = if (applied != null && applied != access) {
+            stringResource(R.string.codex_mode_pending, stringResource(applied.title), title)
+        } else stringResource(access.detail)
+        Triple(title, detail, if (access == CodexAccess.Full) cs.error else cs.primary)
+    } else permissionModeDisplay(normMode)
     val lower = agentName.lowercase()
 
     data class ModeChoiceRow(
@@ -352,6 +363,13 @@ fun ModeControlSheet(
     )
 
     fun buildNegotiatedRow(value: String, displayName: String): ModeChoiceRow {
+        if (codex) CodexAccess.from(value)?.let { mode ->
+            val full = mode == CodexAccess.Full
+            return ModeChoiceRow(value, mode.icon,
+                if (full) cs.errorContainer else cs.primaryContainer,
+                if (full) cs.onErrorContainer else cs.onPrimaryContainer,
+                localized.getString(mode.title), localized.getString(mode.detail))
+        }
         val key = normalizePermissionModeKey(value)
         val fallbackTitle = displayName.trim().ifBlank { value }
         return when (key) {
@@ -452,13 +470,13 @@ fun ModeControlSheet(
                         text = badge,
                         style = MaterialTheme.typography.titleMedium,
                         color = cs.onSurface,
-                        maxLines = 1,
+                        maxLines = if (codex) Int.MAX_VALUE else 1,
                     )
                     Text(
                         text = desc,
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = if (codex) Int.MAX_VALUE else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -472,6 +490,7 @@ fun ModeControlSheet(
                             (negotiatedModeOption.currentValue.isBlank() && normalizePermissionModeKey(choice.id) == normMode)
                         ExpressiveGroupedRow(
                             shape = groupedItemShape(idx, choices.size),
+                            modifier = Modifier.semantics { selected = active },
                             containerColor = if (active) cs.primaryContainer else cs.surfaceContainer,
                             onClick = {
                                 onDismiss()
@@ -495,7 +514,7 @@ fun ModeControlSheet(
                                         text = choice.title,
                                         style = MaterialTheme.typography.titleSmall,
                                         color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                        maxLines = 1,
+                                        maxLines = if (codex) Int.MAX_VALUE else 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     if (choice.subtitle.isNotBlank()) {
@@ -503,7 +522,7 @@ fun ModeControlSheet(
                                             text = choice.subtitle,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (active) cs.onPrimaryContainer.copy(alpha = 0.85f) else cs.onSurfaceVariant,
-                                            maxLines = 2,
+                                            maxLines = if (codex) Int.MAX_VALUE else 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
@@ -893,7 +912,9 @@ fun ChatContextSheet(
         else -> SemanticColors.Emerald
     }
     val resetCommand = HarnessCommandAdapter.primaryResetCommand(AgentHarness.fromAgentKind(agentName))
-    val (permBadge, _, _) = permissionModeDisplay(contextInfo.permissionMode)
+    val permBadge = if (source == "codex_app_server") {
+        CodexAccess.from(contextInfo.permissionMode)?.let { stringResource(it.title) } ?: contextInfo.permissionMode
+    } else permissionModeDisplay(contextInfo.permissionMode).first
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1409,6 +1430,7 @@ fun ModelPickerSheet(
     }
     val supportsAgyRoleEditor = isAgy &&
         orchestratorConfig.supportsRoleConfig &&
+        families.any { it.isOrchestrator } &&
         roleCandidates.plannerFamilies.isNotEmpty() &&
         roleCandidates.executorFamilies.isNotEmpty()
 

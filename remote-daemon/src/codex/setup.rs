@@ -67,6 +67,7 @@ pub fn launch_configured(
     let _ = thread::Builder::new()
         .name("termkite-codex-models".into())
         .spawn(move || {
+            discover_access(&peer);
             let Ok(v) = peer.call("model/list", json!({"includeHidden":false,"limit":32})) else {
                 return;
             };
@@ -81,7 +82,7 @@ pub fn launch_configured(
 }
 pub(super) fn configure(
     c: &Codex,
-    settings: Settings,
+    mut settings: Settings,
     resume: Option<&str>,
     continue_last: bool,
 ) -> Result<(), String> {
@@ -102,14 +103,8 @@ pub(super) fn configure(
         params["cwd"] = json!(core.cwd);
         core.call("thread/start", params)?
     };
-    if v.get("approvalPolicy")
-        .is_some_and(|x| x != "on-request" && x != "untrusted")
-        || v.get("approvalsReviewer").is_some_and(|x| x != "user")
-        || v.get("sandbox")
-            .is_some_and(|x| !matches!(x["type"].as_str(), Some("workspaceWrite" | "readOnly")))
-        || settings.mode == "plan"
-            && v.pointer("/sandbox/type").and_then(Value::as_str) != Some("readOnly")
-        || v["cwd"].as_str().is_some_and(|actual| actual != core.cwd)
+    let mut access = access::Access::startup(&v, &mut settings)?;
+    if v["cwd"].as_str().is_some_and(|actual| actual != core.cwd)
         || v.pointer("/thread/cwd")
             .and_then(Value::as_str)
             .is_some_and(|actual| actual != core.cwd)
@@ -138,11 +133,11 @@ pub(super) fn configure(
     if !s.thread.is_empty() {
         core.sink.emit(Event::Reset);
     }
-    s.restore_sandbox = false;
+    access.requirements = s.access.requirements.take();
+    s.access = access;
     s.thread = id.into();
     s.reservation = Some(reserve);
     s.settings = settings;
-    s.startup_sandbox = v["sandbox"].as_object().map(|_| v["sandbox"].clone());
     let mut context = s.settings.context();
     context["session_id"] = json!(id);
     context["cwd"] = json!(core.cwd);
@@ -183,4 +178,21 @@ pub(super) fn configure(
         core.sink.emit(Event::HistoryMessage(msg));
     }
     Ok(())
+}
+
+pub(super) fn discover_access(peer: &Core) {
+    let Ok(v) = peer.call("configRequirements/read", Value::Null) else {
+        return;
+    };
+    let Some(req) = v
+        .get("requirements")
+        .filter(|r| r.is_object() || r.is_null())
+    else {
+        return;
+    };
+    let mut s = peer.st.lock().unwrap();
+    if !s.closed {
+        s.access.requirements = Some(req.clone());
+        peer.sink.emit(Event::Context(settings::view(&s)));
+    }
 }

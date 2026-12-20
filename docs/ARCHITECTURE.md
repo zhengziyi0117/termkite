@@ -41,7 +41,8 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 2. [Android 部署端](../core/src/daemon/deployment.rs) 按 OS/CPU 从受信 APK 内选包。用户在 AI 工作区主动刷新时，经 SSH 传入二进制，[原子安装](../core/src/daemon/deploy.sh)前核对 SHA-256。旧 Python v7 的二进制、socket 和会话不会被修改。常驻服务只使用私有 Unix socket，通过 `--health` 核验实例与 wire 版本，不开 TCP 端口。
 3. [服务](../remote-daemon/src/state.rs) 通过 JSON-RPC 处理会话操作，按 `target_id` 路由到对应适配器。订阅按序号重放近期事件，流式正文与思考增量可走轻量 `text_delta` 并由 Rust 在 [live_cache.rs](../core/src/daemon/live_cache.rs) 原地合并面板与快照（分段、工具切换或淘汰时自动回退整份快照）。Android 仅在前台读取当前对话的新版 [本地快照](../app/src/main/java/io/github/zhengziyi0117/termkite/data/ChatSnapshotRefresh.kt)，低频请求用于恢复缺失的状态。工具进度与 Agent 通过协议发来的思考片段各自更新。进程退出后内存快照消失。
 4. [公共会话](../remote-daemon/src/session.rs) 统一消息、工具、用量、提问和审批数据，并通过 [后台活动追踪](../remote-daemon/src/activities/mod.rs) 从协议工具事件与系统通知提取 subagent / swarm / workflow / 定时任务与后台命令写入 `activities`。各适配器分别处理 [ACP](../remote-daemon/src/provider.rs)、[Codex](../remote-daemon/src/codex.rs) 和 [Claude](../remote-daemon/src/claude.rs)。自动续接必须限定在指定目录，禁止跨项目猜测。打开项目终端会新建 SSH 标签页。
-5. 审批只接受当前请求的一次性 ID。并发工具请求按顺序呈现，提交前原子认领，10 分钟后拒绝或取消。ACP 只选明确匹配的 `allow_once` 或 `reject_once`。未知、重复或永久选项不能替代单次选择。Codex 权限配置请求暂时返回空授权，命令和文件变更走单次审批。
+5. 审批只接受当前请求的一次性 ID。并发工具请求按顺序呈现，提交前原子认领，10 分钟后拒绝或取消。ACP 只选明确匹配的 `allow_once` 或 `reject_once`。未知、重复或永久选项不能替代单次选择。Codex 命令和文件变更走单次审批。[额外权限审批](../remote-daemon/src/codex/permissions.rs) 只接受可完整展示的联网及绝对路径读写请求。原始授权范围保留在 Daemon，允许时仅返回本轮授权，未知范围、拒绝和过期返回空授权。
+6. [Codex 权限策略](../remote-daemon/src/codex/access.rs) 从启动回执保留工作区沙箱与审批策略，结合 `configRequirements/read` 生成可选模式。Android 的 [权限显示与确认](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/CodexAccess.kt) 将 Full Access 绑定当前连接、目标和原生 thread。模式选择写入 `session_options`，下一次 `turn/start` 同时设置审批和沙箱，成功应答后更新 `permission_mode`，收到同一 thread 的 `thread/settings/updated` 时按原生状态校正。重置不继承 Full Access。
 
 ### 当前开发版的通用 ACP
 

@@ -414,6 +414,7 @@ pub(crate) async fn send_input(
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     );
+    let started = Instant::now();
     let value: Value = daemon_rpc(
         handle,
         ensured_flag,
@@ -435,7 +436,9 @@ pub(crate) async fn send_input(
             .unwrap_or("当前工具没有确认这项设置");
         return Err(message.to_owned());
     }
-    live_cache.lock().invalidate_snapshot(target_id);
+    live_cache
+        .lock()
+        .invalidate_snapshot_if_older_than(target_id, started);
     Ok(())
 }
 
@@ -445,6 +448,7 @@ pub(crate) async fn cancel_turn(
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
 ) -> Result<(), String> {
+    let started = Instant::now();
     let _: Value = daemon_rpc(
         handle,
         ensured_flag,
@@ -453,7 +457,9 @@ pub(crate) async fn cancel_turn(
         Duration::from_secs(8),
     )
     .await?;
-    live_cache.lock().invalidate_snapshot(target_id);
+    live_cache
+        .lock()
+        .invalidate_snapshot_if_older_than(target_id, started);
     Ok(())
 }
 
@@ -491,6 +497,7 @@ pub(crate) async fn respond_approval(
     if target_id.is_empty() || request_id.is_empty() {
         return Err("Missing approval target or request ID".into());
     }
+    let started = Instant::now();
     let res: ApprovalDecisionResult = daemon_rpc(
         handle,
         ensured_flag,
@@ -504,7 +511,9 @@ pub(crate) async fn respond_approval(
         Duration::from_secs(10),
     )
     .await?;
-    live_cache.lock().invalidate_snapshot(target_id);
+    live_cache
+        .lock()
+        .invalidate_snapshot_if_older_than(target_id, started);
     Ok(res)
 }
 

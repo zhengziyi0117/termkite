@@ -257,4 +257,50 @@ class ModelCatalogGrouperTest {
         assertEquals("grok", ModelCatalogGrouper.cursorCatalogGroup("grok-4.7", "Grok 4.7"))
         assertEquals("composer", ModelCatalogGrouper.cursorCatalogGroup("composer-2.5", "Composer 2.5"))
     }
+
+    @Test
+    fun resolvesAgyAcpSpacedModelIdsForOrchestratorRolesAndEfforts() {
+        val acpChoices = listOf(
+            ModelOption("Gemini Neon (Low)", "Gemini Neon (Low)", "", "Gemini Neon (Low)"),
+            ModelOption("Gemini Neon (Medium)", "Gemini Neon (Medium)", "", "Gemini Neon (Medium)"),
+            ModelOption("Gemini Neon (High)", "Gemini Neon (High)", "", "Gemini Neon (High)"),
+            ModelOption("Gemini Neon (XHigh)", "Gemini Neon (XHigh)", "", "Gemini Neon (XHigh)"),
+            ModelOption("Gemini Carbon (Medium)", "Gemini Carbon (Medium)", "", "Gemini Carbon (Medium)"),
+            ModelOption("Gemini Carbon (High)", "Gemini Carbon (High)", "", "Gemini Carbon (High)"),
+            ModelOption("Gemini Helium (High)", "Gemini Helium (High)", "", "Gemini Helium (High)"),
+            ModelOption("Gemini Hydrogen (Medium)", "Gemini Hydrogen (Medium)", "", "Gemini Hydrogen (Medium)"),
+            ModelOption("Gemini Hydrogen (High)", "Gemini Hydrogen (High)", "", "Gemini Hydrogen (High)"),
+            ModelOption("Orchestrator (Neon)", "Orchestrator (Neon)", "", "Orchestrator (Neon)"),
+            ModelOption("Orchestrator (Carbon)", "Orchestrator (Carbon)", "", "Orchestrator (Carbon)"),
+        )
+        val families = ModelCatalogGrouper.groupModels(acpChoices, "agy")
+        val orchFamily = families.first { it.isOrchestrator }
+
+        val resolved = ModelCatalogGrouper.resolveOrchestratorRoles(
+            families = families,
+            configuredPlanner = "gemini-4-neon-xhigh",
+            configuredExecutor = "gemini-4-hydrogen-medium",
+        )
+        assertEquals(listOf("gemini-neon", "gemini-carbon"), resolved.plannerFamilies.map { it.familyKey })
+        assertEquals(listOf("gemini-hydrogen", "gemini-neon", "gemini-helium"), resolved.executorFamilies.map { it.familyKey })
+        assertEquals("Gemini Neon (XHigh)", resolved.activePlanner?.id)
+        assertEquals("Gemini Hydrogen (Medium)", resolved.activeExecutor?.id)
+
+        val (cmd, label) = ModelCatalogGrouper.resolveOrchestratorCommand(
+            orchestratorFamily = orchFamily,
+            plannerOption = resolved.activePlanner,
+            executorOption = resolved.activeExecutor,
+        )
+        assertEquals("/model Orchestrator (Neon)", cmd)
+        assertEquals("Orchestrator (Neon)", label)
+        assertEquals(
+            "Orchestrator · Neon",
+            ModelCatalogGrouper.formatCompactHeaderModel(
+                activeModel = "Orchestrator (Neon)",
+                activeEffort = "",
+                fastMode = false,
+                orchestratorPlanner = "Gemini Neon (XHigh)",
+            ),
+        )
+    }
 }

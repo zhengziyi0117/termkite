@@ -149,6 +149,8 @@ for line in sys.stdin:
     elif kind == "codex":
         if method == "initialize":
             ans(i, {"userAgent": "termkite-ci"})
+        elif method == "configRequirements/read":
+            ans(i, {"requirements": None})
         elif method == "thread/start":
             ans(
                 i,
@@ -156,6 +158,7 @@ for line in sys.stdin:
                     "thread": {"id": "thread-fixture", "cwd": os.getcwd()},
                     "model": "test",
                     "modelProvider": "test",
+                    "approvalPolicy":"on-request", "approvalsReviewer":"user", "sandbox":{"type":"workspaceWrite"},
                 },
             )
         elif method == "turn/start":

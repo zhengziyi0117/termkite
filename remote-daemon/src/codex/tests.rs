@@ -263,8 +263,12 @@ fn reset_starts_a_new_native_thread_only_while_idle() {
     let c = history_peer("reset");
     configure(&c, Settings::new("", "default").unwrap(), None, false).unwrap();
     assert_eq!(c.0.st.lock().unwrap().thread, "new-1");
+    setup::discover_access(&c.0);
+    c.control("/mode", "full new-1").unwrap();
     c.control("/reset", "").unwrap();
     assert_eq!(c.0.st.lock().unwrap().thread, "new-2");
+    assert_eq!(c.0.st.lock().unwrap().settings.mode, "default");
+    assert!(c.control("/mode", "full new-1").is_err());
     c.0.st.lock().unwrap().turn = Turn::Active("fixture".into());
     assert!(c.control("/new", "").is_err());
     let trace = c.0.call("test/methods", json!({})).unwrap();
@@ -308,4 +312,157 @@ fn input_questions_are_not_approvals_and_native_response_is_one_shot() {
         json!({"id":"expired","result":{"answers":{}}})
     );
     assert!(cx.answer(&k, Some(&json!({"q":["one"]}))).is_err());
+}
+
+fn workspace(cx: &Codex, requirements: Value) {
+    let mut s = cx.0.st.lock().unwrap();
+    s.settings = Settings::new("", "default").unwrap();
+    s.access = access::Access::startup(
+        &json!({
+            "approvalPolicy":"on-request","approvalsReviewer":"user",
+            "sandbox":{"type":"workspaceWrite","writableRoots":["/work"],"networkAccess":false}
+        }),
+        &mut s.settings,
+    )
+    .unwrap();
+    s.access.requirements = Some(requirements);
+}
+
+#[test]
+fn full_is_confirmed_per_thread_and_both_policies_are_restored() {
+    let (cx, mut out) = fixture(Turn::Idle);
+    workspace(&cx, Value::Null);
+    for bad in ["full", "full thread-b", "yolo", "never"] {
+        assert!(cx.control("/mode", bad).is_err());
+    }
+    assert!(Settings::new("", "full").is_err());
+    for (mode, approval, kind) in [
+        ("full thread-a", "never", "dangerFullAccess"),
+        ("auto", "never", "workspaceWrite"),
+        ("read-only", "on-request", "readOnly"),
+        ("default", "on-request", "workspaceWrite"),
+    ] {
+        cx.control("/mode", mode).unwrap();
+        let v = settings::view(&cx.0.st.lock().unwrap());
+        assert_ne!(
+            v["permission_mode"],
+            v["session_options"][0]["current_value"]
+        );
+        cx.prompt("test").unwrap();
+        let req = read(&mut out);
+        assert_eq!(req["params"]["approvalPolicy"], approval);
+        let sandbox = &req["params"]["sandboxPolicy"];
+        assert_eq!(sandbox["type"], kind);
+        if kind == "workspaceWrite" {
+            assert_eq!(sandbox["writableRoots"], json!(["/work"]));
+        }
+        assert!(cx.control("/mode", "full thread-a").is_err());
+        cx.0.receive(json!({"id":req["id"],"result":{"turn":{"id":"t"}}}))
+            .unwrap();
+        let v = settings::view(&cx.0.st.lock().unwrap());
+        assert_eq!(
+            v["permission_mode"],
+            v["session_options"][0]["current_value"]
+        );
+        cx.0.receive(json!({"method":"turn/completed","params":{"threadId":"thread-a","turn":{"id":"t","status":"completed"}}})).unwrap();
+    }
+}
+
+#[test]
+fn managed_or_unknown_access_cannot_enable_full() {
+    let (cx, _) = fixture(Turn::Idle);
+    for req in [
+        json!({"allowedApprovalPolicies":["on-request"]}),
+        json!({"allowedSandboxModes":["workspace-write"]}),
+        json!({"allowedPermissionProfiles":{":workspace":true,":danger-full-access":false}}),
+    ] {
+        workspace(&cx, req);
+        assert!(cx.control("/mode", "full thread-a").is_err());
+        assert!(!cx.0.st.lock().unwrap().access.modes().contains(&"full"));
+    }
+    workspace(&cx, Value::Null);
+    cx.0.st.lock().unwrap().access.requirements = None;
+    assert!(cx.control("/mode", "full thread-a").is_err());
+    let mut settings = Settings::new("", "default").unwrap();
+    for sandbox in ["dangerFullAccess", "externalSandbox"] {
+        assert!(access::Access::startup(&json!({"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":sandbox}}), &mut settings).is_err());
+    }
+}
+
+#[test]
+fn rejected_escalation_and_actual_settings_update_the_visible_mode() {
+    let (cx, mut out) = fixture(Turn::Idle);
+    workspace(&cx, Value::Null);
+    cx.control("/mode", "full thread-a").unwrap();
+    cx.prompt("test").unwrap();
+    let req = read(&mut out);
+    cx.0.receive(json!({"id":req["id"],"error":{"code":-32602}}))
+        .unwrap();
+    assert_eq!(cx.0.st.lock().unwrap().settings.mode, "default");
+    let notify = |id: &str| json!({"method":"thread/settings/updated","params":{"threadId":id,"threadSettings":{"approvalsReviewer":"user","approvalPolicy":"on-request","sandboxPolicy":{"type":"readOnly"}}}});
+    cx.0.receive(notify("other")).unwrap();
+    assert_eq!(cx.0.st.lock().unwrap().access.applied, "default");
+    cx.0.receive(notify("thread-a")).unwrap();
+    assert_eq!(cx.0.st.lock().unwrap().access.applied, "read-only");
+}
+
+#[test]
+fn permission_profile_never_outlives_the_native_request_or_turn() {
+    let (cx, mut out) = fixture(Turn::Active("t".into()));
+    let profile = json!({"network":{"enabled":true},"fileSystem":{"entries":[{"path":{"type":"path","path":"/work/a"},"access":"write"}],"read":["/work/b"]}});
+    let request = |id: &str| json!({"method":"item/permissions/requestApproval","id":id,"params":{"threadId":"thread-a","turnId":"t","itemId":"i","cwd":"/work","permissions":profile}});
+    for id in ["yes", "no", "expired"] {
+        cx.0.receive(request(id)).unwrap();
+        let k = key(&cx);
+        assert!(cx.answer(&k, None).is_err());
+        if id == "expired" {
+            cx.0.st.lock().unwrap().pending.get_mut(&k).unwrap().until = Instant::now();
+            cx.tick();
+        } else {
+            cx.respond(&k, id == "yes").unwrap();
+        }
+        assert!(cx.respond(&k, true).is_err());
+        let response = read(&mut out);
+        assert_eq!(response["result"]["scope"], "turn");
+        assert_eq!(
+            response["result"]["permissions"],
+            if id == "yes" {
+                profile.clone()
+            } else {
+                json!({})
+            }
+        );
+    }
+    for (k, v) in [
+        ("threadId", json!("other")),
+        ("turnId", json!("old")),
+        (
+            "permissions",
+            json!({"network":{"enabled":true},"unknown":true}),
+        ),
+        ("permissions", json!({"fileSystem":{"write":["relative"]}})),
+        (
+            "permissions",
+            json!({"fileSystem":{"entries":[{"access":"write","path":{"type":"special","value":{"kind":"root"}}}]}}),
+        ),
+    ] {
+        let mut m = request("other");
+        m["params"][k] = v;
+        cx.0.receive(m).unwrap();
+        assert_eq!(
+            read(&mut out)["result"],
+            json!({"permissions":{},"scope":"turn"})
+        );
+        assert!(cx.0.st.lock().unwrap().pending.is_empty());
+    }
+}
+
+#[test]
+fn current_subagent_events_share_child_identity() {
+    let (_,spawn)=wire::tool("item/completed",&json!({"type":"collabAgentToolCall","id":"s","tool":"spawnAgent","receiverThreadIds":["child"]})).unwrap();
+    let (_,done)=wire::tool("item/completed",&json!({"type":"subAgentActivity","id":"d","kind":"completed","agentThreadId":"child","agentPath":"worker"})).unwrap();
+    let (spawn, done) = (spawn.unwrap(), done.unwrap());
+    assert_eq!(spawn.call_id, done.call_id);
+    assert_eq!(spawn.status, "running");
+    assert_eq!(done.status, "done");
 }

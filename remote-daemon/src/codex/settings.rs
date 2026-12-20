@@ -23,7 +23,7 @@ impl Settings {
         self.mode = match m {
             "" | "default" => "default",
             "auto" => "auto",
-            "plan" => "plan",
+            "plan" | "read-only" => "read-only",
             _ => return Err("unsupported Codex mode".into()),
         }
         .into();
@@ -69,7 +69,11 @@ impl Settings {
         Ok(())
     }
     pub fn startup(&self) -> Value {
-        let mut p = json!({"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":if self.mode=="plan"{"read-only"}else{"workspace-write"}});
+        let mut p = json!({
+            "approvalPolicy": if self.mode == "auto" { "never" } else { "on-request" },
+            "approvalsReviewer": "user",
+            "sandbox": if self.mode == "read-only" { "read-only" } else { "workspace-write" }
+        });
         if let Some(id) = &self.model {
             p["model"] = json!(id);
         }
@@ -86,7 +90,7 @@ impl Settings {
         if let Some(v) = &self.tier {
             p["serviceTier"] = json!(v);
         }
-        if self.mode == "plan" {
+        if self.mode == "read-only" {
             p["sandboxPolicy"] = json!({"type":"readOnly","networkAccess":false});
         }
         p
@@ -217,13 +221,8 @@ pub(super) fn view(s: &super::State) -> Value {
     for (k, v) in s.settings.context().as_object().unwrap() {
         c[k] = v.clone();
     }
-    let can_restore =
-        s.startup_sandbox.as_ref().and_then(|v| v["type"].as_str()) == Some("workspaceWrite");
-    let modes = if s.settings.mode == "plan" && !can_restore {
-        vec!["plan"]
-    } else {
-        vec!["default", "auto", "plan"]
-    };
+    let modes = s.access.modes();
+    c["permission_mode"] = json!(s.access.applied);
     let mut opts = vec![option(
         "mode",
         "Permission mode",

@@ -131,6 +131,7 @@ impl Core {
                 turn,
                 until: Instant::now() + ttl,
                 question: Some(q),
+                profile: None,
             },
         );
         self.sink.emit(Event::Question(dto));

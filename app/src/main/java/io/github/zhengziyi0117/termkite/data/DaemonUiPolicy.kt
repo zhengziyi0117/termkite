@@ -34,6 +34,15 @@ internal object DaemonUiPolicy {
         return context.copy(modelChoices = models, sessionOptions = options)
     }
 
+    fun fullAccessCommand(target: String, thread: String, live: AiChatSnapshotDto?): String? {
+        if (target.isBlank() || live?.targetId != target || live.source != "codex_app_server" ||
+            live.context.sessionId != thread || !Regex("[A-Za-z0-9_-]{1,256}").matches(thread) ||
+            live.status !in setOf("idle", "done", "error") || live.pendingApproval != null || live.pendingQuestion != null
+        ) return null
+        val mode = picker(live.context).sessionOptions.singleOrNull { it.id == "mode" } ?: return null
+        return "/mode full $thread".takeIf { mode.choices.any { it.value == "full" } }
+    }
+
     fun permitsControl(raw: String, controls: List<String>): Boolean {
         val head = raw.trimStart().takeWhile { !it.isWhitespace() }.lowercase()
         return when (head) {

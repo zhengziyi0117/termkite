@@ -177,6 +177,9 @@ import io.github.zhengziyi0117.termkite.ui.components.ImagePreviewRequest
 import io.github.zhengziyi0117.termkite.ui.components.LiveContextQuotaGauge
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
+import io.github.zhengziyi0117.termkite.ui.components.CodexFullAccessDialog
+import io.github.zhengziyi0117.termkite.ui.components.codexAccessBadge
+import io.github.zhengziyi0117.termkite.ui.components.ModelOption
 import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ApprovalCard
 import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
@@ -858,6 +861,10 @@ private fun AiChatView(
     val liveContext = verifiedSnapshot?.takeIf { isConnected && it.targetId == item.id }?.context ?: ChatContextInfoDto()
     val pickerContext = remember(liveContext) { DaemonUiPolicy.picker(liveContext) }
     val controls = liveContext.supportedControls
+    var confirmFull by remember(memKey, liveContext.sessionId, isConnected, resettingSession) { mutableStateOf(false) }
+    val fullCommand = if (isConnected && !resettingSession) {
+        DaemonUiPolicy.fullAccessCommand(item.id, liveContext.sessionId, verifiedSnapshot)
+    } else null
     val canPickModel = pickerContext.modelChoices.isNotEmpty()
     val canPickOptions = pickerContext.sessionOptions.isNotEmpty()
     val effectiveCwd = contextInfo.cwd.ifBlank { item.cwd }
@@ -890,7 +897,8 @@ private fun AiChatView(
         else -> optimisticFastMode ?: (contextInfo.fastMode || capabilities?.fastMode == true)
     }
     val cursorContextSize = contextInfo.sessionOptions.firstOrNull { it.id == "context" }?.currentValue.orEmpty()
-    val displayModelSource = contextInfo.modelLabel.ifBlank { activeModel }
+    val displayModelSource = optimisticModelLabel?.takeIf { it.isNotBlank() }
+        ?: contextInfo.modelLabel.ifBlank { activeModel }
     val modelSummary = when {
         codexModel != null -> codexModel.summary()
         harness == AgentHarness.ACP -> displayModelSource
@@ -934,6 +942,8 @@ private fun AiChatView(
         verifiedSnapshot = snap
         appliedRevision = snap.cacheRevision
         val prevModel = chatSnapshot?.context?.model.orEmpty()
+        val prevEffort = chatSnapshot?.context?.reasoningEffort.orEmpty()
+        val prevFast = chatSnapshot?.context?.fastMode
         val prevMsgCount = chatSnapshot?.messages?.size ?: 0
         chatSnapshot = snap
         sessionManager.rememberChatSnapshot(session.hostId, session.sessionId, snap)
@@ -941,10 +951,17 @@ private fun AiChatView(
             resetClearedItemMeta = false
         }
         val nextModel = snap.context.model
+        val nextEffort = snap.context.reasoningEffort.orEmpty()
         val lastRole = snap.messages.lastOrNull()?.role.orEmpty()
         val assistantArrived = snap.messages.size > prevMsgCount && lastRole.equals("assistant", ignoreCase = true)
         if (nextModel.isNotBlank() && (nextModel != prevModel || assistantArrived)) {
             optimisticModelLabel = null
+            optimisticEffort = null
+        } else if (nextEffort.isNotBlank() && nextEffort != prevEffort) {
+            optimisticEffort = null
+        }
+        if (prevFast != null && snap.context.fastMode != prevFast) {
+            optimisticFastMode = null
         }
         sessionManager.reconcileOutgoingMessages(session.sessionId, item.id, snap.messages)
     }
@@ -1007,45 +1024,51 @@ private fun AiChatView(
         rawText: String,
         fromMenuClick: Boolean = false,
         displayModelOverride: String? = null,
+        successFeedbackOverride: String? = null,
     ) {
         if (!DaemonUiPolicy.permitsControl(rawText, controls)) {
             commandFeedback = localized.getString(R.string.daemon_control_unavailable)
             return
         }
+        fun clearSubmittedDraft() {
+            if (HarnessCommandAdapter.shouldClearComposerDraft(composerText, rawText, fromMenuClick)) {
+                sessionManager.updateChatDraft(session.hostId, item.id, "")
+            }
+        }
         val nativeAcpControl = chatSnapshot?.source == "acp_daemon" &&
             rawText.trimStart().substringBefore(' ') in setOf("/model", "/mode", "/option")
         when (val action = HarnessCommandAdapter.resolve(if (nativeAcpControl) AgentHarness.ACP else harness, rawText, fromMenuClick = fromMenuClick)) {
             is HarnessCommandAction.OpenContextAndUsage -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 showContextSheet = true
                 if (action.refreshLive) refreshCapabilities(force = true)
             }
             HarnessCommandAction.OpenModelPicker -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 showModelSheet = true
             }
             HarnessCommandAction.OpenEffortPicker -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 showEffortSheet = true
             }
             HarnessCommandAction.OpenModeAndPermissions -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 showModeSheet = true
             }
             HarnessCommandAction.OpenGitDiff -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 showGitDiffSheet = true
             }
             HarnessCommandAction.OpenResumeHistory -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 showResumeSheet = true
             }
             is HarnessCommandAction.OpenSkillsAndCommands -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 showSlashSheet = true
             }
             is HarnessCommandAction.OpenHarnessInfo -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 activeHarnessInfo = action.kind
             }
             HarnessCommandAction.InvalidCodexSetting -> {
@@ -1056,7 +1079,7 @@ private fun AiChatView(
                     commandFeedback = if (changingCodexModel) localized.getString(R.string.ai_waiting_for_codex_to_confirm) else localized.getString(R.string.ai_disconnected_settings_were_not_sent)
                     return
                 }
-                if (composerText.trim() == rawText.trim()) sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 changingCodexModel = true
                 commandFeedback = localized.getString(R.string.ai_waiting_for_codex_to_confirm)
                 val sent = sessionManager.sendCodexModelChange(session.sessionId, item.id, action)
@@ -1074,7 +1097,7 @@ private fun AiChatView(
                 }
             }
             is HarnessCommandAction.SwitchModelSilent -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 val shown = displayModelOverride?.takeIf { it.isNotBlank() } ?: action.displayModel
                 val rawTarget = action.commandToSend.removePrefix("/model ").trim()
                 optimisticModelLabel = shown
@@ -1091,12 +1114,13 @@ private fun AiChatView(
                     action.commandToSend,
                     showOptimistic = false,
                     pendingFeedback = localized.getString(R.string.ai_switching_model),
-                    successFeedback = localized.getString(R.string.ai_model_switched_to, shown),
+                    successFeedback = successFeedbackOverride
+                        ?: localized.getString(R.string.ai_model_switched_to, shown),
                     onFailed = { optimisticModelLabel = null },
                 )
             }
             is HarnessCommandAction.SwitchEffortSilent -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 val previousEffort = optimisticEffort
                 optimisticEffort = action.effort
                 dispatchPrompt(
@@ -1108,7 +1132,7 @@ private fun AiChatView(
                 )
             }
             is HarnessCommandAction.ToggleFastModeSilent -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 val previousFast = optimisticFastMode
                 optimisticFastMode = action.explicitEnabled ?: !activeFastMode
                 dispatchPrompt(
@@ -1120,8 +1144,21 @@ private fun AiChatView(
                 )
             }
             is HarnessCommandAction.RunSilentControl -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
                 val head = action.commandToSend.trim().substringBefore(' ').lowercase()
+                if (harness == AgentHarness.CODEX && head == "/mode") {
+                    val mode = action.commandToSend.substringAfter(' ')
+                    if (mode == "full" && fullCommand != null) {
+                        confirmFull = true
+                    } else if (mode !in setOf("default", "read-only", "plan", "auto")) {
+                        commandFeedback = localized.getString(R.string.daemon_control_unavailable)
+                    } else {
+                        clearSubmittedDraft()
+                        dispatchPrompt(action.commandToSend, false, localized.getString(R.string.ai_updating),
+                            localized.getString(R.string.codex_mode_next))
+                    }
+                    return
+                }
+                clearSubmittedDraft()
                 if (head == "/mode" || head == "/option" || head == "/fast") {
                     dispatchPrompt(
                         action.commandToSend,
@@ -1162,9 +1199,7 @@ private fun AiChatView(
                     commandFeedback = guard.message
                     return
                 }
-                if (composerText.trim() == rawText.trim()) {
-                    sessionManager.updateChatDraft(session.hostId, item.id, "")
-                }
+                clearSubmittedDraft()
                 resettingSession = true
                 resetGeneration += 1L
                 commandFeedback = localized.getString(R.string.ai_creating_session)
@@ -1186,6 +1221,7 @@ private fun AiChatView(
                                 optimisticFastMode = null
                                 initialScrollDone = false
                                 resetClearedItemMeta = true
+                                verifiedSnapshot = null
                                 chatSnapshot = SessionResetPolicy.buildResetSnapshot(
                                     previous = chatSnapshot,
                                     targetId = item.id,
@@ -1217,7 +1253,7 @@ private fun AiChatView(
                 sessionManager.updateChatDraft(session.hostId, item.id, action.prefill)
             }
             is HarnessCommandAction.SendAsAiTurn -> {
-                sessionManager.updateChatDraft(session.hostId, item.id, "")
+                clearSubmittedDraft()
                 dispatchPrompt(action.promptText, showOptimistic = true)
             }
         }
@@ -1456,7 +1492,11 @@ private fun AiChatView(
     }
 
     val contextPct = resolvedContextPct
-    val (permIcon, permLabel, permTint) = permissionModeShortBadge(effectivePermissionMode)
+    val nextAccess = pickerContext.sessionOptions.firstOrNull { it.id == "mode" }?.currentValue
+        ?.takeIf { it.isNotBlank() && it != effectivePermissionMode }
+    val (permIcon, permLabel, permTint) = if (harness == AgentHarness.CODEX) {
+        codexAccessBadge(nextAccess ?: effectivePermissionMode, pending = nextAccess != null)
+    } else permissionModeShortBadge(effectivePermissionMode)
 
     Column(
         modifier = Modifier
@@ -1713,11 +1753,8 @@ private fun AiChatView(
                                     onOpenFileLink = { link -> previewFileLink = link },
                                 )
                             } else {
-                                val continued = index > 0 && messages[index - 1].role != "user"
                                 AssistantChatTurn(
-                                    agentName = agentName,
                                     message = msg,
-                                    showIdentity = !continued,
                                     codeFont = codeFont,
                                     baseCwd = effectiveCwd,
                                     onOpenFileLink = { link -> previewFileLink = link },
@@ -1853,7 +1890,9 @@ private fun AiChatView(
                         submitApproval(
                             requestId = activeApproval.requestId,
                             decision = "allow",
-                            successFeedback = localized.getString(R.string.ai_allowed_once, activeApproval.toolName),
+                            successFeedback = if (activeApproval.harness == "codex" && activeApproval.toolName == "Permissions") {
+                                localized.getString(R.string.codex_granted_turn)
+                            } else localized.getString(R.string.ai_allowed_once, activeApproval.toolName),
                         )
                     },
                     onDeny = {
@@ -2502,9 +2541,63 @@ private fun AiChatView(
             onSelectSessionOption = { id, value ->
                 executeHarnessInput("/option $id $value", fromMenuClick = false)
             },
+            onApplyOrchestratorConfig = { planner, executor ->
+                sessionManager.setAgyOrchestratorConfig(
+                    sessionId = session.sessionId,
+                    planner = planner.id,
+                    executor = executor.id,
+                ).map { saved ->
+                    capabilities = (capabilities ?: AgentCapabilitiesDto(agentKind = agentName))
+                        .copy(orchestrator = saved)
+                    val allOpts = pickerContext.modelChoices.map { choice ->
+                        ModelOption(
+                            id = choice.id,
+                            label = choice.label.ifBlank { choice.id },
+                            hint = "",
+                            commandValue = choice.id,
+                        )
+                    }
+                    val orchFam = ModelCatalogGrouper.groupModels(allOpts, agentName)
+                        .firstOrNull { it.isOrchestrator }
+                    val (cmd, label) = ModelCatalogGrouper.resolveOrchestratorCommand(
+                        orchestratorFamily = orchFam,
+                        plannerOption = planner,
+                        executorOption = executor,
+                    )
+                    val feedback = if (planner.id.equals(executor.id, ignoreCase = true)) {
+                        localized.getString(R.string.ai_switched_to_one_model, planner.label)
+                    } else {
+                        localized.getString(R.string.ai_orchestrator_updated, planner.label, executor.label)
+                    }
+                    executeHarnessInput(
+                        cmd,
+                        fromMenuClick = false,
+                        displayModelOverride = label,
+                        successFeedbackOverride = feedback,
+                    )
+                }
+            },
         )
     }
 
+    if (confirmFull && fullCommand != null) {
+        CodexFullAccessDialog(
+            host = session.address,
+            cwd = effectiveCwd,
+            onDismiss = { confirmFull = false },
+            onConfirm = {
+                confirmFull = false
+                if (!isConnected || resettingSession || activeMemKey != memKey ||
+                    DaemonUiPolicy.fullAccessCommand(item.id, liveContext.sessionId, verifiedSnapshot) != fullCommand
+                ) return@CodexFullAccessDialog
+                if (composerText.trim().equals("/mode full", ignoreCase = true)) {
+                    sessionManager.updateChatDraft(session.hostId, item.id, "")
+                }
+                dispatchPrompt(fullCommand, false, localized.getString(R.string.ai_updating),
+                    localized.getString(R.string.codex_mode_next))
+            },
+        )
+    }
     if (showModeSheet && negotiatedModeOption != null) {
         ModeControlSheet(
             agentName = agentName,
@@ -3042,9 +3135,7 @@ private fun PendingUserOutgoingBubble(
 
 @Composable
 private fun AssistantChatTurn(
-    agentName: String,
     message: ChatMessageDto,
-    showIdentity: Boolean,
     codeFont: FontFamily,
     baseCwd: String,
     onOpenFileLink: (ParsedFileLink) -> Unit,
@@ -3061,29 +3152,6 @@ private fun AssistantChatTurn(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (showIdentity) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val brand = resolveAgentBrand(agentName)
-                AgentBrandAvatar(
-                    agentKind = agentName,
-                    size = 24.dp,
-                    isAgent = true,
-                    status = "idle",
-                )
-                // When the branded harness icon is shown, omit redundant harness text.
-                if (!brand.hasDistinctBrandIcon) {
-                    Text(
-                        text = brand.displayName,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = cs.onSurface,
-                    )
-                }
-            }
-        }
-
         if (message.thinking.isNotBlank()) {
             val charCount = message.thinking.length
             Surface(

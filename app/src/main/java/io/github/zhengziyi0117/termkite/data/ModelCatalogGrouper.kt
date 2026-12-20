@@ -211,6 +211,19 @@ object ModelCatalogGrouper {
     }
 
     private val MULTI_DASH_RE = Regex("-{2,}")
+    private val GEMINI_GEN_PREFIX_RE = Regex("""^gemini-\d+-""")
+
+    private fun canonicalModelKeyLoose(raw: String): String =
+        GEMINI_GEN_PREFIX_RE.replaceFirst(canonicalModelKey(raw), "gemini-")
+
+    private fun matchesConfiguredRole(option: ModelOption, target: String): Boolean {
+        if (matchesActiveModel(option, target)) return true
+        val looseTarget = canonicalModelKeyLoose(target)
+        if (looseTarget.isEmpty()) return false
+        return looseTarget == canonicalModelKeyLoose(option.id) ||
+            looseTarget == canonicalModelKeyLoose(option.commandValue) ||
+            looseTarget == canonicalModelKeyLoose(option.label)
+    }
 
     fun isInternalWorkerModel(modelIdOrLabel: String): Boolean {
         val lower = modelIdOrLabel.trim().lowercase()
@@ -296,6 +309,18 @@ object ModelCatalogGrouper {
             return OrchestratorRoleCandidates(emptyList(), emptyList(), null, null)
         }
 
+        fun isConfiguredFamily(fam: GroupedModelFamily, target: String): Boolean {
+            if (target.isBlank()) return false
+            if (isFamilySelected(fam, target)) return true
+            if (fam.variants.any { matchesConfiguredRole(it.option, target) }) return true
+            if (fam.standaloneOption?.let { matchesConfiguredRole(it, target) } == true) return true
+            val looseTarget = canonicalModelKeyLoose(target)
+            return looseTarget.isNotEmpty() && (
+                looseTarget == canonicalModelKeyLoose(fam.familyKey) ||
+                    looseTarget == canonicalModelKeyLoose(fam.displayName)
+                )
+        }
+
         fun plannerRank(fam: GroupedModelFamily): Int {
             val k = fam.familyKey.lowercase()
             return when {
@@ -303,7 +328,7 @@ object ModelCatalogGrouper {
                 k.contains("gemini") && k.contains("carbon") -> 1
                 k.contains("claude") && k.contains("opus") -> 2
                 k.contains("gemini") && k.contains("argon") -> 3
-                configuredPlanner.isNotBlank() && isFamilySelected(fam, configuredPlanner) -> 4
+                isConfiguredFamily(fam, configuredPlanner) -> 4
                 else -> -1
             }
         }
@@ -314,7 +339,8 @@ object ModelCatalogGrouper {
                 k.contains("gemini") && k.contains("hydrogen") -> 0
                 k.contains("gemini") && k.contains("neon") -> 1
                 k.contains("claude") && k.contains("sonnet") -> 2
-                configuredExecutor.isNotBlank() && isFamilySelected(fam, configuredExecutor) -> 3
+                k.contains("gemini") && k.contains("helium") -> 3
+                isConfiguredFamily(fam, configuredExecutor) -> 4
                 else -> -1
             }
         }
@@ -338,8 +364,17 @@ object ModelCatalogGrouper {
                 fam.standaloneOption?.takeIf { matchesActiveModel(it, target) }?.let { return it }
             }
             for (fam in pool) {
+                fam.variants.firstOrNull { matchesConfiguredRole(it.option, target) }?.let { return it.option }
+                fam.standaloneOption?.takeIf { matchesConfiguredRole(it, target) }?.let { return it }
+            }
+            val looseTarget = canonicalModelKeyLoose(target)
+            for (fam in pool) {
                 if (fam.familyKey.equals(target.trim(), ignoreCase = true) ||
-                    fam.displayName.equals(target.trim(), ignoreCase = true)
+                    fam.displayName.equals(target.trim(), ignoreCase = true) ||
+                    (looseTarget.isNotEmpty() && (
+                        looseTarget == canonicalModelKeyLoose(fam.familyKey) ||
+                            looseTarget == canonicalModelKeyLoose(fam.displayName)
+                        ))
                 ) {
                     return pickOrchestratorRoleDefaultVariant(fam)
                 }
@@ -403,6 +438,7 @@ object ModelCatalogGrouper {
             ?: trimmed
         return cleanBase
             .removePrefix("Gemini 4 ")
+            .removePrefix("Gemini ")
             .removePrefix("Claude ")
             .trim()
             .ifBlank { cleanBase }

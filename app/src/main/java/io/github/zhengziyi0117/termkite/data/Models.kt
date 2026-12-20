@@ -105,7 +105,7 @@ data class AppPreferences(
     val liveNotificationEnabled: Boolean = true,
     val quickNotificationApproval: Boolean = false,
     val defaultAiAgent: String = "agy",
-    val defaultAiPermissionMode: AiPermissionMode = AiPermissionMode.YOLO,
+    val defaultAiPermissionMode: AiPermissionMode = AiPermissionMode.DEFAULT,
     val defaultAiContinueLast: Boolean = false,
     val autoCheckUpdates: Boolean = true,
     val previewUpdates: Boolean = false,

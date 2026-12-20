@@ -84,7 +84,9 @@ object SessionResetPolicy {
     ): AiChatSnapshotDto {
         val prevCtx = previous?.context
         val effectiveCwd = cwd.ifBlank { prevCtx?.cwd.orEmpty() }
-        val effectivePerm = prevCtx?.permissionMode.orEmpty().ifBlank { fallbackPermissionMode }
+        val codex = previous?.source == "codex_app_server" || AgentHarness.fromAgentKind(agentKind) == AgentHarness.CODEX
+        val previousMode = prevCtx?.permissionMode.orEmpty().ifBlank { fallbackPermissionMode }
+        val effectivePerm = if (codex && previousMode in setOf("auto", "full")) "default" else previousMode
         return AiChatSnapshotDto(
             targetId = targetId,
             source = "new_session",
@@ -111,7 +113,7 @@ object SessionResetPolicy {
                 modelLabel = prevCtx?.modelLabel.orEmpty(),
                 fastMode = prevCtx?.fastMode == true,
                 modelChoices = prevCtx?.modelChoices.orEmpty(),
-                sessionOptions = prevCtx?.sessionOptions.orEmpty(),
+                sessionOptions = if (codex) emptyList() else prevCtx?.sessionOptions.orEmpty(),
             ),
             pendingQuestion = null,
             pendingApproval = null,

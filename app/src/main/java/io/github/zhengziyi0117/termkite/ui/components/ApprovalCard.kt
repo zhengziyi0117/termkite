@@ -57,6 +57,7 @@ internal fun ApprovalCard(
 ) {
     val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
+    val turnGrant = approval.harness == "codex" && approval.toolName == "Permissions"
     var detailExpanded by remember(approval.requestId) { mutableStateOf(false) }
     val harnessLabel = when (approval.harness.lowercase()) {
         "claude" -> "Claude Code"
@@ -96,7 +97,7 @@ internal fun ApprovalCard(
                         Text(
                             text = localized.getString(
                                 R.string.ai_permission_approval,
-                                approval.toolName.ifBlank { localized.getString(R.string.ai_tool) },
+                                if (turnGrant) localized.getString(R.string.codex_permissions) else approval.toolName.ifBlank { localized.getString(R.string.ai_tool) },
                             ),
                             style = MaterialTheme.typography.titleSmall,
                             color = cs.onSurface,
@@ -145,7 +146,8 @@ internal fun ApprovalCard(
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
                         color = cs.onSurface,
-                        maxLines = 3,
+                        modifier = if (turnGrant) Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()) else Modifier,
+                        maxLines = if (turnGrant) Int.MAX_VALUE else 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (approval.inputDetail.isNotBlank() && approval.inputDetail != approval.summary) {
@@ -217,7 +219,7 @@ internal fun ApprovalCard(
                 ) {
                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (submittingDecision == "allow") localized.getString(R.string.ai_sending_364970) else localized.getString(R.string.ai_allow_once), maxLines = 1)
+                    Text(if (submittingDecision == "allow") localized.getString(R.string.ai_sending_364970) else localized.getString(if (turnGrant) R.string.codex_allow_turn else R.string.ai_allow_once))
                 }
             }
         }

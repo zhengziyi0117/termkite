@@ -47,7 +47,7 @@ fn previous_boot_or_evicted_cursor_requires_resnapshot() {
     let (v, pos) = h.attached(None, 1, Some("different-boot"));
     assert_eq!(v["reset_required"], true);
     assert_eq!(pos, 1);
-    for _ in 0..300 {
+    for _ in 0..2100 {
         h.receive("one", Event::Finished)
     }
     assert!(h.batch(0, None).is_err());

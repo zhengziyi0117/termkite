@@ -27,8 +27,8 @@ Android 集成使用包内已校验二进制和按哈希隔离的目录，不下
 - **Claude Code** 使用原生 stream-json、默认权限和 stdio permission prompt，支持默认权限下的单次审批、结构化提问、原生模型和用量；仅在 `claude agents --json --all --cwd` 可确认已停止的后台会话、项目目录和完整 UUID 时续接，不承诺列出所有本地历史或回放旧聊天；不安装外部 Hook。无法表达的提问或其他请求不会被当作同意。
 - **AGY / Cursor / 通用 ACP v1 stdio**：initialize → session/new → prompt；消息和显式的思考增量分开，支持工具更新、取消及 request_permission。只使用准确匹配的单次选项，未知、重复、永久和过期选项不会变成放行。命令名称/固定参数参考 [ACP 配置](../docs/ACP.md)。发现仅表示找到可信可执行文件，**不表示已登录或这 43 个预设都做过真机验证**。
 - `daemon/get_snapshot`、`daemon/send_prompt`、`daemon/cancel_turn`、`daemon/close_session` 都要求目标 ID。发送可附 `client_msg_id` 供当前会话短窗口去重；不明确是否成功时先读快照，不自动重发。手机必须传 `target_id` **及** 一次性 `request_id` 给 `daemon/respond_permission`，普通审批只接受 `allow` 或 `deny`；结构化提问单独验证答案，不能用同意替代回答。主机归属由选定的 SSH 连接确定。绝不按“最新会话”批准。
-- 订阅：`--subscribe --since N [--instance BOOT_ID] [--target TARGET]` 返回 attached 和之后的有序事件。保存 health/attached 的 `instance_id`；遇到 `reset_required` 请用 attached 的清单和目标快照重建，从 `latest_seq` 继续，不要执行缓存中的旧操作。过滤会话不会泄露其他会话的 attached 清单。事件在内存有界保留（最多 256 个或 8 MiB），落后过多的连接会断开。
-- 超长流式正文和思考按 UTF-8 边界连续分段，不会停在 16 KiB。快照至多保留最近 32 条记录，并限制单帧的大小；截断计数/标记为 `omitted_messages`、`text_truncated`、`thinking_truncated`、`tools_truncated`，不要当作完整历史。当前不持久化聊天，不记录提示词、输出、凭据或工具输入到主机日志。
+- 订阅：`--subscribe --since N [--instance BOOT_ID] [--target TARGET]` 返回 attached 和之后的有序事件。保存 health/attached 的 `instance_id`；遇到 `reset_required` 请用 attached 的清单和目标快照重建，从 `latest_seq` 继续，不要执行缓存中的旧操作。过滤会话不会泄露其他会话的 attached 清单。事件在内存有界保留（最多 2048 个或 8 MiB），落后过多的连接会断开。
+- 超长流式正文和思考按 UTF-8 边界连续分段，不会停在 16 KiB。快照至多保留最近 512 条记录，并限制单帧的大小；截断计数/标记为 `omitted_messages`、`text_truncated`、`thinking_truncated`、`tools_truncated`，不要当作完整历史。当前不持久化聊天，不记录提示词、输出、凭据或工具输入到主机日志。
 
 ## 能力与验证边界
 

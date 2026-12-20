@@ -1,0 +1,18 @@
+<resources>
+    <string name="codex_read_only">Read only</string>
+    <string name="codex_read_detail">Writes and network access require additional permission.</string>
+    <string name="codex_workspace">Standard</string>
+    <string name="codex_workspace_detail">Allow workspace edits. Codex can ask for additional access.</string>
+    <string name="codex_auto">Auto</string>
+    <string name="codex_auto_detail">Keep workspace restrictions. Block actions that require approval without prompting.</string>
+    <string name="codex_full">Full Access</string>
+    <string name="codex_full_detail">Remove the Codex sandbox and approval prompts for this thread.</string>
+    <string name="codex_full_confirm">Enable Full Access?</string>
+    <string name="codex_full_warning">From the next message, Codex can run commands, change files outside the project and access the network with your remote account privileges, without asking. Only enable this for trusted work. This applies until you switch modes or start a new thread.\n\nHost  %1$s\nProject  %2$s</string>
+    <string name="codex_full_enable">Enable Full Access</string>
+    <string name="codex_mode_next">Selected for the next turn</string>
+    <string name="codex_mode_pending">Current mode is %1$s. Next turn will use %2$s.</string>
+    <string name="codex_allow_turn">Allow this turn</string>
+    <string name="codex_permissions">Access for this turn</string>
+    <string name="codex_granted_turn">Granted for this turn</string>
+</resources>

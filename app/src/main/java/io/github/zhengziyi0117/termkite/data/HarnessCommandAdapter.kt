@@ -104,6 +104,26 @@ sealed interface HarnessCommandAction {
 object HarnessCommandAdapter {
     private val validAgyEfforts = setOf("low", "medium", "high", "xhigh", "max")
 
+    /**
+     * Returns true only when [draft] itself is the command being submitted (or an inline `/prefix`
+     * completed via menu click), so switching models/effort/mode from sheets never wipes a user's
+     * in-progress prompt draft.
+     */
+    fun shouldClearComposerDraft(
+        draft: String,
+        command: String,
+        fromMenuClick: Boolean,
+    ): Boolean {
+        val cleanDraft = draft.trim()
+        val cleanCmd = command.trim()
+        if (cleanDraft.isEmpty() || cleanCmd.isEmpty()) return false
+        if (cleanDraft == cleanCmd) return true
+        return fromMenuClick &&
+            cleanDraft.startsWith("/") &&
+            cleanDraft.none { it.isWhitespace() } &&
+            cleanCmd.startsWith(cleanDraft, ignoreCase = true)
+    }
+
     fun resolve(
         harness: AgentHarness,
         rawInput: String,

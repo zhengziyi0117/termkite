@@ -26,16 +26,20 @@ for line in sys.stdin:
         if scenario=="ambiguous":data.append(row("twin",cwd,12))
         if scenario=="busy":data=[row("mine",cwd,12,True)]
         send(i,{"data":data, "nextCursor":None})
+    elif m=="configRequirements/read":
+        assert p is None
+        send(i,{"requirements":None})
     elif m=="model/list":
         send(i,{"data":[{"id":"fixture-model","displayName":"Fixture","supportedReasoningEfforts":[{"reasoningEffort":"high"}],"serviceTiers":[{"id":"priority","name":"Fast"}]}]})
     elif m=="thread/start":
         assert scenario=="reset" and p["cwd"]==cwd
-        suffix=str(sum(x=="thread/start" for x in methods));send(i,{"cwd":cwd,"thread":row("new-"+suffix,cwd,12),"sandbox":{"type":"workspaceWrite"}})
+        assert p["approvalPolicy"]=="on-request" and p["sandbox"]=="workspace-write"
+        suffix=str(sum(x=="thread/start" for x in methods));send(i,{"cwd":cwd,"thread":row("new-"+suffix,cwd,12),"sandbox":{"type":"workspaceWrite"},"approvalPolicy":"on-request","approvalsReviewer":"user"})
     elif m=="thread/resume":
         assert p["threadId"]=="mine" and "cwd" not in p and "history" not in p and "path" not in p
         assert p["approvalPolicy"]=="on-request" and p["approvalsReviewer"]=="user"
         if scenario=="changed": send(i,{"cwd":cwd,"thread":row("mine","/changed-project",15)})
-        else:send(i,{"cwd":cwd,"thread":row("mine",cwd,12),"model":"fixture-model","sandbox":{"type":"workspaceWrite"}})
+        else:send(i,{"cwd":cwd,"thread":row("mine",cwd,12),"model":"fixture-model","sandbox":{"type":"workspaceWrite"},"approvalPolicy":"on-request","approvalsReviewer":"user"})
     elif m=="thread/turns/list":
         assert p["threadId"]=="mine" and p["itemsView"]=="full"
         send(i,{"data":[{"items":[{"type":"agentMessage","text":"answer"}],"status":"completed"},{"items":[{"type":"userMessage","content":[{"type":"text","text":"question"}]}],"status":"completed"}]})

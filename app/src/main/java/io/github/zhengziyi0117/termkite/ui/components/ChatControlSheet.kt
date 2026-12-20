@@ -99,7 +99,9 @@ fun ChatControlSheet(
     val isDark = cs.background.luminance() < 0.5f
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val (permIcon, permLabel, permTint) = permissionModeShortBadge(permissionMode)
+    val (permIcon, permLabel, permTint) = if (agentName.equals("codex", ignoreCase = true)) {
+        codexAccessBadge(permissionMode)
+    } else permissionModeShortBadge(permissionMode)
 
     val usageSummary = buildString {
         if (contextPercent >= 0) append("${contextPercent}%")

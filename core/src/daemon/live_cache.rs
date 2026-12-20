@@ -1,9 +1,40 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::agents::{AiChatSnapshot, AiDashboard, AiItem};
 
 use super::protocol::{DaemonAttachedFrame, DaemonEventFrame, DaemonTextDeltaDto};
+
+const MAX_PENDING_DELTAS_PER_TARGET: usize = 256;
+const MAX_PENDING_DELTA_BYTES_PER_TARGET: usize = 256 * 1024;
+
+#[derive(Debug, Default)]
+struct PendingDeltaQueue {
+    deltas: VecDeque<DaemonTextDeltaDto>,
+    bytes: usize,
+}
+
+impl PendingDeltaQueue {
+    fn push(&mut self, delta: DaemonTextDeltaDto) {
+        let size = delta.msg_id.len() + delta.field.len() + delta.chunk.len();
+        if size > MAX_PENDING_DELTA_BYTES_PER_TARGET {
+            self.deltas.clear();
+            self.bytes = 0;
+            return;
+        }
+        self.bytes += size;
+        self.deltas.push_back(delta);
+        while self.deltas.len() > MAX_PENDING_DELTAS_PER_TARGET
+            || self.bytes > MAX_PENDING_DELTA_BYTES_PER_TARGET
+        {
+            if let Some(evicted) = self.deltas.pop_front() {
+                self.bytes = self.bytes.saturating_sub(
+                    evicted.msg_id.len() + evicted.field.len() + evicted.chunk.len(),
+                );
+            }
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct DaemonLiveCache {
@@ -16,12 +47,22 @@ pub struct DaemonLiveCache {
     replay_blocked: HashSet<String>,
     pub dashboard: Option<(Instant, AiDashboard)>,
     snapshots: HashMap<String, CachedChatSnapshot>,
+    pending_deltas: HashMap<String, PendingDeltaQueue>,
     pub subscription_alive_at: Option<Instant>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeltaMergeOutcome {
+    Applied,
+    Duplicate,
+    GapOrMissing,
+    Truncated,
 }
 
 #[derive(Debug)]
 struct CachedChatSnapshot {
     received: Instant,
+    base_received: Instant,
     snapshot: AiChatSnapshot,
     from_rpc: bool,
     needs_refresh: bool,
@@ -53,6 +94,8 @@ impl DaemonLiveCache {
         self.attached_head_seq = frame.latest_seq;
         let items: Vec<AiItem> = frame.items.into_iter().map(AiItem::from).collect();
         self.snapshots
+            .retain(|id, _| items.iter().any(|item| item.id == *id));
+        self.pending_deltas
             .retain(|id, _| items.iter().any(|item| item.id == *id));
         self.replay_blocked
             .retain(|id| items.iter().any(|item| item.id == *id));
@@ -87,6 +130,7 @@ impl DaemonLiveCache {
         if ev.kind == "session_closed" {
             if !replay {
                 self.invalidate_snapshot(&ev.target_id);
+                self.pending_deltas.remove(&ev.target_id);
                 self.replay_blocked.remove(&ev.target_id);
                 if let Some((ts, dash)) = self.dashboard.as_mut() {
                     dash.items.retain(|i| i.id != ev.target_id);
@@ -151,12 +195,14 @@ impl DaemonLiveCache {
                     }
                 } else {
                     self.replay_blocked.remove(&tid);
+                    self.pending_deltas.remove(&tid);
                 }
                 self.stamp_snapshot(&mut snapshot);
                 self.snapshots.insert(
                     tid,
                     CachedChatSnapshot {
                         received: now,
+                        base_received: now,
                         snapshot,
                         from_rpc: false,
                         needs_refresh: false,
@@ -193,60 +239,92 @@ impl DaemonLiveCache {
         }
 
         let mut applied = false;
+        let mut should_buffer = false;
         if let Some(cached) = self.snapshots.get_mut(target_id) {
-            if !cached.needs_refresh {
-                if let Some(msg) = cached
-                    .snapshot
-                    .messages
-                    .iter_mut()
-                    .rev()
-                    .find(|m| m.id == delta.msg_id)
-                {
-                    let field = match delta.field.as_str() {
-                        "text" => Some((&mut msg.text, msg.text_truncated)),
-                        "thinking" => Some((&mut msg.thinking, msg.thinking_truncated)),
-                        _ => None,
-                    };
-                    if let Some((target, truncated)) = field {
-                        if truncated {
-                            cached.needs_refresh = true;
-                        } else if let Some(offset) = delta.offset {
-                            let cur_chars = target.chars().count();
-                            if cur_chars == offset {
-                                target.push_str(&delta.chunk);
-                                applied = true;
-                            } else if cur_chars > offset {
-                                let suffix: String =
-                                    delta.chunk.chars().skip(cur_chars - offset).collect();
-                                if suffix.is_empty() {
-                                    cached.received = now;
-                                } else {
-                                    target.push_str(&suffix);
-                                    applied = true;
-                                }
-                            } else {
-                                cached.needs_refresh = true;
-                            }
-                        } else {
-                            target.push_str(&delta.chunk);
-                            applied = true;
-                        }
-                        if applied {
-                            cached.received = now;
-                            cached.from_rpc = false;
-                        }
+            if cached.needs_refresh {
+                should_buffer = !replay;
+            } else {
+                match Self::merge_delta_into_snapshot(&mut cached.snapshot, &delta, true) {
+                    DeltaMergeOutcome::Applied => {
+                        applied = true;
+                        cached.received = now;
+                        cached.from_rpc = false;
                     }
-                } else {
-                    cached.needs_refresh = true;
+                    DeltaMergeOutcome::Duplicate => {
+                        cached.received = now;
+                    }
+                    DeltaMergeOutcome::GapOrMissing => {
+                        cached.needs_refresh = true;
+                        should_buffer = !replay;
+                    }
+                    DeltaMergeOutcome::Truncated => {
+                        cached.needs_refresh = true;
+                    }
                 }
             }
+        } else if !replay {
+            should_buffer = true;
         }
         if applied {
+            self.pending_deltas.remove(target_id);
             self.snapshot_revision += 1;
             let rev = self.snapshot_revision;
             if let Some(cached) = self.snapshots.get_mut(target_id) {
                 cached.snapshot.cache_revision = rev;
             }
+        } else if should_buffer {
+            self.pending_deltas
+                .entry(target_id.to_owned())
+                .or_default()
+                .push(delta);
+        }
+    }
+
+    fn merge_delta_into_snapshot(
+        snapshot: &mut AiChatSnapshot,
+        delta: &DaemonTextDeltaDto,
+        allow_unindexed_append: bool,
+    ) -> DeltaMergeOutcome {
+        let Some(msg) = snapshot
+            .messages
+            .iter_mut()
+            .rev()
+            .find(|m| m.id == delta.msg_id)
+        else {
+            return DeltaMergeOutcome::GapOrMissing;
+        };
+        let field = match delta.field.as_str() {
+            "text" => Some((&mut msg.text, msg.text_truncated)),
+            "thinking" => Some((&mut msg.thinking, msg.thinking_truncated)),
+            _ => None,
+        };
+        let Some((target, truncated)) = field else {
+            return DeltaMergeOutcome::Duplicate;
+        };
+        if truncated {
+            return DeltaMergeOutcome::Truncated;
+        }
+        if let Some(offset) = delta.offset {
+            let cur_chars = target.chars().count();
+            if cur_chars == offset {
+                target.push_str(&delta.chunk);
+                DeltaMergeOutcome::Applied
+            } else if cur_chars > offset {
+                let suffix: String = delta.chunk.chars().skip(cur_chars - offset).collect();
+                if suffix.is_empty() {
+                    DeltaMergeOutcome::Duplicate
+                } else {
+                    target.push_str(&suffix);
+                    DeltaMergeOutcome::Applied
+                }
+            } else {
+                DeltaMergeOutcome::GapOrMissing
+            }
+        } else if allow_unindexed_append {
+            target.push_str(&delta.chunk);
+            DeltaMergeOutcome::Applied
+        } else {
+            DeltaMergeOutcome::GapOrMissing
         }
     }
 
@@ -287,10 +365,25 @@ impl DaemonLiveCache {
         self.replay_blocked.insert(target_id.to_owned());
     }
 
+    /// Invalidates a cached snapshot only if no newer base snapshot arrived since [started].
+    /// Preserves live `turn_started` / first-token snapshots received while an RPC was in flight,
+    /// avoiding orphaned `text_delta` streams.
+    pub fn invalidate_snapshot_if_older_than(&mut self, target_id: &str, started: Instant) {
+        if self
+            .snapshots
+            .get(target_id)
+            .is_some_and(|cached| !cached.needs_refresh && cached.base_received >= started)
+        {
+            return;
+        }
+        self.invalidate_snapshot(target_id);
+    }
+
     pub fn invalidate_all_snapshots(&mut self) {
         self.snapshot_epoch += 1;
         self.replay_blocked.extend(self.snapshots.keys().cloned());
         self.snapshots.clear();
+        self.pending_deltas.clear();
     }
 
     pub fn complete_snapshot_rpc(
@@ -300,25 +393,56 @@ impl DaemonLiveCache {
         started_epoch: u64,
         mut snapshot: AiChatSnapshot,
     ) -> Option<AiChatSnapshot> {
-        // Don't roll back a live snapshot while the fallback SSH RPC is in flight.
+        // Don't roll back a live snapshot or newer RPC while this fallback SSH RPC is in flight.
         if let Some(fresh) = self
             .snapshots
             .get(target_id)
-            .filter(|cached| cached.received >= started)
+            .filter(|cached| cached.base_received >= started)
         {
             return (!fresh.needs_refresh).then(|| fresh.snapshot.clone());
         }
         if self.snapshot_epoch != started_epoch {
             return None;
         }
+        let mut needs_refresh = false;
+        if let Some(mut queue) = self.pending_deltas.remove(target_id) {
+            let mut remaining = PendingDeltaQueue::default();
+            while let Some(delta) = queue.deltas.pop_front() {
+                if needs_refresh {
+                    remaining.push(delta);
+                    continue;
+                }
+                match Self::merge_delta_into_snapshot(&mut snapshot, &delta, false) {
+                    DeltaMergeOutcome::Applied | DeltaMergeOutcome::Duplicate => {}
+                    DeltaMergeOutcome::Truncated => {
+                        needs_refresh = true;
+                    }
+                    DeltaMergeOutcome::GapOrMissing => {
+                        // Deltas buffered before this RPC snapshot may reference an older
+                        // evicted message; only flag a gap if the message exists in snapshot
+                        // or is newer than this snapshot's tail.
+                        let msg_exists = snapshot.messages.iter().any(|m| m.id == delta.msg_id);
+                        if msg_exists {
+                            needs_refresh = true;
+                            remaining.push(delta);
+                        }
+                    }
+                }
+            }
+            if !remaining.deltas.is_empty() {
+                self.pending_deltas.insert(target_id.to_owned(), remaining);
+            }
+        }
+        let now = Instant::now();
         self.stamp_snapshot(&mut snapshot);
         self.snapshots.insert(
             target_id.to_owned(),
             CachedChatSnapshot {
-                received: Instant::now(),
+                received: now,
+                base_received: now,
                 snapshot: snapshot.clone(),
                 from_rpc: true,
-                needs_refresh: false,
+                needs_refresh,
             },
         );
         Some(snapshot)
@@ -762,5 +886,138 @@ mod tests {
             ..Default::default()
         });
         assert!(cache.fresh_snapshot("agy-1", age).is_none());
+    }
+
+    #[test]
+    fn conditional_invalidation_preserves_live_turn_snapshot_and_deltas() {
+        let age = Duration::from_secs(5);
+        let mut cache = DaemonLiveCache::default();
+        // Old pre-turn snapshot
+        cache.apply_event(thought_event(1, "agy-1", "done", "old"));
+
+        // send_input starts RPC
+        let rpc_started = Instant::now();
+        // While daemon/send_prompt RPC is in flight, live subscriber already receives
+        // the first thinking chunk as a full session_updated snapshot.
+        let seed = DaemonEventFrame {
+            seq: 2,
+            kind: "session_updated".to_owned(),
+            target_id: "agy-1".to_owned(),
+            snapshot: Some(DaemonSnapshotDto {
+                target_id: "agy-1".to_owned(),
+                status: "working".to_owned(),
+                messages: vec![DaemonMessageDto {
+                    id: "agy-1:2".to_owned(),
+                    role: "assistant".to_owned(),
+                    thinking: "Step 1".to_owned(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(cache.apply_event(seed));
+        let rev_seed = cache.fresh_snapshot("agy-1", age).unwrap().cache_revision;
+
+        // send_input finishes and runs conditional invalidation: must KEEP the newer snapshot!
+        cache.invalidate_snapshot_if_older_than("agy-1", rpc_started);
+        assert!(cache.fresh_snapshot("agy-1", age).is_some());
+
+        // Subsequent thinking text_delta merges immediately with zero gap!
+        assert!(cache.apply_event(DaemonEventFrame {
+            seq: 3,
+            kind: "text_delta".to_owned(),
+            target_id: "agy-1".to_owned(),
+            delta: Some(DaemonTextDeltaDto {
+                msg_id: "agy-1:2".to_owned(),
+                field: "thinking".to_owned(),
+                offset: Some(6),
+                chunk: " -> Step 2".to_owned(),
+            }),
+            ..Default::default()
+        }));
+        let updated = cache.fresh_snapshot_after("agy-1", age, rev_seed).unwrap();
+        assert_eq!(updated.messages[0].thinking, "Step 1 -> Step 2");
+    }
+
+    #[test]
+    fn recovery_rpc_replays_in_flight_text_deltas_and_resumes_streaming() {
+        let age = Duration::from_secs(5);
+        let mut cache = DaemonLiveCache::default();
+        cache.apply_attached(DaemonAttachedFrame {
+            instance_id: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned()),
+            reset_required: false,
+            latest_seq: 10,
+            items: vec![DaemonItemDto {
+                id: "agy-1".to_owned(),
+                status: "working".to_owned(),
+                ..Default::default()
+            }],
+        });
+
+        // Recovery RPC starts when cache has no snapshot yet.
+        let rpc_started = Instant::now();
+        let rpc_epoch = cache.snapshot_epoch;
+
+        // While daemon/get_snapshot is in flight, live thinking deltas arrive on the stream.
+        assert!(cache.apply_event(DaemonEventFrame {
+            seq: 11,
+            kind: "text_delta".to_owned(),
+            target_id: "agy-1".to_owned(),
+            delta: Some(DaemonTextDeltaDto {
+                msg_id: "agy-1:2".to_owned(),
+                field: "thinking".to_owned(),
+                offset: Some(2),
+                chunk: "CD".to_owned(),
+            }),
+            ..Default::default()
+        }));
+        assert!(cache.apply_event(DaemonEventFrame {
+            seq: 12,
+            kind: "text_delta".to_owned(),
+            target_id: "agy-1".to_owned(),
+            delta: Some(DaemonTextDeltaDto {
+                msg_id: "agy-1:2".to_owned(),
+                field: "thinking".to_owned(),
+                offset: Some(4),
+                chunk: "EF".to_owned(),
+            }),
+            ..Default::default()
+        }));
+
+        // RPC completes with an earlier snapshot captured at offset 3 ("ABC"), overlapping seq 11.
+        let rpc_snap = AiChatSnapshot::from(DaemonSnapshotDto {
+            target_id: "agy-1".to_owned(),
+            status: "working".to_owned(),
+            messages: vec![DaemonMessageDto {
+                id: "agy-1:2".to_owned(),
+                role: "assistant".to_owned(),
+                thinking: "ABC".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let merged = cache
+            .complete_snapshot_rpc("agy-1", rpc_started, rpc_epoch, rpc_snap)
+            .expect("RPC snapshot should install and catch up via buffered deltas");
+        assert_eq!(merged.messages[0].thinking, "ABCDEF");
+
+        // Next live delta at offset 6 applies immediately without tripping needs_refresh!
+        assert!(cache.apply_event(DaemonEventFrame {
+            seq: 13,
+            kind: "text_delta".to_owned(),
+            target_id: "agy-1".to_owned(),
+            delta: Some(DaemonTextDeltaDto {
+                msg_id: "agy-1:2".to_owned(),
+                field: "thinking".to_owned(),
+                offset: Some(6),
+                chunk: "GH".to_owned(),
+            }),
+            ..Default::default()
+        }));
+        let streamed = cache
+            .fresh_snapshot_after("agy-1", age, merged.cache_revision)
+            .expect("live streaming must resume immediately after recovery RPC");
+        assert_eq!(streamed.messages[0].thinking, "ABCDEFGH");
     }
 }

@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::{collections::VecDeque, sync::Arc};
 
 const ROW_TEXT_BYTES: usize = 16_384;
+const MAX_SESSION_MESSAGES: usize = 512;
 const MESSAGE_FRAME_BUDGET: usize = 3 * 1024 * 1024;
 const MAX_TITLE_CHARS: usize = 96;
 const MAX_DERIVED_TITLE_CHARS: usize = 48;
@@ -171,7 +172,7 @@ impl Session {
     }
     fn role(&mut self, role: &str, content: &str) {
         self.next_message += 1;
-        if self.messages.len() == 32 {
+        if self.messages.len() == MAX_SESSION_MESSAGES {
             self.messages.pop_front();
             self.omitted_messages += 1;
         }
@@ -181,12 +182,28 @@ impl Session {
     // <= 8 KiB encoded. Reserve remaining frame space for independent approval,
     // question and control metadata; never evict or change their routing.
     fn enforce_frame_budget(&mut self) {
+        fn tool_bound(tool: &Value) -> usize {
+            let Some(obj) = tool.as_object() else {
+                return 128;
+            };
+            let fields: usize = obj
+                .iter()
+                .map(|(k, v)| 8 + k.len() + v.as_str().map_or(32, |s| 6 * s.len()))
+                .sum();
+            (128 + fields).min(8192)
+        }
         fn bound(row: &Value) -> usize {
             let text_bytes = ["text", "thinking"]
                 .iter()
                 .map(|k| row[*k].as_str().map_or(0, str::len))
                 .sum::<usize>();
-            256 + 6 * text_bytes + 8192 * row["tools"].as_array().map_or(0, Vec::len)
+            let tool_bytes: usize = row["tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(tool_bound)
+                .sum();
+            256 + 6 * text_bytes + tool_bytes
         }
         let mut used: usize = self.messages.iter().map(bound).sum();
         while used > MESSAGE_FRAME_BUDGET && self.messages.len() > 1 {
@@ -756,5 +773,28 @@ mod tests {
         assert_eq!(s.title, "协议汇总标题");
         s.apply(Event::Reset);
         assert_eq!(s.title, "My Custom");
+    }
+    #[test]
+    fn retains_long_acp_tool_history_without_premature_omission() {
+        let mut s = Session::new("t".into(), "agy", "/fixture".into(), "agy".into());
+        for turn in 0..20 {
+            s.begin(&format!("Turn {turn} prompt"), "");
+            s.apply(Event::Thought(format!("Planning turn {turn}")));
+            for tool_idx in 0..8 {
+                s.apply(Event::tool(json!({
+                    "id": format!("tc-{turn}-{tool_idx}"),
+                    "name": "read_file",
+                    "summary": format!("src/file_{tool_idx}.rs"),
+                    "status": "done"
+                })));
+            }
+            s.apply(Event::Text(format!("Completed turn {turn}")));
+            s.apply(Event::Finished);
+        }
+        let snap = s.snapshot();
+        assert_eq!(snap["omitted_messages"], 0);
+        // 20 turns * (1 user + 1 thinking + 8 split tool rows + 1 reply) = 220 rows
+        assert_eq!(snap["messages"].as_array().unwrap().len(), 220);
+        assert!(snap.to_string().len() < crate::wire::MAX_RESPONSE);
     }
 }

@@ -109,7 +109,7 @@ class SessionResetPolicyTest {
     }
 
     @Test
-    fun buildResetSnapshotClearsMessagesTokensAndTitlesWhilePreservingModelAndMode() {
+    fun buildResetSnapshotPreservesModelButResetsCodexAutoAccess() {
         val previous = AiChatSnapshotDto(
             targetId = "w1:p1",
             source = "codex_app_server",
@@ -175,7 +175,7 @@ class SessionResetPolicyTest {
         assertEquals("high", reset.context.reasoningEffort)
         assertEquals("fast", reset.context.serviceTier)
         assertEquals("/repo", reset.context.cwd)
-        assertEquals("auto", reset.context.permissionMode)
+        assertEquals("default", reset.context.permissionMode)
         assertEquals(listOf("gpt-5.4"), reset.context.availableModels)
     }
 }

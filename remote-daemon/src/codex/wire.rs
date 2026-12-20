@@ -64,7 +64,11 @@ pub(super) fn tool(method: &str, item: &Value) -> Option<(Value, Option<Activity
             .unwrap_or("MCP")
             .to_owned(),
         "webSearch" => "Web".to_owned(),
-        "collabToolCall" => item["tool"]
+        "subAgentActivity" => "subagent".to_owned(),
+        "collabAgentToolCall" | "collabToolCall" if item["tool"] == "spawnAgent" => {
+            "spawn_agent".to_owned()
+        }
+        "collabAgentToolCall" | "collabToolCall" => item["tool"]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -72,7 +76,14 @@ pub(super) fn tool(method: &str, item: &Value) -> Option<(Value, Option<Activity
             .to_owned(),
         _ => return None,
     };
-    let state = if method == "item/started" {
+    let state = if kind == "subAgentActivity" {
+        match item["kind"].as_str()? {
+            "started" | "interacted" => "running",
+            "interrupted" => "error",
+            "completed" => "done",
+            _ => return None,
+        }
+    } else if method == "item/started" {
         "running"
     } else if item["status"] == "failed" || item["exitCode"].as_i64().is_some_and(|v| v != 0) {
         "error"
@@ -83,6 +94,7 @@ pub(super) fn tool(method: &str, item: &Value) -> Option<(Value, Option<Activity
         .as_str()
         .or_else(|| item["query"].as_str())
         .or_else(|| item["prompt"].as_str())
+        .or_else(|| item["agentPath"].as_str())
         .or_else(|| item["role"].as_str())
         .unwrap_or(name.as_str());
     let out_text = item
@@ -94,7 +106,7 @@ pub(super) fn tool(method: &str, item: &Value) -> Option<(Value, Option<Activity
     let raw_input = match kind {
         "commandExecution" => item["command"].as_str().map(|c| json!({"command": c})),
         "mcpToolCall" => item.get("arguments").filter(|v| v.is_object()).cloned(),
-        "collabToolCall" => item
+        "subAgentActivity" | "collabAgentToolCall" | "collabToolCall" => item
             .get("arguments")
             .filter(|v| v.is_object())
             .cloned()
@@ -111,17 +123,38 @@ pub(super) fn tool(method: &str, item: &Value) -> Option<(Value, Option<Activity
         "status": state,
     });
     fit_tool_wire(&mut tool);
-    let activity =
-        matches!(kind, "commandExecution" | "collabToolCall" | "mcpToolCall").then(|| {
-            ActivityToolEvent {
-                call_id: id.to_owned(),
-                name,
-                title,
-                raw_input,
-                output_text: out_text,
-                status: state.to_owned(),
-            }
-        });
+    let child = if kind == "subAgentActivity" {
+        Some(item["agentThreadId"].as_str().filter(|id| !id.is_empty())?)
+    } else if kind == "collabAgentToolCall" && name == "spawn_agent" {
+        item["receiverThreadIds"][0]
+            .as_str()
+            .filter(|id| !id.is_empty())
+    } else {
+        None
+    };
+    let activity = (!(kind == "collabAgentToolCall" && name == "spawn_agent" && child.is_none())
+        && matches!(
+            kind,
+            "commandExecution"
+                | "collabToolCall"
+                | "collabAgentToolCall"
+                | "subAgentActivity"
+                | "mcpToolCall"
+        ))
+    .then(|| ActivityToolEvent {
+        call_id: child
+            .map(|v| format!("codex-agent-{v}"))
+            .unwrap_or_else(|| id.to_owned()),
+        name: name.clone(),
+        title,
+        raw_input,
+        output_text: out_text,
+        status: if kind == "collabAgentToolCall" && name == "spawn_agent" && state == "done" {
+            "running".into()
+        } else {
+            state.to_owned()
+        },
+    });
     Some((tool, activity))
 }
 

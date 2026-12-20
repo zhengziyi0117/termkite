@@ -1,5 +1,7 @@
 //! Native Codex App Server over stdio. No ACP bridge, shell command or PTY fallback.
+mod access;
 mod history;
+mod permissions;
 mod question;
 mod settings;
 mod setup;
@@ -45,6 +47,7 @@ enum Turn {
 }
 struct Approval {
     question: Option<question::Question>,
+    profile: Option<Value>,
     rpc: Value,
     turn: String,
     until: Instant,
@@ -57,8 +60,7 @@ struct State {
     reported: Value,
     catalog: Vec<settings::Model>,
     switching: bool,
-    startup_sandbox: Option<Value>,
-    restore_sandbox: bool,
+    access: access::Access,
     thread: String,
     turn: Turn,
     interrupting: bool,
@@ -150,6 +152,13 @@ impl Core {
                         return Err("ambiguous turn startup".into());
                     }
                     s.turn = Turn::Idle;
+                    if matches!(s.settings.mode.as_str(), "full" | "auto")
+                        && s.settings.mode != s.access.applied
+                        && s.access.applied != "full"
+                    {
+                        s.settings.mode = s.access.applied.clone();
+                        self.sink.emit(Event::Context(settings::view(&s)));
+                    }
                     self.sink.emit(Event::Failed);
                     return Ok(());
                 }
@@ -159,6 +168,10 @@ impl Core {
                     .filter(|v| !v.is_empty() && v.len() <= 1024)
                     .ok_or("ambiguous turn startup")?
                     .to_owned();
+                if s.access.override_turn && s.settings.mode != s.access.applied {
+                    s.access.applied = s.settings.mode.clone();
+                    self.sink.emit(Event::Context(settings::view(&s)));
+                }
                 let old = std::mem::replace(&mut s.turn, Turn::Active(tid));
                 if let Turn::Starting { early, .. } = old {
                     for m in early {
@@ -205,6 +218,10 @@ impl Core {
             return Ok(());
         }
         match method {
+            "thread/settings/updated" => {
+                s.settings_updated(&p["threadSettings"])?;
+                self.sink.emit(Event::Context(settings::view(s)));
+            }
             "serverRequest/resolved" => {
                 let id = s
                     .pending
@@ -322,12 +339,20 @@ impl Core {
         same_turn: bool,
     ) -> Result<(), String> {
         let response = match method {
-            "item/permissions/requestApproval" => json!({"permissions":{},"scope":"turn"}),
             "item/tool/requestUserInput" => return self.new_question(s, p, id, same_turn),
-            "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
-                let (tool, summary) = wire::review(method, p);
+            "item/permissions/requestApproval"
+            | "item/commandExecution/requestApproval"
+            | "item/fileChange/requestApproval" => {
+                let profile =
+                    (method == "item/permissions/requestApproval").then(|| &p["permissions"]);
+                let grant = profile.and_then(|_| permissions::summary(p));
+                let (tool, summary) = if profile.is_some() {
+                    ("Permissions", grant.as_deref())
+                } else {
+                    wire::review(method, p)
+                };
                 if !same_turn || summary.is_none() {
-                    json!({"decision":"decline"})
+                    permissions::decision(profile, false)
                 } else {
                     if s.pending.len() >= 32 || s.seen.len() >= 1024 {
                         return Err("too many Codex approvals".into());
@@ -347,12 +372,14 @@ impl Core {
                         "harness":"codex","cwd":p["cwd"].as_str().unwrap_or(&self.cwd),"tool_name":tool,"summary":printable,
                         "input_detail":detail,"turn_id":turn,"item_id":p["itemId"],"created_at_ms":now,"expires_at_ms":now+TTL.as_millis() as u64});
                     if card.to_string().len() > 16384 {
-                        return self.send(json!({"id":id,"result":{"decision":"decline"}}));
+                        return self
+                            .send(json!({"id":id,"result":permissions::decision(profile,false)}));
                     }
                     s.pending.insert(
                         key.clone(),
                         Approval {
                             question: None,
+                            profile: profile.cloned(),
                             rpc: id.clone(),
                             turn: turn.clone(),
                             until: Instant::now() + TTL,
@@ -384,7 +411,7 @@ impl Core {
             && Instant::now() < p.until;
         self.sink.emit(Event::Resolved(key.to_owned()));
         self.send(
-            json!({"id":p.rpc,"result":{"decision":if allow&&valid {"accept"}else{"decline"}}}),
+            json!({"id":p.rpc,"result":permissions::decision(p.profile.as_ref(),allow && valid)}),
         )?;
         if valid {
             Ok(())
@@ -412,11 +439,7 @@ impl Backend for Codex {
         }
         let id = next();
         let mut params = s.settings.turn(&s.thread, text);
-        if s.restore_sandbox && s.settings.mode != "plan" {
-            if let Some(policy) = &s.startup_sandbox {
-                params["sandboxPolicy"] = policy.clone();
-            }
-        }
+        s.access.apply(&s.settings.mode, &mut params)?;
         self.0
             .send(json!({"id":id,"method":"turn/start","params":params}))?;
         s.interrupting = false;
@@ -436,24 +459,17 @@ impl Backend for Codex {
         match command {
             "/new" | "/clear" | "/reset" if arg.trim().is_empty() => {
                 s.switching = true;
-                let settings = s.settings.clone();
+                let mut settings = s.settings.clone();
+                if matches!(settings.mode.as_str(), "full" | "auto") {
+                    settings.mode("default")?;
+                }
                 drop(s);
                 let result = configure(self, settings, None, false);
                 self.0.st.lock().unwrap().switching = false;
                 return result;
             }
             "/model" => s.settings.model(arg)?,
-            "/mode" => {
-                if s.settings.mode == "plan"
-                    && arg != "plan"
-                    && s.startup_sandbox.as_ref().and_then(|v| v["type"].as_str())
-                        != Some("workspaceWrite")
-                {
-                    return Err("cannot widen the native thread's sandbox".into());
-                }
-                s.settings.mode(arg)?;
-                s.restore_sandbox = true;
-            }
+            "/mode" => s.select_access(arg)?,
             _ => return Err("unsupported Codex control".into()),
         }
         self.0.sink.emit(Event::Context(settings::view(&s)));

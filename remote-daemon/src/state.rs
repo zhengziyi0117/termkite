@@ -42,7 +42,7 @@ impl Inner {
     fn push_frame(&mut self, id: &str, line: Arc<str>) {
         self.bytes += line.len();
         self.ring.push_back((self.seq, id.to_owned(), line));
-        while self.ring.len() > 256 || self.bytes > 8 * 1024 * 1024 {
+        while self.ring.len() > 2048 || self.bytes > 8 * 1024 * 1024 {
             if let Some(e) = self.ring.pop_front() {
                 self.bytes -= e.2.len();
             }

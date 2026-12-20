@@ -1,6 +1,7 @@
 package io.github.zhengziyi0117.termkite.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -248,5 +249,77 @@ class HarnessCommandAdapterTest {
             assertTrue("${harness.id} missing /clear", "/clear" in cmds)
             assertEquals("${harness.id} has duplicate commands", cmds.size, cmds.toSet().size)
         }
+    }
+
+    @Test
+    fun clearsComposerDraftOnlyWhenDraftMatchesSubmittedCommandOrMenuPrefix() {
+        // Switching model / effort / mode / fast / option from sheets must preserve user drafts
+        assertFalse(
+            HarnessCommandAdapter.shouldClearComposerDraft(
+                draft = "帮我重构一下登录模块",
+                command = "/model Gemini Neon (High)",
+                fromMenuClick = false,
+            ),
+        )
+        assertFalse(
+            HarnessCommandAdapter.shouldClearComposerDraft(
+                draft = "帮我重构一下登录模块",
+                command = "/effort xhigh",
+                fromMenuClick = false,
+            ),
+        )
+        assertFalse(
+            HarnessCommandAdapter.shouldClearComposerDraft(
+                draft = "帮我重构一下登录模块",
+                command = "/mode accept-edits",
+                fromMenuClick = false,
+            ),
+        )
+        assertFalse(
+            HarnessCommandAdapter.shouldClearComposerDraft(
+                draft = "帮我重构一下登录模块",
+                command = "/option context 1m",
+                fromMenuClick = false,
+            ),
+        )
+        assertFalse(
+            HarnessCommandAdapter.shouldClearComposerDraft(
+                draft = "帮我重构一下登录模块",
+                command = "/model",
+                fromMenuClick = true,
+            ),
+        )
+
+        // Exact slash command typed & submitted in composer IS cleared
+        assertTrue(
+            HarnessCommandAdapter.shouldClearComposerDraft(
+                draft = "  /model Gemini Neon (High)  ",
+                command = "/model Gemini Neon (High)",
+                fromMenuClick = false,
+            ),
+        )
+        assertTrue(
+            HarnessCommandAdapter.shouldClearComposerDraft(
+                draft = "/compact",
+                command = "/compact",
+                fromMenuClick = false,
+            ),
+        )
+
+        // Partial inline slash prefix completed via menu click IS cleared
+        assertTrue(
+            HarnessCommandAdapter.shouldClearComposerDraft(
+                draft = "/mod",
+                command = "/model",
+                fromMenuClick = true,
+            ),
+        )
+        assertFalse(
+            HarnessCommandAdapter.shouldClearComposerDraft(
+                draft = "/mod",
+                command = "/diff",
+                fromMenuClick = true,
+            ),
+        )
     }
 }
