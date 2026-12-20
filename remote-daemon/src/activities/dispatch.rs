@@ -140,7 +140,7 @@ fn track_subagent(
     }
     let prompt = pick_str(inp, &["Prompt", "prompt"]);
     let preview = if !out_text.is_empty() && (is_done || is_err) {
-        truncate_ellipsis(out_text, 400)
+        truncate_ellipsis(out_text, super::MAX_PREVIEW_CHARS)
     } else {
         truncate_ellipsis(&prompt, 180)
     };
@@ -283,7 +283,7 @@ fn track_schedule_or_workflow(
         .then(|| extract_bg_task_info(out_text))
         .flatten();
     let preview = if !out_text.is_empty() && (is_done || is_err) {
-        truncate_ellipsis(out_text, 400)
+        truncate_ellipsis(out_text, super::MAX_PREVIEW_CHARS)
     } else {
         truncate_ellipsis(&pick_str(inp, &["Prompt", "Description"]), 180)
     };
@@ -397,7 +397,7 @@ fn track_bg_command(
             },
             log_path,
             output_preview: if is_err {
-                truncate_ellipsis(out_text, 400)
+                truncate_ellipsis(out_text, super::MAX_PREVIEW_CHARS)
             } else {
                 String::new()
             },
@@ -421,7 +421,7 @@ fn track_bg_command(
             status: if is_err { "error" } else { "running" }.to_owned(),
             subtitle: "Codex 后台进程".to_owned(),
             log_path: String::new(),
-            output_preview: truncate_ellipsis(out_text, 400),
+            output_preview: truncate_ellipsis(out_text, super::MAX_PREVIEW_CHARS),
             updated_at: ts.to_owned(),
         });
         if aid != sid {
@@ -445,7 +445,7 @@ fn track_bg_command(
         subtitle: "后台命令".to_owned(),
         log_path: String::new(),
         output_preview: if !out_text.is_empty() && (is_done || is_err) {
-            truncate_ellipsis(out_text, 400)
+            truncate_ellipsis(out_text, super::MAX_PREVIEW_CHARS)
         } else {
             String::new()
         },

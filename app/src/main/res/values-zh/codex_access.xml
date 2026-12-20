@@ -1,12 +1,17 @@
 <resources>
     <string name="codex_read_only">只读</string>
     <string name="codex_read_detail">写入文件和访问网络需要额外授权。</string>
-    <string name="codex_workspace">标准</string>
-    <string name="codex_workspace_detail">允许修改工作区，超出权限时 Codex 可以申请授权。</string>
-    <string name="codex_auto">工作区免审批</string>
+    <string name="codex_workspace">请求我审批</string>
+    <string name="codex_workspace_detail">允许读写工作区文件和运行命令。联网或修改工作区外的文件时，Codex 会向你申请权限。</string>
+    <string name="codex_ask_short">手动审批</string>
+    <string name="codex_review">替我审批</string>
+    <string name="codex_review_short">替我审批</string>
+    <string name="codex_review_detail">Codex 自动审查权限请求，遇到可能有风险的操作时再询问你。</string>
+    <string name="codex_full_short">完全访问</string>
+    <string name="codex_auto">禁止提权</string>
     <string name="codex_auto_detail">保留工作区限制，需要额外审批的操作会被阻止，不再弹窗。</string>
-    <string name="codex_full">完全访问（Full Access）</string>
-    <string name="codex_full_detail">当前会话关闭 Codex 沙箱和操作审批。</string>
+    <string name="codex_full">完全访问</string>
+    <string name="codex_full_detail">无需审批即可修改工作区外的文件和联网，请谨慎使用。</string>
     <string name="codex_full_confirm">开启完全访问？</string>
     <string name="codex_full_warning">从下一条消息开始，Codex 可以使用远端账号的权限执行命令、修改项目外的文件并联网，无需逐次确认。请仅在可信环境使用。切换权限或新建会话后失效。\n\n主机　%1$s\n项目　%2$s</string>
     <string name="codex_full_enable">开启完全访问</string>

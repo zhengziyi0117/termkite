@@ -2,9 +2,20 @@ use super::options::{Kind, Options};
 use super::*;
 
 pub(super) fn connect(harness: &str, cwd: &Path, sink: Sink) -> Result<Acp, String> {
+    connect_with_gen(harness, cwd, sink, 0)
+}
+
+pub(super) fn connect_with_gen(
+    harness: &str,
+    cwd: &Path,
+    sink: Sink,
+    generation: u64,
+) -> Result<Acp, String> {
     let (pipe, out) = Pipe::spawn(crate::catalog::command(harness)?, cwd)?;
     let inner = Arc::new(Inner {
         sink,
+        generation,
+        can_reload: AtomicBool::new(false),
         harness: harness.into(),
         cwd: cwd.into(),
         pipe,
@@ -13,8 +24,11 @@ pub(super) fn connect(harness: &str, cwd: &Path, sink: Sink) -> Result<Acp, Stri
             caps: Value::Null,
             options: Options::default(),
             loading: None,
+            suppress_replay: false,
             replay: None,
             replayed_title: None,
+            agent_version: String::new(),
+            supports_resume: false,
             supports_close: false,
             hello: None,
             next: 1,
@@ -59,7 +73,15 @@ pub(super) fn connect(harness: &str, cwd: &Path, sink: Sink) -> Result<Acp, Stri
     {
         let mut st = acp.0.state.lock().unwrap();
         st.caps = hello["agentCapabilities"].clone();
+        st.agent_version = text_value(&hello["agentInfo"]["version"], 64)
+            .unwrap_or_default()
+            .to_owned();
+        st.supports_resume = st.caps["sessionCapabilities"]["resume"].is_object();
         st.supports_close = st.caps["sessionCapabilities"]["close"].is_object();
+        acp.0.can_reload.store(
+            st.supports_resume || st.caps["loadSession"] == true,
+            Ordering::Release,
+        );
     }
     Ok(acp)
 }
@@ -119,7 +141,7 @@ pub fn launch(
         }
         st.loading = None;
         if let Some(v) = st.replay.take() {
-            acp.0.sink.emit(Event::HistoryMessage(v));
+            acp.0.emit(Event::HistoryMessage(v));
         }
         let title = st
             .replayed_title
@@ -130,9 +152,9 @@ pub fn launch(
         st.sid = Some(sid.clone());
         let mut ctx = st.context();
         ctx["session_id"] = json!(sid);
-        acp.0.sink.emit(Event::Context(ctx));
+        acp.0.emit(Event::Context(ctx));
         if let Some(t) = title {
-            acp.0.sink.emit(Event::Title(t));
+            acp.0.emit(Event::Title(t));
         }
     }
     if !model.is_empty() {
@@ -142,6 +164,94 @@ pub fn launch(
         acp.set_option("/mode", mode)?
     }
     Ok(Box::new(acp))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn reload(
+    harness: &str,
+    cwd: &Path,
+    sink: Sink,
+    generation: u64,
+    session_id: &str,
+    allow_fresh_fallback: bool,
+    model: &str,
+    mode: &str,
+) -> Result<(Box<dyn Backend>, String), String> {
+    let acp = connect_with_gen(harness, cwd, sink, generation)?;
+    let (supports_resume, supports_load) = {
+        let st = acp.0.state.lock().unwrap();
+        (st.supports_resume, st.caps["loadSession"] == true)
+    };
+    let mut restored = if supports_resume {
+        Some(acp.0.call(
+            "session/resume",
+            json!({"sessionId": session_id, "cwd": cwd, "mcpServers": []}),
+            HANDSHAKE,
+        ))
+    } else {
+        None
+    };
+    if !matches!(restored, Some(Ok(_))) && supports_load {
+        {
+            let mut st = acp.0.state.lock().unwrap();
+            st.loading = Some(session_id.to_owned());
+            st.suppress_replay = true;
+        }
+        let load_res = acp.0.call(
+            "session/load",
+            json!({"sessionId": session_id, "cwd": cwd, "mcpServers": []}),
+            HANDSHAKE,
+        );
+        {
+            let mut st = acp.0.state.lock().unwrap();
+            st.loading = None;
+            st.suppress_replay = false;
+            st.replay = None;
+        }
+        restored = Some(load_res);
+    }
+    let meta = match restored {
+        Some(Ok(v)) => v,
+        Some(Err(e)) if !allow_fresh_fallback => return Err(e),
+        None if !allow_fresh_fallback => return Err("provider cannot reload session".into()),
+        _ => acp.0.call(
+            "session/new",
+            json!({"cwd": cwd, "mcpServers": []}),
+            HANDSHAKE,
+        )?,
+    };
+    let sid = match meta.get("sessionId") {
+        None => session_id.to_owned(),
+        Some(v) => text_value(v, 1024)
+            .ok_or("invalid ACP session ID")?
+            .to_owned(),
+    };
+    {
+        let mut st = acp.0.state.lock().unwrap();
+        if st.closed {
+            return Err("ACP session closed".into());
+        }
+        st.options = Options::initial(&meta);
+        st.sid = Some(sid.clone());
+        let mut ctx = st.context();
+        ctx["session_id"] = json!(sid);
+        acp.0.emit(Event::Context(ctx));
+    }
+    if !model.is_empty() {
+        acp.set_option("/model", model)?;
+    }
+    if !matches!(mode, "" | "default") {
+        let should_apply = {
+            let st = acp.0.state.lock().unwrap();
+            st.options
+                .by_category("mode")
+                .is_some_and(|o| o.current != mode && o.choices.iter().any(|c| c.0 == mode))
+        };
+        if should_apply {
+            let _ = acp.set_option("/mode", mode);
+        }
+    }
+    Ok((Box::new(acp), sid))
 }
 
 impl Acp {
@@ -203,7 +313,7 @@ impl Acp {
                 return Err("provider did not confirm change".into());
             }
             st.options.replace_config(v);
-            self.0.sink.emit(Event::Context(st.context()));
+            self.0.emit(Event::Context(st.context()));
             if !st
                 .options
                 .by_id(&opt.id)
@@ -213,16 +323,25 @@ impl Acp {
             }
         } else {
             st.options.set_legacy(opt.kind, &val);
-            self.0.sink.emit(Event::Context(st.context()));
+            self.0.emit(Event::Context(st.context()));
         }
         Ok(())
     }
 }
 
-pub(super) fn replay(st: &mut State, sink: &Sink, u: &Value) {
+pub(super) fn replay(st: &mut State, sink: &Sink, generation: u64, u: &Value) {
+    if st.suppress_replay {
+        return;
+    }
     if u["sessionUpdate"].as_str() == Some("session_info_update") {
         if let Some(t) = text_value(&u["title"], 512) {
             st.replayed_title = Some(t.to_owned());
+        }
+        return;
+    }
+    if let Some(kind @ ("tool_call" | "tool_call_update")) = u["sessionUpdate"].as_str() {
+        if let Some((_, activity)) = build_tool_and_activity(st, kind, u) {
+            sink.emit_gen(generation, Event::ActivityTool(activity));
         }
         return;
     }
@@ -239,7 +358,7 @@ pub(super) fn replay(st: &mut State, sink: &Sink, u: &Value) {
         return;
     };
     if st.replay.as_ref().is_some_and(|v| v["role"] != role) {
-        sink.emit(Event::HistoryMessage(st.replay.take().unwrap()));
+        sink.emit_gen(generation, Event::HistoryMessage(st.replay.take().unwrap()));
     }
     let msg = st
         .replay
@@ -294,6 +413,9 @@ impl State {
         {
             supported.push("option");
         }
+        if !self.agent_version.is_empty() {
+            c["agent_version"] = json!(self.agent_version);
+        }
         c["supported_controls"] = json!(supported);
         c
     }
@@ -327,12 +449,12 @@ impl Acp {
         st.tool_titles.clear();
         st.usage_window_reported = false;
         st.last_context_window = 0;
-        self.0.sink.emit(Event::Reset);
+        self.0.emit(Event::Reset);
         let mut c = st.context();
         c["session_id"] = json!(id);
-        self.0.sink.emit(Event::Context(c));
+        self.0.emit(Event::Context(c));
         if let Some(t) = text_value(&m["title"], 512) {
-            self.0.sink.emit(Event::Title(t.into()));
+            self.0.emit(Event::Title(t.into()));
         }
         Ok(())
     }

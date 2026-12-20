@@ -261,12 +261,18 @@ class ConversationStateStore(
         dismissOutgoing(sessionId, targetId, msgId)
     }
 
-    fun reconcileWithRemote(sessionId: Long, targetId: String, remoteMessages: List<ChatMessageDto>) {
+    fun reconcileWithRemote(
+        sessionId: Long,
+        targetId: String,
+        remoteMessages: List<ChatMessageDto>,
+        remoteQueuedTexts: List<String> = emptyList(),
+    ) {
         val memKey = ConversationKeys.memoryKey(sessionId, targetId)
         val existing = _outgoingMessages.value[memKey].orEmpty()
         if (existing.isEmpty()) return
         val now = nowMs()
-        val recentUserTexts = remoteMessages.takeLast(16).filter { it.role == "user" }.map { it.text }
+        val recentUserTexts = remoteMessages.takeLast(16).filter { it.role == "user" }.map { it.text } +
+            remoteQueuedTexts
         val filtered = existing.filter { pending ->
             when (pending.state) {
                 OutgoingMessageState.SENDING, OutgoingMessageState.FAILED -> true

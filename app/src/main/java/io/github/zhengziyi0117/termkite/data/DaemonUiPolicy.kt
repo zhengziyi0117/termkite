@@ -4,6 +4,7 @@ import io.github.zhengziyi0117.termkite.nativecore.AiLaunchRequest
 import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ModelChoiceDto
+import io.github.zhengziyi0117.termkite.nativecore.SessionOptionDto
 import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
 
 internal object DaemonUiPolicy {
@@ -13,9 +14,27 @@ internal object DaemonUiPolicy {
         if (!probe.installed) emptyList() else nativeOrder.filter { it in probe.installedHarnesses } +
             probe.acpProviders.filter(AgentHarness::isAcpProvider).distinct()
 
-    fun freshSession(harness: String, cwd: String) = AiLaunchRequest(
-        harness = harness, cwd = cwd.trim().ifBlank { "~" }, permissionMode = "default", resumeSessionId = "", continueLast = false,
-    )
+    fun supportsContinueLast(harness: String): Boolean =
+        harness.isNotBlank() && !harness.equals("claude", ignoreCase = true)
+
+    fun launchRequest(
+        harness: String,
+        cwd: String,
+        continueLast: Boolean = false,
+        resumeSessionId: String = "",
+    ): AiLaunchRequest {
+        val trimmedId = resumeSessionId.trim()
+        val effContinue = trimmedId.isEmpty() && continueLast && supportsContinueLast(harness)
+        return AiLaunchRequest(
+            harness = harness,
+            cwd = cwd.trim().ifBlank { "~" },
+            permissionMode = "default",
+            resumeSessionId = trimmedId,
+            continueLast = effContinue,
+        )
+    }
+
+    fun freshSession(harness: String, cwd: String) = launchRequest(harness, cwd)
 
     // Do not invent model IDs or normalize an opaque ACP choice before returning it.
     private fun keyId(value: String) = value.length in 1..256 && value.none { it.isWhitespace() || it.isISOControl() }
@@ -33,6 +52,23 @@ internal object DaemonUiPolicy {
             .filter { it.choices.isNotEmpty() }.distinctBy { it.id }
         return context.copy(modelChoices = models, sessionOptions = options)
     }
+
+    private val codexModes = setOf("default", "approve-for-me", "full", "read-only", "plan")
+
+    fun codexPicker(context: ChatContextInfoDto): ChatContextInfoDto {
+        val options = picker(context)
+        return options.copy(sessionOptions = options.sessionOptions.map { option ->
+            if (option.id != "mode") option else option.copy(
+                choices = option.choices.filter { it.value in codexModes },
+            )
+        }.filter { it.choices.isNotEmpty() })
+    }
+
+    // Full Access must go through fullAccessCommand and thread confirmation.
+    fun canSelectCodexMode(mode: String, option: SessionOptionDto?): Boolean =
+        mode in codexModes && mode != "full" && option?.id == "mode" && option.choices.any {
+            it.value == mode || (mode == "plan" && it.value == "read-only")
+        }
 
     fun fullAccessCommand(target: String, thread: String, live: AiChatSnapshotDto?): String? {
         if (target.isBlank() || live?.targetId != target || live.source != "codex_app_server" ||

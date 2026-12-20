@@ -23,8 +23,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.ManageHistory
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -32,10 +38,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,7 +67,11 @@ import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.SessionManager
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.RemoteDirectoryPickerSheet
+import io.github.zhengziyi0117.termkite.ui.components.ResumeHistorySheet
+import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import androidx.compose.ui.platform.LocalResources
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -73,6 +88,7 @@ internal fun NewAiChatSheet(
     onStart: (AiLaunchRequest) -> Unit,
 ) {
     val localized = LocalResources.current
+    val clipboard = LocalClipboardManager.current
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val available = remember(probe) { DaemonUiPolicy.launchable(probe) }
@@ -81,9 +97,20 @@ internal fun NewAiChatSheet(
         mutableStateOf(initialAgent ?: preferences.defaultAiAgent.takeIf { it in available } ?: available.firstOrNull().orEmpty())
     }
     val canLaunch = selectedAgent in available
+    val supportsContinue = DaemonUiPolicy.supportsContinueLast(selectedAgent)
     var cwd by remember(sessionId) { mutableStateOf(initialCwd) }
+    var continueLast by remember(sessionId) { mutableStateOf(false) }
+    var resumeSessionId by remember(sessionId) { mutableStateOf("") }
+    var showManualIdField by remember(sessionId) { mutableStateOf(false) }
+    var showHistoryPicker by remember { mutableStateOf(false) }
     var showDirPicker by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedAgent) {
+        if (!DaemonUiPolicy.supportsContinueLast(selectedAgent) && continueLast) {
+            continueLast = false
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -110,10 +137,21 @@ internal fun NewAiChatSheet(
                     onClick = {
                         if (submitting) return@Button
                         submitting = true
-                        onStart(DaemonUiPolicy.freshSession(selectedAgent, cwd))
+                        onStart(
+                            DaemonUiPolicy.launchRequest(
+                                harness = selectedAgent,
+                                cwd = cwd,
+                                continueLast = continueLast,
+                                resumeSessionId = resumeSessionId,
+                            ),
+                        )
                     },
                 ) {
-                    Text(localized.getString(R.string.ai_start))
+                    Text(
+                        localized.getString(
+                            if (continueLast || resumeSessionId.isNotBlank()) R.string.ai_resume else R.string.ai_start,
+                        ),
+                    )
                 }
             }
 
@@ -263,7 +301,250 @@ internal fun NewAiChatSheet(
             }
 
 
+            if (canLaunch) {
+                val totalRows = (if (supportsContinue) 1 else 0) + 2
+                var rowIdx = 0
+                Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+                    if (supportsContinue) {
+                        ExpressiveGroupedRow(
+                            shape = groupedItemShape(rowIdx++, totalRows),
+                            containerColor = cs.surfaceContainer,
+                            onClick = {
+                                val next = !continueLast
+                                continueLast = next
+                                if (next) {
+                                    resumeSessionId = ""
+                                    showManualIdField = false
+                                }
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(if (continueLast) cs.primaryContainer else cs.surfaceContainerHighest),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.History,
+                                        contentDescription = null,
+                                        tint = if (continueLast) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = localized.getString(R.string.ai_resume_previous_session),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = cs.onSurface,
+                                    )
+                                    Text(
+                                        text = localized.getString(R.string.ai_continue_previous_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Switch(
+                                    checked = continueLast,
+                                    onCheckedChange = { checked ->
+                                        continueLast = checked
+                                        if (checked) {
+                                            resumeSessionId = ""
+                                            showManualIdField = false
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    ExpressiveGroupedRow(
+                        shape = groupedItemShape(rowIdx++, totalRows),
+                        containerColor = cs.surfaceContainer,
+                        onClick = { showHistoryPicker = true },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(cs.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ManageHistory,
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = localized.getString(R.string.ai_pick_from_history),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurface,
+                                )
+                                Text(
+                                    text = localized.getString(R.string.ai_pick_from_history_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    val manualExpanded = showManualIdField || resumeSessionId.isNotBlank()
+                    ExpressiveGroupedRow(
+                        shape = groupedItemShape(rowIdx, totalRows),
+                        containerColor = cs.surfaceContainer,
+                        onClick = {
+                            if (resumeSessionId.isBlank()) {
+                                showManualIdField = !showManualIdField
+                            }
+                        },
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(if (resumeSessionId.isNotBlank()) cs.primaryContainer else cs.surfaceContainerHighest),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tag,
+                                        contentDescription = null,
+                                        tint = if (resumeSessionId.isNotBlank()) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = localized.getString(R.string.ai_resume_by_session_id),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = cs.onSurface,
+                                    )
+                                    Text(
+                                        text = localized.getString(R.string.ai_resume_by_session_id_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (manualExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            if (manualExpanded) {
+                                OutlinedTextField(
+                                    value = resumeSessionId,
+                                    onValueChange = { next ->
+                                        resumeSessionId = next
+                                        if (next.isNotBlank()) continueLast = false
+                                    },
+                                    placeholder = {
+                                        Text(localized.getString(R.string.ai_resume_by_session_id_placeholder))
+                                    },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    shape = RoundedCornerShape(14.dp),
+                                    trailingIcon = {
+                                        if (resumeSessionId.isNotBlank()) {
+                                            IconButton(onClick = { resumeSessionId = "" }) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = localized.getString(R.string.ai_clear_input),
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        } else {
+                                            TextButton(
+                                                onClick = {
+                                                    val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                                    if (pasted.isNotEmpty()) {
+                                                        resumeSessionId = pasted
+                                                        continueLast = false
+                                                    }
+                                                },
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentPaste,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp),
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(localized.getString(R.string.ai_paste))
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    if (showHistoryPicker) {
+        ResumeHistorySheet(
+            sessionId = sessionId,
+            agentName = selectedAgent,
+            currentCwd = cwd.trim().ifBlank { "~" },
+            sessionManager = sessionManager,
+            onDismiss = { showHistoryPicker = false },
+            onResumeSession = { historyItem ->
+                showHistoryPicker = false
+                if (!submitting) {
+                    submitting = true
+                    onStart(
+                        DaemonUiPolicy.launchRequest(
+                            harness = selectedAgent,
+                            cwd = historyItem.cwd.ifBlank { cwd },
+                            resumeSessionId = historyItem.id,
+                        ),
+                    )
+                }
+            },
+        )
     }
 
     if (showDirPicker) {

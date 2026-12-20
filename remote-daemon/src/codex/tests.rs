@@ -263,12 +263,23 @@ fn reset_starts_a_new_native_thread_only_while_idle() {
     let c = history_peer("reset");
     configure(&c, Settings::new("", "default").unwrap(), None, false).unwrap();
     assert_eq!(c.0.st.lock().unwrap().thread, "new-1");
-    setup::discover_access(&c.0);
+    setup::discover_access(&c.0, "new-1");
+    assert_eq!(
+        c.0.st.lock().unwrap().access.modes(),
+        ["default", "approve-for-me", "full", "read-only"]
+    );
     c.control("/mode", "full new-1").unwrap();
     c.control("/reset", "").unwrap();
     assert_eq!(c.0.st.lock().unwrap().thread, "new-2");
     assert_eq!(c.0.st.lock().unwrap().settings.mode, "default");
     assert!(c.control("/mode", "full new-1").is_err());
+    setup::discover_access(&c.0, "new-2");
+    setup::discover_access(&c.0, "new-1");
+    assert_eq!(
+        c.0.st.lock().unwrap().access.modes(),
+        ["default", "full", "read-only"]
+    );
+    assert!(c.control("/mode", "approve-for-me").is_err());
     c.0.st.lock().unwrap().turn = Turn::Active("fixture".into());
     assert!(c.control("/new", "").is_err());
     let trace = c.0.call("test/methods", json!({})).unwrap();
@@ -326,19 +337,27 @@ fn workspace(cx: &Codex, requirements: Value) {
     )
     .unwrap();
     s.access.requirements = Some(requirements);
+    s.access.profiles = Some(vec![
+        ":workspace".into(),
+        ":read-only".into(),
+        ":danger-full-access".into(),
+    ]);
 }
 
 #[test]
 fn full_is_confirmed_per_thread_and_both_policies_are_restored() {
     let (cx, mut out) = fixture(Turn::Idle);
     workspace(&cx, Value::Null);
-    for bad in ["full", "full thread-b", "yolo", "never"] {
+    cx.0.st.lock().unwrap().access.auto_review = true;
+    for bad in ["full", "full thread-b", "yolo", "never", "auto"] {
         assert!(cx.control("/mode", bad).is_err());
     }
     assert!(Settings::new("", "full").is_err());
+    assert!(Settings::new("", "auto").is_err());
     for (mode, approval, kind) in [
         ("full thread-a", "never", "dangerFullAccess"),
-        ("auto", "never", "workspaceWrite"),
+        ("approve-for-me", "on-request", "workspaceWrite"),
+        ("default", "on-request", "workspaceWrite"),
         ("read-only", "on-request", "readOnly"),
         ("default", "on-request", "workspaceWrite"),
     ] {
@@ -351,6 +370,14 @@ fn full_is_confirmed_per_thread_and_both_policies_are_restored() {
         cx.prompt("test").unwrap();
         let req = read(&mut out);
         assert_eq!(req["params"]["approvalPolicy"], approval);
+        assert_eq!(
+            req["params"]["approvalsReviewer"],
+            if mode == "approve-for-me" {
+                "auto_review"
+            } else {
+                "user"
+            }
+        );
         let sandbox = &req["params"]["sandboxPolicy"];
         assert_eq!(sandbox["type"], kind);
         if kind == "workspaceWrite" {
@@ -369,6 +396,37 @@ fn full_is_confirmed_per_thread_and_both_policies_are_restored() {
 }
 
 #[test]
+fn native_review_requires_the_feature_and_a_permitted_reviewer() {
+    let (cx, _) = fixture(Turn::Idle);
+    workspace(&cx, Value::Null);
+    assert!(cx.control("/mode", "approve-for-me").is_err());
+    for req in [
+        json!({"allowedApprovalsReviewers":["user"]}),
+        json!({"featureRequirements":{"guardian_approval":false}}),
+        json!({"allowedPermissionProfiles":{":workspace":false}}),
+    ] {
+        workspace(&cx, req);
+        cx.0.st.lock().unwrap().access.auto_review = true;
+        assert!(cx.control("/mode", "approve-for-me").is_err());
+    }
+    workspace(&cx, Value::Null);
+    let mut s = cx.0.st.lock().unwrap();
+    s.access.profiles = Some(vec![":workspace".into()]);
+    s.access.auto_review = true;
+    assert_eq!(s.access.modes(), ["default", "approve-for-me"]);
+    let mut event = json!({"sandboxPolicy":{"type":"workspaceWrite"},"approvalPolicy":"on-request","approvalsReviewer":"auto_review"});
+    assert!(s.settings_updated(&event).is_err());
+    s.select_access("approve-for-me").unwrap();
+    s.settings_updated(&event).unwrap();
+    assert_eq!(s.access.applied, "approve-for-me");
+    event["approvalsReviewer"] = json!("user");
+    s.settings_updated(&event).unwrap();
+    assert_eq!(s.access.applied, "default");
+    event["approvalPolicy"] = json!("never");
+    assert!(s.settings_updated(&event).is_err());
+}
+
+#[test]
 fn managed_or_unknown_access_cannot_enable_full() {
     let (cx, _) = fixture(Turn::Idle);
     for req in [
@@ -380,6 +438,9 @@ fn managed_or_unknown_access_cannot_enable_full() {
         assert!(cx.control("/mode", "full thread-a").is_err());
         assert!(!cx.0.st.lock().unwrap().access.modes().contains(&"full"));
     }
+    workspace(&cx, Value::Null);
+    cx.0.st.lock().unwrap().access.profiles = None;
+    assert!(cx.control("/mode", "full thread-a").is_err());
     workspace(&cx, Value::Null);
     cx.0.st.lock().unwrap().access.requirements = None;
     assert!(cx.control("/mode", "full thread-a").is_err());
@@ -465,4 +526,85 @@ fn current_subagent_events_share_child_identity() {
     assert_eq!(spawn.call_id, done.call_id);
     assert_eq!(spawn.status, "running");
     assert_eq!(done.status, "done");
+}
+
+#[test]
+fn steer_sends_turn_steer_and_falls_back_gracefully() {
+    // 1. Idle turn -> NotActive without emitting RPC.
+    let (cx_idle, _) = fixture(Turn::Idle);
+    assert_eq!(cx_idle.steer("follow up").unwrap(), SteerResult::NotActive);
+
+    // 2. Starting turn -> Unsupported without emitting RPC.
+    let (cx_start, _) = fixture(Turn::Starting {
+        rpc: 1,
+        since: Instant::now(),
+        early: vec![],
+        bytes: 0,
+    });
+    assert_eq!(
+        cx_start.steer("follow up").unwrap(),
+        SteerResult::Unsupported
+    );
+
+    // 3. Pending approval -> Unsupported without emitting RPC.
+    let (cx_pending, _) = fixture(Turn::Active("turn-p".into()));
+    cx_pending.0.st.lock().unwrap().pending.insert(
+        "k".into(),
+        Approval {
+            question: None,
+            profile: None,
+            rpc: json!(9),
+            turn: "turn-p".into(),
+            until: Instant::now() + TTL,
+        },
+    );
+    assert_eq!(
+        cx_pending.steer("follow up").unwrap(),
+        SteerResult::Unsupported
+    );
+
+    // 4. Active turn with successful RPC -> Steered and exact JSON-RPC payload.
+    let (cx_ok, mut out_ok) = fixture(Turn::Active("turn-1".into()));
+    let (tx, rx) = mpsc::sync_channel(1);
+    let worker = thread::spawn(move || {
+        let req = read(&mut out_ok);
+        tx.send(req).unwrap();
+    });
+    let cx_reply = Arc::clone(&cx_ok.0);
+    let responder = thread::spawn(move || {
+        let req = rx.recv().unwrap();
+        assert_eq!(req["method"], "turn/steer");
+        assert_eq!(req["params"]["threadId"], "thread-a");
+        assert_eq!(req["params"]["expectedTurnId"], "turn-1");
+        assert_eq!(
+            req["params"]["input"],
+            json!([{"type":"text","text":"redirect"}])
+        );
+        let id = req["id"].as_u64().unwrap();
+        cx_reply
+            .receive(json!({"id": id, "result": {"turnId": "turn-1"}}))
+            .unwrap();
+    });
+    assert_eq!(cx_ok.steer("redirect").unwrap(), SteerResult::Steered);
+    worker.join().unwrap();
+    responder.join().unwrap();
+
+    // 5. Active turn with RPC error -> Unsupported (falls back to daemon FIFO queue).
+    let (cx_err, mut out_err) = fixture(Turn::Active("turn-2".into()));
+    let (tx2, rx2) = mpsc::sync_channel(1);
+    let worker2 = thread::spawn(move || {
+        let req = read(&mut out_err);
+        tx2.send(req).unwrap();
+    });
+    let cx_reply2 = Arc::clone(&cx_err.0);
+    let responder2 = thread::spawn(move || {
+        let req = rx2.recv().unwrap();
+        let id = req["id"].as_u64().unwrap();
+        cx_reply2
+            .receive(json!({"id": id, "error": {"code": -32601, "message": "not supported"}}))
+            .unwrap();
+    });
+    assert_eq!(cx_err.steer("redirect").unwrap(), SteerResult::Unsupported);
+    worker2.join().unwrap();
+    responder2.join().unwrap();
 }

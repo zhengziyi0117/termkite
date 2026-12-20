@@ -129,4 +129,30 @@ class ConversationStateStoreTest {
         assertEquals(202L, migratedOutgoing.first().sessionId)
         assertEquals("hello after unlock", migratedOutgoing.first().text)
     }
+
+    @Test
+    fun reconcileClearsSentPendingSyncWhenMatchedInRemoteQueuedTexts() = runTest {
+        val store = ConversationStateStore(initialDrafts = emptyMap(), persistDrafts = {})
+        store.dispatchPromptOnce(
+            scope = this,
+            sessionId = 3L,
+            hostId = "host-c",
+            targetId = "pane-3",
+            text = "follow up while busy",
+            trackOptimistic = true,
+            sendAction = { _, _, _ -> Result.success(Unit) },
+        )
+        advanceUntilIdle()
+
+        val memKey = ConversationKeys.memoryKey(3L, "pane-3")
+        assertEquals(OutgoingMessageState.SENT_PENDING_SYNC, store.outgoingMessages.value[memKey]?.first()?.state)
+
+        store.reconcileWithRemote(
+            sessionId = 3L,
+            targetId = "pane-3",
+            remoteMessages = emptyList(),
+            remoteQueuedTexts = listOf("follow up while busy"),
+        )
+        assertTrue(store.outgoingMessages.value[memKey].isNullOrEmpty())
+    }
 }

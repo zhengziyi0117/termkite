@@ -29,20 +29,56 @@ data class OrchestratorRoleCandidates(
 )
 
 object ModelCatalogGrouper {
-    private val EFFORT_ORDER = listOf("low", "medium", "high", "xhigh", "max")
+    private val EFFORT_ORDER = listOf("none", "low", "medium", "high", "xhigh", "max")
     private val ORCHESTRATOR_ORDER = listOf("neon", "carbon", "argon")
-    private val ID_EFFORT_SUFFIX_RE = Regex("""^(.+?)-(low|medium|high|xhigh|max)$""", RegexOption.IGNORE_CASE)
-    private val LABEL_EFFORT_PAREN_RE = Regex("""^(.+?)\s*\((low|medium|med|high|xhigh|max)\)\s*$""", RegexOption.IGNORE_CASE)
+    private val ID_EFFORT_SUFFIX_RE = Regex(
+        """^(.+?)-(none|minimal|min|low|medium|med|high|xhigh|extra[-_ ]?high|extra|max)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val LABEL_EFFORT_PAREN_RE = Regex(
+        """^(.+?)\s*\((none|minimal|min|low|medium|med|high|xhigh|extra[-_ ]?high|extra|max)\)\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SEMVER_RE = Regex("""\bv?(\d+)\.(\d+)(?:\.(\d+))?(?:-[A-Za-z0-9.-]+)?\b""")
     private val ORCHESTRATOR_LABEL_RE = Regex("""^orchestrator\s*\(([^)]+)\)\s*$""", RegexOption.IGNORE_CASE)
     private val ORCHESTRATOR_ID_RE = Regex("""^.*orchestrator(?:-([a-z0-9]+))?$""", RegexOption.IGNORE_CASE)
     // Match only explicit Fast model variants (never flash/mini/haiku/lite/spark/turbo).
     private val FAST_TOKEN_RE = Regex("""(?:^|[\s\-_./(])fast(?:$|[\s\-_./)])""", RegexOption.IGNORE_CASE)
 
+    fun isAgyAgent(agentKind: String): Boolean {
+        val trimmed = agentKind.trim()
+        return AgentHarness.fromAgentKind(trimmed) == AgentHarness.AGY ||
+            trimmed.equals("acp:antigravity-acp", ignoreCase = true)
+    }
+
+    fun agyVersionSupportsOrchestratorRoles(version: String): Boolean {
+        val match = SEMVER_RE.find(version.trim()) ?: return false
+        val major = match.groupValues[1].toIntOrNull() ?: return false
+        val minor = match.groupValues[2].toIntOrNull() ?: return false
+        val patch = match.groupValues[3].toIntOrNull() ?: 0
+        return when {
+            major != 1 -> major > 1
+            minor != 5 -> minor > 5
+            else -> patch >= 14
+        }
+    }
+
+    private fun agySettingsEffortSuffix(effortKey: String): String = when (effortKey.trim().lowercase()) {
+        "none" -> "None"
+        "low", "minimal", "min" -> "Low"
+        "medium", "med" -> "Medium"
+        "high" -> "High"
+        "xhigh", "extra", "extra high", "extra_high", "extra-high" -> "XHigh"
+        "max" -> "Max"
+        else -> effortKey.replaceFirstChar { it.uppercase() }
+    }
+
     fun effortDisplayLabel(effortKey: String): String = when (effortKey.trim().lowercase()) {
-        "low" -> "Low"
+        "none" -> "None"
+        "low", "minimal", "min" -> "Low"
         "medium", "med" -> "Med"
         "high" -> "High"
-        "xhigh" -> "xHigh"
+        "xhigh", "extra", "extra high", "extra_high", "extra-high" -> "xHigh"
         "max" -> "Max"
         else -> effortKey.replaceFirstChar { it.uppercase() }
     }
@@ -303,8 +339,48 @@ object ModelCatalogGrouper {
         families: List<GroupedModelFamily>,
         configuredPlanner: String = "",
         configuredExecutor: String = "",
+        effortChoices: List<Pair<String, String>> = emptyList(),
     ): OrchestratorRoleCandidates {
-        val standalone = families.filter { !it.isOrchestrator }
+        val normalizedEfforts = LinkedHashMap<String, String>()
+        for ((rawValue, rawName) in effortChoices) {
+            val key = normalizeEffortKey(rawValue).ifEmpty { normalizeEffortKey(rawName) }
+            if (key.isNotEmpty() && !normalizedEfforts.containsKey(key)) {
+                normalizedEfforts[key] = rawValue
+            }
+        }
+        val sortedEfforts = normalizedEfforts.entries.sortedBy { (key, _) ->
+            val pos = EFFORT_ORDER.indexOf(key)
+            if (pos >= 0) pos else 99
+        }
+
+        fun enrichWithEffortChoices(fam: GroupedModelFamily): GroupedModelFamily {
+            if (fam.variants.size > 1 || sortedEfforts.size < 2) return fam
+            val baseOption = fam.standaloneOption ?: fam.variants.singleOrNull()?.option ?: return fam
+            val cleanBaseId = LABEL_EFFORT_PAREN_RE.matchEntire(baseOption.id.trim())?.groupValues?.get(1)?.trim()
+                ?: ID_EFFORT_SUFFIX_RE.matchEntire(baseOption.id.trim())?.groupValues?.get(1)?.trim()
+                ?: baseOption.id.trim()
+            val cleanBaseLabel = LABEL_EFFORT_PAREN_RE.matchEntire(baseOption.label.trim())?.groupValues?.get(1)?.trim()
+                ?: ID_EFFORT_SUFFIX_RE.matchEntire(baseOption.label.trim())?.groupValues?.get(1)?.trim()
+                ?: baseOption.label.ifBlank { cleanBaseId }
+            val synthVariants = sortedEfforts.map { (effortKey, rawChoiceValue) ->
+                val suffix = agySettingsEffortSuffix(effortKey)
+                val synthId = if (cleanBaseId.contains(' ')) "$cleanBaseId ($suffix)" else "$cleanBaseId-$effortKey"
+                val synthLabel = "$cleanBaseLabel ($suffix)"
+                EffortVariant(
+                    effortKey = effortKey,
+                    effortLabel = effortDisplayLabel(effortKey),
+                    option = ModelOption(
+                        id = synthId,
+                        label = synthLabel,
+                        hint = rawChoiceValue,
+                        commandValue = baseOption.commandValue,
+                    ),
+                )
+            }
+            return fam.copy(variants = synthVariants, standaloneOption = null)
+        }
+
+        val standalone = families.filter { !it.isOrchestrator }.map(::enrichWithEffortChoices)
         if (standalone.isEmpty()) {
             return OrchestratorRoleCandidates(emptyList(), emptyList(), null, null)
         }
@@ -495,7 +571,12 @@ object ModelCatalogGrouper {
         if (orchTier != null) {
             val plannerShort = compactOrchestratorRoleLabel(orchestratorPlanner)
             if (plannerShort.isNotBlank()) {
-                return "Orchestrator · $plannerShort"
+                val plannerEffort = extractEffortFromModel(orchestratorPlanner)
+                return if (!plannerEffort.isNullOrBlank()) {
+                    "Orchestrator · $plannerShort · ${effortDisplayLabel(plannerEffort)}"
+                } else {
+                    "Orchestrator · $plannerShort"
+                }
             }
             val tierShort = compactOrchestratorRoleLabel(orchTier.second).ifBlank { orchTier.second }
             return "Orchestrator · $tierShort"
@@ -520,10 +601,11 @@ object ModelCatalogGrouper {
     }
 
     private fun normalizeEffortKey(raw: String): String = when (raw.trim().lowercase()) {
-        "low", "minimal" -> "low"
+        "none" -> "none"
+        "low", "minimal", "min" -> "low"
         "medium", "med" -> "medium"
         "high" -> "high"
-        "xhigh", "extra_high", "extra-high" -> "xhigh"
+        "xhigh", "extra", "extra high", "extra_high", "extra-high" -> "xhigh"
         "max" -> "max"
         else -> ""
     }

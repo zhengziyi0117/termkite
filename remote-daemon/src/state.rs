@@ -1,5 +1,5 @@
 use crate::{
-    api::{Event, Sink},
+    api::{Event, Sink, SteerResult},
     session::{now_ms, Session, TextDelta, Update},
 };
 use serde_json::{json, Value};
@@ -129,8 +129,17 @@ impl Hub {
         }))
     }
     pub fn receive(&self, id: &str, event: Event) {
+        self.apply_event(id, None, event);
+    }
+    pub fn receive_for_gen(&self, id: &str, generation: u64, event: Event) {
+        self.apply_event(id, Some(generation), event);
+    }
+    fn apply_event(&self, id: &str, expected_gen: Option<u64>, event: Event) {
         let mut i = self.inner.lock().unwrap();
         if let Some(s) = i.sessions.get_mut(id) {
+            if expected_gen.is_some_and(|g| s.backend_gen != g) {
+                return;
+            }
             let update = s.apply(event);
             if s.backend.is_some() {
                 match update {
@@ -153,6 +162,43 @@ impl Hub {
             .collect();
         for b in backends {
             b.tick();
+        }
+        self.drain_queued();
+    }
+    pub fn drain_queued(&self) {
+        loop {
+            let next = {
+                let mut i = self.inner.lock().unwrap();
+                let target_id = i
+                    .sessions
+                    .iter()
+                    .find(|(_, s)| {
+                        s.backend.is_some()
+                            && s.status == "done"
+                            && !s.controlling
+                            && s.approvals.is_empty()
+                            && s.questions.is_empty()
+                            && !s.queued_prompts.is_empty()
+                    })
+                    .map(|(id, _)| id.clone());
+                let Some(id) = target_id else {
+                    break;
+                };
+                let s = i.sessions.get_mut(&id).unwrap();
+                let Some(q) = s.queued_prompts.pop_front() else {
+                    continue;
+                };
+                let Some(b) = s.backend.clone() else {
+                    continue;
+                };
+                s.begin(&q.text, "");
+                i.publish_snapshot(&id, "turn_started");
+                self.changed.notify_all();
+                (id, b, q)
+            };
+            if next.1.prompt(&next.2.text).is_err() {
+                self.receive(&next.0, Event::Failed);
+            }
         }
     }
     pub fn shutdown(&self) {
@@ -379,6 +425,7 @@ impl Hub {
                 )
             }
             "daemon/shutdown" => Ok(json!({"shutting_down":true})),
+            "daemon/reload_session" => self.reload_session(p),
             "daemon/close_session" => {
                 let id = required(p, "target_id")?;
                 let mut i = self.inner.lock().unwrap();
@@ -396,13 +443,25 @@ impl Hub {
             "daemon/get_snapshot"
             | "daemon/send_prompt"
             | "daemon/cancel_turn"
+            | "daemon/cancel_queued_prompt"
             | "daemon/respond_permission" => {
                 let id = required(p, "target_id")?;
                 let mut i = self.inner.lock().unwrap();
                 let s = i.sessions.get_mut(id).ok_or("unknown target")?;
                 let b = s.backend.clone().ok_or("session not ready")?;
                 match method {
+                    "daemon/reload_session" => self.reload_session(p),
                     "daemon/get_snapshot" => Ok(s.snapshot()),
+                    "daemon/cancel_queued_prompt" => {
+                        let queued_id = required(p, "queued_id")?;
+                        if let Some(removed) = s.remove_queued_prompt(queued_id) {
+                            i.publish_snapshot(id, "session_updated");
+                            self.changed.notify_all();
+                            Ok(json!({"removed": true, "text": removed.text}))
+                        } else {
+                            Ok(json!({"removed": false, "text": ""}))
+                        }
+                    }
                     "daemon/send_prompt" => {
                         let text = required(p, "text")?;
                         let client = p["client_msg_id"].as_str().unwrap_or("");
@@ -412,19 +471,20 @@ impl Hub {
                         if let Some((_, delivered)) = s.seen.iter().find(|(k, _)| k == client) {
                             return match delivered {Some(true)=>Ok(json!({"accepted":true,"deduplicated":true})),_=>Err("previous submission pending or unconfirmed; inspect this session before retrying".into())};
                         }
-                        if s.controlling
-                            || !matches!(s.status, "idle" | "done" | "error")
-                            || !s.approvals.is_empty()
-                            || !s.questions.is_empty()
-                        {
+                        if s.controlling || matches!(s.status, "starting" | "exited") {
                             return Err("session unavailable or busy".into());
+                        }
+                        if !s.approvals.is_empty() || !s.questions.is_empty() {
+                            return Err(
+                                "pending approval or question must be resolved first".into()
+                            );
                         }
                         let clean = text.trim();
                         let (cmd, arg) = clean
                             .split_once(char::is_whitespace)
                             .map(|(c, a)| (c, a.trim()))
                             .unwrap_or((clean, ""));
-                        if matches!(
+                        let is_control = matches!(
                             cmd,
                             "/new"
                                 | "/clear"
@@ -435,7 +495,11 @@ impl Hub {
                                 | "/option"
                                 | "/fast"
                                 | "/tier"
-                        ) {
+                        );
+                        if is_control {
+                            if !matches!(s.status, "idle" | "done" | "error") {
+                                return Err("session unavailable or busy".into());
+                            }
                             s.controlling = true;
                             s.remember(client);
                             drop(i);
@@ -443,13 +507,99 @@ impl Hub {
                             let mut i = self.inner.lock().unwrap();
                             if let Some(s) = i.sessions.get_mut(id) {
                                 s.controlling = false;
-                                if let Some(entry) = s.seen.iter_mut().find(|(k, _)| k == client) {
-                                    entry.1 = Some(result.is_ok());
-                                }
+                                s.mark_delivered(client, result.is_ok());
                             }
                             return result.map(
                                 |()| json!({"accepted":true,"control":cmd.trim_start_matches('/')}),
                             );
+                        }
+                        if s.status == "working" {
+                            if s.queued_prompts.is_empty() && b.supports_steer() {
+                                s.remember(client);
+                                drop(i);
+                                let steer_res = b.steer(text);
+                                let mut i = self.inner.lock().unwrap();
+                                let Some(s) = i.sessions.get_mut(id) else {
+                                    return Err("unknown target".into());
+                                };
+                                match steer_res {
+                                    Ok(SteerResult::Steered) => {
+                                        s.mark_delivered(client, true);
+                                        s.record_steered(text);
+                                        i.publish_snapshot(id, "session_updated");
+                                        self.changed.notify_all();
+                                        return Ok(json!({"accepted":true,"steered":true}));
+                                    }
+                                    Ok(SteerResult::NotActive | SteerResult::Unsupported) => {
+                                        if s.controlling
+                                            || matches!(s.status, "starting" | "exited")
+                                        {
+                                            s.mark_delivered(client, false);
+                                            return Err("session unavailable or busy".into());
+                                        }
+                                        if !s.approvals.is_empty() || !s.questions.is_empty() {
+                                            s.mark_delivered(client, false);
+                                            return Err(
+                                                "pending approval or question must be resolved first"
+                                                    .into(),
+                                            );
+                                        }
+                                        if matches!(s.status, "idle" | "done" | "error")
+                                            && s.queued_prompts.is_empty()
+                                        {
+                                            s.begin(text, "");
+                                            i.publish_snapshot(id, "turn_started");
+                                            self.changed.notify_all();
+                                            drop(i);
+                                            let sent = b.prompt(text);
+                                            {
+                                                let mut inner = self.inner.lock().unwrap();
+                                                if let Some(s) = inner.sessions.get_mut(id) {
+                                                    s.mark_delivered(client, sent.is_ok());
+                                                }
+                                            }
+                                            if let Err(e) = sent {
+                                                self.receive(id, Event::Failed);
+                                                return Err(e);
+                                            }
+                                            return Ok(json!({"accepted":true}));
+                                        }
+                                        let q = match s.enqueue_prompt(text) {
+                                            Ok(q) => q,
+                                            Err(e) => {
+                                                s.mark_delivered(client, false);
+                                                return Err(e);
+                                            }
+                                        };
+                                        s.mark_delivered(client, true);
+                                        let qlen = s.queued_prompts.len();
+                                        i.publish_snapshot(id, "session_updated");
+                                        self.changed.notify_all();
+                                        return Ok(json!({
+                                            "accepted": true,
+                                            "queued": true,
+                                            "queued_id": q.id,
+                                            "queue_len": qlen
+                                        }));
+                                    }
+                                    Err(e) => {
+                                        s.mark_delivered(client, false);
+                                        return Err(e);
+                                    }
+                                }
+                            }
+                            let q = s.enqueue_prompt(text)?;
+                            s.remember(client);
+                            s.mark_delivered(client, true);
+                            let qlen = s.queued_prompts.len();
+                            i.publish_snapshot(id, "session_updated");
+                            self.changed.notify_all();
+                            return Ok(json!({
+                                "accepted": true,
+                                "queued": true,
+                                "queued_id": q.id,
+                                "queue_len": qlen
+                            }));
                         }
                         s.begin(text, client);
                         i.publish_snapshot(id, "turn_started");
@@ -458,12 +608,8 @@ impl Hub {
                         let sent = b.prompt(text);
                         {
                             let mut inner = self.inner.lock().unwrap();
-                            if let Some(entry) = inner
-                                .sessions
-                                .get_mut(id)
-                                .and_then(|s| s.seen.iter_mut().find(|(k, _)| k == client))
-                            {
-                                entry.1 = Some(sent.is_ok());
+                            if let Some(s) = inner.sessions.get_mut(id) {
+                                s.mark_delivered(client, sent.is_ok());
                             }
                         }
                         if let Err(e) = sent {
@@ -526,6 +672,107 @@ impl Hub {
                 }
             }
             _ => Err("unsupported method".into()),
+        }
+    }
+    fn reload_session(self: &Arc<Self>, p: &Value) -> Reply {
+        let id = required(p, "target_id")?;
+        if p.get("model").is_some_and(|v| !v.is_string()) {
+            return Err("invalid model".into());
+        }
+        let model = p["model"].as_str().unwrap_or("");
+        if model.len() > 256 {
+            return Err("invalid model".into());
+        }
+        let (b, is_acp, sid) = {
+            let i = self.inner.lock().unwrap();
+            let s = i.sessions.get(id).ok_or("unknown target")?;
+            let b = s.backend.clone().ok_or("session not ready")?;
+            let is_acp = matches!(s.harness.as_str(), "agy" | "cursor")
+                || crate::catalog::is_provider(&s.harness);
+            (b, is_acp, s.session_id().to_owned())
+        };
+        if !is_acp || sid.is_empty() || !b.supports_reload() {
+            return Ok(json!({"reloaded": false, "session_id": sid}));
+        }
+        let (old_backend, new_gen, harness, cwd, mode, allow_fresh) = {
+            let mut i = self.inner.lock().unwrap();
+            if i.launches >= 8 || self.stop.load(Ordering::Acquire) {
+                return Err("reload busy or shutdown".into());
+            }
+            let s = i.sessions.get_mut(id).ok_or("unknown target")?;
+            if s.backend.is_none()
+                || s.controlling
+                || !matches!(s.status, "idle" | "done" | "error")
+                || !s.approvals.is_empty()
+                || !s.questions.is_empty()
+                || !s.queued_prompts.is_empty()
+                || s.session_id() != sid
+            {
+                return Err("session unavailable or busy".into());
+            }
+            s.controlling = true;
+            s.backend_gen = s.backend_gen.saturating_add(1);
+            let new_gen = s.backend_gen;
+            let old = s.backend.take();
+            let ret = (
+                old,
+                new_gen,
+                s.harness.clone(),
+                PathBuf::from(&s.cwd),
+                s.permission_mode().to_owned(),
+                s.is_empty_messages(),
+            );
+            i.launches += 1;
+            ret
+        };
+        let _launch_guard = LaunchGuard(self);
+        if let Some(old) = old_backend {
+            old.close();
+        }
+        let new_sink = Sink {
+            hub: Arc::downgrade(self),
+            target: id.to_owned(),
+        };
+        let reload_res = crate::provider::reload(
+            &harness,
+            &cwd,
+            new_sink,
+            new_gen,
+            &sid,
+            allow_fresh,
+            model,
+            &mode,
+        );
+        let mut i = self.inner.lock().unwrap();
+        let Some(s) = i.sessions.get_mut(id) else {
+            drop(i);
+            if let Ok((new_b, _)) = reload_res {
+                new_b.close();
+            }
+            return Err("session closed during reload".into());
+        };
+        s.controlling = false;
+        match reload_res {
+            Ok((new_b, new_sid)) => {
+                if s.status == "exited" {
+                    drop(i);
+                    new_b.close();
+                    return Err("provider exited during reload".into());
+                }
+                if s.status == "error" {
+                    s.status = "idle";
+                }
+                s.backend = Some(Arc::from(new_b));
+                i.publish_snapshot(id, "session_updated");
+                self.changed.notify_all();
+                Ok(json!({"reloaded": true, "session_id": new_sid}))
+            }
+            Err(e) => {
+                s.status = "error";
+                i.publish_snapshot(id, "session_updated");
+                self.changed.notify_all();
+                Err(e)
+            }
         }
     }
 }

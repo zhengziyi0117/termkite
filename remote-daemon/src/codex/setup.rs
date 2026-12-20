@@ -63,11 +63,11 @@ pub fn launch_configured(
     let settings = Settings::new(model, mode)?;
     let c = connected(native_command()?, cwd, sink)?;
     configure(&c, settings, resume, continue_last)?;
+    refresh_access(&c.0);
     let peer = Arc::clone(&c.0);
     let _ = thread::Builder::new()
         .name("termkite-codex-models".into())
         .spawn(move || {
-            discover_access(&peer);
             let Ok(v) = peer.call("model/list", json!({"includeHidden":false,"limit":32})) else {
                 return;
             };
@@ -103,7 +103,7 @@ pub(super) fn configure(
         params["cwd"] = json!(core.cwd);
         core.call("thread/start", params)?
     };
-    let mut access = access::Access::startup(&v, &mut settings)?;
+    let access = access::Access::startup(&v, &mut settings)?;
     if v["cwd"].as_str().is_some_and(|actual| actual != core.cwd)
         || v.pointer("/thread/cwd")
             .and_then(Value::as_str)
@@ -133,7 +133,6 @@ pub(super) fn configure(
     if !s.thread.is_empty() {
         core.sink.emit(Event::Reset);
     }
-    access.requirements = s.access.requirements.take();
     s.access = access;
     s.thread = id.into();
     s.reservation = Some(reserve);
@@ -180,7 +179,43 @@ pub(super) fn configure(
     Ok(())
 }
 
-pub(super) fn discover_access(peer: &Core) {
+pub(super) fn refresh_access(peer: &Arc<Core>) {
+    let peer = Arc::clone(peer);
+    let thread_id = peer.st.lock().unwrap().thread.clone();
+    let _ = thread::Builder::new()
+        .name("termkite-codex-permissions".into())
+        .spawn(move || discover_access(&peer, &thread_id));
+}
+
+// Only retain enabled entries from the native catalogs, never their descriptions.
+fn enabled_ids(
+    peer: &Core,
+    method: &str,
+    mut params: Value,
+    key: &str,
+    flag: &str,
+) -> Option<Vec<String>> {
+    let mut ids = Vec::new();
+    for _ in 0..10 {
+        let page = peer.call(method, params.clone()).ok()?;
+        for entry in page["data"].as_array()? {
+            if entry[flag].as_bool()? {
+                ids.push(entry[key].as_str()?.to_owned());
+            }
+        }
+        if page["nextCursor"].is_null() {
+            return Some(ids);
+        }
+        let cursor = page["nextCursor"].as_str()?;
+        if cursor.is_empty() || params["cursor"] == cursor {
+            return None;
+        }
+        params["cursor"] = json!(cursor);
+    }
+    None
+}
+
+pub(super) fn discover_access(peer: &Core, thread_id: &str) {
     let Ok(v) = peer.call("configRequirements/read", Value::Null) else {
         return;
     };
@@ -190,9 +225,29 @@ pub(super) fn discover_access(peer: &Core) {
     else {
         return;
     };
+    let profiles = enabled_ids(
+        peer,
+        "permissionProfile/list",
+        json!({"cwd":peer.cwd}),
+        "id",
+        "allowed",
+    );
+    let auto_review = profiles
+        .as_ref()
+        .is_some_and(|ids| ids.iter().any(|id| id == ":workspace"))
+        && enabled_ids(
+            peer,
+            "experimentalFeature/list",
+            json!({"threadId":thread_id,"limit":256}),
+            "name",
+            "enabled",
+        )
+        .is_some_and(|ids| ids.iter().any(|id| id == "guardian_approval"));
     let mut s = peer.st.lock().unwrap();
-    if !s.closed {
+    if !s.closed && s.thread == thread_id {
         s.access.requirements = Some(req.clone());
+        s.access.profiles = profiles;
+        s.access.auto_review = auto_review;
         peer.sink.emit(Event::Context(settings::view(&s)));
     }
 }

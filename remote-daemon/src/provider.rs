@@ -6,7 +6,7 @@ mod question;
 mod setup;
 pub use history::list as list_history;
 use setup::connect;
-pub use setup::launch;
+pub use setup::{launch, reload};
 pub(crate) mod wire;
 use crate::activities::{
     clip_utf8_bytes, extract_content_text, fit_tool_wire, resolve_acp_tool_name, ActivityToolEvent,
@@ -17,7 +17,10 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{mpsc, Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -33,8 +36,11 @@ struct State {
     caps: Value,
     options: options::Options,
     loading: Option<String>,
+    suppress_replay: bool,
     replay: Option<Value>,
     replayed_title: Option<String>,
+    agent_version: String,
+    supports_resume: bool,
     supports_close: bool,
     hello: Option<PendingCall>,
     next: u64,
@@ -51,6 +57,8 @@ struct State {
 }
 struct Inner {
     sink: Sink,
+    generation: u64,
+    can_reload: AtomicBool,
     harness: String,
     cwd: PathBuf,
     pipe: Pipe,
@@ -113,6 +121,9 @@ fn subagent_summary(raw_in: Option<&Value>) -> Option<String> {
 }
 
 impl Inner {
+    fn emit(&self, event: Event) {
+        self.sink.emit_gen(self.generation, event);
+    }
     fn send_prompt(&self, st: &mut State, text: &str) -> Result<(), String> {
         if text.trim().is_empty() || text.len() > 128 * 1024 {
             return Err("empty or oversized prompt".into());
@@ -166,9 +177,9 @@ impl Inner {
         st.hello.take();
         st.turn.take();
         for p in st.pending.drain(..) {
-            self.sink.emit(Event::Resolved(p.key));
+            self.emit(Event::Resolved(p.key));
         }
-        self.sink.emit(Event::Closed);
+        self.emit(Event::Closed);
     }
     fn clear_pending(&self, st: &mut State) -> Result<(), String> {
         let mut delivered = Ok(());
@@ -176,7 +187,7 @@ impl Inner {
             if delivered.is_ok() {
                 delivered = self.pipe.send(&cancelled(&req.rpc));
             }
-            self.sink.emit(Event::Resolved(req.key));
+            self.emit(Event::Resolved(req.key));
         }
         delivered
     }
@@ -203,22 +214,22 @@ impl Inner {
             if method == "session/update" {
                 let u = &p["update"];
                 if st.loading.is_some() && p["sessionId"].as_str() == st.loading.as_deref() {
-                    setup::replay(&mut st, &self.sink, u);
+                    setup::replay(&mut st, &self.sink, self.generation, u);
                 } else if st.sid.is_some() && p["sessionId"].as_str() == st.sid.as_deref() {
                     match u["sessionUpdate"].as_str() {
                         Some("config_option_update") if u["configOptions"].is_array() => {
                             st.options.replace_config(&u["configOptions"]);
-                            self.sink.emit(Event::Context(st.context()));
+                            self.emit(Event::Context(st.context()));
                         }
                         Some("current_mode_update") => {
                             if let Some(id) = text_value(&u["currentModeId"], 256) {
                                 st.options.set_legacy(options::Kind::Mode, id);
-                                self.sink.emit(Event::Context(st.context()));
+                                self.emit(Event::Context(st.context()));
                             }
                         }
                         Some("session_info_update") => {
                             if let Some(t) = text_value(&u["title"], 512) {
-                                self.sink.emit(Event::Title(t.into()));
+                                self.emit(Event::Title(t.into()));
                             }
                         }
                         Some("usage_update") => {
@@ -243,19 +254,26 @@ impl Inner {
                                 }
                             }
                             if !ctx.as_object().is_some_and(|m| m.is_empty()) {
-                                self.sink.emit(Event::Context(ctx));
+                                self.emit(Event::Context(ctx));
                             }
                         }
                         Some("user_message_chunk") if u["content"]["type"] == "text" => {
                             if let Some(s) = u["content"]["text"].as_str() {
                                 if s.contains("[Message]") && s.contains("sender=") {
-                                    self.sink.emit(Event::ActivitySystemMessage(s.into()));
+                                    self.emit(Event::ActivitySystemMessage(s.into()));
                                 }
                             }
                         }
                         _ if self.active(&st, p) => {
                             self.question_update(&mut st, u);
                             self.update(&mut st, u);
+                        }
+                        Some(kind @ ("tool_call" | "tool_call_update"))
+                            if st.turn.is_none() && st.cancelling.is_none() =>
+                        {
+                            if let Some((_, activity)) = build_tool_and_activity(&mut st, kind, u) {
+                                self.emit(Event::ActivityTool(activity));
+                            }
                         }
                         _ => {}
                     }
@@ -284,15 +302,15 @@ impl Inner {
         match result.ok().as_ref().and_then(|v| v["stopReason"].as_str()) {
             Some("end_turn") => {
                 self.offer_question(&mut st);
-                self.sink.emit(Event::Finished);
+                self.emit(Event::Finished);
             }
             Some("cancelled") => {
                 self.clear_question(&mut st);
-                self.sink.emit(Event::Finished);
+                self.emit(Event::Finished);
             }
             _ => {
                 self.clear_question(&mut st);
-                self.sink.emit(Event::Failed);
+                self.emit(Event::Failed);
             }
         }
         Ok(())
@@ -350,7 +368,7 @@ impl Inner {
             return self.pipe.send(&cancelled(id));
         }
         st.pending.push_back(req);
-        self.sink.emit(Event::Approval(dto));
+        self.emit(Event::Approval(dto));
         Ok(())
     }
     fn update(&self, st: &mut State, u: &Value) {
@@ -358,7 +376,7 @@ impl Inner {
         match kind {
             "agent_message_chunk" | "agent_thought_chunk" if u["content"]["type"] == "text" => {
                 if let Some(s) = u["content"]["text"].as_str().filter(|s| !s.is_empty()) {
-                    self.sink.emit(if kind == "agent_message_chunk" {
+                    self.emit(if kind == "agent_message_chunk" {
                         Event::Text(s.into())
                     } else {
                         Event::Thought(s.into())
@@ -382,91 +400,14 @@ impl Inner {
                     })
                     .collect();
                 if !rows.is_empty() {
-                    self.sink.emit(Event::Plan(rows.join("\n")));
+                    self.emit(Event::Plan(rows.join("\n")));
                 }
             }
             "tool_call" | "tool_call_update" => {
-                if let Some(id) = text_value(&u["toolCallId"], 1024) {
-                    let raw_in = u
-                        .get("rawInput")
-                        .filter(|v| !v.is_null() && **v != json!(false))
-                        .or_else(|| u.get("args"));
-                    if let Some(v) = raw_in.filter(|v| v.is_object()) {
-                        cap_insert(&mut st.tool_inputs, id, v.clone());
-                    }
-                    let raw_in_eff = raw_in.or_else(|| st.tool_inputs.get(id));
-                    let resolved = resolve_acp_tool_name(u, raw_in_eff);
-                    let prev_name = st.tool_names.get(id).cloned().unwrap_or_default();
-                    let effective_name =
-                        if !is_generic_tool_name(&prev_name) && is_generic_tool_name(&resolved) {
-                            prev_name
-                        } else {
-                            if !resolved.is_empty() {
-                                cap_insert(&mut st.tool_names, id, resolved.clone());
-                            }
-                            resolved
-                        };
-                    if let Some(t) = u["title"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                        cap_insert(&mut st.tool_titles, id, t.to_owned());
-                    }
-                    let effective_title = st.tool_titles.get(id).cloned().unwrap_or_default();
-                    let summary = if effective_name.eq_ignore_ascii_case("invoke_subagent")
-                        && matches!(
-                            effective_title.to_lowercase().as_str(),
-                            "" | "invoke_subagent" | "subagent" | "other"
-                        ) {
-                        subagent_summary(raw_in_eff).unwrap_or_else(|| effective_title.clone())
-                    } else {
-                        effective_title.clone()
-                    };
-                    let raw_out = u.get("rawOutput").or_else(|| u.get("content"));
-                    let out_text = raw_out.map(extract_content_text).unwrap_or_default();
-
-                    let mut out = json!({"id":id});
-                    if !effective_name.is_empty() {
-                        out["name"] = json!(clip_utf8_bytes(&effective_name, 256));
-                    }
-                    if !summary.is_empty() {
-                        out["summary"] = json!(clip_utf8_bytes(&summary, 256));
-                    }
-                    if let Some(v) = raw_in {
-                        out["input_detail"] = json!(clip_utf8_bytes(&detail(v), 1500));
-                    }
-                    if let Some(v) = raw_out {
-                        let wire_out = if out_text.is_empty() {
-                            detail(v)
-                        } else {
-                            out_text.clone()
-                        };
-                        out["output_detail"] = json!(clip_utf8_bytes(&wire_out, 4096));
-                    }
-                    let eff_status = if let Some(v) = u["status"].as_str() {
-                        match v {
-                            "pending" | "in_progress" | "running" => "running",
-                            "completed" | "done" => "done",
-                            "failed" | "error" | "cancelled" => "error",
-                            _ => "unknown",
-                        }
-                    } else if kind == "tool_call" {
-                        "running"
-                    } else {
-                        ""
-                    };
-                    if !eff_status.is_empty() {
-                        out["status"] = json!(eff_status);
-                    }
-                    fit_tool_wire(&mut out);
-                    let activity = Some(ActivityToolEvent {
-                        call_id: id.to_owned(),
-                        name: effective_name,
-                        title: effective_title,
-                        raw_input: raw_in_eff.cloned(),
-                        output_text: out_text,
-                        status: eff_status.to_owned(),
-                    });
-                    self.sink.emit(Event::Tool {
+                if let Some((out, activity)) = build_tool_and_activity(st, kind, u) {
+                    self.emit(Event::Tool {
                         tool: out,
-                        activity,
+                        activity: Some(activity),
                     });
                 }
             }
@@ -475,7 +416,95 @@ impl Inner {
     }
 }
 
+fn build_tool_and_activity(
+    st: &mut State,
+    kind: &str,
+    u: &Value,
+) -> Option<(Value, ActivityToolEvent)> {
+    let id = text_value(&u["toolCallId"], 1024)?;
+    let raw_in = u
+        .get("rawInput")
+        .filter(|v| !v.is_null() && **v != json!(false))
+        .or_else(|| u.get("args"));
+    if let Some(v) = raw_in.filter(|v| v.is_object()) {
+        cap_insert(&mut st.tool_inputs, id, v.clone());
+    }
+    let raw_in_eff = raw_in.or_else(|| st.tool_inputs.get(id));
+    let resolved = resolve_acp_tool_name(u, raw_in_eff);
+    let prev_name = st.tool_names.get(id).cloned().unwrap_or_default();
+    let effective_name = if !is_generic_tool_name(&prev_name) && is_generic_tool_name(&resolved) {
+        prev_name
+    } else {
+        if !resolved.is_empty() {
+            cap_insert(&mut st.tool_names, id, resolved.clone());
+        }
+        resolved
+    };
+    if let Some(t) = u["title"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        cap_insert(&mut st.tool_titles, id, t.to_owned());
+    }
+    let effective_title = st.tool_titles.get(id).cloned().unwrap_or_default();
+    let summary = if effective_name.eq_ignore_ascii_case("invoke_subagent")
+        && matches!(
+            effective_title.to_lowercase().as_str(),
+            "" | "invoke_subagent" | "subagent" | "other"
+        ) {
+        subagent_summary(raw_in_eff).unwrap_or_else(|| effective_title.clone())
+    } else {
+        effective_title.clone()
+    };
+    let raw_out = u.get("rawOutput").or_else(|| u.get("content"));
+    let out_text = raw_out.map(extract_content_text).unwrap_or_default();
+
+    let mut out = json!({"id":id});
+    if !effective_name.is_empty() {
+        out["name"] = json!(clip_utf8_bytes(&effective_name, 256));
+    }
+    if !summary.is_empty() {
+        out["summary"] = json!(clip_utf8_bytes(&summary, 256));
+    }
+    if let Some(v) = raw_in {
+        out["input_detail"] = json!(clip_utf8_bytes(&detail(v), 1500));
+    }
+    if let Some(v) = raw_out {
+        let wire_out = if out_text.is_empty() {
+            detail(v)
+        } else {
+            out_text.clone()
+        };
+        out["output_detail"] = json!(clip_utf8_bytes(&wire_out, 4096));
+    }
+    let eff_status = if let Some(v) = u["status"].as_str() {
+        match v {
+            "pending" | "in_progress" | "running" => "running",
+            "completed" | "done" => "done",
+            "failed" | "error" | "cancelled" => "error",
+            _ => "unknown",
+        }
+    } else if kind == "tool_call" {
+        "running"
+    } else {
+        ""
+    };
+    if !eff_status.is_empty() {
+        out["status"] = json!(eff_status);
+    }
+    fit_tool_wire(&mut out);
+    let activity = ActivityToolEvent {
+        call_id: id.to_owned(),
+        name: effective_name,
+        title: effective_title,
+        raw_input: raw_in_eff.cloned(),
+        output_text: out_text,
+        status: eff_status.to_owned(),
+    };
+    Some((out, activity))
+}
+
 impl Backend for Acp {
+    fn supports_reload(&self) -> bool {
+        self.0.can_reload.load(Ordering::Acquire)
+    }
     fn control(&self, command: &str, arg: &str) -> Result<(), String> {
         if matches!(command, "/new" | "/clear" | "/reset") && arg.is_empty() {
             return self.reset();
@@ -501,7 +530,7 @@ impl Backend for Acp {
         let req = st.pending.pop_front().unwrap();
         let (msg, delivered) = req.resolve(allow);
         let write = self.0.pipe.send(&msg);
-        self.0.sink.emit(Event::Resolved(req.key));
+        self.0.emit(Event::Resolved(req.key));
         write?;
         if delivered {
             Ok(())
@@ -560,7 +589,7 @@ impl Backend for Acp {
         while st.pending.front().is_some_and(|r| r.expired()) {
             let req = st.pending.pop_front().unwrap();
             let sent = self.0.pipe.send(&req.resolve(false).0);
-            self.0.sink.emit(Event::Resolved(req.key));
+            self.0.emit(Event::Resolved(req.key));
             if sent.is_err() {
                 break;
             }

@@ -12,7 +12,7 @@ pub use setup::{history, launch, launch_configured};
 #[cfg(test)]
 mod tests;
 mod wire;
-use crate::api::{Backend, Event, Sink};
+use crate::api::{Backend, Event, Sink, SteerResult};
 use crate::provider::wire::{receive_object, Pipe};
 use serde_json::{json, Value};
 use settings::Settings;
@@ -31,6 +31,7 @@ const MAX_FRAME: usize = 1 << 20;
 
 const TTL: Duration = Duration::from_secs(600);
 const START_TIMEOUT: Duration = Duration::from_secs(20);
+const STEER_TIMEOUT: Duration = Duration::from_secs(5);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
@@ -87,6 +88,14 @@ impl Core {
         self.pipe.send(&message)
     }
     fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.call_with_timeout(method, params, START_TIMEOUT)
+    }
+    fn call_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
         let id = next();
         let (tx, rx) = mpsc::sync_channel(1);
         {
@@ -99,7 +108,7 @@ impl Core {
         let result = self
             .send(json!({"id":id,"method":method,"params":params}))
             .and_then(|_| {
-                rx.recv_timeout(START_TIMEOUT)
+                rx.recv_timeout(timeout)
                     .map_err(|_| format!("Codex {method} not acknowledged"))?
             });
         self.st.lock().unwrap().calls.remove(&id);
@@ -152,7 +161,7 @@ impl Core {
                         return Err("ambiguous turn startup".into());
                     }
                     s.turn = Turn::Idle;
-                    if matches!(s.settings.mode.as_str(), "full" | "auto")
+                    if matches!(s.settings.mode.as_str(), "full" | "approve-for-me")
                         && s.settings.mode != s.access.applied
                         && s.access.applied != "full"
                     {
@@ -422,6 +431,55 @@ impl Core {
 }
 
 impl Backend for Codex {
+    fn supports_steer(&self) -> bool {
+        true
+    }
+    fn steer(&self, text: &str) -> Result<SteerResult, String> {
+        if text.trim().is_empty() || text.len() > MAX_FRAME / 2 {
+            return Err("invalid prompt size".into());
+        }
+        if matches!(
+            text.split_whitespace().next(),
+            Some("/new" | "/clear" | "/reset" | "/model" | "/mode")
+        ) {
+            return Err("Codex controls not supported by this preview".into());
+        }
+        let (thread, tid) = {
+            let s = self.0.st.lock().unwrap();
+            if s.closed {
+                return Err("Codex session closed".into());
+            }
+            if s.switching || s.interrupting || !s.pending.is_empty() {
+                return Ok(SteerResult::Unsupported);
+            }
+            match &s.turn {
+                Turn::Idle => return Ok(SteerResult::NotActive),
+                Turn::Starting { .. } => return Ok(SteerResult::Unsupported),
+                Turn::Active(tid) => (s.thread.clone(), tid.clone()),
+            }
+        };
+        let params = json!({
+            "threadId": thread,
+            "expectedTurnId": tid,
+            "input": [{"type": "text", "text": text}],
+        });
+        match self
+            .0
+            .call_with_timeout("turn/steer", params, STEER_TIMEOUT)
+        {
+            Ok(_) => Ok(SteerResult::Steered),
+            Err(_) => {
+                let s = self.0.st.lock().unwrap();
+                if s.closed {
+                    Err("Codex session closed".into())
+                } else if matches!(s.turn, Turn::Idle) {
+                    Ok(SteerResult::NotActive)
+                } else {
+                    Ok(SteerResult::Unsupported)
+                }
+            }
+        }
+    }
     fn prompt(&self, text: &str) -> Result<(), String> {
         if text.trim().is_empty() || text.len() > MAX_FRAME / 2 {
             return Err("invalid prompt size".into());
@@ -460,12 +518,15 @@ impl Backend for Codex {
             "/new" | "/clear" | "/reset" if arg.trim().is_empty() => {
                 s.switching = true;
                 let mut settings = s.settings.clone();
-                if matches!(settings.mode.as_str(), "full" | "auto") {
+                if matches!(settings.mode.as_str(), "full" | "approve-for-me") {
                     settings.mode("default")?;
                 }
                 drop(s);
                 let result = configure(self, settings, None, false);
                 self.0.st.lock().unwrap().switching = false;
+                if result.is_ok() {
+                    setup::refresh_access(&self.0);
+                }
                 return result;
             }
             "/model" => s.settings.model(arg)?,

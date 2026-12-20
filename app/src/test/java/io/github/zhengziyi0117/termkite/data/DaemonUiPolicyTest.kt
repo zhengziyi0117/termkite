@@ -53,4 +53,34 @@ class DaemonUiPolicyTest {
         assertEquals(listOf("Extra High"), picker.sessionOptions.single().choices.map { it.value })
         assertTrue(DaemonUiPolicy.permitsControl("/model Gemini Neon (High)", listOf("model")))
     }
+
+    @Test fun launchRequestEnforcesContinueLastSupportAndExclusiveResumeId() {
+        assertTrue(DaemonUiPolicy.supportsContinueLast("codex"))
+        assertTrue(DaemonUiPolicy.supportsContinueLast("agy"))
+        assertTrue(DaemonUiPolicy.supportsContinueLast("acp:custom"))
+        assertFalse(DaemonUiPolicy.supportsContinueLast("claude"))
+        assertFalse(DaemonUiPolicy.supportsContinueLast("CLAUDE"))
+        assertFalse(DaemonUiPolicy.supportsContinueLast(""))
+
+        val codexContinue = DaemonUiPolicy.launchRequest("codex", "  ", continueLast = true)
+        assertEquals("~", codexContinue.cwd)
+        assertTrue(codexContinue.continueLast)
+        assertEquals("", codexContinue.resumeSessionId)
+
+        val claudeContinue = DaemonUiPolicy.launchRequest("claude", "/proj", continueLast = true)
+        assertFalse(claudeContinue.continueLast)
+
+        val explicitResume = DaemonUiPolicy.launchRequest(
+            harness = "codex",
+            cwd = "/proj",
+            continueLast = true,
+            resumeSessionId = "  thread-42  ",
+        )
+        assertEquals("thread-42", explicitResume.resumeSessionId)
+        assertFalse(explicitResume.continueLast)
+
+        val fresh = DaemonUiPolicy.freshSession("agy", "/proj")
+        assertFalse(fresh.continueLast)
+        assertEquals("", fresh.resumeSessionId)
+    }
 }

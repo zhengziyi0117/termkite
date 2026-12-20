@@ -66,7 +66,7 @@ impl Inner {
     }
     pub(super) fn clear_question(&self, st: &mut State) {
         if let Some(q) = st.question.take().filter(|q| q.shown) {
-            self.sink.emit(Event::Resolved(
+            self.emit(Event::Resolved(
                 q.dto["request_id"].as_str().unwrap().to_owned(),
             ));
         }
@@ -78,7 +78,7 @@ impl Inner {
             .filter(|q| q.pending && !q.shown && Instant::now() < q.expires)
         {
             q.shown = true;
-            self.sink.emit(Event::Question(q.dto.clone()));
+            self.emit(Event::Question(q.dto.clone()));
         } else {
             self.clear_question(st)
         }
@@ -111,7 +111,7 @@ impl Acp {
         self.0.clear_question(&mut st);
         if let Some(txt) = reply {
             self.0.send_prompt(&mut st, &txt)?;
-            self.0.sink.emit(Event::UserReply(txt));
+            self.0.emit(Event::UserReply(txt));
         }
         Ok(())
     }

@@ -22,7 +22,6 @@ impl Settings {
     pub fn mode(&mut self, m: &str) -> Result<(), String> {
         self.mode = match m {
             "" | "default" => "default",
-            "auto" => "auto",
             "plan" | "read-only" => "read-only",
             _ => return Err("unsupported Codex mode".into()),
         }
@@ -70,7 +69,7 @@ impl Settings {
     }
     pub fn startup(&self) -> Value {
         let mut p = json!({
-            "approvalPolicy": if self.mode == "auto" { "never" } else { "on-request" },
+            "approvalPolicy": "on-request",
             "approvalsReviewer": "user",
             "sandbox": if self.mode == "read-only" { "read-only" } else { "workspace-write" }
         });

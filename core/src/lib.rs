@@ -319,6 +319,54 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiCancelQueuedPrompt(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    target_id: JString,
+    queued_id: JString,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &target_id),
+        get_string(&mut env, &queued_id),
+    ) {
+        (Ok(id), Ok(qid)) => match runtime().block_on(registry().ai_cancel_queued_prompt(
+            session_id as u64,
+            &id,
+            &qid,
+        )) {
+            Ok(res) => ok_json(res),
+            Err(e) => err_json(e),
+        },
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiReloadSession(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    target_id: JString,
+    model: JString,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &target_id),
+        get_string(&mut env, &model),
+    ) {
+        (Ok(id), Ok(m)) => {
+            match runtime().block_on(registry().ai_reload_session(session_id as u64, &id, &m)) {
+                Ok(res) => ok_json(res),
+                Err(e) => err_json(e),
+            }
+        }
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeCreateAiSession(
     mut env: JNIEnv,
     _class: JClass,

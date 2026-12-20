@@ -262,7 +262,10 @@ pub fn summarize_bg_result(body: &str) -> (String, String) {
             break;
         }
     }
-    (status.to_owned(), truncate_ellipsis(preview, 400))
+    (
+        status.to_owned(),
+        truncate_ellipsis(preview, super::MAX_PREVIEW_CHARS),
+    )
 }
 
 pub fn summarize_manage_task_status(raw: &str) -> Option<(String, String)> {
@@ -295,11 +298,17 @@ pub fn summarize_manage_task_status(raw: &str) -> Option<(String, String)> {
         _ => None,
     };
     if let Some(st) = mapped {
-        return Some((st.to_owned(), truncate_ellipsis(raw, 400)));
+        return Some((
+            st.to_owned(),
+            truncate_ellipsis(raw, super::MAX_PREVIEW_CHARS),
+        ));
     }
     if let Some(code) = find_exit_code(raw) {
         let st = if code == "0" { "done" } else { "error" };
-        return Some((st.to_owned(), truncate_ellipsis(raw, 400)));
+        return Some((
+            st.to_owned(),
+            truncate_ellipsis(raw, super::MAX_PREVIEW_CHARS),
+        ));
     }
     None
 }

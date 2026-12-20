@@ -1,6 +1,7 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -132,6 +133,7 @@ import kotlinx.coroutines.launch
 import net.engawapg.lib.zoomable.rememberZoomState
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import io.github.zhengziyi0117.termkite.R
 import net.engawapg.lib.zoomable.zoomable
 
@@ -902,6 +904,7 @@ fun ChatContextSheet(
     onOpenModelPicker: () -> Unit,
 ) {
     val localized = LocalResources.current
+    val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1142,8 +1145,20 @@ fun ChatContextSheet(
                         ContextMetaRow(localized.getString(R.string.ai_folder), contextInfo.cwd, monospace = true)
                     }
                     if (contextInfo.sessionId.isNotBlank()) {
+                        val copySessionId = {
+                            clipboard.setText(AnnotatedString(contextInfo.sessionId))
+                            Toast.makeText(
+                                context,
+                                localized.getString(R.string.ai_session_id_copied),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = copySessionId)
+                                .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -1157,15 +1172,19 @@ fun ChatContextSheet(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.5.sp,
                                 color = cs.onSurface,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
                             IconButton(
-                                onClick = { clipboard.setText(AnnotatedString(contextInfo.sessionId)) },
-                                modifier = Modifier.size(28.dp),
+                                onClick = copySessionId,
+                                modifier = Modifier.size(32.dp),
                             ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = localized.getString(R.string.ai_copy), modifier = Modifier.size(15.dp))
+                                Icon(
+                                    Icons.Rounded.ContentCopy,
+                                    contentDescription = localized.getString(R.string.ai_copy_session_id),
+                                    modifier = Modifier.size(15.dp),
+                                )
                             }
                         }
                     }
@@ -1340,6 +1359,7 @@ fun ModelPickerSheet(
     codexModel: CodexModelState? = null,
     cliVersion: String = "",
     orchestratorConfig: OrchestratorConfigDto = OrchestratorConfigDto(),
+    isSessionWorking: Boolean = false,
     discoveredLive: List<DiscoveredModelDto>,
     transcriptModels: List<String>,
     modelChoices: List<ModelChoiceDto> = emptyList(),
@@ -1391,9 +1411,18 @@ fun ModelPickerSheet(
     var familyFilter by remember { mutableStateOf("all") }
 
     val isCodex = harness == AgentHarness.CODEX
-    val isAgy = harness == AgentHarness.AGY
+    val isAgy = ModelCatalogGrouper.isAgyAgent(agentName)
     val isClaude = harness == AgentHarness.CLAUDE
     val isCursor = harness == AgentHarness.CURSOR
+    val effortSessionOption = remember(sessionOptions) {
+        sessionOptions.firstOrNull {
+            it.id.equals("thought_level", ignoreCase = true) ||
+                it.category.equals("thought_level", ignoreCase = true) ||
+                it.id.equals("reasoning_effort", ignoreCase = true) ||
+                it.category.equals("reasoning_effort", ignoreCase = true) ||
+                it.id.equals("effort", ignoreCase = true)
+        }
+    }
     val codexEffortOption = remember(sessionOptions, isCodex) {
         if (isCodex) sessionOptions.firstOrNull { it.id == "effort" && it.choices.isNotEmpty() } else null
     }
@@ -1421,15 +1450,18 @@ fun ModelPickerSheet(
     val activeFamily = remember(families, activeModel) {
         families.firstOrNull { ModelCatalogGrouper.isFamilySelected(it, activeModel) }
     }
-    val roleCandidates = remember(families, orchestratorConfig.planner, orchestratorConfig.executor) {
+    val roleCandidates = remember(families, orchestratorConfig.planner, orchestratorConfig.executor, effortSessionOption) {
         ModelCatalogGrouper.resolveOrchestratorRoles(
             families = families,
             configuredPlanner = orchestratorConfig.planner,
             configuredExecutor = orchestratorConfig.executor,
+            effortChoices = effortSessionOption?.choices.orEmpty().map { it.value to it.name },
         )
     }
+    val effectiveSupportsRoleConfig = orchestratorConfig.supportsRoleConfig ||
+        ModelCatalogGrouper.agyVersionSupportsOrchestratorRoles(cliVersion)
     val supportsAgyRoleEditor = isAgy &&
-        orchestratorConfig.supportsRoleConfig &&
+        effectiveSupportsRoleConfig &&
         families.any { it.isOrchestrator } &&
         roleCandidates.plannerFamilies.isNotEmpty() &&
         roleCandidates.executorFamilies.isNotEmpty()
@@ -1948,6 +1980,7 @@ fun ModelPickerSheet(
                             selectedPlanner = selectedPlanner,
                             selectedExecutor = selectedExecutor,
                             saving = savingOrchestrator,
+                            isSessionWorking = isSessionWorking,
                             errorMessage = orchestratorError,
                             onSelectPlanner = { opt ->
                                 orchestratorError = null
@@ -2214,6 +2247,7 @@ private fun AgyOrchestratorConfigCard(
     selectedPlanner: ModelOption?,
     selectedExecutor: ModelOption?,
     saving: Boolean,
+    isSessionWorking: Boolean,
     errorMessage: String?,
     onSelectPlanner: (ModelOption) -> Unit,
     onSelectExecutor: (ModelOption) -> Unit,
@@ -2319,6 +2353,14 @@ private fun AgyOrchestratorConfigCard(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     )
                 }
+            }
+
+            if (isSessionWorking) {
+                Text(
+                    text = localized.getString(R.string.ai_orchestrator_saved_next_turn),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant,
+                )
             }
 
             if (!errorMessage.isNullOrBlank()) {

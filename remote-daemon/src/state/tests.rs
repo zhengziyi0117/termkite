@@ -168,3 +168,297 @@ fn text_delta_event_framing_and_failed_turn_recovery() {
         )
         .is_err());
 }
+
+struct RecordingBackend {
+    prompts: Mutex<Vec<String>>,
+    steers: Mutex<Vec<String>>,
+    supports_steer: bool,
+    steer_outcome: Mutex<SteerResult>,
+}
+impl RecordingBackend {
+    fn new(supports_steer: bool, steer_outcome: SteerResult) -> Arc<Self> {
+        Arc::new(Self {
+            prompts: Mutex::new(Vec::new()),
+            steers: Mutex::new(Vec::new()),
+            supports_steer,
+            steer_outcome: Mutex::new(steer_outcome),
+        })
+    }
+}
+impl Backend for RecordingBackend {
+    fn supports_steer(&self) -> bool {
+        self.supports_steer
+    }
+    fn steer(&self, text: &str) -> Result<SteerResult, String> {
+        self.steers.lock().unwrap().push(text.to_owned());
+        Ok(*self.steer_outcome.lock().unwrap())
+    }
+    fn prompt(&self, text: &str) -> Result<(), String> {
+        self.prompts.lock().unwrap().push(text.to_owned());
+        Ok(())
+    }
+    fn respond(&self, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn cancel(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn close(&self) {}
+}
+fn insert_with_backend(h: &Hub, id: &str, harness: &str, b: Arc<dyn Backend>) {
+    let mut i = h.inner.lock().unwrap();
+    let mut s = Session::new(id.into(), harness, "/fixture".into(), "fixture".into());
+    s.backend = Some(b);
+    s.status = "idle";
+    i.sessions.insert(id.into(), s);
+    i.publish_snapshot(id, "session_created");
+}
+
+#[test]
+fn mid_turn_queue_dedup_cancel_and_drain_lifecycle() {
+    let h = Hub::new().unwrap();
+    let b = RecordingBackend::new(false, SteerResult::Unsupported);
+    insert_with_backend(&h, "one", "agy", b.clone());
+    h.receive(
+        "one",
+        Event::Context(json!({"session_id": "native-sid-123"})),
+    );
+    assert_eq!(
+        h.handle("daemon/list_sessions", &json!({})).unwrap()["items"][0]["session_id"],
+        "native-sid-123"
+    );
+
+    assert_eq!(
+        h.handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"one","text":"first"})
+        )
+        .unwrap()["accepted"],
+        true
+    );
+    let q1 = h
+        .handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"one","text":"second","client_msg_id":"m-q1"}),
+        )
+        .unwrap();
+    assert_eq!(q1["accepted"], true);
+    assert_eq!(q1["queued"], true);
+    assert_eq!(q1["queue_len"], 1);
+    let q1_id = q1["queued_id"].as_str().unwrap().to_owned();
+
+    // Duplicate client_msg_id does not enqueue twice.
+    assert_eq!(
+        h.handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"one","text":"second","client_msg_id":"m-q1"}),
+        )
+        .unwrap()["deduplicated"],
+        true
+    );
+
+    let q2 = h
+        .handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"one","text":"third"}),
+        )
+        .unwrap();
+    assert_eq!(q2["queue_len"], 2);
+    let q2_id = q2["queued_id"].as_str().unwrap().to_owned();
+
+    // Slash controls are still rejected while working.
+    assert!(h
+        .handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"one","text":"/model other"})
+        )
+        .is_err());
+
+    // Cancel first queued message and verify missing id returns removed=false.
+    let removed = h
+        .handle(
+            "daemon/cancel_queued_prompt",
+            &json!({"target_id":"one","queued_id":q1_id}),
+        )
+        .unwrap();
+    assert_eq!(removed, json!({"removed": true, "text": "second"}));
+    let missing = h
+        .handle(
+            "daemon/cancel_queued_prompt",
+            &json!({"target_id":"one","queued_id":"missing"}),
+        )
+        .unwrap();
+    assert_eq!(missing, json!({"removed": false, "text": ""}));
+
+    // While pending approval or question exists, send_prompt rejects and drain waits.
+    h.receive(
+        "one",
+        Event::Approval(json!({"request_id":"ap-1","expires_at_ms":u64::MAX})),
+    );
+    let err = h
+        .handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"one","text":"blocked"}),
+        )
+        .unwrap_err();
+    assert_eq!(err, "pending approval or question must be resolved first");
+    h.receive("one", Event::Finished);
+    h.receive(
+        "one",
+        Event::Question(json!({"request_id":"q-1","questions":[]})),
+    );
+    h.tick();
+    assert_eq!(b.prompts.lock().unwrap().as_slice(), &["first"]);
+
+    // Once resolved, tick() drains the next queued item FIFO.
+    h.receive("one", Event::Resolved("q-1".into()));
+    h.tick();
+    assert_eq!(b.prompts.lock().unwrap().as_slice(), &["first", "third"]);
+    let snap = h
+        .handle("daemon/get_snapshot", &json!({"target_id":"one"}))
+        .unwrap();
+    assert!(snap["queued_prompts"].as_array().unwrap().is_empty());
+    assert_eq!(snap["status"], "working");
+
+    // Queue pauses on Event::Failed and clears on Event::Reset and Event::Closed.
+    h.handle(
+        "daemon/send_prompt",
+        &json!({"target_id":"one","text":"kept"}),
+    )
+    .unwrap();
+    h.receive("one", Event::Failed);
+    h.tick();
+    assert_eq!(b.prompts.lock().unwrap().len(), 2);
+    assert_eq!(
+        h.handle("daemon/get_snapshot", &json!({"target_id":"one"}))
+            .unwrap()["queued_prompts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    h.receive("one", Event::Reset);
+    assert!(h
+        .handle("daemon/get_snapshot", &json!({"target_id":"one"}))
+        .unwrap()["queued_prompts"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    assert_ne!(q1_id, q2_id);
+    h.handle(
+        "daemon/send_prompt",
+        &json!({"target_id":"one","text":"run"}),
+    )
+    .unwrap();
+    h.handle(
+        "daemon/send_prompt",
+        &json!({"target_id":"one","text":"drop"}),
+    )
+    .unwrap();
+    h.receive("one", Event::Closed);
+    assert!(h
+        .handle("daemon/get_snapshot", &json!({"target_id":"one"}))
+        .unwrap()["queued_prompts"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn steer_capable_backend_handles_steered_not_active_and_unsupported_fallback() {
+    let h = Hub::new().unwrap();
+    let b = RecordingBackend::new(true, SteerResult::Steered);
+    insert_with_backend(&h, "cx", "codex", b.clone());
+    h.handle(
+        "daemon/send_prompt",
+        &json!({"target_id":"cx","text":"turn1"}),
+    )
+    .unwrap();
+
+    // Active turn steers directly.
+    let res = h
+        .handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"cx","text":"redirect"}),
+        )
+        .unwrap();
+    assert_eq!(res, json!({"accepted": true, "steered": true}));
+    assert_eq!(b.steers.lock().unwrap().as_slice(), &["redirect"]);
+    let snap = h
+        .handle("daemon/get_snapshot", &json!({"target_id":"cx"}))
+        .unwrap();
+    assert!(snap["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["role"] == "user" && m["text"] == "redirect"));
+
+    // Unsupported falls back to FIFO queue.
+    *b.steer_outcome.lock().unwrap() = SteerResult::Unsupported;
+    let queued = h
+        .handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"cx","text":"followup"}),
+        )
+        .unwrap();
+    assert_eq!(queued["accepted"], true);
+    assert_eq!(queued["queued"], true);
+    assert_eq!(queued["queue_len"], 1);
+    assert_eq!(b.prompts.lock().unwrap().as_slice(), &["turn1"]);
+
+    // Drain after finish and test NotActive immediate start.
+    h.receive("cx", Event::Finished);
+    h.tick();
+    assert_eq!(b.prompts.lock().unwrap().as_slice(), &["turn1", "followup"]);
+
+    *b.steer_outcome.lock().unwrap() = SteerResult::NotActive;
+    let fallback_q = h
+        .handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"cx","text":"still-working"}),
+        )
+        .unwrap();
+    assert_eq!(fallback_q["queued"], true);
+}
+
+#[test]
+fn stale_generation_events_are_ignored_and_non_reloadable_backend_is_safe() {
+    let h = Hub::new().unwrap();
+    let b = RecordingBackend::new(false, SteerResult::Unsupported);
+    insert_with_backend(&h, "one", "agy", b);
+    h.receive("one", Event::Context(json!({"session_id": "sid-gen-1"})));
+    {
+        let mut i = h.inner.lock().unwrap();
+        let s = i.sessions.get_mut("one").unwrap();
+        s.backend_gen = 2;
+    }
+    // Stale Closed from generation 1 must not exit the session on generation 2.
+    h.receive_for_gen("one", 1, Event::Closed);
+    let snap = h
+        .handle("daemon/get_snapshot", &json!({"target_id":"one"}))
+        .unwrap();
+    assert_eq!(snap["status"], "idle");
+
+    // Non-reloadable backend returns reloaded=false without disturbing the session.
+    let res = h
+        .handle(
+            "daemon/reload_session",
+            &json!({"target_id":"one","model":"Orchestrator (Neon)"}),
+        )
+        .unwrap();
+    assert_eq!(res, json!({"reloaded": false, "session_id": "sid-gen-1"}));
+    assert!(h
+        .handle(
+            "daemon/reload_session",
+            &json!({"target_id":"one","model":123})
+        )
+        .is_err());
+
+    // Current generation Closed takes effect.
+    h.receive_for_gen("one", 2, Event::Closed);
+    let after = h
+        .handle("daemon/get_snapshot", &json!({"target_id":"one"}))
+        .unwrap();
+    assert_eq!(after["status"], "exited");
+}

@@ -1,12 +1,17 @@
 <resources>
-    <string name="codex_read_only">Read only</string>
+    <string name="codex_read_only">Read Only</string>
     <string name="codex_read_detail">Writes and network access require additional permission.</string>
-    <string name="codex_workspace">Standard</string>
-    <string name="codex_workspace_detail">Allow workspace edits. Codex can ask for additional access.</string>
-    <string name="codex_auto">Auto</string>
+    <string name="codex_workspace">Ask for approval</string>
+    <string name="codex_workspace_detail">Read and edit workspace files and run commands. Codex asks before accessing the internet or editing files outside the workspace.</string>
+    <string name="codex_ask_short">Ask</string>
+    <string name="codex_review">Approve for me</string>
+    <string name="codex_review_short">Auto review</string>
+    <string name="codex_review_detail">Codex reviews requests and asks you about potentially unsafe actions.</string>
+    <string name="codex_full_short">Full</string>
+    <string name="codex_auto">No escalation</string>
     <string name="codex_auto_detail">Keep workspace restrictions. Block actions that require approval without prompting.</string>
     <string name="codex_full">Full Access</string>
-    <string name="codex_full_detail">Remove the Codex sandbox and approval prompts for this thread.</string>
+    <string name="codex_full_detail">Codex can edit files outside the workspace and access the internet without approval. Use with caution.</string>
     <string name="codex_full_confirm">Enable Full Access?</string>
     <string name="codex_full_warning">From the next message, Codex can run commands, change files outside the project and access the network with your remote account privileges, without asking. Only enable this for trusted work. This applies until you switch modes or start a new thread.\n\nHost  %1$s\nProject  %2$s</string>
     <string name="codex_full_enable">Enable Full Access</string>

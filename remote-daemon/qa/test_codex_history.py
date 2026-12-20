@@ -55,7 +55,15 @@ class CodexRoutes(unittest.TestCase):
                 if f(s):return s
                 time.sleep(.01)
             self.fail("no matching native update")
-        s=wait_for(lambda s:s["context"].get("model_choices"))
+        def mode(s):
+            return next(o for o in s["context"]["session_options"] if o["id"] == "mode")
+        def choices(s):
+            return [c["value"] for c in mode(s)["choices"]]
+        s=wait_for(lambda s:s["context"].get("model_choices") and "approve-for-me" in choices(s))
+        self.assertEqual(choices(s), ["default", "approve-for-me", "full", "read-only"])
+        self.assertTrue(self.ok("send_prompt",target_id=tid,text="/mode approve-for-me")["accepted"])
+        pending=wait_for(lambda s:mode(s)["current_value"]=="approve-for-me")
+        self.assertEqual(pending["context"]["permission_mode"], "default")
         self.assertEqual(s["source"],"codex_app_server")
         self.assertEqual(s["session_title"],"mine")
         self.assertEqual([m["text"] for m in s["messages"]],["question","answer"])

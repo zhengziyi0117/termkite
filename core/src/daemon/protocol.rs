@@ -7,7 +7,7 @@ pub use super::live_cache::DaemonLiveCache;
 use crate::agent_meta::HistorySessionItem;
 use crate::agents::{
     AiChatSnapshot, AiDashboard, AiItem, BackgroundActivity, ChatContextInfo, ChatMessage,
-    ChatToolCall, ModelChoice, PendingApproval, PendingQuestion, SessionOption,
+    ChatToolCall, ModelChoice, PendingApproval, PendingQuestion, QueuedPrompt, SessionOption,
 };
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -34,6 +34,12 @@ pub struct DaemonItemDto {
     pub workspace: String,
     #[serde(default)]
     pub cwd: String,
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub running_activities: u32,
+    #[serde(default)]
+    pub total_activities: u32,
     #[serde(default)]
     pub pid: Option<u32>,
     #[serde(default)]
@@ -67,6 +73,9 @@ impl From<DaemonItemDto> for AiItem {
                 d.workspace
             },
             cwd: d.cwd,
+            session_id: d.session_id,
+            running_activities: d.running_activities,
+            total_activities: d.total_activities,
             pid: d.pid,
             is_agent: d.is_agent,
             agent_kind: d.agent_kind,
@@ -201,6 +210,8 @@ pub struct DaemonContextDto {
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
+    pub agent_version: String,
+    #[serde(default)]
     pub cwd: String,
     #[serde(default)]
     pub context_tokens: u64,
@@ -249,6 +260,7 @@ impl From<DaemonContextDto> for ChatContextInfo {
             reasoning_effort: d.reasoning_effort,
             service_tier: d.service_tier,
             session_id: d.session_id,
+            agent_version: d.agent_version,
             cwd: d.cwd,
             context_tokens: d.context_tokens,
             context_window: d.context_window,
@@ -307,6 +319,42 @@ impl From<DaemonActivityDto> for BackgroundActivity {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+pub struct DaemonQueuedPromptDto {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub created_ms: u64,
+}
+
+impl From<DaemonQueuedPromptDto> for QueuedPrompt {
+    fn from(d: DaemonQueuedPromptDto) -> Self {
+        Self {
+            id: d.id,
+            text: d.text,
+            created_ms: d.created_ms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct CancelQueuedPromptResult {
+    #[serde(default)]
+    pub removed: bool,
+    #[serde(default)]
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ReloadSessionResult {
+    #[serde(default)]
+    pub reloaded: bool,
+    #[serde(default)]
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
 pub struct DaemonSnapshotDto {
     #[serde(default)]
     pub target_id: String,
@@ -334,6 +382,8 @@ pub struct DaemonSnapshotDto {
     pub pending_question: Option<PendingQuestion>,
     #[serde(default)]
     pub activities: Vec<DaemonActivityDto>,
+    #[serde(default)]
+    pub queued_prompts: Vec<DaemonQueuedPromptDto>,
 }
 
 impl From<DaemonSnapshotDto> for AiChatSnapshot {
@@ -360,6 +410,11 @@ impl From<DaemonSnapshotDto> for AiChatSnapshot {
                 .activities
                 .into_iter()
                 .map(BackgroundActivity::from)
+                .collect(),
+            queued_prompts: d
+                .queued_prompts
+                .into_iter()
+                .map(QueuedPrompt::from)
                 .collect(),
         }
     }
@@ -586,6 +641,54 @@ mod tests {
         assert!(dash.running);
         assert_eq!(dash.items[0].workspace, "TermKite");
         assert_eq!(dash.items[0].status, "idle");
+        assert_eq!(dash.items[0].session_id, "");
+        assert!(snap.queued_prompts.is_empty());
+
+        let raw_with_queue = r#"{
+            "running": true,
+            "items": [{"id": "agy-2", "session_id": "native-2", "is_agent": true}]
+        }"#;
+        let dash2 =
+            AiDashboard::from(serde_json::from_str::<DaemonDashboardDto>(raw_with_queue).unwrap());
+        assert_eq!(dash2.items[0].session_id, "native-2");
+
+        let snap_q = AiChatSnapshot::from(
+            serde_json::from_str::<DaemonSnapshotDto>(
+                r#"{"target_id":"agy-2","queued_prompts":[{"id":"q:1","text":"next","created_ms":42}]}"#,
+            )
+            .unwrap(),
+        );
+        assert_eq!(snap_q.queued_prompts.len(), 1);
+        assert_eq!(snap_q.queued_prompts[0].id, "q:1");
+        assert_eq!(snap_q.queued_prompts[0].text, "next");
+        assert_eq!(snap_q.queued_prompts[0].created_ms, 42);
+
+        let cancel_res: CancelQueuedPromptResult =
+            serde_json::from_str(r#"{"removed":true}"#).unwrap();
+        assert!(cancel_res.removed);
+        assert_eq!(cancel_res.text, "");
+
+        let raw_meta = r#"{
+            "running": true,
+            "items": [{"id": "agy-3", "running_activities": 2, "total_activities": 5}]
+        }"#;
+        let dash3 =
+            AiDashboard::from(serde_json::from_str::<DaemonDashboardDto>(raw_meta).unwrap());
+        assert_eq!(dash3.items[0].running_activities, 2);
+        assert_eq!(dash3.items[0].total_activities, 5);
+
+        let snap_ver = AiChatSnapshot::from(
+            serde_json::from_str::<DaemonSnapshotDto>(
+                r#"{"target_id":"agy-3","context":{"agent_version":"1.6.0"}}"#,
+            )
+            .unwrap(),
+        );
+        assert_eq!(snap_ver.context.agent_version, "1.6.0");
+
+        let reload_res: ReloadSessionResult =
+            serde_json::from_str(r#"{"reloaded":true,"session_id":"sess-9"}"#).unwrap();
+        assert!(reload_res.reloaded);
+        assert_eq!(reload_res.session_id, "sess-9");
     }
 }
 

@@ -192,7 +192,7 @@ class ModelCatalogGrouperTest {
         // Dynamic Orchestrator status-bar labels select the Orchestrator family & format cleanly
         assertTrue(ModelCatalogGrouper.isFamilySelected(orchFamily, "Orchestrator (Gemini 4 Neon)"))
         assertEquals(
-            "Orchestrator · Opus 5.5",
+            "Orchestrator · Opus 5.5 · High",
             ModelCatalogGrouper.formatCompactHeaderModel(
                 activeModel = "gemini-pro-orchestrator",
                 activeEffort = "",
@@ -294,7 +294,7 @@ class ModelCatalogGrouperTest {
         assertEquals("/model Orchestrator (Neon)", cmd)
         assertEquals("Orchestrator (Neon)", label)
         assertEquals(
-            "Orchestrator · Neon",
+            "Orchestrator · Neon · xHigh",
             ModelCatalogGrouper.formatCompactHeaderModel(
                 activeModel = "Orchestrator (Neon)",
                 activeEffort = "",
@@ -302,5 +302,58 @@ class ModelCatalogGrouperTest {
                 orchestratorPlanner = "Gemini Neon (XHigh)",
             ),
         )
+    }
+
+    @Test
+    fun synthesizesOrchestratorRoleEffortsFromSeparateThoughtLevelOptionAndExtraLabels() {
+        assertTrue(ModelCatalogGrouper.agyVersionSupportsOrchestratorRoles("1.5.14"))
+        assertTrue(ModelCatalogGrouper.agyVersionSupportsOrchestratorRoles("v1.6.0"))
+        assertFalse(ModelCatalogGrouper.agyVersionSupportsOrchestratorRoles("1.5.13"))
+        assertFalse(ModelCatalogGrouper.agyVersionSupportsOrchestratorRoles(""))
+        assertTrue(ModelCatalogGrouper.isAgyAgent("agy"))
+        assertTrue(ModelCatalogGrouper.isAgyAgent("acp:antigravity-acp"))
+        assertFalse(ModelCatalogGrouper.isAgyAgent("codex"))
+
+        // Extra / Extra High / None / Minimal grouping
+        val extraGrouped = ModelCatalogGrouper.groupModels(
+            listOf(
+                ModelOption("Gemini Neon (None)", "Gemini Neon (None)", "", "Gemini Neon (None)"),
+                ModelOption("Gemini Neon (Minimal)", "Gemini Neon (Minimal)", "", "Gemini Neon (Minimal)"),
+                ModelOption("Gemini Neon (Extra High)", "Gemini Neon (Extra High)", "", "Gemini Neon (Extra High)"),
+            ),
+            "agy",
+        )
+        assertEquals(1, extraGrouped.size)
+        assertEquals(listOf("none", "low", "xhigh"), extraGrouped[0].variants.map { it.effortKey })
+
+        // Base models without effort suffixes gain variants from ACP thought_level choices
+        val baseChoices = listOf(
+            ModelOption("gemini-4-neon", "Gemini 4 Neon", "", "gemini-4-neon"),
+            ModelOption("gemini-4-hydrogen", "Gemini 4 Hydrogen", "", "gemini-4-hydrogen"),
+            ModelOption("gemini-pro-orchestrator-neon", "Orchestrator (Neon)", "", "gemini-pro-orchestrator-neon"),
+        )
+        val families = ModelCatalogGrouper.groupModels(baseChoices, "acp:antigravity-acp")
+        val resolved = ModelCatalogGrouper.resolveOrchestratorRoles(
+            families = families,
+            configuredPlanner = "gemini-4-neon-xhigh",
+            configuredExecutor = "gemini-4-hydrogen-medium",
+            effortChoices = listOf(
+                "low" to "Low",
+                "medium" to "Medium",
+                "high" to "High",
+                "extra" to "Extra",
+            ),
+        )
+        val plannerFam = resolved.plannerFamilies.first()
+        val execFam = resolved.executorFamilies.first()
+        assertTrue(plannerFam.hasEffortVariants)
+        assertTrue(execFam.hasEffortVariants)
+        assertEquals(listOf("low", "medium", "high", "xhigh"), plannerFam.variants.map { it.effortKey })
+        assertEquals("gemini-4-neon-xhigh", resolved.activePlanner?.id)
+        assertEquals("gemini-4-neon", resolved.activePlanner?.commandValue)
+        assertEquals("extra", resolved.activePlanner?.hint)
+        assertEquals("gemini-4-hydrogen-medium", resolved.activeExecutor?.id)
+        assertEquals("gemini-4-hydrogen", resolved.activeExecutor?.commandValue)
+        assertEquals("medium", resolved.activeExecutor?.hint)
     }
 }

@@ -20,7 +20,7 @@ const MAX_ID_BYTES: usize = 256;
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_SUBTITLE_CHARS: usize = 160;
 const MAX_LOG_PATH_BYTES: usize = 1024;
-const MAX_PREVIEW_CHARS: usize = 400;
+pub(crate) const MAX_PREVIEW_CHARS: usize = 1200;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActivityItem {
@@ -476,6 +476,11 @@ impl ActivityTracker {
         running.extend(completed);
         running.truncate(MAX_SNAPSHOT_ITEMS);
         running
+    }
+
+    pub fn counts(&self) -> (usize, usize) {
+        let running = self.items.iter().filter(|i| i.status == "running").count();
+        (running, self.items.len())
     }
 
     pub fn snapshot_values(&self) -> Vec<Value> {

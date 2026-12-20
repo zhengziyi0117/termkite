@@ -6,7 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,14 +20,17 @@ import io.github.zhengziyi0117.termkite.R
 internal enum class CodexAccess(val title: Int, val detail: Int, val icon: ImageVector) {
     ReadOnly(R.string.codex_read_only, R.string.codex_read_detail, Icons.Rounded.Lock),
     Workspace(R.string.codex_workspace, R.string.codex_workspace_detail, Icons.Rounded.Security),
-    Auto(R.string.codex_auto, R.string.codex_auto_detail, Icons.Rounded.Terminal),
+    ApproveForMe(R.string.codex_review, R.string.codex_review_detail, Icons.Rounded.AutoAwesome),
+    // A connected older daemon may still report workspace-write + never.
+    LegacyAuto(R.string.codex_auto, R.string.codex_auto_detail, Icons.Rounded.Lock),
     Full(R.string.codex_full, R.string.codex_full_detail, Icons.Rounded.Bolt);
 
     companion object {
         fun from(value: String) = when (value) {
             "read-only", "plan" -> ReadOnly
             "default" -> Workspace
-            "auto" -> Auto
+            "approve-for-me" -> ApproveForMe
+            "auto" -> LegacyAuto
             "full" -> Full
             else -> null
         }
@@ -38,8 +41,9 @@ internal enum class CodexAccess(val title: Int, val detail: Int, val icon: Image
 internal fun codexAccessBadge(value: String, pending: Boolean = false) =
     CodexAccess.from(value)?.let { mode ->
         val label = when (mode) {
-            CodexAccess.Full -> "Full"
-            CodexAccess.Auto -> "Auto"
+            CodexAccess.Full -> stringResource(R.string.codex_full_short)
+            CodexAccess.Workspace -> stringResource(R.string.codex_ask_short)
+            CodexAccess.ApproveForMe -> stringResource(R.string.codex_review_short)
             else -> stringResource(mode.title)
         }
         Triple(

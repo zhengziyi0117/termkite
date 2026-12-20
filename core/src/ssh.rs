@@ -604,6 +604,40 @@ impl SessionRegistry {
         .await
     }
 
+    pub async fn ai_cancel_queued_prompt(
+        &self,
+        session_id: u64,
+        target_id: &str,
+        queued_id: &str,
+    ) -> Result<daemon::protocol::CancelQueuedPromptResult, String> {
+        let session = self.ai_session(session_id)?;
+        daemon::cancel_queued_prompt(
+            &session.handle,
+            &session.daemon_ensured,
+            &session.daemon_live,
+            target_id,
+            queued_id,
+        )
+        .await
+    }
+
+    pub async fn ai_reload_session(
+        &self,
+        session_id: u64,
+        target_id: &str,
+        model: &str,
+    ) -> Result<daemon::protocol::ReloadSessionResult, String> {
+        let session = self.ai_session(session_id)?;
+        daemon::reload_session(
+            &session.handle,
+            &session.daemon_ensured,
+            &session.daemon_live,
+            target_id,
+            model,
+        )
+        .await
+    }
+
     pub async fn create_ai_session(
         &self,
         session_id: u64,

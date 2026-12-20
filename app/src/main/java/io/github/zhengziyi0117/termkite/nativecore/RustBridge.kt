@@ -64,6 +64,9 @@ data class AiItemDto(
     val summary: String = "",
     val workspace: String = "Default",
     val cwd: String = "",
+    @SerialName("session_id") val sessionId: String = "",
+    @SerialName("running_activities") val runningActivities: Int = 0,
+    @SerialName("total_activities") val totalActivities: Int = 0,
     val pid: Int? = null,
     @SerialName("is_agent") val isAgent: Boolean = false,
     @SerialName("agent_kind") val agentKind: String = "",
@@ -116,6 +119,7 @@ data class ChatContextInfoDto(
     @SerialName("supported_controls") val supportedControls: List<String> = emptyList(),
     val model: String = "",
     @SerialName("session_id") val sessionId: String = "",
+    @SerialName("agent_version") val agentVersion: String = "",
     val cwd: String = "",
     @SerialName("context_tokens") val contextTokens: Long = 0L,
     @SerialName("context_window") val contextWindow: Long = 0L,
@@ -285,6 +289,7 @@ data class PendingApprovalDto(
     val harness: String = "",
     @SerialName("target_id") val targetId: String = "",
     @SerialName("session_id") val sessionId: String = "",
+    @SerialName("agent_version") val agentVersion: String = "",
     val cwd: String = "",
     @SerialName("tool_name") val toolName: String = "",
     val summary: String = "",
@@ -298,6 +303,25 @@ data class ApprovalDecisionResultDto(
     val delivered: Boolean = false,
     val status: String = "",
     val message: String = "",
+)
+
+@Serializable
+data class QueuedPromptDto(
+    val id: String = "",
+    val text: String = "",
+    @SerialName("created_ms") val createdMs: Long = 0L,
+)
+
+@Serializable
+data class CancelQueuedPromptResultDto(
+    val removed: Boolean = false,
+    val text: String = "",
+)
+
+@Serializable
+data class ReloadSessionResultDto(
+    val reloaded: Boolean = false,
+    @SerialName("session_id") val sessionId: String = "",
 )
 
 @Serializable
@@ -315,6 +339,7 @@ data class AiChatSnapshotDto(
     @SerialName("pending_question") val pendingQuestion: PendingQuestionDto? = null,
     @SerialName("pending_approval") val pendingApproval: PendingApprovalDto? = null,
     val activities: List<BackgroundActivityDto> = emptyList(),
+    @SerialName("queued_prompts") val queuedPrompts: List<QueuedPromptDto> = emptyList(),
     @SerialName("omitted_messages") val omittedMessages: ULong = 0uL,
 )
 
@@ -448,6 +473,12 @@ object RustBridge {
 
     @JvmStatic
     private external fun nativeAiCancelTurn(sessionId: Long, targetId: String): String
+
+    @JvmStatic
+    private external fun nativeAiCancelQueuedPrompt(sessionId: Long, targetId: String, queuedId: String): String
+
+    @JvmStatic
+    private external fun nativeAiReloadSession(sessionId: Long, targetId: String, model: String): String
 
     @JvmStatic
     private external fun nativeCreateAiSession(sessionId: Long, request: String): String
@@ -585,6 +616,12 @@ object RustBridge {
 
     fun aiCancelTurn(sessionId: Long, targetId: String): Result<Unit> =
         decodeResult<Boolean>(nativeAiCancelTurn(sessionId, targetId), "Failed to cancel turn").map { }
+
+    fun aiCancelQueuedPrompt(sessionId: Long, targetId: String, queuedId: String): Result<CancelQueuedPromptResultDto> =
+        decodeResult(nativeAiCancelQueuedPrompt(sessionId, targetId, queuedId), "Failed to cancel queued message")
+
+    fun aiReloadSession(sessionId: Long, targetId: String, model: String): Result<ReloadSessionResultDto> =
+        decodeResult(nativeAiReloadSession(sessionId, targetId, model), "Failed to reload AI session")
 
     fun createAiSession(sessionId: Long, request: AiLaunchRequest): Result<AiItemDto> =
         decodeResult(nativeCreateAiSession(sessionId, json.encodeToString(request)), "Failed to start AI session")

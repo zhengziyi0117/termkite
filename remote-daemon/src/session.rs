@@ -9,6 +9,15 @@ const MAX_SESSION_MESSAGES: usize = 512;
 const MESSAGE_FRAME_BUDGET: usize = 3 * 1024 * 1024;
 const MAX_TITLE_CHARS: usize = 96;
 const MAX_DERIVED_TITLE_CHARS: usize = 48;
+pub const MAX_QUEUED_PROMPTS: usize = 16;
+pub const MAX_QUEUED_BYTES: usize = 128 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedPrompt {
+    pub id: String,
+    pub text: String,
+    pub created_ms: u64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TitleSource {
@@ -35,6 +44,7 @@ pub enum Update {
 
 pub struct Session {
     pub backend: Option<Arc<dyn Backend>>,
+    pub backend_gen: u64,
     pub id: String,
     pub created: u64,
     pub cwd: String,
@@ -51,6 +61,8 @@ pub struct Session {
     published_msg_id: Option<String>,
     activities: ActivityTracker,
     pub seen: VecDeque<(String, Option<bool>)>,
+    pub queued_prompts: VecDeque<QueuedPrompt>,
+    next_queued: u64,
     omitted_messages: u64,
     messages: VecDeque<Value>,
     next_message: u64,
@@ -136,6 +148,7 @@ impl Session {
         let default_title = title.clone();
         Self {
             backend: None,
+            backend_gen: 0,
             id,
             created: now_ms(),
             cwd: cwd.clone(),
@@ -147,6 +160,8 @@ impl Session {
             approvals: VecDeque::new(),
             questions: VecDeque::new(),
             seen: VecDeque::new(),
+            queued_prompts: VecDeque::new(),
+            next_queued: 0,
             controlling: false,
             context: json!({"cwd":cwd}),
             plan_id: None,
@@ -219,6 +234,50 @@ impl Session {
             self.seen.push_back((client.into(), None));
         }
     }
+    pub fn mark_delivered(&mut self, client: &str, ok: bool) {
+        if !client.is_empty() {
+            if let Some(entry) = self.seen.iter_mut().find(|(k, _)| k == client) {
+                entry.1 = Some(ok);
+            }
+        }
+    }
+    pub fn record_steered(&mut self, text: &str) {
+        self.maybe_derive_title(text);
+        self.plan_id = None;
+        self.published_msg_id = None;
+        self.role("user", text);
+        if self.status == "working" {
+            self.role("assistant", "");
+        }
+        self.enforce_frame_budget();
+    }
+    pub fn enqueue_prompt(&mut self, text: &str) -> Result<QueuedPrompt, String> {
+        let total_bytes: usize = self.queued_prompts.iter().map(|q| q.text.len()).sum();
+        if self.queued_prompts.len() >= MAX_QUEUED_PROMPTS
+            || total_bytes.saturating_add(text.len()) > MAX_QUEUED_BYTES
+        {
+            return Err("too many queued messages".into());
+        }
+        self.next_queued += 1;
+        let q = QueuedPrompt {
+            id: format!("q:{}:{}", self.id, self.next_queued),
+            text: text.to_owned(),
+            created_ms: now_ms(),
+        };
+        self.queued_prompts.push_back(q.clone());
+        Ok(q)
+    }
+    pub fn remove_queued_prompt(&mut self, queued_id: &str) -> Option<QueuedPrompt> {
+        let pos = self.queued_prompts.iter().position(|q| q.id == queued_id)?;
+        self.queued_prompts.remove(pos)
+    }
+    fn queued_prompts_value(&self) -> Value {
+        json!(self
+            .queued_prompts
+            .iter()
+            .map(|q| json!({"id": q.id, "text": q.text, "created_ms": q.created_ms}))
+            .collect::<Vec<_>>())
+    }
     fn maybe_derive_title(&mut self, text: &str) {
         if self.title_source != TitleSource::Initial {
             return;
@@ -237,8 +296,30 @@ impl Session {
         self.role("assistant", "");
         self.status = "working";
     }
+    #[cfg(test)]
+    pub fn running_activities(&self) -> usize {
+        self.activities.counts().0
+    }
+    #[cfg(test)]
+    pub fn total_activities(&self) -> usize {
+        self.activities.counts().1
+    }
+    pub fn session_id(&self) -> &str {
+        self.context["session_id"].as_str().unwrap_or("")
+    }
+    pub fn permission_mode(&self) -> &str {
+        self.context["permission_mode"]
+            .as_str()
+            .unwrap_or("default")
+    }
+    pub fn is_empty_messages(&self) -> bool {
+        self.messages.is_empty()
+    }
     pub fn item(&self) -> Value {
+        let (running_activities, total_activities) = self.activities.counts();
         json!({"id":self.id,"name":self.harness,"agent_kind":self.harness,"title":self.title,"cwd":self.cwd,
+         "session_id":self.context["session_id"].as_str().unwrap_or(""),
+         "running_activities":running_activities,"total_activities":total_activities,
          "is_agent":true,"created_ms":self.created,"workspace":"TermKite","status":self.effective_status()})
     }
     fn effective_status(&self) -> &str {
@@ -255,7 +336,7 @@ impl Session {
             _ => "acp_daemon",
         };
         json!({"target_id":self.id,"source":source,"agent_kind":self.harness,"status":self.effective_status(),"session_title":self.title,
-         "messages":self.messages,"omitted_messages":self.omitted_messages,"pending_approval":self.approvals.front(),"pending_question":self.questions.front(),"context":self.context,"activities":self.activities.snapshot_values()})
+         "messages":self.messages,"omitted_messages":self.omitted_messages,"pending_approval":self.approvals.front(),"pending_question":self.questions.front(),"context":self.context,"activities":self.activities.snapshot_values(),"queued_prompts":self.queued_prompts_value()})
     }
     pub fn apply(&mut self, event: Event) -> Update {
         match event {
@@ -299,6 +380,7 @@ impl Session {
             Event::Reset => {
                 self.questions.clear();
                 self.activities.clear();
+                self.queued_prompts.clear();
                 self.context = json!({"cwd":self.cwd});
                 self.messages.clear();
                 self.omitted_messages = 0;
@@ -334,7 +416,9 @@ impl Session {
                 if role == "user" {
                     if let Some(s) = v["text"].as_str() {
                         if s.contains("[Message]") && s.contains("sender=") {
-                            self.activities.apply_system_message(s);
+                            if self.activities.apply_system_message(s) {
+                                return Update::Snapshot("session_updated");
+                            }
                         } else {
                             self.maybe_derive_title(s);
                         }
@@ -442,6 +526,19 @@ impl Session {
                     }
                 }
             }
+            Event::ActivityTool(act) => {
+                if !track_tool_event(
+                    &mut self.activities,
+                    &act.call_id,
+                    &act.name,
+                    &act.title,
+                    act.raw_input.as_ref(),
+                    &act.output_text,
+                    &act.status,
+                ) {
+                    return Update::Noop;
+                }
+            }
             Event::ActivitySystemMessage(raw) => {
                 if !self.activities.apply_system_message(&raw) {
                     return Update::Noop;
@@ -472,6 +569,7 @@ impl Session {
             }
             Event::Closed => {
                 self.questions.clear();
+                self.queued_prompts.clear();
                 self.status = "exited";
                 self.approvals.clear();
                 self.published_msg_id = None;
@@ -718,9 +816,50 @@ mod tests {
             Update::Snapshot("session_updated")
         );
         assert_eq!(s.snapshot()["activities"][0]["status"], "done");
+        assert_eq!(s.item()["running_activities"], 0);
+        assert_eq!(s.item()["total_activities"], 1);
+
+        // Post-turn ActivityTool updates activities without appending a chat message.
+        let msgs_before = s.snapshot()["messages"].as_array().unwrap().len();
+        assert_eq!(
+            s.apply(Event::ActivityTool(crate::activities::ActivityToolEvent {
+                call_id: "post-sub-1".into(),
+                name: "invoke_subagent".into(),
+                title: "Post Reviewer".into(),
+                raw_input: Some(json!({"Role": "Post Reviewer", "TypeName": "research"})),
+                output_text: String::new(),
+                status: "running".into(),
+            })),
+            Update::Snapshot("session_updated")
+        );
+        assert_eq!(
+            s.snapshot()["messages"].as_array().unwrap().len(),
+            msgs_before
+        );
+        assert_eq!(s.running_activities(), 1);
+        assert_eq!(s.total_activities(), 2);
+        assert_eq!(s.item()["running_activities"], 1);
+        assert_eq!(s.item()["total_activities"], 2);
+
+        // History [Message] sender=... updates activities and does not add a fake user bubble.
+        assert_eq!(
+            s.apply(Event::HistoryMessage(json!({
+                "role": "user",
+                "text": "[Message] sender=post-sub-1 content=Task finished with result:\nAll good"
+            }))),
+            Update::Snapshot("session_updated")
+        );
+        assert_eq!(
+            s.snapshot()["messages"].as_array().unwrap().len(),
+            msgs_before
+        );
+        assert_eq!(s.running_activities(), 0);
+        assert_eq!(s.total_activities(), 2);
 
         s.apply(Event::Reset);
         assert!(s.snapshot()["activities"].as_array().unwrap().is_empty());
+        assert_eq!(s.item()["running_activities"], 0);
+        assert_eq!(s.item()["total_activities"], 0);
     }
     #[test]
     fn title_derives_from_first_prompt_prefers_protocol_and_resets() {

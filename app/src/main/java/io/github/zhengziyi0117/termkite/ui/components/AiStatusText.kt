@@ -24,6 +24,9 @@ private val exactDaemonStatusLabels = mapOf(
     "任务已结束，结果未知" to R.string.status_ai_turn_unknown,
     "Codex 启动结果未知，请勿重发；若一直无响应，请关闭后重新打开会话" to
         R.string.status_ai_codex_start_unknown,
+    "pending approval or question must be resolved first" to
+        R.string.ai_pending_approval_or_question_first,
+    "too many queued messages" to R.string.ai_too_many_queued_messages,
     LEGACY_COMPACTION_IN_PROGRESS to R.string.ai_compacting_context,
 )
 

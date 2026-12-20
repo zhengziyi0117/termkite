@@ -8,6 +8,8 @@ pub(super) struct Access {
     approval: String,
     pub applied: String,
     pub requirements: Option<Value>,
+    pub profiles: Option<Vec<String>>,
+    pub auto_review: bool,
     pub override_turn: bool,
 }
 
@@ -31,7 +33,6 @@ impl Access {
             {
                 "default"
             }
-            (Some("workspaceWrite"), "never") if settings.mode == "auto" => "auto",
             _ => return Err("incompatible Codex access policy".into()),
         };
         if v["approvalsReviewer"] != "user" {
@@ -40,12 +41,7 @@ impl Access {
         settings.mode = mode.into();
         Ok(Self {
             workspace: (mode != "read-only").then(|| sandbox.clone()),
-            approval: if approval == "never" {
-                "on-request"
-            } else {
-                approval
-            }
-            .into(),
+            approval: approval.into(),
             applied: mode.into(),
             ..Self::default()
         })
@@ -54,7 +50,7 @@ impl Access {
     pub fn modes(&self) -> Vec<&'static str> {
         let mut modes = vec![];
         let constraints = self.requirements.as_ref().unwrap_or(&Value::Null);
-        let allowed = |sandbox: &str, approval: &str| {
+        let allowed = |sandbox: &str, approval: &str, reviewer: &str| {
             let profiles = &constraints["allowedPermissionProfiles"];
             let profile = match sandbox {
                 "workspace-write" => ":workspace",
@@ -64,26 +60,34 @@ impl Access {
             };
             allows(&constraints["allowedSandboxModes"], sandbox)
                 && allows(&constraints["allowedApprovalPolicies"], approval)
+                && allows(&constraints["allowedApprovalsReviewers"], reviewer)
                 && (profiles.is_null() || profiles[profile] == true)
+                && self
+                    .profiles
+                    .as_ref()
+                    .is_none_or(|ids| ids.iter().any(|id| id == profile))
         };
-        if allowed("read-only", &self.approval) {
-            modes.push("read-only");
-        }
-        if self.workspace.is_some() {
-            if allowed("workspace-write", &self.approval) {
-                modes.push("default");
-            }
+        // Match the native /permissions picker. Approve for me changes the
+        // reviewer only. It still needs the original workspace and on-request.
+        if self.workspace.is_some() && allowed("workspace-write", &self.approval, "user") {
+            modes.push("default");
             if self.requirements.is_some()
+                && self.profiles.is_some()
                 && self.approval == "on-request"
-                && modes.contains(&"default")
             {
-                if allowed("workspace-write", "never") {
-                    modes.push("auto");
+                if self.auto_review
+                    && constraints["featureRequirements"]["guardian_approval"] != false
+                    && allowed("workspace-write", "on-request", "auto_review")
+                {
+                    modes.push("approve-for-me");
                 }
-                if allowed("danger-full-access", "never") {
+                if allowed("danger-full-access", "never", "user") {
                     modes.push("full");
                 }
             }
+        }
+        if allowed("read-only", &self.approval, "user") {
+            modes.push("read-only");
         }
         modes
     }
@@ -94,19 +98,23 @@ impl Access {
         }
         params["sandboxPolicy"] = match mode {
             "read-only" => json!({"type":"readOnly","networkAccess":false}),
-            "default" | "auto" => self
+            "default" | "approve-for-me" => self
                 .workspace
                 .clone()
                 .ok_or("missing original Codex workspace")?,
             "full" => json!({"type":"dangerFullAccess"}),
             _ => return Err("unsupported Codex mode".into()),
         };
-        params["approvalPolicy"] = json!(if matches!(mode, "full" | "auto") {
+        params["approvalPolicy"] = json!(if mode == "full" {
             "never"
         } else {
             &self.approval
         });
-        params["approvalsReviewer"] = json!("user");
+        params["approvalsReviewer"] = json!(if mode == "approve-for-me" {
+            "auto_review"
+        } else {
+            "user"
+        });
         Ok(())
     }
 }
@@ -134,18 +142,22 @@ impl State {
     pub(super) fn settings_updated(&mut self, v: &Value) -> Result<(), String> {
         let actual = match (
             v["sandboxPolicy"]["type"].as_str(),
-            v["approvalPolicy"].as_str().unwrap_or_default(),
+            v["approvalPolicy"].as_str(),
+            v["approvalsReviewer"].as_str(),
         ) {
-            (Some("workspaceWrite"), "on-request" | "untrusted") => "default",
-            (Some("readOnly"), "on-request" | "untrusted") => "read-only",
-            (Some("workspaceWrite"), "never") => "auto",
-            (Some("dangerFullAccess"), "never") => "full",
+            (Some("workspaceWrite"), Some("on-request" | "untrusted"), Some("user")) => "default",
+            (Some("readOnly"), Some("on-request" | "untrusted"), Some("user")) => "read-only",
+            (
+                Some("workspaceWrite"),
+                Some("on-request"),
+                Some("auto_review" | "guardian_subagent"),
+            ) => "approve-for-me",
+            (Some("dangerFullAccess"), Some("never"), Some("user")) => "full",
             _ => return Err("unexpected Codex access policy".into()),
         };
-        if v["approvalsReviewer"] != "user"
-            || (matches!(actual, "full" | "auto")
-                && self.settings.mode != actual
-                && self.access.applied != actual)
+        if matches!(actual, "full" | "approve-for-me")
+            && self.settings.mode != actual
+            && self.access.applied != actual
         {
             return Err("unexpected Codex permission change".into());
         }
@@ -155,7 +167,7 @@ impl State {
         }
         self.access.applied = actual.into();
         if v["approvalPolicy"] == "untrusted" {
-            if matches!(self.settings.mode.as_str(), "full" | "auto") {
+            if matches!(self.settings.mode.as_str(), "full" | "approve-for-me") {
                 self.settings.mode = actual.into();
             }
             self.access.approval = "untrusted".into();

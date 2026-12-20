@@ -46,6 +46,8 @@ pub struct ChatContextInfo {
     pub reasoning_effort: Option<String>,
     pub service_tier: Option<String>,
     pub session_id: String,
+    #[serde(default)]
+    pub agent_version: String,
     pub cwd: String,
     pub context_tokens: u64,
     pub context_window: u64,
@@ -160,6 +162,16 @@ pub struct BackgroundActivity {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct QueuedPrompt {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub created_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AiChatSnapshot {
     pub target_id: String,
@@ -182,6 +194,8 @@ pub struct AiChatSnapshot {
     pub pending_approval: Option<PendingApproval>,
     #[serde(default)]
     pub activities: Vec<BackgroundActivity>,
+    #[serde(default)]
+    pub queued_prompts: Vec<QueuedPrompt>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -236,6 +250,12 @@ pub struct AiItem {
     pub summary: String,
     pub workspace: String,
     pub cwd: String,
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub running_activities: u32,
+    #[serde(default)]
+    pub total_activities: u32,
     pub pid: Option<u32>,
     pub is_agent: bool,
     pub agent_kind: String,

@@ -1,5 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,6 +24,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -52,8 +55,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.text.AnnotatedString
 import io.github.zhengziyi0117.termkite.R
+import io.github.zhengziyi0117.termkite.data.SessionIdFormatter
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
 /**
@@ -72,6 +79,7 @@ fun ChatControlSheet(
     connected: Boolean,
     reconnecting: Boolean,
     cwd: String,
+    nativeSessionId: String = "",
     modelSummary: String,
     permissionMode: String,
     contextPercent: Int,
@@ -95,6 +103,8 @@ fun ChatControlSheet(
     onKillConversation: () -> Unit,
 ) {
     val localized = LocalResources.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -170,6 +180,45 @@ fun ChatControlSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    if (nativeSessionId.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = cs.surfaceContainerHigh,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 32.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    clipboard.setText(AnnotatedString(nativeSessionId))
+                                    Toast.makeText(
+                                        context,
+                                        localized.getString(R.string.ai_session_id_copied),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = SessionIdFormatter.shorten(nativeSessionId),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = localized.getString(R.string.ai_copy_session_id),
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

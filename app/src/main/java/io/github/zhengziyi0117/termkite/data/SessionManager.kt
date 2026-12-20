@@ -12,6 +12,8 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import org.connectbot.terminal.TerminalEmulator
 import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
+import io.github.zhengziyi0117.termkite.nativecore.CancelQueuedPromptResultDto
+import io.github.zhengziyi0117.termkite.nativecore.ReloadSessionResultDto
 import io.github.zhengziyi0117.termkite.nativecore.ApprovalDecisionResultDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import io.github.zhengziyi0117.termkite.nativecore.ConnectRequestDto
@@ -972,11 +974,27 @@ class SessionManager(private val context: Context) {
     ): Result<AgentCapabilitiesDto> = withContext(Dispatchers.IO) {
         val key = "$sessionId|${agentKind.lowercase()}|$cwd"
         if (!forceRefresh) {
-            capabilitiesCache[key]?.let { return@withContext Result.success(it) }
+            capabilitiesCache[key]?.let { cached ->
+                val staleAgy = ModelCatalogGrouper.isAgyAgent(agentKind) &&
+                    cached.cliVersion.isBlank() &&
+                    cached.quotas.isEmpty() &&
+                    !cached.orchestrator.supportsRoleConfig
+                if (!staleAgy) {
+                    return@withContext Result.success(cached)
+                }
+            }
         }
         val res = RustBridge.aiAgentCapabilities(sessionId, agentKind, cwd)
         res.onSuccess { caps -> capabilitiesCache[key] = caps }
         res
+    }
+
+    suspend fun reloadAiSession(
+        sessionId: Long,
+        targetId: String,
+        model: String,
+    ): Result<ReloadSessionResultDto> = withContext(Dispatchers.IO) {
+        RustBridge.aiReloadSession(sessionId, targetId, model)
     }
 
     suspend fun setAgyOrchestratorConfig(
@@ -1068,7 +1086,12 @@ class SessionManager(private val context: Context) {
             onReconcileRequested = {
                 delay(650)
                 RustBridge.aiChatSnapshot(sessionId, targetId).onSuccess { snap ->
-                    conversationStore.reconcileWithRemote(sessionId, targetId, snap.messages)
+                    conversationStore.reconcileWithRemote(
+                        sessionId,
+                        targetId,
+                        snap.messages,
+                        snap.queuedPrompts.map { it.text },
+                    )
                 }
             },
             onUntrackedFailure = { msg ->
@@ -1117,13 +1140,27 @@ class SessionManager(private val context: Context) {
         conversationStore.clearOutgoing(sessionId, targetId)
     }
 
-    fun reconcileOutgoingMessages(sessionId: Long, targetId: String, remoteMessages: List<ChatMessageDto>) {
-        conversationStore.reconcileWithRemote(sessionId, targetId, remoteMessages)
+    fun reconcileOutgoingMessages(
+        sessionId: Long,
+        targetId: String,
+        remoteMessages: List<ChatMessageDto>,
+        remoteQueuedTexts: List<String> = emptyList(),
+    ) {
+        conversationStore.reconcileWithRemote(sessionId, targetId, remoteMessages, remoteQueuedTexts)
     }
 
     suspend fun cancelAiTurn(sessionId: Long, targetId: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             RustBridge.aiCancelTurn(sessionId, targetId)
+        }
+
+    suspend fun cancelQueuedPrompt(
+        sessionId: Long,
+        targetId: String,
+        queuedId: String,
+    ): Result<CancelQueuedPromptResultDto> =
+        withContext(Dispatchers.IO) {
+            RustBridge.aiCancelQueuedPrompt(sessionId, targetId, queuedId)
         }
 
     suspend fun createAiSession(sessionId: Long, request: AiLaunchRequest): Result<AiItemDto> =

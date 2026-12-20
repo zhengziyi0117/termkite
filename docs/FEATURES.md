@@ -13,10 +13,11 @@
 ## 2 AI 工作区（`AiScreen`、`AiSessionSetup`、`AiChatSheets`）
 
 - [x] **会话与连接** 通过 SSH 自动探测并部署远端 Daemon。AI 列表只展示服务管理的会话。普通 SSH 主机保留独立终端与 SFTP。
-- [x] **启动与续接** 支持 Codex App Server、Claude Code stream-json、Antigravity 和 Cursor ACP。可选项目目录和默认工具。自动续接限于当前项目，具体能力由协议和 CLI 决定。
-- [x] **开发版 · Codex 权限** 点击输入框旁的权限标签或输入 `/approvals`。按主机策略显示只读、标准、工作区免审批和完全访问。免审批遇到需要授权的操作会阻止执行。完全访问会移除 Codex 沙箱和审批提示，需要在当前会话确认，下一轮生效。检查切回标准、重新创建、拒绝、断线与审批过期。旧命令 `/mode plan` 仅切换只读沙箱，未启用原生规划协作模式。
+- [x] **启动与续接** 支持 Codex App Server、Claude Code stream-json、Antigravity 和 Cursor ACP。可选项目目录和默认工具；新建弹窗支持「续接上次会话」（Codex/ACP）、「从历史会话选择」与手动粘贴「Session ID」恢复。会话列表、聊天控制面板、上下文面板及历史列表展示原生 `session_id`（短格式或完整值）并支持一键复制。自动续接限于当前项目，具体能力由协议和 CLI 决定。
+- [x] **开发版 · Codex 权限** 点击输入框旁的权限标签或输入 `/permissions`（兼容 `/approvals`）。按主机能力显示 Codex 内置选项「请求我审批」「替我审批」「完全访问」「只读」，切换从下一轮生效。「替我审批」由 Codex 自动审查权限请求。「完全访问」关闭 Codex 沙箱和审批，须在本会话确认。新建会话不继承这两项。旧命令 `/mode plan` 仅切换只读沙箱，未启用原生规划协作模式。
 - [x] **开发版 · [通用 ACP v1](ACP.md)** 按主机探测已安装的 stdio 客户端，支持内置命令预设及远端用户配置的参数数组。启动时不套用全局 YOLO，动态显示协议返回的模型和选择项。按能力与项目归属校验历史和续接，不自动安装或切换协议。
-- [x] **模型和配额** 从原生会话、结构化配置和工具接口获取可用模型与用量。Agy 使用 `agy usage --json`，Cursor 模型来自 ACP。能力缺失时不得从终端字符推断。
+- [x] **模型和配额** 从原生会话、结构化配置和工具接口获取可用模型与用量。Agy 使用 `agy usage --json`（`/bin/sh -c` 兼容非 POSIX 登录 shell），支持识别 `acp:antigravity-acp` 与 `agentInfo.version`；Orchestrator 双模型编辑支持从模型后缀或独立 `thought_level` 选项合成子模型 effort（含 `Extra` / `None` / `Minimal`），顶栏展示 Planner effort，空闲应用双模型配置时经 `daemon/reload_session` 安全重载 ACP 会话生效。Cursor 模型来自 ACP。能力缺失时不得从终端字符推断。
+- [x] **Subagents 与后台任务** Daemon 采集 ACP / Claude / Codex 工具与系统通知（含 ACP 回合结束后的 `tool_call_update` 与 `session/load` 历史回放，跳过 `[Message] sender=...` 伪用户气泡），输出预览提升至 1200 字。会话列表与实况状态展示运行中数量；`BackgroundActivitySheet` 支持查看/复制活动 ID、按 UUID 恢复查看 Agy 子会话，以及发送「询问进度 / 让 AI 停止」指令。
 - [x] **命令与项目** 可查看 Git diff、选择项目或用户自定义命令，按需打开独立的项目终端。
 - [x] **类 ChatGPT 原生富文本对话流**
   - **GFM Markdown 渲染** 标题、列表、引用、行内代码、链接，以及**横向可滚动宽表**（`ScrollableMarkdownTable`）。
@@ -30,7 +31,7 @@
 - [x] **交互菜单、附件与远程文件联动**
   - **结构化提问** `AcpQuestionCard` 支持单选、多选、多题切换和自定义答案。无效答案保留待处理状态。
   - **单次审批** `ApprovalCard` 展示工具、请求内容和处理结果。拒绝不允许变成授权，超时、永久选项、重复响应和并发请求有单独回归测试。
-  - **中断** 通过 `daemon/cancel_turn` 交给各协议处理。
+  - **中断与中途追问/排队** 通过 `daemon/cancel_turn` 交给各协议处理。任务运行中可继续输入发送（输入框旁保留紧凑停止按钮）：Codex 优先走原生 `turn/steer`，其余或不可用时进入 Daemon 侧有界 FIFO 队列并在当前回合完成后自动发出；排队条（`QueuedPromptsStrip`）支持取消并恢复到草稿。待审批或待提问期间仍禁止发送并暂停队列推进。
   - **会话上下文与额度面板（`ChatContextSheet`）** 以官方 M3E `LinearWavyProgressIndicator` 展示当前会话上下文占用、累计输入/缓存/输出 Token 与平均生成速度 TPS，并与下方账号配额池剩余额度明确分区。
   - **多类型附件（`AttachmentActionSheet`）** 支持从手机相册选图经 SFTP 上传并自动附加路径（对话气泡中内联加载可点击全屏缩放的缩略图），也支持直接浏览远端目录选取远程文件（`RemoteFilePickerSheet`）引用到对话中。
   - **文件超链接直达编辑器（`ChatRemoteFileViewerSheet`）** 点击消息中的 `file://` 或远程文件路径，直接经 SFTP 用 Rosemoe Sora Editor 打开并跳转高亮指定行号，支持在线编辑保存及 `.md` 预览切换。

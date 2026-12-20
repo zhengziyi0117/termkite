@@ -5,6 +5,8 @@ import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
 import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
 import io.github.zhengziyi0117.termkite.nativecore.AiLaunchRequest
+import io.github.zhengziyi0117.termkite.nativecore.CancelQueuedPromptResultDto
+import io.github.zhengziyi0117.termkite.nativecore.ReloadSessionResultDto
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -171,5 +173,47 @@ class DaemonDtoTest {
         assertNotNull(state)
         assertEquals("agy-1-abc123", state?.sourceItemId)
         assertEquals("waiting", state?.agentStatus)
+    }
+
+    @Test
+    fun decodesItemSessionIdQueuedPromptsAndCancelResult() {
+        val dash = json.decodeFromString<AiDashboardDto>(
+            """{"running":true,"items":[{"id":"t1","session_id":"native-99"},{"id":"t2"}]}""",
+        )
+        assertEquals("native-99", dash.items[0].sessionId)
+        assertEquals("", dash.items[1].sessionId)
+
+        val snap = json.decodeFromString<AiChatSnapshotDto>(
+            """{"target_id":"t1","queued_prompts":[{"id":"q:t1:1","text":"next step","created_ms":12345}]}""",
+        )
+        assertEquals(1, snap.queuedPrompts.size)
+        assertEquals("q:t1:1", snap.queuedPrompts[0].id)
+        assertEquals("next step", snap.queuedPrompts[0].text)
+        assertEquals(12345L, snap.queuedPrompts[0].createdMs)
+
+        val emptySnap = json.decodeFromString<AiChatSnapshotDto>("""{"target_id":"t2"}""")
+        assertTrue(emptySnap.queuedPrompts.isEmpty())
+
+        val cancelRes = json.decodeFromString<CancelQueuedPromptResultDto>("""{"removed":true,"text":"next step"}""")
+        assertTrue(cancelRes.removed)
+        assertEquals("next step", cancelRes.text)
+        val defaultCancel = json.decodeFromString<CancelQueuedPromptResultDto>("""{}""")
+        assertFalse(defaultCancel.removed)
+        assertEquals("", defaultCancel.text)
+
+        val dashCounts = json.decodeFromString<AiDashboardDto>(
+            """{"running":true,"items":[{"id":"t1","running_activities":2,"total_activities":4}]}""",
+        )
+        assertEquals(2, dashCounts.items[0].runningActivities)
+        assertEquals(4, dashCounts.items[0].totalActivities)
+
+        val snapVer = json.decodeFromString<AiChatSnapshotDto>(
+            """{"target_id":"t1","context":{"agent_version":"1.6.0"}}""",
+        )
+        assertEquals("1.6.0", snapVer.context.agentVersion)
+
+        val reloadRes = json.decodeFromString<ReloadSessionResultDto>("""{"reloaded":true,"session_id":"s-1"}""")
+        assertTrue(reloadRes.reloaded)
+        assertEquals("s-1", reloadRes.sessionId)
     }
 }

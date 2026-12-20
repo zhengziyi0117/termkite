@@ -29,6 +29,15 @@ for line in sys.stdin:
     elif m=="configRequirements/read":
         assert p is None
         send(i,{"requirements":None})
+    elif m=="permissionProfile/list":
+        assert p["cwd"]==cwd
+        send(i,{"data":[{"id":v,"allowed":True} for v in [":workspace",":read-only",":danger-full-access"]]})
+    elif m=="experimentalFeature/list":
+        assert p["threadId"] in ("new-1","new-2","mine")
+        if "cursor" not in p: send(i,{"data":[],"nextCursor":"more"})
+        else:
+            assert p["cursor"]=="more"
+            send(i,{"data":[{"name":"guardian_approval","enabled":p["threadId"]!="new-2"}]})
     elif m=="model/list":
         send(i,{"data":[{"id":"fixture-model","displayName":"Fixture","supportedReasoningEfforts":[{"reasoningEffort":"high"}],"serviceTiers":[{"id":"priority","name":"Fast"}]}]})
     elif m=="thread/start":

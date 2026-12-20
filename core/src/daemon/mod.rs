@@ -19,8 +19,9 @@ use crate::agents::{AiChatSnapshot, AiDashboard, AiItem, ApprovalDecisionResult}
 use crate::ssh::{exec_on_handle_status, exec_on_handle_with_stdin, ClientHandler};
 
 use protocol::{
-    DaemonAttachedFrame, DaemonDashboardDto, DaemonEventFrame, DaemonHealth, DaemonHistoryListDto,
-    DaemonItemDto, DaemonLiveCache, DaemonRpcEnvelope, DaemonSnapshotDto, LaunchRequest,
+    CancelQueuedPromptResult, DaemonAttachedFrame, DaemonDashboardDto, DaemonEventFrame,
+    DaemonHealth, DaemonHistoryListDto, DaemonItemDto, DaemonLiveCache, DaemonRpcEnvelope,
+    DaemonSnapshotDto, LaunchRequest, ReloadSessionResult,
 };
 
 pub const DAEMON_VERSION: u32 = 1;
@@ -463,6 +464,50 @@ pub(crate) async fn cancel_turn(
     Ok(())
 }
 
+pub(crate) async fn cancel_queued_prompt(
+    handle: &Handle<ClientHandler>,
+    ensured_flag: &RemoteDaemon,
+    live_cache: &Mutex<DaemonLiveCache>,
+    target_id: &str,
+    queued_id: &str,
+) -> Result<CancelQueuedPromptResult, String> {
+    let started = Instant::now();
+    let res: CancelQueuedPromptResult = daemon_rpc(
+        handle,
+        ensured_flag,
+        "daemon/cancel_queued_prompt",
+        json!({ "target_id": target_id, "queued_id": queued_id }),
+        Duration::from_secs(8),
+    )
+    .await?;
+    live_cache
+        .lock()
+        .invalidate_snapshot_if_older_than(target_id, started);
+    Ok(res)
+}
+
+pub(crate) async fn reload_session(
+    handle: &Handle<ClientHandler>,
+    ensured_flag: &RemoteDaemon,
+    live_cache: &Mutex<DaemonLiveCache>,
+    target_id: &str,
+    model: &str,
+) -> Result<ReloadSessionResult, String> {
+    let started = Instant::now();
+    let res: ReloadSessionResult = daemon_rpc(
+        handle,
+        ensured_flag,
+        "daemon/reload_session",
+        json!({ "target_id": target_id, "model": model }),
+        Duration::from_secs(20),
+    )
+    .await?;
+    live_cache
+        .lock()
+        .invalidate_snapshot_if_older_than(target_id, started);
+    Ok(res)
+}
+
 pub(crate) async fn kill_item(
     handle: &Handle<ClientHandler>,
     ensured_flag: &RemoteDaemon,
@@ -617,7 +662,10 @@ mod tests {
             r#"{"type":"event","kind":"text_delta","seq":3,"target_id":"agy","delta":{"msg_id":"","field":"text","offset":5,"chunk":"x"}}"#,
             r#"{"type":"event","kind":"text_delta","seq":3,"target_id":"agy","delta":{"msg_id":"m1","field":"summary","offset":5,"chunk":"x"}}"#,
         ] {
-            assert!(!apply_subscription_line(&cache, &mut attached, bad), "{bad}");
+            assert!(
+                !apply_subscription_line(&cache, &mut attached, bad),
+                "{bad}"
+            );
         }
     }
 }

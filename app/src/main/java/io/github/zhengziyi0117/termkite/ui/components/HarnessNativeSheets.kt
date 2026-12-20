@@ -1,5 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -59,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.data.HarnessInfoKind
+import io.github.zhengziyi0117.termkite.data.SessionIdFormatter
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.nativecore.GitDiffSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HarnessQueryResultDto
@@ -347,6 +351,8 @@ fun ResumeHistorySheet(
     onResumeSession: (HistorySessionDto) -> Unit,
 ) {
     val localized = LocalResources.current
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -368,7 +374,7 @@ fun ResumeHistorySheet(
         }
     }
 
-    LaunchedEffect(sessionId, agentName) { load() }
+    LaunchedEffect(sessionId, agentName, currentCwd) { load() }
 
     val normCurrent = remember(currentCwd) { currentCwd.trimEnd('/') }
     val filtered = remember(sessions, query, onlyCurrentCwd, normCurrent) {
@@ -524,6 +530,15 @@ fun ResumeHistorySheet(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
+                                            if (item.id.isNotBlank() && item.title.isNotBlank()) {
+                                                Text(
+                                                    text = SessionIdFormatter.shorten(item.id),
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 11.sp,
+                                                    color = cs.onSurfaceVariant.copy(alpha = 0.85f),
+                                                    maxLines = 1,
+                                                )
+                                            }
                                             if (item.updatedAt.isNotBlank()) {
                                                 Text(
                                                     text = item.updatedAt.removePrefix("20").take(14),
@@ -561,6 +576,26 @@ fun ResumeHistorySheet(
                                                     )
                                                 }
                                             }
+                                        }
+                                    }
+                                    if (item.id.isNotBlank()) {
+                                        IconButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(item.id))
+                                                Toast.makeText(
+                                                    context,
+                                                    localized.getString(R.string.ai_session_id_copied),
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            },
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.ContentCopy,
+                                                contentDescription = localized.getString(R.string.ai_copy_session_id),
+                                                tint = cs.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp),
+                                            )
                                         }
                                     }
                                     Icon(

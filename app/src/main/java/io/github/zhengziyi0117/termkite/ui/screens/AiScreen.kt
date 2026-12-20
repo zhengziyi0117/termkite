@@ -131,6 +131,7 @@ import io.github.zhengziyi0117.termkite.data.MessageTelemetryFormatter
 import io.github.zhengziyi0117.termkite.data.ModelCatalogGrouper
 import io.github.zhengziyi0117.termkite.data.OutgoingMessageState
 import io.github.zhengziyi0117.termkite.data.PendingOutgoingMessage
+import io.github.zhengziyi0117.termkite.data.SessionIdFormatter
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.SessionResetGuard
 import io.github.zhengziyi0117.termkite.data.SessionResetPolicy
@@ -183,6 +184,7 @@ import io.github.zhengziyi0117.termkite.ui.components.ModelOption
 import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ApprovalCard
 import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
+import io.github.zhengziyi0117.termkite.ui.components.QueuedPromptsStrip
 import io.github.zhengziyi0117.termkite.ui.components.RemoteFilePickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ResumeHistorySheet
 import io.github.zhengziyi0117.termkite.ui.components.ShimmerChatSkeleton
@@ -688,6 +690,35 @@ private fun ConversationRowItem(
                                 .background(statusDotColor),
                         )
                     }
+                    if (item.runningActivities > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = cs.tertiaryContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Hub,
+                                    contentDescription = null,
+                                    tint = cs.onTertiaryContainer,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                                Text(
+                                    text = LocalResources.current.getString(
+                                        R.string.ai_running_activities_badge,
+                                        item.runningActivities,
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cs.onTertiaryContainer,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
 
                 val summaryText = item.summary.trim().takeIf { it.isNotEmpty() && it != displayTitle }
@@ -701,7 +732,13 @@ private fun ConversationRowItem(
                     )
                 }
 
-                val subline = LocalResources.current.localizeDaemonStatus(item.statusMessage).ifBlank { shortPath(item.cwd) }
+                val baseSubline = LocalResources.current.localizeDaemonStatus(item.statusMessage).ifBlank { shortPath(item.cwd) }
+                val shortSid = SessionIdFormatter.shorten(item.sessionId)
+                val subline = when {
+                    baseSubline.isNotBlank() && shortSid.isNotEmpty() -> "$baseSubline · $shortSid"
+                    shortSid.isNotEmpty() -> shortSid
+                    else -> baseSubline
+                }
                 if (subline.isNotBlank()) {
                     Text(
                         text = subline,
@@ -840,6 +877,7 @@ private fun AiChatView(
     var previewFileLink by remember { mutableStateOf<ParsedFileLink?>(null) }
     var previewImageRequest by remember { mutableStateOf<ImagePreviewRequest?>(null) }
     var selectedToolDetail by remember { mutableStateOf<ChatToolCallDto?>(null) }
+    var cancellingQueuedIds by remember(memKey) { mutableStateOf<Set<String>>(emptySet()) }
 
     val codeFont = remember(preferences.terminalFontFamily, preferences.customFontPath) {
         when (preferences.terminalFontFamily) {
@@ -857,16 +895,26 @@ private fun AiChatView(
     val liveStatus = chatSnapshot?.status ?: item.status
     val agentName = (chatSnapshot?.agentKind?.ifBlank { null } ?: item.agentKind.ifBlank { null } ?: "AI")
     val harness = remember(agentName) { AgentHarness.fromAgentKind(agentName) }
+    val isAgyAgent = remember(agentName) { ModelCatalogGrouper.isAgyAgent(agentName) }
     val contextInfo = chatSnapshot?.context ?: ChatContextInfoDto(cwd = item.cwd)
     val liveContext = verifiedSnapshot?.takeIf { isConnected && it.targetId == item.id }?.context ?: ChatContextInfoDto()
-    val pickerContext = remember(liveContext) { DaemonUiPolicy.picker(liveContext) }
+    val pickerContext = remember(liveContext, harness) {
+        if (harness == AgentHarness.CODEX) DaemonUiPolicy.codexPicker(liveContext)
+        else DaemonUiPolicy.picker(liveContext)
+    }
     val controls = liveContext.supportedControls
     var confirmFull by remember(memKey, liveContext.sessionId, isConnected, resettingSession) { mutableStateOf(false) }
     val fullCommand = if (isConnected && !resettingSession) {
         DaemonUiPolicy.fullAccessCommand(item.id, liveContext.sessionId, verifiedSnapshot)
     } else null
     val canPickModel = pickerContext.modelChoices.isNotEmpty()
+    val negotiatedModeOption = remember(pickerContext.sessionOptions) {
+        pickerContext.sessionOptions.firstOrNull {
+            it.id.equals("mode", ignoreCase = true) || it.category.equals("mode", ignoreCase = true)
+        }
+    }
     val canPickOptions = pickerContext.sessionOptions.isNotEmpty()
+    val canPickPermissions = if (harness == AgentHarness.CODEX) negotiatedModeOption != null else canPickOptions
     val effectiveCwd = contextInfo.cwd.ifBlank { item.cwd }
     val snapSessionTitle = chatSnapshot?.sessionTitle.orEmpty()
     val effectiveTitle = when {
@@ -899,8 +947,20 @@ private fun AiChatView(
     val cursorContextSize = contextInfo.sessionOptions.firstOrNull { it.id == "context" }?.currentValue.orEmpty()
     val displayModelSource = optimisticModelLabel?.takeIf { it.isNotBlank() }
         ?: contextInfo.modelLabel.ifBlank { activeModel }
+    val effectiveCliVersion = capabilities?.cliVersion?.ifBlank { null } ?: contextInfo.agentVersion
+    val effectiveOrchestratorConfig = remember(capabilities?.orchestrator, effectiveCliVersion) {
+        val base = capabilities?.orchestrator ?: OrchestratorConfigDto()
+        if (base.supportsRoleConfig || !ModelCatalogGrouper.agyVersionSupportsOrchestratorRoles(effectiveCliVersion)) {
+            base
+        } else {
+            base.copy(supportsRoleConfig = true)
+        }
+    }
     val modelSummary = when {
         codexModel != null -> codexModel.summary()
+        isAgyAgent -> ModelCatalogGrouper.formatCompactHeaderModel(
+            displayModelSource, activeEffort, activeFastMode, effectiveOrchestratorConfig.planner,
+        )
         harness == AgentHarness.ACP -> displayModelSource
         harness == AgentHarness.CURSOR -> ModelCatalogGrouper.formatCursorModelSummary(
             label = displayModelSource,
@@ -909,7 +969,7 @@ private fun AiChatView(
             fast = activeFastMode,
         )
         else -> ModelCatalogGrouper.formatCompactHeaderModel(
-            displayModelSource, activeEffort, activeFastMode, capabilities?.orchestrator?.planner.orEmpty(),
+            displayModelSource, activeEffort, activeFastMode, effectiveOrchestratorConfig.planner,
         )
     }
     val resolvedContextPct = effectiveContextPercent(contextInfo)
@@ -963,7 +1023,12 @@ private fun AiChatView(
         if (prevFast != null && snap.context.fastMode != prevFast) {
             optimisticFastMode = null
         }
-        sessionManager.reconcileOutgoingMessages(session.sessionId, item.id, snap.messages)
+        sessionManager.reconcileOutgoingMessages(
+            session.sessionId,
+            item.id,
+            snap.messages,
+            snap.queuedPrompts.map { it.text },
+        )
     }
 
     suspend fun pollChat() {
@@ -1052,6 +1117,10 @@ private fun AiChatView(
                 showEffortSheet = true
             }
             HarnessCommandAction.OpenModeAndPermissions -> {
+                if (harness == AgentHarness.CODEX && !canPickPermissions) {
+                    commandFeedback = localized.getString(R.string.daemon_control_unavailable)
+                    return
+                }
                 clearSubmittedDraft()
                 showModeSheet = true
             }
@@ -1149,7 +1218,7 @@ private fun AiChatView(
                     val mode = action.commandToSend.substringAfter(' ')
                     if (mode == "full" && fullCommand != null) {
                         confirmFull = true
-                    } else if (mode !in setOf("default", "read-only", "plan", "auto")) {
+                    } else if (!DaemonUiPolicy.canSelectCodexMode(mode, negotiatedModeOption)) {
                         commandFeedback = localized.getString(R.string.daemon_control_unavailable)
                     } else {
                         clearSubmittedDraft()
@@ -1323,8 +1392,17 @@ private fun AiChatView(
         effectiveTitle,
         liveStatus,
         chatSnapshot?.statusMessage,
+        chatSnapshot?.activities?.count { it.status == "running" } ?: 0,
         resolvedContextPct,
     ) {
+        val bgRunning = chatSnapshot?.activities?.count { it.status == "running" } ?: 0
+        val liveStatusMessage = chatSnapshot?.statusMessage.orEmpty().ifBlank {
+            if (liveStatus != "working" && bgRunning > 0) {
+                localized.getString(R.string.ai_running_activities_live_status, bgRunning)
+            } else {
+                item.statusMessage
+            }
+        }
         sessionManager.reportActiveChatLiveState(
             sessionId = session.sessionId,
             hostId = session.hostId,
@@ -1332,7 +1410,7 @@ private fun AiChatView(
             agentKind = agentName,
             title = effectiveTitle.ifBlank { item.name },
             status = liveStatus,
-            statusMessage = chatSnapshot?.statusMessage.orEmpty().ifBlank { item.statusMessage },
+            statusMessage = liveStatusMessage,
             contextPercent = resolvedContextPct,
         )
     }
@@ -1441,6 +1519,12 @@ private fun AiChatView(
     val activities = remember(chatSnapshot) {
         chatSnapshot?.activities.orEmpty()
     }
+    val queuedPrompts = remember(chatSnapshot) {
+        chatSnapshot?.queuedPrompts.orEmpty()
+    }
+    val queuePaused = liveStatus == "error" ||
+        chatSnapshot?.pendingApproval != null ||
+        chatSnapshot?.pendingQuestion != null
     val runningActivities = remember(activities) {
         activities.filter { it.status == "running" }
     }
@@ -2226,6 +2310,41 @@ private fun AiChatView(
             )
         }
 
+        AnimatedVisibility(visible = queuedPrompts.isNotEmpty()) {
+            QueuedPromptsStrip(
+                queuedPrompts = queuedPrompts,
+                paused = queuePaused,
+                cancellingIds = cancellingQueuedIds,
+                onCancel = { queued ->
+                    if (!session.connected) {
+                        onReconnect()
+                        return@QueuedPromptsStrip
+                    }
+                    cancellingQueuedIds = cancellingQueuedIds + queued.id
+                    scope.launch {
+                        try {
+                            sessionManager.cancelQueuedPrompt(session.sessionId, item.id, queued.id)
+                                .onSuccess { res ->
+                                    if (res.removed && res.text.isNotBlank()) {
+                                        val existing = sessionManager.chatDrafts.value[draftKey].orEmpty()
+                                        val restored = if (existing.isBlank()) res.text else "$existing\n${res.text}"
+                                        sessionManager.updateChatDraft(session.hostId, item.id, restored)
+                                        commandFeedback = localized.getString(R.string.ai_queued_restored_to_draft)
+                                    }
+                                    pollChat()
+                                }
+                                .onFailure { err ->
+                                    commandFeedback = err.message ?: localized.getString(R.string.ai_could_not_cancel_task)
+                                }
+                        } finally {
+                            cancellingQueuedIds = cancellingQueuedIds - queued.id
+                        }
+                    }
+                },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+
         // ChatGPT-style Grounded 2-Row Composer Dock:
         // Input sits spaciously on top; bottom toolbar NEVER disappears while typing
         // and smoothly rides down with the keyboard to stay anchored at the bottom.
@@ -2252,8 +2371,13 @@ private fun AiChatView(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (composerText.isEmpty()) {
+                        val isWorkingClean = liveStatus == "working" &&
+                            chatSnapshot?.pendingApproval == null &&
+                            chatSnapshot?.pendingQuestion == null
                         Text(
-                            text = localized.getString(R.string.ai_message_file_or_command),
+                            text = localized.getString(
+                                if (isWorkingClean) R.string.ai_message_while_working else R.string.ai_message_file_or_command,
+                            ),
                             style = MaterialTheme.typography.bodyLarge,
                             color = cs.onSurfaceVariant.copy(alpha = 0.72f),
                             maxLines = 1,
@@ -2336,7 +2460,7 @@ private fun AiChatView(
                         modifier = Modifier
                             .height(34.dp)
                             .clip(CircleShape)
-                            .clickable(enabled = canPickOptions) { showModeSheet = true },
+                            .clickable(enabled = canPickPermissions) { showModeSheet = true },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp),
@@ -2362,6 +2486,14 @@ private fun AiChatView(
                     Spacer(Modifier.weight(1f))
 
                     val canSend = !sending && !uploadingAttachment && (composerText.isNotBlank() || pendingAttachments.isNotEmpty())
+                    val onStopClick: () -> Unit = {
+                        scope.launch {
+                            sessionManager.cancelAiTurn(session.sessionId, item.id)
+                                .onFailure { commandFeedback = it.message ?: localized.getString(R.string.ai_could_not_cancel_task) }
+                            delay(300)
+                            pollChat()
+                        }
+                    }
                     if (liveStatus == "working" && composerText.isBlank() && pendingAttachments.isEmpty()) {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Stop,
@@ -2370,16 +2502,20 @@ private fun AiChatView(
                             contentColor = cs.onErrorContainer,
                             size = 36.dp,
                             iconSize = 18.dp,
-                            onClick = {
-                                scope.launch {
-                                    sessionManager.cancelAiTurn(session.sessionId, item.id)
-                                        .onFailure { commandFeedback = it.message ?: localized.getString(R.string.ai_could_not_cancel_task) }
-                                    delay(300)
-                                    pollChat()
-                                }
-                            },
+                            onClick = onStopClick,
                         )
                     } else {
+                        if (liveStatus == "working") {
+                            ExpressiveIconButton(
+                                icon = Icons.Rounded.Stop,
+                                contentDescription = localized.getString(R.string.ai_stop),
+                                containerColor = cs.errorContainer,
+                                contentColor = cs.onErrorContainer,
+                                size = 34.dp,
+                                iconSize = 17.dp,
+                                onClick = onStopClick,
+                            )
+                        }
                         ExpressiveIconButton(
                             icon = Icons.Rounded.ArrowUpward,
                             contentDescription = localized.getString(R.string.ai_send),
@@ -2447,9 +2583,10 @@ private fun AiChatView(
             connected = session.connected,
             reconnecting = isReconnecting,
             cwd = effectiveCwd,
+            nativeSessionId = contextInfo.sessionId.ifBlank { item.sessionId },
             modelSummary = modelSummary,
             permissionMode = effectivePermissionMode,
-            canPickModel = canPickModel, canPickOptions = canPickOptions, canResume = "history" in controls,
+            canPickModel = canPickModel, canPickOptions = canPickPermissions, canResume = "history" in controls,
             contextPercent = contextPct,
             quotaRemainingPercent = headlineQuota?.remainingPercent ?: -1,
             totalActivities = activities.size,
@@ -2498,12 +2635,16 @@ private fun AiChatView(
         )
     }
 
-    val negotiatedModeOption = remember(pickerContext.sessionOptions) {
-        pickerContext.sessionOptions.firstOrNull {
-            it.id.equals("mode", ignoreCase = true) || it.category.equals("mode", ignoreCase = true)
+    val openModelSheet = showModelSheet || showEffortSheet || (showModeSheet && negotiatedModeOption == null)
+    LaunchedEffect(openModelSheet, session.connected, isAgyAgent) {
+        if (openModelSheet && session.connected && isAgyAgent && !loadingCapabilities) {
+            val missingMeta = capabilities == null ||
+                (capabilities?.cliVersion.isNullOrBlank() && capabilities?.orchestrator?.supportsRoleConfig != true)
+            if (missingMeta) {
+                refreshCapabilities(force = true)
+            }
         }
     }
-    val openModelSheet = showModelSheet || showEffortSheet || (showModeSheet && negotiatedModeOption == null)
 
     if (openModelSheet) {
         ModelPickerSheet(
@@ -2512,8 +2653,9 @@ private fun AiChatView(
             activeEffort = activeEffort,
             activeFastMode = activeFastMode,
             codexModel = codexModel,
-            cliVersion = capabilities?.cliVersion.orEmpty(),
-            orchestratorConfig = capabilities?.orchestrator ?: OrchestratorConfigDto(),
+            cliVersion = effectiveCliVersion,
+            orchestratorConfig = effectiveOrchestratorConfig,
+            isSessionWorking = liveStatus == "working",
             discoveredLive = emptyList(),
             transcriptModels = emptyList(),
             modelChoices = pickerContext.modelChoices,
@@ -2549,6 +2691,10 @@ private fun AiChatView(
                 ).map { saved ->
                     capabilities = (capabilities ?: AgentCapabilitiesDto(agentKind = agentName))
                         .copy(orchestrator = saved)
+                    if (liveStatus == "working") {
+                        commandFeedback = localized.getString(R.string.ai_orchestrator_saved_next_turn)
+                        return@map
+                    }
                     val allOpts = pickerContext.modelChoices.map { choice ->
                         ModelOption(
                             id = choice.id,
@@ -2564,17 +2710,77 @@ private fun AiChatView(
                         plannerOption = planner,
                         executorOption = executor,
                     )
-                    val feedback = if (planner.id.equals(executor.id, ignoreCase = true)) {
-                        localized.getString(R.string.ai_switched_to_one_model, planner.label)
+                    val isSingleModelPair = planner.id.equals(executor.id, ignoreCase = true)
+                    if (isSingleModelPair) {
+                        val effortOpt = if (planner.hint.isNotBlank() && !planner.id.equals(planner.commandValue, ignoreCase = true)) {
+                            pickerContext.sessionOptions.firstOrNull {
+                                it.id.equals("thought_level", ignoreCase = true) ||
+                                    it.category.equals("thought_level", ignoreCase = true) ||
+                                    it.id.equals("reasoning_effort", ignoreCase = true) ||
+                                    it.category.equals("reasoning_effort", ignoreCase = true) ||
+                                    it.id.equals("effort", ignoreCase = true)
+                            }
+                        } else {
+                            null
+                        }
+                        if (effortOpt != null) {
+                            commandFeedback = localized.getString(R.string.ai_switching_model)
+                            val modelCmd = "/model ${planner.commandValue}"
+                            val optionCmd = "/option ${effortOpt.id} ${planner.hint}"
+                            val modelRes = sessionManager.sendAiInput(session.sessionId, item.id, modelCmd)
+                            if (modelRes.isFailure) {
+                                commandFeedback = modelRes.exceptionOrNull()?.message
+                                    ?: localized.getString(R.string.ai_could_not_save_orchestrator_settings)
+                                return@map
+                            }
+                            val optRes = sessionManager.sendAiInput(session.sessionId, item.id, optionCmd)
+                            optimisticModelLabel = null
+                            optimisticEffort = null
+                            pollChat()
+                            commandFeedback = if (optRes.isSuccess) {
+                                localized.getString(R.string.ai_switched_to_one_model, planner.label)
+                            } else {
+                                optRes.exceptionOrNull()?.message
+                                    ?: localized.getString(R.string.ai_could_not_save_orchestrator_settings)
+                            }
+                        } else {
+                            executeHarnessInput(
+                                "/model ${planner.commandValue}",
+                                fromMenuClick = false,
+                                displayModelOverride = planner.label,
+                                successFeedbackOverride = localized.getString(R.string.ai_switched_to_one_model, planner.label),
+                            )
+                        }
                     } else {
-                        localized.getString(R.string.ai_orchestrator_updated, planner.label, executor.label)
+                        val targetModelId = cmd.removePrefix("/model ").trim()
+                        commandFeedback = localized.getString(R.string.ai_reloading_orchestrator_session)
+                        val reloadRes = sessionManager.reloadAiSession(
+                            sessionId = session.sessionId,
+                            targetId = item.id,
+                            model = targetModelId,
+                        )
+                        if (reloadRes.getOrNull()?.reloaded == true) {
+                            optimisticModelLabel = null
+                            optimisticEffort = null
+                            pollChat()
+                            commandFeedback = localized.getString(
+                                R.string.ai_orchestrator_updated,
+                                planner.label,
+                                executor.label,
+                            )
+                        } else {
+                            executeHarnessInput(
+                                cmd,
+                                fromMenuClick = false,
+                                displayModelOverride = label,
+                                successFeedbackOverride = localized.getString(
+                                    R.string.ai_orchestrator_saved_next_session,
+                                    planner.label,
+                                    executor.label,
+                                ),
+                            )
+                        }
                     }
-                    executeHarnessInput(
-                        cmd,
-                        fromMenuClick = false,
-                        displayModelOverride = label,
-                        successFeedbackOverride = feedback,
-                    )
                 }
             },
         )
@@ -2616,9 +2822,26 @@ private fun AiChatView(
         BackgroundActivitySheet(
             activities = activities,
             codeFont = codeFont,
+            canOpenSubagent = isAgyAgent && ("history" in controls),
+            canAskAi = session.connected &&
+                chatSnapshot?.pendingApproval == null &&
+                chatSnapshot?.pendingQuestion == null,
             onDismiss = { showActivitySheet = false },
             onOpenLogFile = { logPath ->
                 previewFileLink = ParsedFileLink(path = logPath)
+            },
+            onOpenSubagentSession = { convId, title ->
+                onResumeHistorySession(
+                    agentName,
+                    HistorySessionDto(
+                        id = convId,
+                        title = title,
+                        cwd = effectiveCwd,
+                    ),
+                )
+            },
+            onAskAiAboutActivity = { prompt ->
+                dispatchPrompt(prompt, showOptimistic = true)
             },
         )
     }

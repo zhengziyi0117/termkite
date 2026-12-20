@@ -23,14 +23,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Terminal
@@ -43,11 +47,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +70,10 @@ import io.github.zhengziyi0117.termkite.nativecore.BackgroundActivityDto
 import androidx.compose.ui.platform.LocalResources
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
+
+private val UUID_RE = Regex(
+    """^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$""",
+)
 
 internal fun isDelegatedActivityTool(toolName: String): Boolean =
     toolName.trim().lowercase() in DELEGATED_ACTIVITY_TOOLS
@@ -105,9 +117,13 @@ fun ActiveBackgroundActivityStrip(
         headline = when {
             subagentCount > 0 && taskCount > 0 -> localized.getString(R.string.ai_subagents_background_tasks_running, subagentCount, taskCount)
             subagentCount > 1 -> localized.getString(R.string.ai_subagents_running, subagentCount)
-            subagentCount == 1 -> "Subagent · ${runningActivities.first().title}"
+            runningActivities.size == 1 -> {
+                val only = runningActivities.first()
+                val label = activityVisualMeta(only.kind, cs.primary).second
+                "$label · ${only.title.ifBlank { only.id }}"
+            }
             taskCount > 1 -> localized.getString(R.string.ai_background_tasks_running, taskCount)
-            else -> localized.getString(R.string.ai_background_task, runningActivities.first().title)
+            else -> localized.getString(R.string.ai_background_task, runningActivities.first().let { it.title.ifBlank { it.id } })
         }
         subtitleText = if (runningActivities.size == 1) {
             runningActivities.first().subtitle.takeIf { it.isNotBlank() }
@@ -117,11 +133,8 @@ fun ActiveBackgroundActivityStrip(
         } else null
     } else if (activities.size == 1) {
         val only = activities.first()
-        headline = if (only.kind == "subagent" || only.kind == "swarm") {
-            "Subagent · ${only.title.ifBlank { only.id }}"
-        } else {
-            localized.getString(R.string.ai_background_task, only.title.ifBlank { only.id })
-        }
+        val label = activityVisualMeta(only.kind, cs.primary).second
+        headline = "$label · ${only.title.ifBlank { only.id }}"
         subtitleText = null
         trailingBadge = when (only.status) {
             "error" -> localized.getString(R.string.ai_failed)
@@ -222,8 +235,12 @@ fun ActiveBackgroundActivityStrip(
 fun BackgroundActivitySheet(
     activities: List<BackgroundActivityDto>,
     codeFont: FontFamily,
+    canOpenSubagent: Boolean = false,
+    canAskAi: Boolean = false,
     onDismiss: () -> Unit,
     onOpenLogFile: (String) -> Unit,
+    onOpenSubagentSession: (id: String, title: String) -> Unit = { _, _ -> },
+    onAskAiAboutActivity: (String) -> Unit = {},
 ) {
     val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
@@ -350,9 +367,19 @@ fun BackgroundActivitySheet(
                             activity = act,
                             shape = groupedItemShape(idx, filtered.size),
                             codeFont = codeFont,
+                            canOpenSubagent = canOpenSubagent,
+                            canAskAi = canAskAi,
                             onOpenLogFile = { path ->
                                 onDismiss()
                                 onOpenLogFile(path)
+                            },
+                            onOpenSubagentSession = { id, title ->
+                                onDismiss()
+                                onOpenSubagentSession(id, title)
+                            },
+                            onAskAiAboutActivity = { prompt ->
+                                onDismiss()
+                                onAskAiAboutActivity(prompt)
                             },
                         )
                     }
@@ -367,12 +394,28 @@ private fun BackgroundActivityRow(
     activity: BackgroundActivityDto,
     shape: androidx.compose.ui.graphics.Shape,
     codeFont: FontFamily,
+    canOpenSubagent: Boolean,
+    canAskAi: Boolean,
     onOpenLogFile: (String) -> Unit,
+    onOpenSubagentSession: (id: String, title: String) -> Unit,
+    onAskAiAboutActivity: (String) -> Unit,
 ) {
     val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
     var expanded by remember(activity.id) { mutableStateOf(false) }
+    var copiedId by remember(activity.id) { mutableStateOf(false) }
     val isRunning = activity.status == "running"
+    val canExpand = activity.outputPreview.isNotBlank() || activity.id.isNotBlank() || activity.logPath.isNotBlank()
+    val showOpenSubagent = canOpenSubagent && activity.kind == "subagent" && UUID_RE.matches(activity.id)
+    val showAskActions = canAskAi && isRunning && activity.id.isNotBlank()
+
+    LaunchedEffect(copiedId) {
+        if (copiedId) {
+            delay(1_800)
+            copiedId = false
+        }
+    }
 
     val (kindIcon, kindLabel, kindAccent) = activityVisualMeta(activity.kind, cs.primary)
     val (statusLabel, statusColor) = when (activity.status) {
@@ -386,7 +429,7 @@ private fun BackgroundActivityRow(
         shape = shape,
         containerColor = if (isRunning) cs.surfaceContainerHigh else cs.surfaceContainer,
         onClick = {
-            if (activity.outputPreview.isNotBlank()) expanded = !expanded
+            if (canExpand) expanded = !expanded
         },
     ) {
         Column(
@@ -503,7 +546,7 @@ private fun BackgroundActivityRow(
                             )
                         }
                     }
-                } else if (activity.outputPreview.isNotBlank()) {
+                } else if (canExpand) {
                     Icon(
                         imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = null,
@@ -513,23 +556,195 @@ private fun BackgroundActivityRow(
                 }
             }
 
-            AnimatedVisibility(visible = expanded && activity.outputPreview.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = cs.surfaceContainerLow,
+            AnimatedVisibility(visible = expanded && canExpand) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 48.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    SelectionContainer {
-                        Text(
-                            text = activity.outputPreview,
-                            fontFamily = codeFont,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(10.dp),
-                        )
+                    if (activity.id.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = cs.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = localized.getString(R.string.ai_activity_id_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = activity.id,
+                                    fontFamily = codeFont,
+                                    fontSize = 11.sp,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (copiedId) cs.primaryContainer else cs.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(activity.id))
+                                            copiedId = true
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (copiedId) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                            contentDescription = localized.getString(R.string.ai_copy_activity_id),
+                                            tint = if (copiedId) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            text = if (copiedId) localized.getString(R.string.ai_activity_id_copied) else localized.getString(R.string.ai_copy),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (copiedId) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (activity.outputPreview.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = cs.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = activity.outputPreview,
+                                    fontFamily = codeFont,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    if (showOpenSubagent || showAskActions) {
+                        val displayName = activity.title.ifBlank { activity.id }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (showOpenSubagent) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = cs.primaryContainer,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onOpenSubagentSession(activity.id, displayName) },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            tint = cs.onPrimaryContainer,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = localized.getString(R.string.ai_open_subagent_session),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = cs.onPrimaryContainer,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            if (showAskActions) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = cs.secondaryContainer,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            onAskAiAboutActivity(
+                                                localized.getString(R.string.ai_activity_prompt_check, displayName, activity.id),
+                                            )
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.HelpOutline,
+                                            contentDescription = null,
+                                            tint = cs.onSecondaryContainer,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = localized.getString(R.string.ai_ask_ai_check_activity),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = cs.onSecondaryContainer,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = cs.errorContainer,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            onAskAiAboutActivity(
+                                                localized.getString(R.string.ai_activity_prompt_stop, displayName, activity.id),
+                                            )
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.StopCircle,
+                                            contentDescription = null,
+                                            tint = cs.onErrorContainer,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = localized.getString(R.string.ai_ask_ai_stop_activity),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = cs.onErrorContainer,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

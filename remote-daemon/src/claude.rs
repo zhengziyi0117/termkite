@@ -345,7 +345,8 @@ impl Inner {
                     // The SDK ACK may identify the session but does not attest its project
                     // or permission mode. Only the native system/init may unlock resume.
                     if s.expected.is_none() {
-                        s.sid = sid.to_owned()
+                        s.sid = sid.to_owned();
+                        self.sink.emit(Event::Context(json!({"session_id": s.sid})));
                     }
                 }
             }

@@ -151,6 +151,10 @@ for line in sys.stdin:
             ans(i, {"userAgent": "termkite-ci"})
         elif method == "configRequirements/read":
             ans(i, {"requirements": None})
+        elif method == "permissionProfile/list":
+            ans(i, {"data": [{"id": key, "allowed": True} for key in (":workspace", ":read-only", ":danger-full-access")]})
+        elif method == "experimentalFeature/list":
+            ans(i, {"data": [{"name": "guardian_approval", "enabled": False}]})
         elif method == "thread/start":
             ans(
                 i,

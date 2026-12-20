@@ -4,12 +4,28 @@ use crate::state::Hub;
 use serde_json::Value;
 use std::sync::Weak;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SteerResult {
+    Steered,
+    Unsupported,
+    NotActive,
+}
+
 pub trait Backend: Send + Sync {
     fn control(&self, _cmd: &str, _arg: &str) -> Result<(), String> {
         Err("provider does not support this control".into())
     }
     fn answer(&self, _key: &str, _answers: Option<&Value>) -> Result<(), String> {
         Err("provider does not accept user input".into())
+    }
+    fn supports_steer(&self) -> bool {
+        false
+    }
+    fn supports_reload(&self) -> bool {
+        false
+    }
+    fn steer(&self, _text: &str) -> Result<SteerResult, String> {
+        Ok(SteerResult::Unsupported)
     }
     fn prompt(&self, text: &str) -> Result<(), String>;
     fn cancel(&self) -> Result<(), String>;
@@ -32,6 +48,7 @@ pub enum Event {
         tool: Value,
         activity: Option<ActivityToolEvent>,
     },
+    ActivityTool(ActivityToolEvent),
     ActivitySystemMessage(String),
     Finished,
     Failed,
@@ -61,6 +78,11 @@ impl Sink {
     pub fn emit(&self, event: Event) {
         if let Some(hub) = self.hub.upgrade() {
             hub.receive(&self.target, event);
+        }
+    }
+    pub fn emit_gen(&self, generation: u64, event: Event) {
+        if let Some(hub) = self.hub.upgrade() {
+            hub.receive_for_gen(&self.target, generation, event);
         }
     }
 }

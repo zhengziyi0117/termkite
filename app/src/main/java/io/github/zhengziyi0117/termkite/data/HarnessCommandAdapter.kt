@@ -430,7 +430,7 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/fast", "Fast 模式", "静默开关 Codex Fast 极速模式", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/resume", "历史会话", "从 Codex 历史记录一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/approvals", "审批模式", "切换命令审批与沙箱策略", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/permissions", "Codex 权限", "查看或切换当前会话的权限", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/config", "Codex 配置", "查看脱敏后的 config.toml", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/compact", "压缩上下文", "静默压缩对话释放窗口", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/new", "新建会话", "开启全新对话，可选附带会话名称", "会话控制", CommandExecutionMode.SILENT_CONTROL),

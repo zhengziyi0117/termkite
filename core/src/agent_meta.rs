@@ -117,7 +117,11 @@ pub async fn discover_agent_capabilities(
         default_permission_mode: "default".into(),
         ..Default::default()
     };
-    if matches!(agent, crate::agents::Agent::Agy) {
+    if matches!(agent, crate::agents::Agent::Agy)
+        || agent_kind
+            .trim()
+            .eq_ignore_ascii_case("acp:antigravity-acp")
+    {
         let mut agy_quotas = Vec::new();
         let mut agy_version = String::new();
         let mut agy_orchestrator = OrchestratorConfig::default();
@@ -146,9 +150,16 @@ async fn discover_agy_metadata(
     orchestrator: &mut OrchestratorConfig,
 ) {
     let prefix = crate::daemon::daemon_path_prefix();
-    let usage_cmd = format!("{prefix} && agy usage --json 2>/dev/null");
-    let version_cmd = format!("{prefix} && agy --version 2>/dev/null");
-    let settings_cmd = r#"cat "$HOME/.gemini/antigravity-cli/settings.json" 2>/dev/null"#;
+    let usage_cmd = format!(
+        "/bin/sh -c {}",
+        shell_quote(&format!("{prefix}; agy usage --json 2>/dev/null"))
+    );
+    let version_cmd = format!(
+        "/bin/sh -c {}",
+        shell_quote(&format!("{prefix}; agy --version 2>/dev/null"))
+    );
+    let settings_cmd =
+        r#"/bin/sh -c 'cat "$HOME/.gemini/antigravity-cli/settings.json" 2>/dev/null'"#;
     let (usage_res, version_res, settings_res) = tokio::join!(
         exec_on_handle(handle, &usage_cmd, Duration::from_secs(12)),
         exec_on_handle(handle, &version_cmd, Duration::from_secs(4)),
@@ -269,10 +280,11 @@ pub fn agy_version_supports_orchestrator_roles(version: &str) -> bool {
 
 fn normalize_effort_token(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
+        "none" => "none".to_owned(),
         "low" | "minimal" => "low".to_owned(),
         "medium" | "med" => "medium".to_owned(),
         "high" => "high".to_owned(),
-        "xhigh" | "extra_high" | "extra-high" => "xhigh".to_owned(),
+        "xhigh" | "extra" | "extra high" | "extra_high" | "extra-high" => "xhigh".to_owned(),
         "max" => "max".to_owned(),
         _ => String::new(),
     }
@@ -343,8 +355,7 @@ pub fn build_update_agy_orchestrator_script(
     let e = sanitize_orchestrator_model_arg(executor)?;
     let q_planner = shell_quote(&p);
     let q_executor = shell_quote(&e);
-    Ok(format!(
-        r#"python3 - {q_planner} {q_executor} <<'PY'
+    let sh_script = r#"python3 - "$1" "$2" <<'PY'
 import json, os, stat, sys
 
 planner = sys.argv[1].strip()
@@ -353,7 +364,7 @@ cfg_dir = os.path.expanduser("~/.gemini/antigravity-cli")
 cfg_path = os.path.join(cfg_dir, "settings.json")
 os.makedirs(cfg_dir, exist_ok=True)
 
-data = {{}}
+data = {}
 mode = 0o600
 if os.path.exists(cfg_path):
     try:
@@ -371,12 +382,12 @@ if os.path.exists(cfg_path):
 
 orch = data.get("orchestrator")
 if not isinstance(orch, dict):
-    orch = {{}}
+    orch = {}
 orch["planner"] = planner
 orch["executor"] = executor
 data["orchestrator"] = orch
 
-tmp_path = f"{{cfg_path}}.termkite.{{os.getpid()}}.tmp"
+tmp_path = f"{cfg_path}.termkite.{os.getpid()}.tmp"
 fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
 try:
     with os.fdopen(fd, "w", encoding="utf-8") as out:
@@ -396,8 +407,11 @@ except Exception:
         pass
     raise
 
-print(f"TK_OK\t{{planner}}\t{{executor}}")
-PY"#
+print(f"TK_OK\t{planner}\t{executor}")
+PY"#;
+    Ok(format!(
+        "/bin/sh -c {} termkite {q_planner} {q_executor}",
+        shell_quote(sh_script)
     ))
 }
 
@@ -932,11 +946,14 @@ mod tests {
         assert_eq!(obj_orch.planner, "gemini-4-neon-xhigh");
         assert_eq!(obj_orch.executor, "gemini-4-hydrogen-low");
 
-        assert!(build_update_agy_orchestrator_script(
-            "Gemini Neon (High)",
-            "Gemini Hydrogen (Medium)"
-        )
-        .is_ok());
+        let script =
+            build_update_agy_orchestrator_script("Gemini Neon (High)", "Gemini Hydrogen (Medium)")
+                .expect("script should build");
+        assert!(script.starts_with("/bin/sh -c "));
+        assert!(script.contains("termkite 'Gemini Neon (High)' 'Gemini Hydrogen (Medium)'"));
+        assert_eq!(normalize_effort_token("none"), "none");
+        assert_eq!(normalize_effort_token("Extra"), "xhigh");
+        assert_eq!(normalize_effort_token("Extra High"), "xhigh");
         assert!(build_update_agy_orchestrator_script("", "Gemini Hydrogen (Medium)").is_err());
         assert!(
             build_update_agy_orchestrator_script("bad\nmodel", "Gemini Hydrogen (Medium)").is_err()
