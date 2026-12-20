@@ -634,7 +634,10 @@ pub fn launch(
     if harness != "claude" {
         return Err("not a Claude Code session".into());
     }
-    let claim = resume.map(|id| history::claim(cwd, id)).transpose()?;
+    let (claim, resumed_title) = match resume.map(|id| history::claim(cwd, id)).transpose()? {
+        Some((claim, title)) => (Some(claim), title),
+        None => (None, None),
+    };
     let mut cmd = crate::catalog::native_command("claude")?;
     cmd.args(ARGS);
     if let Some(id) = resume {
@@ -667,6 +670,9 @@ pub fn launch(
     if resume.is_some() && rx.recv_timeout(Duration::from_secs(4)) != Ok(true) {
         inner.finish();
         return Err("Claude did not confirm the selected session before input".into());
+    }
+    if let Some(title) = resumed_title {
+        inner.sink.emit(Event::Title(title));
     }
     // Older CLI builds need not implement the background index; don't surface an
     // unavailable history button and don't block a fresh stream on optional discovery.

@@ -146,6 +146,7 @@ import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
 import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
+import io.github.zhengziyi0117.termkite.nativecore.OrchestratorConfigDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.ui.components.localizeDaemonStatus
 import io.github.zhengziyi0117.termkite.ui.components.AcpQuestionCard
@@ -175,6 +176,8 @@ import io.github.zhengziyi0117.termkite.ui.components.HarnessInfoSheet
 import io.github.zhengziyi0117.termkite.ui.components.ImagePreviewRequest
 import io.github.zhengziyi0117.termkite.ui.components.LiveContextQuotaGauge
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
+import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
+import io.github.zhengziyi0117.termkite.ui.components.ModelPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ApprovalCard
 import io.github.zhengziyi0117.termkite.ui.components.ParsedFileLink
 import io.github.zhengziyi0117.termkite.ui.components.RemoteFilePickerSheet
@@ -189,6 +192,7 @@ import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.isDelegatedActivityTool
 import io.github.zhengziyi0117.termkite.ui.components.looksLikeFilePath
 import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
+import io.github.zhengziyi0117.termkite.ui.components.effectiveContextPercent
 import io.github.zhengziyi0117.termkite.ui.components.formatTokenCount
 import io.github.zhengziyi0117.termkite.ui.components.permissionModeShortBadge
 import io.github.zhengziyi0117.termkite.ui.components.modelOptionsForAgent
@@ -876,37 +880,37 @@ private fun AiChatView(
         ?: safeContextModel.ifBlank { capabilities?.defaultModel.orEmpty() }
     val activeEffort = when {
         codexModel != null -> codexModel.effort
-        harness == AgentHarness.CURSOR -> optimisticEffort?.takeIf { it.isNotBlank() }
-            ?: contextInfo.reasoningEffort.orEmpty()
         else -> optimisticEffort?.takeIf { it.isNotBlank() }
+            ?: contextInfo.reasoningEffort?.takeIf { it.isNotBlank() }
             ?: ModelCatalogGrouper.extractEffortFromModel(activeModel)
             ?: capabilities?.defaultEffort.orEmpty()
     }
     val activeFastMode = when {
         codexModel != null -> codexModel.fast
-        harness == AgentHarness.CURSOR -> optimisticFastMode ?: contextInfo.fastMode
-        else -> optimisticFastMode ?: (capabilities?.fastMode == true)
+        else -> optimisticFastMode ?: (contextInfo.fastMode || capabilities?.fastMode == true)
     }
     val cursorContextSize = contextInfo.sessionOptions.firstOrNull { it.id == "context" }?.currentValue.orEmpty()
+    val displayModelSource = contextInfo.modelLabel.ifBlank { activeModel }
     val modelSummary = when {
         codexModel != null -> codexModel.summary()
-        harness == AgentHarness.ACP -> contextInfo.modelLabel.ifBlank { activeModel }
+        harness == AgentHarness.ACP -> displayModelSource
         harness == AgentHarness.CURSOR -> ModelCatalogGrouper.formatCursorModelSummary(
-            label = contextInfo.modelLabel.ifBlank { activeModel },
+            label = displayModelSource,
             effort = activeEffort,
             contextSize = cursorContextSize,
             fast = activeFastMode,
         )
         else -> ModelCatalogGrouper.formatCompactHeaderModel(
-            activeModel, activeEffort, activeFastMode, capabilities?.orchestrator?.planner.orEmpty(),
+            displayModelSource, activeEffort, activeFastMode, capabilities?.orchestrator?.planner.orEmpty(),
         )
     }
+    val resolvedContextPct = effectiveContextPercent(contextInfo)
     val progressUiState = resolveChatProgressUiState(
         liveStatus = liveStatus,
         statusMessage = chatSnapshot?.statusMessage,
         compactingActive = compactingActive,
         compactingBaselinePct = compactingBaselinePct,
-        currentContextPct = contextInfo.contextPercent,
+        currentContextPct = resolvedContextPct,
         commandFeedback = commandFeedback,
     )
 
@@ -1283,7 +1287,7 @@ private fun AiChatView(
         effectiveTitle,
         liveStatus,
         chatSnapshot?.statusMessage,
-        contextInfo.contextPercent,
+        resolvedContextPct,
     ) {
         sessionManager.reportActiveChatLiveState(
             sessionId = session.sessionId,
@@ -1293,7 +1297,7 @@ private fun AiChatView(
             title = effectiveTitle.ifBlank { item.name },
             status = liveStatus,
             statusMessage = chatSnapshot?.statusMessage.orEmpty().ifBlank { item.statusMessage },
-            contextPercent = contextInfo.contextPercent,
+            contextPercent = resolvedContextPct,
         )
     }
 
@@ -1451,7 +1455,7 @@ private fun AiChatView(
         pickHeadlineQuota(capabilities?.quotas.orEmpty(), activeModel)
     }
 
-    val contextPct = contextInfo.contextPercent.coerceIn(-1, 100)
+    val contextPct = resolvedContextPct
     val (permIcon, permLabel, permTint) = permissionModeShortBadge(effectivePermissionMode)
 
     Column(
@@ -2455,13 +2459,63 @@ private fun AiChatView(
         )
     }
 
-    if (showModelSheet || showModeSheet || showEffortSheet) {
-        AcpSessionOptionsSheet(
-            provider = agentName,
-            context = pickerContext,
-            codex = harness == AgentHarness.CODEX,
-            onDismiss = { showModelSheet = false; showModeSheet = false; showEffortSheet = false },
-            onCommand = { cmd -> executeHarnessInput(cmd) },
+    val negotiatedModeOption = remember(pickerContext.sessionOptions) {
+        pickerContext.sessionOptions.firstOrNull {
+            it.id.equals("mode", ignoreCase = true) || it.category.equals("mode", ignoreCase = true)
+        }
+    }
+    val openModelSheet = showModelSheet || showEffortSheet || (showModeSheet && negotiatedModeOption == null)
+
+    if (openModelSheet) {
+        ModelPickerSheet(
+            agentName = agentName,
+            activeModel = activeModel,
+            activeEffort = activeEffort,
+            activeFastMode = activeFastMode,
+            codexModel = codexModel,
+            cliVersion = capabilities?.cliVersion.orEmpty(),
+            orchestratorConfig = capabilities?.orchestrator ?: OrchestratorConfigDto(),
+            discoveredLive = emptyList(),
+            transcriptModels = emptyList(),
+            modelChoices = pickerContext.modelChoices,
+            sessionOptions = pickerContext.sessionOptions,
+            strictNegotiated = true,
+            loadingCapabilities = loadingCapabilities,
+            onRefreshCapabilities = {
+                scope.launch { pollChat() }
+                refreshCapabilities(force = true)
+            },
+            onDismiss = {
+                showModelSheet = false
+                showEffortSheet = false
+                if (negotiatedModeOption == null) showModeSheet = false
+            },
+            onSelectModelCommand = { cmd, label ->
+                executeHarnessInput(cmd, fromMenuClick = false, displayModelOverride = label)
+            },
+            onSelectEffort = { level ->
+                executeHarnessInput("/effort $level", fromMenuClick = false)
+            },
+            onToggleFastMode = { enabled ->
+                executeHarnessInput(if (enabled) "/fast on" else "/fast off", fromMenuClick = false)
+            },
+            onSelectSessionOption = { id, value ->
+                executeHarnessInput("/option $id $value", fromMenuClick = false)
+            },
+        )
+    }
+
+    if (showModeSheet && negotiatedModeOption != null) {
+        ModeControlSheet(
+            agentName = agentName,
+            currentPermissionMode = effectivePermissionMode,
+            executionMode = negotiatedModeOption.currentValue.ifBlank { effectivePermissionMode },
+            negotiatedModeOption = negotiatedModeOption,
+            onDismiss = { showModeSheet = false },
+            onSendCommand = { cmd -> executeHarnessInput(cmd, fromMenuClick = false) },
+            onPrefillCommand = { prefill ->
+                sessionManager.updateChatDraft(session.hostId, item.id, prefill)
+            },
         )
     }
 

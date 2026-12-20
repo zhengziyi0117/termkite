@@ -34,6 +34,7 @@ struct State {
     options: options::Options,
     loading: Option<String>,
     replay: Option<Value>,
+    replayed_title: Option<String>,
     supports_close: bool,
     hello: Option<PendingCall>,
     next: u64,
@@ -44,6 +45,8 @@ struct State {
     tool_inputs: HashMap<String, Value>,
     tool_names: HashMap<String, String>,
     tool_titles: HashMap<String, String>,
+    usage_window_reported: bool,
+    last_context_window: u64,
     closed: bool,
 }
 struct Inner {
@@ -213,15 +216,35 @@ impl Inner {
                                 self.sink.emit(Event::Context(st.context()));
                             }
                         }
-                        Some("usage_update") if self.active(&st, p) => {
-                            let mut ctx = json!({});
-                            if let Some(n) = u["used"].as_u64() {
-                                ctx["context_tokens"] = json!(n);
+                        Some("session_info_update") => {
+                            if let Some(t) = text_value(&u["title"], 512) {
+                                self.sink.emit(Event::Title(t.into()));
                             }
-                            if let Some(n) = u["size"].as_u64().filter(|n| *n > 0) {
+                        }
+                        Some("usage_update") => {
+                            let mut ctx = json!({});
+                            let used = u["used"].as_u64();
+                            let size = u["size"].as_u64().filter(|n| *n > 0);
+                            if let Some(n) = size {
+                                st.usage_window_reported = true;
+                                st.last_context_window = n;
                                 ctx["context_window"] = json!(n);
                             }
-                            self.sink.emit(Event::Context(ctx));
+                            let eff_window = size
+                                .or_else(|| {
+                                    (st.last_context_window > 0).then_some(st.last_context_window)
+                                })
+                                .or_else(|| st.options.configured_context_window());
+                            if let Some(n) = used {
+                                ctx["context_tokens"] = json!(n);
+                                if let Some(w) = eff_window.filter(|w| *w > 0) {
+                                    ctx["context_window"] = json!(w);
+                                    ctx["context_percent"] = json!((100 * n / w).min(100));
+                                }
+                            }
+                            if !ctx.as_object().is_some_and(|m| m.is_empty()) {
+                                self.sink.emit(Event::Context(ctx));
+                            }
                         }
                         Some("user_message_chunk") if u["content"]["type"] == "text" => {
                             if let Some(s) = u["content"]["text"].as_str() {

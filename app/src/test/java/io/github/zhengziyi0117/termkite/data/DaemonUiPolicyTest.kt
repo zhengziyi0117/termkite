@@ -35,4 +35,22 @@ class DaemonUiPolicyTest {
         assertFalse(DaemonUiPolicy.permitsControl("/history", emptyList()))
         assertTrue(DaemonUiPolicy.permitsControl("/diff", emptyList()))
     }
+
+    @Test fun preservesOpaqueModelIdsContainingSpacesWhileRejectingFlagsAndControlChars() {
+        val ctx = Json.decodeFromString<ChatContextInfoDto>(
+            """{"supported_controls":["model","option"],"model_choices":[
+                {"id":"Gemini Neon (High)","label":"Gemini Neon (High)"},
+                {"id":"--unsafe","label":"Unsafe"},
+                {"id":"bad\nid","label":"Newline"}
+            ],"session_options":[
+                {"id":"bad key","choices":[{"value":"v"}]},
+                {"id":"thought_level","choices":[{"value":"Extra High","name":"Extra High"}]}
+            ]}"""
+        )
+        val picker = DaemonUiPolicy.picker(ctx)
+        assertEquals(listOf("Gemini Neon (High)"), picker.modelChoices.map { it.id })
+        assertEquals(listOf("thought_level"), picker.sessionOptions.map { it.id })
+        assertEquals(listOf("Extra High"), picker.sessionOptions.single().choices.map { it.value })
+        assertTrue(DaemonUiPolicy.permitsControl("/model Gemini Neon (High)", listOf("model")))
+    }
 }

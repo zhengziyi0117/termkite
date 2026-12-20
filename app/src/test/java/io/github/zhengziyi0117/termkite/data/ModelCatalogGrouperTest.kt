@@ -1,7 +1,9 @@
 package io.github.zhengziyi0117.termkite.data
 
+import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.DiscoveredModelDto
 import io.github.zhengziyi0117.termkite.ui.components.ModelOption
+import io.github.zhengziyi0117.termkite.ui.components.effectiveContextPercent
 import io.github.zhengziyi0117.termkite.ui.components.modelOptionsForAgent
 import io.github.zhengziyi0117.termkite.ui.components.stripLeadingHarnessPrefix
 import org.junit.Assert.assertEquals
@@ -62,6 +64,18 @@ class ModelCatalogGrouperTest {
         assertEquals("high", ModelCatalogGrouper.extractEffortFromModel("Gemini 4 Neon (High)"))
         assertNull(ModelCatalogGrouper.extractEffortFromModel("gemini-pro-orchestrator-neon"))
         assertEquals("Gemini 4 Neon · xHigh", ModelCatalogGrouper.formatCompactHeaderModel("gemini-4-neon-xhigh", "", false))
+        assertEquals(
+            40,
+            effectiveContextPercent(ChatContextInfoDto(contextTokens = 80_000, contextWindow = 200_000, contextPercent = -1)),
+        )
+        assertEquals(
+            -1,
+            effectiveContextPercent(ChatContextInfoDto(contextTokens = 0, contextWindow = 200_000, contextPercent = -1)),
+        )
+        assertEquals(
+            72,
+            effectiveContextPercent(ChatContextInfoDto(contextTokens = 80_000, contextWindow = 200_000, contextPercent = 72)),
+        )
         assertEquals("Orchestrator · Neon", ModelCatalogGrouper.formatCompactHeaderModel("gemini-pro-orchestrator-neon", "high", false))
         assertEquals("Orchestrator · Carbon", ModelCatalogGrouper.formatCompactHeaderModel("gemini-pro-orchestrator", "", false))
         assertEquals("gpt-6.2-sol · xHigh · Fast", ModelCatalogGrouper.formatCompactHeaderModel("gpt-6.2-sol", "xhigh", true))

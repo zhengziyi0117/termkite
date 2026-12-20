@@ -122,6 +122,7 @@ pub(super) fn configure(
         .filter(|v| !v.is_empty() && v.len() <= 256)
         .ok_or("missing Codex thread ID")?;
     let mut history_messages = vec![];
+    let resumed = chosen.is_some();
     if let Some(expected) = chosen {
         history::verify_resume(&v, &core.cwd, &expected)?;
         history_messages = history::load_messages(core, &v, id)?;
@@ -160,6 +161,24 @@ pub(super) fn configure(
     }
     s.reported = context;
     core.sink.emit(Event::Context(settings::view(&s)));
+    let thread_title = v
+        .pointer("/thread/name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && t.len() <= 512)
+        .or_else(|| {
+            resumed
+                .then(|| {
+                    v.pointer("/thread/preview")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty() && t.len() <= 512)
+                })
+                .flatten()
+        });
+    if let Some(title) = thread_title {
+        core.sink.emit(Event::Title(title.into()));
+    }
     for msg in history_messages {
         core.sink.emit(Event::HistoryMessage(msg));
     }

@@ -67,6 +67,7 @@ class AcpContract(unittest.TestCase):
         tid = self.create(continue_last=True)
         snap = self.ok("get_snapshot", target_id=tid)
         self.assertEqual(snap["context"]["session_id"], "recent")
+        self.assertEqual(snap["session_title"], "Recent session title")
         self.assertEqual([(m["role"], m["text"]) for m in snap["messages"]],
                          [("user","former input"), ("assistant","former output")])
         self.assertIsNone(snap["pending_approval"])
@@ -161,3 +162,16 @@ class AcpContract(unittest.TestCase):
         self.ok("send_prompt",target_id=tid,text="/new")
         snap=self.ok("get_snapshot",target_id=tid)
         self.assertEqual(snap["messages"],[]);self.assertEqual(snap["context"]["session_id"],"fresh-session-2")
+
+    def test_session_info_update_overrides_derived_title_and_resets_on_new(self):
+        self.start("titles")
+        tid = self.create()
+        self.assertEqual(self.ok("get_snapshot", target_id=tid)["session_title"], "agy")
+        self.assertTrue(self.ok("send_prompt", target_id=tid, text="Check title sync")["accepted"])
+        snap = self.until(tid, lambda s: s["status"] == "done" and s["session_title"] == "Auto summarized title")
+        self.assertEqual(snap["session_title"], "Auto summarized title")
+        items = self.ok("list_sessions")["items"]
+        self.assertEqual(items[0]["title"], "Auto summarized title")
+        self.assertTrue(self.ok("send_prompt", target_id=tid, text="/new")["accepted"])
+        reset_snap = self.ok("get_snapshot", target_id=tid)
+        self.assertEqual(reset_snap["session_title"], "agy")

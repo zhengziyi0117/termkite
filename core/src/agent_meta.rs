@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use russh::client::Handle;
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::ssh::{exec_on_handle, shell_quote, ClientHandler};
 
@@ -102,21 +103,149 @@ pub struct HarnessQueryResult {
     pub language: String,
 }
 
-// CLI-owned account/config files are not a source of permission, model or quota
-// metadata. Session-specific controls come from the daemon's negotiated snapshot.
+// Session models, permissions and options come from the daemon's negotiated snapshot.
+// By-harness structured CLI endpoints (such as `agy usage --json`) supplement account
+// quota and version metadata without scraping terminal output or account config files.
 pub async fn discover_agent_capabilities(
     handle: &Handle<ClientHandler>,
     agent_kind: &str,
     cwd: &str,
 ) -> Result<AgentCapabilities, String> {
-    crate::agents::Agent::identify(agent_kind).ok_or("Unknown provider")?;
+    let agent = crate::agents::Agent::identify(agent_kind).ok_or("Unknown provider")?;
     let mut caps = AgentCapabilities {
         agent_kind: agent_kind.into(),
         default_permission_mode: "default".into(),
         ..Default::default()
     };
-    discover_remote_commands_and_skills(handle, agent_kind, cwd, &mut caps).await;
+    if matches!(agent, crate::agents::Agent::Agy) {
+        let mut agy_quotas = Vec::new();
+        let mut agy_version = String::new();
+        tokio::join!(
+            discover_remote_commands_and_skills(handle, agent_kind, cwd, &mut caps),
+            discover_agy_usage_and_version(handle, &mut agy_quotas, &mut agy_version),
+        );
+        caps.quotas = agy_quotas;
+        caps.cli_version = agy_version;
+    } else {
+        discover_remote_commands_and_skills(handle, agent_kind, cwd, &mut caps).await;
+    }
     Ok(caps)
+}
+
+async fn discover_agy_usage_and_version(
+    handle: &Handle<ClientHandler>,
+    quotas: &mut Vec<QuotaBucket>,
+    cli_version: &mut String,
+) {
+    let prefix = crate::daemon::daemon_path_prefix();
+    let usage_cmd = format!("{prefix} && agy usage --json 2>/dev/null");
+    let version_cmd = format!("{prefix} && agy --version 2>/dev/null");
+    let (usage_res, version_res) = tokio::join!(
+        exec_on_handle(handle, &usage_cmd, Duration::from_secs(12)),
+        exec_on_handle(handle, &version_cmd, Duration::from_secs(4)),
+    );
+    if let Ok(raw) = usage_res {
+        *quotas = parse_agy_usage_json(&raw);
+    }
+    if let Ok(raw) = version_res {
+        *cli_version = parse_agy_version_output(&raw);
+    }
+}
+
+pub fn parse_agy_version_output(raw: &str) -> String {
+    for token in raw.split_whitespace() {
+        let trimmed =
+            token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-');
+        let cand = trimmed
+            .strip_prefix('v')
+            .or_else(|| trimmed.strip_prefix('V'))
+            .unwrap_or(trimmed);
+        if parse_semver_triplet(cand).is_some() {
+            return cand.to_owned();
+        }
+    }
+    String::new()
+}
+
+fn parse_semver_triplet(raw: &str) -> Option<(u32, u32, u32)> {
+    let core = raw.split('-').next()?.trim();
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next()?.parse::<u32>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn parse_agy_usage_json(raw: &str) -> Vec<QuotaBucket> {
+    let Ok(data) = serde_json::from_str::<Value>(raw.trim()) else {
+        return vec![];
+    };
+    let Some(groups) = data
+        .pointer("/command/data/groups")
+        .and_then(Value::as_array)
+    else {
+        return vec![];
+    };
+    let mut quotas = Vec::new();
+    for group in groups {
+        let Some(name) = group["name"].as_str() else {
+            continue;
+        };
+        let Some(buckets) = group["buckets"].as_array() else {
+            continue;
+        };
+        for bucket in buckets {
+            let Some(fraction) = bucket["remaining_fraction"].as_f64() else {
+                continue;
+            };
+            if !(0.0..=1.0).contains(&fraction) {
+                continue;
+            }
+            quotas.push(QuotaBucket {
+                group: name.to_owned(),
+                window: bucket["window"].as_str().unwrap_or_default().to_owned(),
+                remaining_percent: (fraction * 100.0).round() as i32,
+                reset_at: format_usage_reset_time(
+                    bucket["reset_time"].as_str().unwrap_or_default(),
+                ),
+            });
+        }
+    }
+    quotas
+}
+
+fn format_usage_reset_time(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with("1970-01-01") {
+        return String::new();
+    }
+    if let Some((date_part, time_part)) = trimmed.split_once('T') {
+        if date_part.len() == 10
+            && date_part.as_bytes().get(4) == Some(&b'-')
+            && date_part.as_bytes().get(7) == Some(&b'-')
+            && time_part.len() >= 5
+            && time_part.as_bytes().get(2) == Some(&b':')
+        {
+            let md = date_part
+                .strip_prefix("20")
+                .and_then(|s| s.get(3..))
+                .unwrap_or(date_part);
+            let Some(hm) = time_part.get(..5) else {
+                return String::new();
+            };
+            let suffix = if trimmed.ends_with('Z') { " UTC" } else { "" };
+            return format!("{md} {hm}{suffix}");
+        }
+    }
+    let compact = trimmed
+        .strip_prefix("20")
+        .and_then(|s| s.get(3..))
+        .unwrap_or(trimmed);
+    compact
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 pub async fn update_agy_orchestrator_config(
     _: &Handle<ClientHandler>,
@@ -571,6 +700,23 @@ mod tests {
         let for_agy = parse_discovered_commands(raw, "agy");
         assert_eq!(for_agy.len(), 2);
         assert_eq!(for_agy[1].command, "/run-workflow");
+    }
+
+    #[test]
+    fn agy_usage_requires_structured_quota_data() {
+        let raw = r#"{"command":{"data":{"groups":[{"name":"Gemini","buckets":[
+            {"window":"5h","remaining_fraction":0.425,"reset_time":"2026-12-20T05:14:19Z"},
+            {"remaining_fraction":2}, {"name":"absent"}
+        ]}]}}}"#;
+        let quotas = parse_agy_usage_json(raw);
+        assert_eq!(quotas.len(), 1);
+        assert_eq!(quotas[0].group, "Gemini");
+        assert_eq!(quotas[0].window, "5h");
+        assert_eq!(quotas[0].remaining_percent, 43);
+        assert_eq!(quotas[0].reset_at, "12-20 05:14 UTC");
+        assert!(parse_agy_usage_json("Gemini 5h 99%").is_empty());
+        assert_eq!(parse_agy_version_output("agy v1.5.30\n"), "1.5.30");
+        assert_eq!(parse_agy_version_output("1.6.0\n"), "1.6.0");
     }
 
     #[test]

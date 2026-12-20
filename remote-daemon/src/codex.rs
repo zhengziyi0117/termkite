@@ -293,6 +293,17 @@ impl Core {
                     self.sink.emit(Event::Plan(lines.join("\n")));
                 }
             }
+            "thread/name/updated" => {
+                let name = p["threadName"]
+                    .as_str()
+                    .or_else(|| p["name"].as_str())
+                    .or_else(|| p.pointer("/thread/name").and_then(Value::as_str))
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty() && v.len() <= 512);
+                if let Some(title) = name {
+                    self.sink.emit(Event::Title(title.into()));
+                }
+            }
             "item/started" | "item/completed" if same_turn => {
                 if let Some((tool, activity)) = wire::tool(method, &p["item"]) {
                     self.sink.emit(Event::Tool { tool, activity });

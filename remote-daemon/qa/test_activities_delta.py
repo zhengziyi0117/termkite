@@ -133,24 +133,25 @@ class ActivitiesAndDeltaQA(unittest.TestCase):
         self.assertNotIn("error", data, data)
         return data["result"]
 
-    def read_events(self, sub, count, timeout=5.0):
+    def read_events(self, sub, count, buf_state, timeout=5.0):
         sel = selectors.DefaultSelector()
         sel.register(sub.stdout, selectors.EVENT_READ)
-        buf = b""
         events = []
         until = time.monotonic() + timeout
         try:
             while len(events) < count and time.monotonic() < until:
+                while b"\n" in buf_state[0] and len(events) < count:
+                    line, buf_state[0] = buf_state[0].split(b"\n", 1)
+                    if line.strip():
+                        events.append(json.loads(line))
+                if len(events) >= count:
+                    break
                 if not sel.select(timeout=0.2):
                     continue
                 chunk = os.read(sub.stdout.fileno(), 65536)
                 if not chunk:
                     break
-                buf += chunk
-                while b"\n" in buf:
-                    line, buf = buf.split(b"\n", 1)
-                    if line.strip():
-                        events.append(json.loads(line))
+                buf_state[0] += chunk
         finally:
             sel.close()
         return events
@@ -166,17 +167,19 @@ class ActivitiesAndDeltaQA(unittest.TestCase):
 
     def test_text_delta_and_activities_lifecycle(self):
         tid = self.rpc("create_session", harness="agy", cwd=str(self.cwd))["target_id"]
+        since_seq = self.rpc("health")["latest_seq"]
         sub = subprocess.Popen(
-            [self.exe, "--subscribe", "--target", tid, "--root", str(self.root)],
+            [self.exe, "--subscribe", "--since", str(since_seq), "--target", tid, "--root", str(self.root)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=self.env,
         )
+        buf_state = [b""]
         try:
-            attached = self.read_events(sub, 1)[0]
+            attached = self.read_events(sub, 1, buf_state)[0]
             self.assertEqual(attached["type"], "attached")
             self.rpc("send_prompt", target_id=tid, text="stream_chunks")
-            evs = self.read_events(sub, 5)
+            evs = self.read_events(sub, 5, buf_state)
             kinds = [e["kind"] for e in evs]
             self.assertEqual(kinds, ["turn_started", "session_updated", "text_delta", "text_delta", "turn_completed"])
             seqs = [e["seq"] for e in evs]

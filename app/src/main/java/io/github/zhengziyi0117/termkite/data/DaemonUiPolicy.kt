@@ -18,15 +18,18 @@ internal object DaemonUiPolicy {
     )
 
     // Do not invent model IDs or normalize an opaque ACP choice before returning it.
-    private fun id(value: String) = value.length in 1..256 && value.none { it.isWhitespace() || it.isISOControl() }
+    private fun keyId(value: String) = value.length in 1..256 && value.none { it.isWhitespace() || it.isISOControl() }
+    private fun choiceValue(value: String) =
+        value.length in 1..256 && value == value.trim() && value.none { it.isISOControl() || it == '\n' || it == '\r' || it == '\t' }
+
     fun picker(context: ChatContextInfoDto): ChatContextInfoDto {
         val controls = context.supportedControls.toSet()
         val models = if ("model" in controls)
             (context.modelChoices + context.availableModels.map { ModelChoiceDto(it, it) })
-                .filter { id(it.id) && !it.id.startsWith("-") }.distinctBy { it.id } else emptyList()
+                .filter { choiceValue(it.id) && !it.id.startsWith("-") }.distinctBy { it.id } else emptyList()
         val options = context.sessionOptions.filter {
-            id(it.id) && (it.id in controls || ("option" in controls && it.id !in setOf("mode", "model")))
-        }.map { opt -> opt.copy(choices = opt.choices.filter { id(it.value) }.distinctBy { it.value }) }
+            keyId(it.id) && (it.id in controls || ("option" in controls && it.id !in setOf("mode", "model")))
+        }.map { opt -> opt.copy(choices = opt.choices.filter { choiceValue(it.value) }.distinctBy { it.value }) }
             .filter { it.choices.isNotEmpty() }.distinctBy { it.id }
         return context.copy(modelChoices = models, sessionOptions = options)
     }

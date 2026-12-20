@@ -47,7 +47,7 @@ for line in sys.stdin:
             print(json.dumps({"id":"fixture-question","method":"item/tool/requestUserInput","params":{"threadId":"mine","turnId":"turn-sample","itemId":"fixture-item","questions":[{"id":"q","question":"Pick one","isOther":False,"isSecret":False,"options":[{"label":"one"}]}]}}), flush=True)
     elif m is None and i=="fixture-question":
         assert msg["result"]=={"answers":{"q":{"answers":["one"]}}}
-        for method,fields in [("item/agentMessage/delta",{"delta":"native reply"}),("turn/plan/updated",{"plan":[{"step":"fixture step","status":"completed"}]}),("thread/tokenUsage/updated",{"tokenUsage":{"modelContextWindow":100,"last":{"inputTokens":25,"outputTokens":4},"total":{"inputTokens":25,"cachedInputTokens":5}}}),("turn/completed",{"turn":{"id":"turn-sample","status":"completed"}})]:
+        for method,fields in [("item/agentMessage/delta",{"delta":"native reply"}),("turn/plan/updated",{"plan":[{"step":"fixture step","status":"completed"}]}),("thread/tokenUsage/updated",{"tokenUsage":{"modelContextWindow":100,"last":{"inputTokens":25,"outputTokens":4},"total":{"inputTokens":25,"cachedInputTokens":5}}}),("turn/completed",{"turn":{"id":"turn-sample","status":"completed"}}),("thread/name/updated",{"threadName":"Summarized Codex thread"})]:
             print(json.dumps({"method":method,"params":{"threadId":"mine","turnId":"turn-sample",**fields}}),flush=True)
     elif m=="test/methods":send(i,{"methods":methods})
     else:print(json.dumps({"id":i,"error":{"code":-32601,"message":"unsupported"}}),flush=True)

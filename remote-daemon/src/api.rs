@@ -22,6 +22,7 @@ pub enum Event {
     Question(Value),
     UserReply(String),
     Context(Value),
+    Title(String),
     HistoryMessage(Value),
     Reset,
     Plan(String),

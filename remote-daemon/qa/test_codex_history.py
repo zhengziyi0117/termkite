@@ -57,6 +57,7 @@ class CodexRoutes(unittest.TestCase):
             self.fail("no matching native update")
         s=wait_for(lambda s:s["context"].get("model_choices"))
         self.assertEqual(s["source"],"codex_app_server")
+        self.assertEqual(s["session_title"],"mine")
         self.assertEqual([m["text"] for m in s["messages"]],["question","answer"])
         self.assertIn("effort",s["context"]["supported_controls"])
         for input in ("/model fixture-model --reasoning=high --speed=fast","/mode plan","fixture prompt"):
@@ -67,7 +68,7 @@ class CodexRoutes(unittest.TestCase):
         args={"target_id":tid,"request_id":key,"decision":"answer","message":json.dumps({"answers":{"q":["one"]}})}
         self.assertTrue(self.ok("respond_permission",**args)["delivered"])
         self.assertFalse(self.ok("respond_permission",**args)["delivered"])
-        s=wait_for(lambda s:s["status"]=="done")
+        s=wait_for(lambda s:s["status"]=="done" and s["session_title"]=="Summarized Codex thread")
         self.assertEqual(s["context"]["context_percent"],25)
         self.assertTrue(any("native reply" in m["text"] for m in s["messages"]))
         self.assertTrue(any("fixture step" in m["text"] for m in s["messages"]))

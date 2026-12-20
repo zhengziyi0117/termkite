@@ -14,6 +14,7 @@ pub(super) fn connect(harness: &str, cwd: &Path, sink: Sink) -> Result<Acp, Stri
             options: Options::default(),
             loading: None,
             replay: None,
+            replayed_title: None,
             supports_close: false,
             hello: None,
             next: 1,
@@ -24,6 +25,8 @@ pub(super) fn connect(harness: &str, cwd: &Path, sink: Sink) -> Result<Acp, Stri
             tool_inputs: HashMap::new(),
             tool_names: HashMap::new(),
             tool_titles: HashMap::new(),
+            usage_window_reported: false,
+            last_context_window: 0,
             closed: false,
         }),
     });
@@ -35,9 +38,14 @@ pub(super) fn connect(harness: &str, cwd: &Path, sink: Sink) -> Result<Acp, Stri
             inner.end();
         })
         .map_err(|_| "could not start ACP reader")?;
+    let client_caps = if harness == "cursor" {
+        json!({"_meta": {"parameterizedModelPicker": true}})
+    } else {
+        json!({})
+    };
     let hello = acp.0.call(
         "initialize",
-        json!({"protocolVersion":1,"clientCapabilities":{},
+        json!({"protocolVersion":1,"clientCapabilities":client_caps,
         "clientInfo":{"name":"termkite-daemon","version":env!("CARGO_PKG_VERSION")}}),
         HANDSHAKE,
     )?;
@@ -71,7 +79,7 @@ pub fn launch(
     } else {
         None
     };
-    let meta = if let Some(id) = &chosen {
+    let meta = if let Some(sel) = &chosen {
         let cmd = {
             let mut st = acp.0.state.lock().unwrap();
             let cmd = if st.caps["loadSession"] == true {
@@ -81,19 +89,22 @@ pub fn launch(
             } else {
                 return Err("provider cannot resume".into());
             };
-            st.loading = Some(id.clone());
+            st.loading = Some(sel.id.clone());
             cmd
         };
         acp.0.call(
             cmd,
-            json!({"sessionId":id,"cwd":cwd,"mcpServers":[]}),
+            json!({"sessionId":sel.id,"cwd":cwd,"mcpServers":[]}),
             HANDSHAKE,
         )?
     } else {
         acp.0
             .call("session/new", json!({"cwd":cwd,"mcpServers":[]}), HANDSHAKE)?
     };
-    let sid = match (meta.get("sessionId"), chosen.as_deref()) {
+    let sid = match (
+        meta.get("sessionId"),
+        chosen.as_ref().map(|c| c.id.as_str()),
+    ) {
         (None, Some(id)) => id.to_owned(),
         (Some(v), expected) => text_value(v, 1024)
             .filter(|id| expected.is_none_or(|e| e == *id))
@@ -110,11 +121,19 @@ pub fn launch(
         if let Some(v) = st.replay.take() {
             acp.0.sink.emit(Event::HistoryMessage(v));
         }
+        let title = st
+            .replayed_title
+            .take()
+            .or_else(|| text_value(&meta["title"], 512).map(str::to_owned))
+            .or_else(|| chosen.as_ref().and_then(|c| c.title.clone()));
         st.options = Options::initial(&meta);
         st.sid = Some(sid.clone());
         let mut ctx = st.context();
         ctx["session_id"] = json!(sid);
         acp.0.sink.emit(Event::Context(ctx));
+        if let Some(t) = title {
+            acp.0.sink.emit(Event::Title(t));
+        }
     }
     if !model.is_empty() {
         acp.set_option("/model", model)?
@@ -139,7 +158,8 @@ impl Acp {
                 "/effort" => (
                     st.options
                         .by_category("thought_level")
-                        .or_else(|| st.options.by_category("reasoning_effort")),
+                        .or_else(|| st.options.by_category("reasoning_effort"))
+                        .or_else(|| st.options.by_id("effort")),
                     arg,
                 ),
                 "/option" => {
@@ -200,6 +220,12 @@ impl Acp {
 }
 
 pub(super) fn replay(st: &mut State, sink: &Sink, u: &Value) {
+    if u["sessionUpdate"].as_str() == Some("session_info_update") {
+        if let Some(t) = text_value(&u["title"], 512) {
+            st.replayed_title = Some(t.to_owned());
+        }
+        return;
+    }
     let (role, key) = match u["sessionUpdate"].as_str() {
         Some("user_message_chunk") => ("user", "text"),
         Some("agent_message_chunk") => ("assistant", "text"),
@@ -233,6 +259,11 @@ pub(super) fn replay(st: &mut State, sink: &Sink, u: &Value) {
 impl State {
     pub(super) fn context(&self) -> Value {
         let mut c = self.options.context();
+        if self.usage_window_reported {
+            if let Some(obj) = c.as_object_mut() {
+                obj.remove("context_window");
+            }
+        }
         let mut supported = vec!["reset"];
         if self.caps["sessionCapabilities"]["list"].is_object()
             && (self.caps["loadSession"] == true
@@ -249,6 +280,7 @@ impl State {
             .options
             .by_category("thought_level")
             .or_else(|| self.options.by_category("reasoning_effort"))
+            .or_else(|| self.options.by_id("effort"))
             .is_some()
         {
             supported.push("effort");
@@ -289,13 +321,19 @@ impl Acp {
         }
         st.sid = Some(id.into());
         st.options = Options::initial(&m);
+        st.replayed_title = None;
         st.tool_inputs.clear();
         st.tool_names.clear();
         st.tool_titles.clear();
+        st.usage_window_reported = false;
+        st.last_context_window = 0;
         self.0.sink.emit(Event::Reset);
         let mut c = st.context();
         c["session_id"] = json!(id);
         self.0.sink.emit(Event::Context(c));
+        if let Some(t) = text_value(&m["title"], 512) {
+            self.0.sink.emit(Event::Title(t.into()));
+        }
         Ok(())
     }
 }

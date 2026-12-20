@@ -24,7 +24,37 @@ fn id(v: &Value) -> Option<&str> {
     text_value(v, 256)
 }
 fn named(v: &Value, def: &str) -> String {
-    text_value(v, 512).unwrap_or(def).to_string()
+    let raw = text_value(v, 512).unwrap_or(def);
+    let cleaned = raw.replace('\u{200b}', "");
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        def.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub(super) fn parse_context_token_size(raw: &str) -> Option<u64> {
+    let token = raw.split_whitespace().next()?.to_ascii_lowercase();
+    if token.is_empty() || token.len() > 24 {
+        return None;
+    }
+    let (num_str, mult) = if let Some(prefix) = token.strip_suffix('m') {
+        (prefix, 1_000_000.0)
+    } else if let Some(prefix) = token.strip_suffix('k') {
+        (prefix, 1_000.0)
+    } else {
+        (token.as_str(), 1.0)
+    };
+    let value: f64 = num_str.parse().ok()?;
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    let tokens = (value * mult).round();
+    if !(1_000.0..=100_000_000.0).contains(&tokens) {
+        return None;
+    }
+    Some(tokens as u64)
 }
 fn items(v: &Value) -> impl Iterator<Item = &Value> {
     v.as_array().into_iter().flatten().take(128)
@@ -148,9 +178,20 @@ impl Options {
             o.current = value.into();
         }
     }
+    pub fn configured_context_window(&self) -> Option<u64> {
+        self.0
+            .iter()
+            .find(|o| {
+                o.kind == Kind::Config
+                    && (o.id == "context"
+                        || (o.category == "model_config"
+                            && o.id.to_ascii_lowercase().contains("context")))
+            })
+            .and_then(|o| parse_context_token_size(&o.current))
+    }
     pub fn context(&self) -> Value {
         let mut ctx = json!({"model":"","model_label":"","available_models":[],"model_choices":[],"session_options":[],
-            "permission_mode":"default","reasoning_effort":null});
+            "permission_mode":"default","reasoning_effort":null,"fast_mode":false});
         if let Some(opt) = self.by_category("model") {
             ctx["model"] = json!(opt.current);
             ctx["model_label"] = json!(opt
@@ -174,6 +215,20 @@ impl Options {
                 ctx["reasoning_effort"] = json!(o.current);
             }
         }
+        if ctx["reasoning_effort"].is_null() {
+            if let Some(o) = self.by_id("effort") {
+                ctx["reasoning_effort"] = json!(o.current);
+            }
+        }
+        if let Some(o) = self.by_id("fast") {
+            ctx["fast_mode"] = json!(matches!(
+                o.current.trim().to_ascii_lowercase().as_str(),
+                "true" | "on" | "1" | "fast"
+            ));
+        }
+        if let Some(size) = self.configured_context_window() {
+            ctx["context_window"] = json!(size);
+        }
         let mut opts = vec![];
         for o in &self.0 {
             if o.category == "model"
@@ -189,5 +244,60 @@ impl Options {
         }
         ctx["session_options"] = json!(opts);
         ctx
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_context_token_sizes() {
+        assert_eq!(parse_context_token_size("200k"), Some(200_000));
+        assert_eq!(parse_context_token_size("1M"), Some(1_000_000));
+        assert_eq!(parse_context_token_size("1.5m context"), Some(1_500_000));
+        assert_eq!(parse_context_token_size("128000"), Some(128_000));
+        assert_eq!(parse_context_token_size("auto"), None);
+        assert_eq!(parse_context_token_size("0"), None);
+    }
+
+    #[test]
+    fn extracts_fast_mode_context_window_and_cleans_zwsp() {
+        let meta = json!({
+            "configOptions": [
+                {
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "currentValue": "claude-4.5",
+                    "options": [{"value": "claude-4.5", "name": "Claude\u{200b} 4.5"}]
+                },
+                {
+                    "id": "context",
+                    "name": "Context",
+                    "category": "model_config",
+                    "currentValue": "1m",
+                    "options": [
+                        {"value": "200k", "name": "200k"},
+                        {"value": "1m", "name": "1M"}
+                    ]
+                },
+                {
+                    "id": "fast",
+                    "name": "Fast",
+                    "category": "model_config",
+                    "currentValue": "true",
+                    "options": [
+                        {"value": "false", "name": "Off"},
+                        {"value": "true", "name": "On"}
+                    ]
+                }
+            ]
+        });
+        let opts = Options::initial(&meta);
+        let ctx = opts.context();
+        assert_eq!(ctx["model_label"], "Claude 4.5");
+        assert_eq!(ctx["fast_mode"], true);
+        assert_eq!(ctx["context_window"], 1_000_000);
     }
 }

@@ -104,7 +104,12 @@ fn uuid(id: &str) -> bool {
             }
         })
 }
-fn rows(cwd: &Path, arr: &Value) -> Result<Vec<Value>, String> {
+struct Entry {
+    id: String,
+    title: Option<String>,
+    state: String,
+}
+fn entries(cwd: &Path, arr: &Value) -> Result<Vec<Entry>, String> {
     let a = arr
         .as_array()
         .filter(|a| a.len() <= 2048)
@@ -134,11 +139,33 @@ fn rows(cwd: &Path, arr: &Value) -> Result<Vec<Value>, String> {
         let Some(start) = row["startedAt"].as_u64() else {
             continue;
         };
-        out.push((start,json!({"id":id,"title":symbol(&row["name"],200).unwrap_or("Claude Code"),"cwd":cwd,"status":row["state"]})));
+        let state = row["state"].as_str().unwrap_or_default().to_owned();
+        let title = symbol(&row["name"], 200).map(str::to_owned);
+        out.push((
+            start,
+            Entry {
+                id: id.to_owned(),
+                title,
+                state,
+            },
+        ));
     }
     out.sort_by_key(|(started, _)| std::cmp::Reverse(*started));
     out.truncate(128);
-    Ok(out.into_iter().map(|(_, v)| v).collect())
+    Ok(out.into_iter().map(|(_, entry)| entry).collect())
+}
+fn rows(cwd: &Path, arr: &Value) -> Result<Vec<Value>, String> {
+    Ok(entries(cwd, arr)?
+        .into_iter()
+        .map(|entry| {
+            json!({
+                "id": entry.id,
+                "title": entry.title.as_deref().unwrap_or("Claude Code"),
+                "cwd": cwd,
+                "status": entry.state,
+            })
+        })
+        .collect())
 }
 pub(super) fn list(cwd: &Path) -> Result<Value, String> {
     if !supported(cwd) {
@@ -158,20 +185,23 @@ impl Drop for Claim {
         claims().lock().unwrap().remove(&self.0);
     }
 }
-pub(super) fn claim(cwd: &Path, id: &str) -> Result<Claim, String> {
+pub(super) fn claim(cwd: &Path, id: &str) -> Result<(Claim, Option<String>), String> {
     if !uuid(id) {
         return Err("expected a full Claude session UUID".into());
     }
-    if !list(cwd)?["sessions"]
-        .as_array()
-        .is_some_and(|rows| rows.iter().any(|v| v["id"] == id))
-    {
-        return Err("no confirmed, stopped Claude session in this project".into());
+    if !supported(cwd) {
+        return Err("installed Claude CLI does not advertise a scoped session index".into());
     }
+    let v =
+        serde_json::from_slice(&query(cwd, false)?).map_err(|_| "invalid Claude session index")?;
+    let entry = entries(cwd, &v)?
+        .into_iter()
+        .find(|entry| entry.id == id)
+        .ok_or_else(|| "no confirmed, stopped Claude session in this project".to_owned())?;
     if !claims().lock().unwrap().insert(id.to_owned()) {
         return Err("Claude session already in use".into());
     }
-    Ok(Claim(id.into()))
+    Ok((Claim(id.into()), entry.title))
 }
 #[cfg(test)]
 mod tests {

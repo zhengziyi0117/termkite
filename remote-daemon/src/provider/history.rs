@@ -6,9 +6,13 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 pub(super) struct Row {
     id: String,
-    title: String,
+    title: Option<String>,
     updated: String,
     ts: Option<OffsetDateTime>,
+}
+pub(super) struct Selected {
+    pub id: String,
+    pub title: Option<String>,
 }
 pub(super) fn rows(acp: &Acp) -> Result<Vec<Row>, String> {
     let a = &acp.0;
@@ -45,7 +49,9 @@ pub(super) fn rows(acp: &Acp) -> Result<Vec<Row>, String> {
             let ts = OffsetDateTime::parse(updated, &Rfc3339).ok();
             records.entry(id.into()).or_insert_with(|| Row {
                 id: id.into(),
-                title: text_value(&s["title"], 512).unwrap_or("未命名会话").into(),
+                title: text_value(&s["title"], 512)
+                    .filter(|t| *t != "未命名会话")
+                    .map(str::to_owned),
                 updated: updated.into(),
                 ts,
             });
@@ -66,20 +72,26 @@ pub(super) fn rows(acp: &Acp) -> Result<Vec<Row>, String> {
     rows.truncate(50);
     Ok(rows)
 }
-pub(super) fn choose(acp: &Acp, resume: Option<&str>) -> Result<String, String> {
+pub(super) fn choose(acp: &Acp, resume: Option<&str>) -> Result<Selected, String> {
     let rows = rows(acp)?;
     if let Some(id) = resume {
         return rows
-            .iter()
+            .into_iter()
             .find(|r| r.id == id)
-            .map(|r| r.id.clone())
+            .map(|r| Selected {
+                id: r.id,
+                title: r.title,
+            })
             .ok_or_else(|| "cannot confirm session belongs to this project".into());
     }
     let first = rows.first().ok_or("no session in this project")?;
     if rows.len() > 1 && (first.ts.is_none() || rows[1].ts == first.ts) {
         return Err("no unambiguous latest session; select a history entry".into());
     }
-    Ok(first.id.clone())
+    Ok(Selected {
+        id: first.id.clone(),
+        title: first.title.clone(),
+    })
 }
 pub fn list(harness: &str, cwd: &Path) -> Result<Value, String> {
     let acp = connect(
@@ -94,7 +106,7 @@ pub fn list(harness: &str, cwd: &Path) -> Result<Value, String> {
         return Ok(json!({"sessions":[]}));
     }
     Ok(
-        json!({"sessions":rows(&acp)?.into_iter().map(|r|json!({"id":r.id,"title":r.title,
+        json!({"sessions":rows(&acp)?.into_iter().map(|r|json!({"id":r.id,"title":r.title.as_deref().unwrap_or("未命名会话"),
         "cwd":cwd,"updated_at":r.updated,"step_count":0,"status":"history"})).collect::<Vec<_>>()}),
     )
 }

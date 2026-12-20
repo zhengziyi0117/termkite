@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -63,6 +65,8 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -276,6 +280,14 @@ fun modelOptionsForAgent(
     return result
 }
 
+fun effectiveContextPercent(contextInfo: ChatContextInfoDto): Int {
+    if (contextInfo.contextPercent >= 0) return contextInfo.contextPercent.coerceIn(0, 100)
+    if (contextInfo.contextTokens > 0L && contextInfo.contextWindow > 0L) {
+        return ((contextInfo.contextTokens * 100L) / contextInfo.contextWindow).toInt().coerceIn(0, 100)
+    }
+    return -1
+}
+
 fun formatTokenCount(tokens: Long): String = when {
     tokens <= 0L -> "0"
     tokens >= 1_000_000L -> String.format("%.2fM", tokens / 1_000_000.0)
@@ -313,16 +325,18 @@ fun ModeControlSheet(
     agentName: String,
     currentPermissionMode: String,
     executionMode: String = currentPermissionMode,
+    negotiatedModeOption: SessionOptionDto? = null,
     onDismiss: () -> Unit,
     onSendCommand: (String) -> Unit,
     onPrefillCommand: (String) -> Unit,
-    onStartNewSessionWithMode: (AiPermissionMode) -> Unit,
+    onStartNewSessionWithMode: ((AiPermissionMode) -> Unit)? = null,
 ) {
     val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val normMode = normalizePermissionModeKey(currentPermissionMode)
+    val effectiveCurrentRaw = negotiatedModeOption?.currentValue?.takeIf { it.isNotBlank() } ?: currentPermissionMode
+    val normMode = normalizePermissionModeKey(effectiveCurrentRaw)
     val isYoloNow = normMode == "yolo"
     val (badgeIcon, _, _) = permissionModeShortBadge(normMode)
     val (badge, desc, accent) = permissionModeDisplay(normMode)
@@ -337,6 +351,77 @@ fun ModeControlSheet(
         val subtitle: String,
     )
 
+    fun buildNegotiatedRow(value: String, displayName: String): ModeChoiceRow {
+        val key = normalizePermissionModeKey(value)
+        val fallbackTitle = displayName.trim().ifBlank { value }
+        return when (key) {
+            "agent" -> ModeChoiceRow(
+                id = value,
+                icon = Icons.Rounded.Terminal,
+                badgeBg = cs.primaryContainer,
+                badgeTint = cs.onPrimaryContainer,
+                title = if (displayName.isNotBlank() && !displayName.equals(value, ignoreCase = true)) displayName else "Agent",
+                subtitle = localized.getString(R.string.ai_can_edit_files_and_run_commands),
+            )
+            "plan" -> ModeChoiceRow(
+                id = value,
+                icon = Icons.Rounded.Map,
+                badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
+                badgeTint = SemanticColors.Indigo,
+                title = localized.getString(R.string.ai_plan_mode),
+                subtitle = localized.getString(R.string.ai_plan_first_then_act),
+            )
+            "ask" -> ModeChoiceRow(
+                id = value,
+                icon = Icons.Rounded.QuestionAnswer,
+                badgeBg = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
+                badgeTint = SemanticColors.Emerald,
+                title = localized.getString(R.string.ai_ask),
+                subtitle = localized.getString(R.string.ai_answers_only_no_file_changes_or_commands),
+            )
+            "accept-edits" -> ModeChoiceRow(
+                id = value,
+                icon = Icons.Rounded.Edit,
+                badgeBg = if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg,
+                badgeTint = SemanticColors.Violet,
+                title = localized.getString(R.string.ai_edit_files_automatically),
+                subtitle = localized.getString(R.string.ai_approve_changes_to_workspace_files_automatically),
+            )
+            "auto" -> ModeChoiceRow(
+                id = value,
+                icon = Icons.Rounded.AutoAwesome,
+                badgeBg = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
+                badgeTint = SemanticColors.Emerald,
+                title = localized.getString(R.string.ai_auto_approvals),
+                subtitle = localized.getString(R.string.ai_approve_edits_and_safe_commands_automatically),
+            )
+            "yolo" -> ModeChoiceRow(
+                id = value,
+                icon = Icons.Rounded.Bolt,
+                badgeBg = if (isDark) SemanticColors.CoralDarkBg else SemanticColors.CoralLightBg,
+                badgeTint = SemanticColors.Coral,
+                title = "YOLO",
+                subtitle = localized.getString(R.string.ai_skip_all_approval_prompts),
+            )
+            "default" -> ModeChoiceRow(
+                id = value,
+                icon = Icons.Rounded.Security,
+                badgeBg = cs.primaryContainer,
+                badgeTint = cs.onPrimaryContainer,
+                title = localized.getString(R.string.ai_standard_approvals),
+                subtitle = localized.getString(R.string.ai_ask_before_each_action),
+            )
+            else -> ModeChoiceRow(
+                id = value,
+                icon = Icons.Rounded.Tune,
+                badgeBg = cs.surfaceContainerHighest,
+                badgeTint = cs.onSurfaceVariant,
+                title = fallbackTitle,
+                subtitle = if (!fallbackTitle.equals(value, ignoreCase = true)) value else "",
+            )
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -344,6 +429,7 @@ fun ModeControlSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -378,7 +464,63 @@ fun ModeControlSheet(
                 }
             }
 
-            if (isYoloNow) {
+            if (negotiatedModeOption != null && negotiatedModeOption.choices.isNotEmpty()) {
+                val choices = negotiatedModeOption.choices.map { buildNegotiatedRow(it.value, it.name) }
+                Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+                    choices.forEachIndexed { idx, choice ->
+                        val active = choice.id == negotiatedModeOption.currentValue ||
+                            (negotiatedModeOption.currentValue.isBlank() && normalizePermissionModeKey(choice.id) == normMode)
+                        ExpressiveGroupedRow(
+                            shape = groupedItemShape(idx, choices.size),
+                            containerColor = if (active) cs.primaryContainer else cs.surfaceContainer,
+                            onClick = {
+                                onDismiss()
+                                onSendCommand("/mode ${choice.id}")
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                SheetLeadingIconBadge(
+                                    icon = choice.icon,
+                                    containerColor = choice.badgeBg,
+                                    contentColor = choice.badgeTint,
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = choice.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (choice.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = choice.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (active) cs.onPrimaryContainer.copy(alpha = 0.85f) else cs.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (active) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = cs.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (isYoloNow) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = if (isDark) SemanticColors.CoralDarkBg else SemanticColors.CoralLightBg,
@@ -602,57 +744,59 @@ fun ModeControlSheet(
                     )
                 }
             }
-            // Borderless compact alternate-mode launch row (aligned to exact 14dp + 36dp + 12dp grid)
-            val targetMode = if (isYoloNow) AiPermissionMode.DEFAULT else AiPermissionMode.YOLO
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = cs.surfaceContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+            if (onStartNewSessionWithMode != null) {
+                // Borderless compact alternate-mode launch row (aligned to exact 14dp + 36dp + 12dp grid)
+                val targetMode = if (isYoloNow) AiPermissionMode.DEFAULT else AiPermissionMode.YOLO
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = cs.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    SheetLeadingIconBadge(
-                        icon = if (isYoloNow) Icons.Rounded.Security else Icons.Rounded.Bolt,
-                        containerColor = if (isYoloNow) {
-                            cs.primaryContainer
-                        } else if (isDark) {
-                            SemanticColors.CoralDarkBg
-                        } else {
-                            SemanticColors.CoralLightBg
-                        },
-                        contentColor = if (isYoloNow) cs.onPrimaryContainer else SemanticColors.Coral,
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = if (isYoloNow) localized.getString(R.string.ai_new_session_with_standard_approvals) else localized.getString(R.string.ai_new_yolo_session),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = if (isYoloNow) localized.getString(R.string.ai_start_a_chat_that_asks_before_acting) else localized.getString(R.string.ai_skip_all_approval_prompts),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            onDismiss()
-                            onStartNewSessionWithMode(targetMode)
-                        },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                        modifier = Modifier.height(36.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(localized.getString(R.string.ai_new), maxLines = 1, softWrap = false, fontSize = 12.5.sp)
+                        SheetLeadingIconBadge(
+                            icon = if (isYoloNow) Icons.Rounded.Security else Icons.Rounded.Bolt,
+                            containerColor = if (isYoloNow) {
+                                cs.primaryContainer
+                            } else if (isDark) {
+                                SemanticColors.CoralDarkBg
+                            } else {
+                                SemanticColors.CoralLightBg
+                            },
+                            contentColor = if (isYoloNow) cs.onPrimaryContainer else SemanticColors.Coral,
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (isYoloNow) localized.getString(R.string.ai_new_session_with_standard_approvals) else localized.getString(R.string.ai_new_yolo_session),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = if (isYoloNow) localized.getString(R.string.ai_start_a_chat_that_asks_before_acting) else localized.getString(R.string.ai_skip_all_approval_prompts),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                onDismiss()
+                                onStartNewSessionWithMode(targetMode)
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(36.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(localized.getString(R.string.ai_new), maxLines = 1, softWrap = false, fontSize = 12.5.sp)
+                        }
                     }
                 }
             }
@@ -742,7 +886,7 @@ fun ChatContextSheet(
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val pct = contextInfo.contextPercent.coerceIn(-1, 100)
+    val pct = effectiveContextPercent(contextInfo)
     val meterColor = when {
         pct >= 85 -> cs.error
         pct >= 60 -> SemanticColors.Amber
@@ -1179,6 +1323,7 @@ fun ModelPickerSheet(
     transcriptModels: List<String>,
     modelChoices: List<ModelChoiceDto> = emptyList(),
     sessionOptions: List<SessionOptionDto> = emptyList(),
+    strictNegotiated: Boolean = false,
     loadingCapabilities: Boolean,
     onRefreshCapabilities: () -> Unit,
     onDismiss: () -> Unit,
@@ -1196,13 +1341,14 @@ fun ModelPickerSheet(
     val listState = rememberLazyListState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val localeTags = LocalConfiguration.current.locales.toLanguageTags()
-    val options = remember(agentName, activeModel, discoveredLive, transcriptModels, modelChoices, localeTags) {
-        if (AgentHarness.fromAgentKind(agentName) == AgentHarness.CURSOR && modelChoices.isNotEmpty()) {
+    val harness = remember(agentName) { AgentHarness.fromAgentKind(agentName) }
+    val options = remember(agentName, activeModel, discoveredLive, transcriptModels, modelChoices, strictNegotiated, localeTags) {
+        if (strictNegotiated || modelChoices.isNotEmpty()) {
             modelChoices.map { choice ->
                 ModelOption(
                     id = choice.id,
                     label = choice.label.ifBlank { choice.id },
-                    hint = "Cursor",
+                    hint = "",
                     commandValue = choice.id,
                 )
             }
@@ -1223,12 +1369,33 @@ fun ModelPickerSheet(
     val fastEnabled = activeFastMode
     var familyFilter by remember { mutableStateOf("all") }
 
-    val harness = remember(agentName) { AgentHarness.fromAgentKind(agentName) }
     val isCodex = harness == AgentHarness.CODEX
     val isAgy = harness == AgentHarness.AGY
     val isClaude = harness == AgentHarness.CLAUDE
     val isCursor = harness == AgentHarness.CURSOR
-    val supportsFastToggle = isClaude || isCodex
+    val codexEffortOption = remember(sessionOptions, isCodex) {
+        if (isCodex) sessionOptions.firstOrNull { it.id == "effort" && it.choices.isNotEmpty() } else null
+    }
+    val codexTierOption = remember(sessionOptions, isCodex) {
+        if (isCodex) sessionOptions.firstOrNull { it.id == "service_tier" && it.choices.isNotEmpty() } else null
+    }
+    val supportsFastToggle = if (strictNegotiated) {
+        isCodex && codexTierOption != null
+    } else {
+        isClaude || isCodex
+    }
+    val negotiatedParameters = remember(sessionOptions, isCodex) {
+        if (isCodex) {
+            emptyList()
+        } else {
+            sessionOptions.filter { opt ->
+                opt.id.isNotBlank() &&
+                    !opt.id.equals("mode", ignoreCase = true) &&
+                    !opt.category.equals("mode", ignoreCase = true) &&
+                    opt.choices.isNotEmpty()
+            }
+        }
+    }
 
     val activeFamily = remember(families, activeModel) {
         families.firstOrNull { ModelCatalogGrouper.isFamilySelected(it, activeModel) }
@@ -1287,7 +1454,7 @@ fun ModelPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.84f)
+                .then(if (families.isNotEmpty()) Modifier.fillMaxHeight(0.84f) else Modifier)
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1342,7 +1509,27 @@ fun ModelPickerSheet(
 
             // Context-aware Reasoning Effort & Fast Mode controls for harnesses with separate options.
             // Agy effort is encoded per model card (`Low / Med / High / xHigh`) rather than `/effort`.
-            val showTopControlCard = isClaude || isCodex
+            val effortOptions = when {
+                isCodex && codexEffortOption != null -> codexEffortOption.choices.map { c ->
+                    SegmentedOption(c.value, ModelCatalogGrouper.effortDisplayLabel(c.value))
+                }
+                isCodex && !strictNegotiated -> listOf(
+                    SegmentedOption("", localized.getString(R.string.ai_default)),
+                    SegmentedOption("low", "Low"),
+                    SegmentedOption("medium", "Med"),
+                    SegmentedOption("high", "High"),
+                    SegmentedOption("xhigh", "xHigh"),
+                )
+                isClaude && !strictNegotiated -> listOf(
+                    SegmentedOption("low", "Low"),
+                    SegmentedOption("medium", "Med"),
+                    SegmentedOption("high", "High"),
+                    SegmentedOption("xhigh", "xHigh"),
+                    SegmentedOption("max", "Max"),
+                )
+                else -> emptyList()
+            }
+            val showTopControlCard = effortOptions.isNotEmpty() || supportsFastToggle
             if (showTopControlCard) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -1353,69 +1540,51 @@ fun ModelPickerSheet(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = localized.getString(R.string.ai_reasoning_effort),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.onSurfaceVariant,
-                            )
-                            if (isCodex && reasoningEffort != detectedEffort && activeModel.isNotBlank()) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = cs.primaryContainer,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            val cmd = if (reasoningEffort.isBlank()) {
-                                                "/model $activeModel"
-                                            } else {
-                                                CodexModelChange(effort = reasoningEffort).command
-                                            }
-                                            onDismiss()
-                                            onSelectModelCommand(cmd, activeModel)
-                                        },
-                                ) {
+                        if (effortOptions.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = localized.getString(R.string.ai_reasoning_effort),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                )
+                                if (isCodex && reasoningEffort != detectedEffort && activeModel.isNotBlank()) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = cs.primaryContainer,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                val cmd = if (reasoningEffort.isBlank()) {
+                                                    "/model $activeModel"
+                                                } else {
+                                                    CodexModelChange(effort = reasoningEffort).command
+                                                }
+                                                onDismiss()
+                                                onSelectModelCommand(cmd, activeModel)
+                                            },
+                                    ) {
+                                        Text(
+                                            text = localized.getString(R.string.ai_apply_to_current_model),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                } else if (reasoningEffort.isNotBlank()) {
                                     Text(
-                                        text = localized.getString(R.string.ai_apply_to_current_model),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = cs.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                        text = ModelCatalogGrouper.effortDisplayLabel(reasoningEffort),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                        color = cs.primary,
                                     )
                                 }
-                            } else if (reasoningEffort.isNotBlank()) {
-                                Text(
-                                    text = ModelCatalogGrouper.effortDisplayLabel(reasoningEffort),
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.sp,
-                                    color = cs.primary,
-                                )
                             }
-                        }
 
-                        val effortOptions = if (isCodex) {
-                            listOf(
-                                SegmentedOption("", localized.getString(R.string.ai_default)),
-                                SegmentedOption("low", "Low"),
-                                SegmentedOption("medium", "Med"),
-                                SegmentedOption("high", "High"),
-                                SegmentedOption("xhigh", "xHigh"),
-                            )
-                        } else {
-                            listOf(
-                                SegmentedOption("low", "Low"),
-                                SegmentedOption("medium", "Med"),
-                                SegmentedOption("high", "High"),
-                                SegmentedOption("xhigh", "xHigh"),
-                                SegmentedOption("max", "Max"),
-                            )
-                        }
-
-                        if (effortOptions.isNotEmpty()) {
                             ExpressiveSegmentedGroup(
                                 options = effortOptions,
                                 selected = reasoningEffort,
@@ -1488,17 +1657,7 @@ fun ModelPickerSheet(
                 }
             }
 
-            val cursorParameters = if (isCursor) {
-                sessionOptions.filter { opt ->
-                    val cat = opt.category.lowercase()
-                    opt.choices.size > 1 && (
-                        cat == "thought_level" || cat == "reasoning_effort" || cat == "model_config"
-                        )
-                }
-            } else {
-                emptyList()
-            }
-            if (cursorParameters.isNotEmpty()) {
+            if (negotiatedParameters.isNotEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = cs.surfaceContainer,
@@ -1506,25 +1665,135 @@ fun ModelPickerSheet(
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        cursorParameters.forEach { opt ->
-                            Text(
-                                text = opt.name.ifBlank { opt.id },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.onSurfaceVariant,
-                            )
-                            ExpressiveSegmentedGroup(
-                                options = opt.choices.map { choice ->
-                                    SegmentedOption(choice.value, choice.name.ifBlank { choice.value })
-                                },
-                                selected = opt.currentValue,
-                                onSelect = { value ->
-                                    onDismiss()
-                                    onSelectSessionOption(opt.id, value)
-                                },
-                                height = 34.dp,
-                            )
+                        negotiatedParameters.forEach { opt ->
+                            val isBoolFast = opt.id.equals("fast", ignoreCase = true) && opt.choices.size == 2 &&
+                                opt.choices.any { it.value.equals("true", true) || it.value.equals("on", true) } &&
+                                opt.choices.any { it.value.equals("false", true) || it.value.equals("off", true) }
+                            if (isBoolFast) {
+                                val onChoice = opt.choices.first { it.value.equals("true", true) || it.value.equals("on", true) }
+                                val offChoice = opt.choices.first { it.value.equals("false", true) || it.value.equals("off", true) }
+                                val checked = opt.currentValue.equals(onChoice.value, ignoreCase = true)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            onDismiss()
+                                            onSelectSessionOption(opt.id, if (checked) offChoice.value else onChoice.value)
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(SemanticColors.Amber.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Bolt,
+                                            contentDescription = null,
+                                            tint = SemanticColors.Amber,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = opt.name.ifBlank { localized.getString(R.string.ai_fast_mode) },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = cs.onSurface,
+                                        )
+                                        Text(
+                                            text = localized.getString(R.string.ai_prioritize_low_latency),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = checked,
+                                        onCheckedChange = { next ->
+                                            onDismiss()
+                                            onSelectSessionOption(opt.id, if (next) onChoice.value else offChoice.value)
+                                        },
+                                    )
+                                }
+                            } else if (opt.choices.size in 2..5 && opt.choices.all { it.name.ifBlank { it.value }.length <= 14 }) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = opt.name.ifBlank { opt.id },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                    ExpressiveSegmentedGroup(
+                                        options = opt.choices.map { choice ->
+                                            SegmentedOption(choice.value, choice.name.ifBlank { choice.value })
+                                        },
+                                        selected = opt.currentValue,
+                                        onSelect = { value ->
+                                            if (value != opt.currentValue) {
+                                                onDismiss()
+                                                onSelectSessionOption(opt.id, value)
+                                            }
+                                        },
+                                        height = 34.dp,
+                                    )
+                                }
+                            } else {
+                                var expanded by remember(opt.id, opt.choices) { mutableStateOf(false) }
+                                val chosen = opt.choices.firstOrNull { it.value == opt.currentValue }
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    Surface(
+                                        onClick = { expanded = true },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = cs.surfaceContainerHigh,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = opt.name.ifBlank { opt.id },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = cs.onSurfaceVariant,
+                                                )
+                                                Text(
+                                                    text = chosen?.name?.ifBlank { chosen.value } ?: opt.currentValue.ifBlank { "—" },
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = cs.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = cs.onSurfaceVariant)
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = expanded,
+                                        onDismissRequest = { expanded = false },
+                                        modifier = Modifier.heightIn(max = 320.dp),
+                                    ) {
+                                        opt.choices.forEach { choice ->
+                                            DropdownMenuItem(
+                                                text = { Text(choice.name.ifBlank { choice.value }) },
+                                                onClick = {
+                                                    expanded = false
+                                                    if (choice.value != opt.currentValue) {
+                                                        onDismiss()
+                                                        onSelectSessionOption(opt.id, choice.value)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1635,11 +1904,19 @@ fun ModelPickerSheet(
                 )
             }
 
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
-            ) {
+            if (families.isEmpty() && negotiatedParameters.isEmpty() && !showTopControlCard) {
+                Text(
+                    text = localized.getString(R.string.acp_no_options),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            } else if (families.isNotEmpty()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
+                ) {
                 if (supportsAgyRoleEditor && editingOrchestrator) {
                     item(key = "agy_orchestrator_role_editor") {
                         AgyOrchestratorConfigCard(
@@ -1868,36 +2145,39 @@ fun ModelPickerSheet(
                         }
                     }
                 }
+                }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = customModel,
-                    onValueChange = { customModel = it },
-                    placeholder = { Text(localized.getString(R.string.ai_custom_model_id)) },
-                    singleLine = true,
-                    shape = CircleShape,
-                    modifier = Modifier.weight(1f),
-                )
-                Button(
-                    enabled = if (isCodex) CodexModelChange.validModelId(customModel.trim()) else customModel.isNotBlank(),
-                    onClick = {
-                        val target = customModel.trim()
-                        val cmd = if (isCodex) {
-                            CodexModelChange(model = target, effort = reasoningEffort).command
-                        } else {
-                            "/model $target"
-                        }
-                        onDismiss()
-                        onSelectModelCommand(cmd, target)
-                    },
-                    shape = CircleShape,
+            if (!strictNegotiated) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(localized.getString(R.string.ai_apply), maxLines = 1, softWrap = false)
+                    OutlinedTextField(
+                        value = customModel,
+                        onValueChange = { customModel = it },
+                        placeholder = { Text(localized.getString(R.string.ai_custom_model_id)) },
+                        singleLine = true,
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        enabled = if (isCodex) CodexModelChange.validModelId(customModel.trim()) else customModel.isNotBlank(),
+                        onClick = {
+                            val target = customModel.trim()
+                            val cmd = if (isCodex) {
+                                CodexModelChange(model = target, effort = reasoningEffort).command
+                            } else {
+                                "/model $target"
+                            }
+                            onDismiss()
+                            onSelectModelCommand(cmd, target)
+                        },
+                        shape = CircleShape,
+                    ) {
+                        Text(localized.getString(R.string.ai_apply), maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }

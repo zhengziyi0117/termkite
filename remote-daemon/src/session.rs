@@ -6,6 +6,16 @@ use std::{collections::VecDeque, sync::Arc};
 
 const ROW_TEXT_BYTES: usize = 16_384;
 const MESSAGE_FRAME_BUDGET: usize = 3 * 1024 * 1024;
+const MAX_TITLE_CHARS: usize = 96;
+const MAX_DERIVED_TITLE_CHARS: usize = 48;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TitleSource {
+    Initial,
+    Explicit,
+    DerivedPrompt,
+    Protocol,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextDelta {
@@ -29,6 +39,8 @@ pub struct Session {
     pub cwd: String,
     pub harness: String,
     pub title: String,
+    default_title: String,
+    title_source: TitleSource,
     pub status: &'static str,
     pub questions: VecDeque<Value>,
     pub approvals: VecDeque<Value>,
@@ -57,8 +69,70 @@ fn truncate(s: &mut String, max: usize) {
         s.truncate(end);
     }
 }
+fn clean_title(raw: &str, max_chars: usize) -> Option<String> {
+    if max_chars == 0 {
+        return None;
+    }
+    let mut out = String::new();
+    let mut prev_ws = false;
+    for ch in raw.chars() {
+        if ch == '\u{200b}' {
+            continue;
+        }
+        if ch.is_control() || ch.is_whitespace() {
+            if !prev_ws && !out.is_empty() {
+                out.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            out.push(ch);
+            prev_ws = false;
+        }
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.chars().count() <= max_chars {
+        return Some(trimmed.to_owned());
+    }
+    let mut clipped: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+    clipped = clipped.trim_end().to_owned();
+    clipped.push('…');
+    Some(clipped)
+}
+fn derive_prompt_title(raw: &str) -> Option<String> {
+    if raw.contains("[Message]") && raw.contains("sender=") {
+        return None;
+    }
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('/')
+            || trimmed == "请查看以下附件文件："
+            || trimmed.starts_with("[图片]")
+            || trimmed.starts_with("[附件]")
+        {
+            continue;
+        }
+        let body = trimmed.trim_start_matches(['#', '>', '-', '*', ' ']);
+        if let Some(title) = clean_title(body, MAX_DERIVED_TITLE_CHARS) {
+            return Some(title);
+        }
+    }
+    None
+}
+fn initial_title_source(title: &str, harness: &str) -> TitleSource {
+    if title.trim().is_empty() || title.eq_ignore_ascii_case(harness) {
+        TitleSource::Initial
+    } else {
+        TitleSource::Explicit
+    }
+}
 impl Session {
     pub fn new(id: String, harness: &str, cwd: String, title: String) -> Self {
+        let title_source = initial_title_source(&title, harness);
+        let default_title = title.clone();
         Self {
             backend: None,
             id,
@@ -66,6 +140,8 @@ impl Session {
             cwd: cwd.clone(),
             harness: harness.into(),
             title,
+            default_title,
+            title_source,
             status: "starting",
             approvals: VecDeque::new(),
             questions: VecDeque::new(),
@@ -126,8 +202,18 @@ impl Session {
             self.seen.push_back((client.into(), None));
         }
     }
+    fn maybe_derive_title(&mut self, text: &str) {
+        if self.title_source != TitleSource::Initial {
+            return;
+        }
+        if let Some(title) = derive_prompt_title(text) {
+            self.title = title;
+            self.title_source = TitleSource::DerivedPrompt;
+        }
+    }
     pub fn begin(&mut self, text: &str, client: &str) {
         self.remember(client);
+        self.maybe_derive_title(text);
         self.plan_id = None;
         self.published_msg_id = None;
         self.role("user", text);
@@ -183,6 +269,16 @@ impl Session {
                     }
                 }
             }
+            Event::Title(raw) => {
+                let Some(clean) = clean_title(&raw, MAX_TITLE_CHARS) else {
+                    return Update::Noop;
+                };
+                if self.title == clean && self.title_source == TitleSource::Protocol {
+                    return Update::Noop;
+                }
+                self.title = clean;
+                self.title_source = TitleSource::Protocol;
+            }
             Event::Reset => {
                 self.questions.clear();
                 self.activities.clear();
@@ -191,6 +287,8 @@ impl Session {
                 self.omitted_messages = 0;
                 self.plan_id = None;
                 self.published_msg_id = None;
+                self.title = self.default_title.clone();
+                self.title_source = initial_title_source(&self.default_title, &self.harness);
                 self.status = "idle";
             }
             Event::Plan(mut text) => {
@@ -220,6 +318,8 @@ impl Session {
                     if let Some(s) = v["text"].as_str() {
                         if s.contains("[Message]") && s.contains("sender=") {
                             self.activities.apply_system_message(s);
+                        } else {
+                            self.maybe_derive_title(s);
                         }
                     }
                 }
@@ -604,5 +704,57 @@ mod tests {
 
         s.apply(Event::Reset);
         assert!(s.snapshot()["activities"].as_array().unwrap().is_empty());
+    }
+    #[test]
+    fn title_derives_from_first_prompt_prefers_protocol_and_resets() {
+        let mut s = Session::new("t".into(), "agy", "/fixture".into(), "agy".into());
+        assert_eq!(s.title, "agy");
+
+        // Attachment-only prefix lines are skipped; the user's real prompt line becomes fallback.
+        s.begin(
+            "请查看以下附件文件：\n[图片] /tmp/a.png\n# 排查 ACP 标题同步\n更多细节",
+            "",
+        );
+        assert_eq!(s.title, "排查 ACP 标题同步");
+        assert_eq!(s.snapshot()["session_title"], "排查 ACP 标题同步");
+        assert_eq!(s.item()["title"], "排查 ACP 标题同步");
+
+        // Subsequent prompts do not overwrite an already-derived title.
+        s.begin("第二条消息不应覆盖标题", "");
+        assert_eq!(s.title, "排查 ACP 标题同步");
+
+        // Authoritative protocol title overrides derived title and sanitizes control/ZWSP chars.
+        assert_eq!(
+            s.apply(Event::Title("修复\u{200b}  自动标题\n同步\t问题".into())),
+            Update::Snapshot("session_updated")
+        );
+        assert_eq!(s.title, "修复 自动标题 同步 问题");
+
+        // Duplicate protocol title is a no-op; empty/control-only title is ignored.
+        assert_eq!(
+            s.apply(Event::Title("修复 自动标题 同步 问题".into())),
+            Update::Noop
+        );
+        assert_eq!(s.apply(Event::Title(" \n\t\u{200b} ".into())), Update::Noop);
+        assert_eq!(s.title, "修复 自动标题 同步 问题");
+
+        // Reset clears old conversation title back to the default harness title.
+        s.apply(Event::Reset);
+        assert_eq!(s.title, "agy");
+        s.begin("新对话第一句", "");
+        assert_eq!(s.title, "新对话第一句");
+    }
+    #[test]
+    fn explicit_title_is_preserved_over_prompt_but_updated_by_protocol() {
+        let mut s = Session::new("t".into(), "codex", "/fixture".into(), "My Custom".into());
+        s.begin("hello world", "");
+        assert_eq!(s.title, "My Custom");
+        assert_eq!(
+            s.apply(Event::Title("协议汇总标题".into())),
+            Update::Snapshot("session_updated")
+        );
+        assert_eq!(s.title, "协议汇总标题");
+        s.apply(Event::Reset);
+        assert_eq!(s.title, "My Custom");
     }
 }

@@ -76,7 +76,7 @@ while True:
             ], "nextCursor": "second"})
         else:
             emit(id=mid, result={"sessions": [
-                {"sessionId": "recent", "cwd": os.getcwd(), "updatedAt": "2026-01-02T01:00:00Z"},
+                {"sessionId": "recent", "title": "Recent session title", "cwd": os.getcwd(), "updatedAt": "2026-01-02T01:00:00Z"},
             ], "nextCursor": "second"})
     elif method == "session/load":
         sid = params["sessionId"]
@@ -121,6 +121,11 @@ while True:
                 update(sid,"tool_call_update",toolCallId=str(i),status="completed")
             update(sid,"agent_message_chunk",content={"type":"text","text":"done"})
             emit(id=mid,result={"stopReason":"end_turn"})
+            continue
+        if scenario=="titles":
+            update(sid,"agent_message_chunk",content={"type":"text","text":"ok"})
+            emit(id=mid,result={"stopReason":"end_turn"})
+            update(sid,"session_info_update",title="Auto summarized title")
             continue
         emit(id="fs", method="fs/read_text_file", params={"sessionId": sid, "path": "/unused"})
         assert line()["error"]["code"] == -32601
