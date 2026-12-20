@@ -19,7 +19,7 @@ fn insert(h: &Hub, id: &str) {
     s.backend = Some(Arc::new(Dummy));
     s.status = "idle";
     i.sessions.insert(id.into(), s);
-    i.publish(id, "session_created");
+    i.publish_snapshot(id, "session_created");
 }
 #[test]
 fn filtered_replay_skips_other_targets_without_duplicate_head() {
@@ -120,4 +120,51 @@ fn reject_malformed_launch_before_spawning() {
         p[k] = v;
         assert!(h.handle("daemon/create_session", &p).is_err());
     }
+}
+#[test]
+fn text_delta_event_framing_and_failed_turn_recovery() {
+    let h = Hub::new().unwrap();
+    insert(&h, "one");
+    let (_, start) = h.attached(Some("one"), 0, Some(&h.instance));
+    assert_eq!(
+        h.handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"one","text":"hello"})
+        )
+        .unwrap()["accepted"],
+        true
+    );
+    h.receive("one", Event::Text("Hi ".into()));
+    h.receive("one", Event::Text("there".into()));
+    let (_, events) = h.batch(start, Some("one")).unwrap();
+    assert_eq!(events.len(), 4);
+    let e0: Value = serde_json::from_str(&events[0]).unwrap();
+    let e1: Value = serde_json::from_str(&events[1]).unwrap();
+    let e2: Value = serde_json::from_str(&events[2]).unwrap();
+    let e3: Value = serde_json::from_str(&events[3]).unwrap();
+    assert_eq!(e0["kind"], "session_created");
+    assert_eq!(e1["kind"], "turn_started");
+    assert_eq!(e2["kind"], "session_updated");
+    assert_eq!(e3["kind"], "text_delta");
+    assert_eq!(e3["delta"]["field"], "text");
+    assert_eq!(e3["delta"]["offset"], 3);
+    assert_eq!(e3["delta"]["chunk"], "there");
+
+    // Failed turn stays recoverable while backend is alive, unlike exited.
+    h.receive("one", Event::Failed);
+    assert_eq!(
+        h.handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"one","text":"retry"})
+        )
+        .unwrap()["accepted"],
+        true
+    );
+    h.receive("one", Event::Closed);
+    assert!(h
+        .handle(
+            "daemon/send_prompt",
+            &json!({"target_id":"one","text":"after-exit"})
+        )
+        .is_err());
 }

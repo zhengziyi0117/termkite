@@ -186,6 +186,7 @@ import io.github.zhengziyi0117.termkite.ui.components.ToolCallDetailSheet
 import io.github.zhengziyi0117.termkite.ui.components.TurnQuickJumpSheet
 import io.github.zhengziyi0117.termkite.ui.components.UserMessageAttachmentParser
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
+import io.github.zhengziyi0117.termkite.ui.components.isDelegatedActivityTool
 import io.github.zhengziyi0117.termkite.ui.components.looksLikeFilePath
 import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
 import io.github.zhengziyi0117.termkite.ui.components.formatTokenCount
@@ -1614,11 +1615,10 @@ private fun AiChatView(
             }
         }
 
-        // Live Subagents & Background Tasks Strip (only visible while >= 1 is running)
-        AnimatedVisibility(visible = runningActivities.isNotEmpty()) {
+        // Subagents & Background Tasks Strip (live while running, summary once finished)
+        AnimatedVisibility(visible = activities.isNotEmpty()) {
             ActiveBackgroundActivityStrip(
-                runningActivities = runningActivities,
-                totalCount = activities.size,
+                activities = activities,
                 onClick = { showActivitySheet = true },
             )
         }
@@ -3292,13 +3292,16 @@ private fun SingleToolRow(
     val hasFile = remember(tool.summary, baseCwd) { looksLikeFilePath(tool.summary) }
     val isError = tool.status.equals("error", ignoreCase = true)
     val isRunning = tool.status.equals("running", ignoreCase = true)
+    val isDelegatedActivity = remember(tool.name) { isDelegatedActivityTool(tool.name) }
     val (icon, tint) = toolVisualMeta(tool.name, hasFile, cs.primary, cs.onSurfaceVariant)
 
     Surface(
         shape = shape,
         color = when {
             isError -> cs.errorContainer.copy(alpha = 0.45f)
+            isRunning && isDelegatedActivity -> cs.tertiaryContainer.copy(alpha = 0.55f)
             isRunning -> cs.secondaryContainer.copy(alpha = 0.55f)
+            isDelegatedActivity -> cs.surfaceContainerHigh
             else -> cs.surfaceContainer
         },
         modifier = Modifier
@@ -3343,6 +3346,24 @@ private fun SingleToolRow(
                 )
             } else {
                 Spacer(Modifier.weight(1f))
+            }
+            if (isDelegatedActivity) {
+                val stText = when {
+                    isError -> localized.getString(R.string.ai_failed)
+                    isRunning -> localized.getString(R.string.ai_running)
+                    else -> localized.getString(R.string.ai_completed)
+                }
+                val stColor = when {
+                    isError -> cs.error
+                    isRunning -> cs.tertiary
+                    else -> cs.onSurfaceVariant
+                }
+                Text(
+                    text = stText,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = stColor,
+                )
             }
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,

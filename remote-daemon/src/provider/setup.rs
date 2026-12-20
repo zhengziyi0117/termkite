@@ -21,6 +21,9 @@ pub(super) fn connect(harness: &str, cwd: &Path, sink: Sink) -> Result<Acp, Stri
             cancelling: None,
             pending: VecDeque::new(),
             question: None,
+            tool_inputs: HashMap::new(),
+            tool_names: HashMap::new(),
+            tool_titles: HashMap::new(),
             closed: false,
         }),
     });
@@ -286,6 +289,9 @@ impl Acp {
         }
         st.sid = Some(id.into());
         st.options = Options::initial(&m);
+        st.tool_inputs.clear();
+        st.tool_names.clear();
+        st.tool_titles.clear();
         self.0.sink.emit(Event::Reset);
         let mut c = st.context();
         c["session_id"] = json!(id);

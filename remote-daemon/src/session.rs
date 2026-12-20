@@ -1,10 +1,26 @@
 //! A bounded view for one target; no provider commands or process IO here.
+use crate::activities::{track_tool_event, ActivityTracker};
 use crate::api::{Backend, Event};
 use serde_json::{json, Value};
 use std::{collections::VecDeque, sync::Arc};
 
 const ROW_TEXT_BYTES: usize = 16_384;
 const MESSAGE_FRAME_BUDGET: usize = 3 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextDelta {
+    pub msg_id: String,
+    pub field: &'static str,
+    pub offset: usize,
+    pub chunk: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Update {
+    Noop,
+    Snapshot(&'static str),
+    Delta(TextDelta),
+}
 
 pub struct Session {
     pub backend: Option<Arc<dyn Backend>>,
@@ -19,6 +35,8 @@ pub struct Session {
     pub controlling: bool,
     context: Value,
     plan_id: Option<String>,
+    published_msg_id: Option<String>,
+    activities: ActivityTracker,
     pub seen: VecDeque<(String, Option<bool>)>,
     omitted_messages: u64,
     messages: VecDeque<Value>,
@@ -55,10 +73,25 @@ impl Session {
             controlling: false,
             context: json!({"cwd":cwd}),
             plan_id: None,
+            published_msg_id: None,
+            activities: ActivityTracker::new(),
             messages: VecDeque::new(),
             next_message: 0,
             omitted_messages: 0,
         }
+    }
+    pub fn mark_snapshot_published(&mut self, kind: &str) {
+        self.published_msg_id = match kind {
+            "session_updated" => self
+                .messages
+                .back()
+                .filter(|m| m["role"] == "assistant")
+                .and_then(|m| m["id"].as_str())
+                .map(str::to_owned),
+            // Keep None on turn_started so the first non-empty token emits a full
+            // snapshot after send_input invalidates the previous cached snapshot.
+            _ => None,
+        };
     }
     fn role(&mut self, role: &str, content: &str) {
         self.next_message += 1;
@@ -96,6 +129,7 @@ impl Session {
     pub fn begin(&mut self, text: &str, client: &str) {
         self.remember(client);
         self.plan_id = None;
+        self.published_msg_id = None;
         self.role("user", text);
         self.role("assistant", "");
         self.status = "working";
@@ -118,9 +152,9 @@ impl Session {
             _ => "acp_daemon",
         };
         json!({"target_id":self.id,"source":source,"agent_kind":self.harness,"status":self.effective_status(),"session_title":self.title,
-         "messages":self.messages,"omitted_messages":self.omitted_messages,"pending_approval":self.approvals.front(),"pending_question":self.questions.front(),"context":self.context,"activities":[]})
+         "messages":self.messages,"omitted_messages":self.omitted_messages,"pending_approval":self.approvals.front(),"pending_question":self.questions.front(),"context":self.context,"activities":self.activities.snapshot_values()})
     }
-    pub fn apply(&mut self, event: Event) -> &'static str {
+    pub fn apply(&mut self, event: Event) -> Update {
         match event {
             Event::Question(v) => {
                 if v["request_id"].is_string()
@@ -151,10 +185,12 @@ impl Session {
             }
             Event::Reset => {
                 self.questions.clear();
+                self.activities.clear();
                 self.context = json!({"cwd":self.cwd});
                 self.messages.clear();
                 self.omitted_messages = 0;
                 self.plan_id = None;
+                self.published_msg_id = None;
                 self.status = "idle";
             }
             Event::Plan(mut text) => {
@@ -178,8 +214,16 @@ impl Session {
                     .as_str()
                     .filter(|v| matches!(*v, "assistant" | "user"))
                 else {
-                    return "session_updated";
+                    return Update::Snapshot("session_updated");
                 };
+                if role == "user" {
+                    if let Some(s) = v["text"].as_str() {
+                        if s.contains("[Message]") && s.contains("sender=") {
+                            self.activities.apply_system_message(s);
+                        }
+                    }
+                }
+                self.published_msg_id = None;
                 self.role(role, "");
                 let row = self.messages.back_mut().unwrap();
                 for k in ["text", "thinking"] {
@@ -208,10 +252,29 @@ impl Session {
                 }
             }
 
-            Event::Text(delta) | Event::Thought(delta) if delta.is_empty() => {}
-            Event::Text(delta) => self.append("text", &delta),
-            Event::Thought(delta) => self.append("thinking", &delta),
-            Event::Tool(tool) => {
+            Event::Text(delta) | Event::Thought(delta) if delta.is_empty() => return Update::Noop,
+            Event::Text(delta) => {
+                if let Some(td) = self.append_delta_if_eligible("text", &delta) {
+                    return Update::Delta(td);
+                }
+            }
+            Event::Thought(delta) => {
+                if let Some(td) = self.append_delta_if_eligible("thinking", &delta) {
+                    return Update::Delta(td);
+                }
+            }
+            Event::Tool { tool, activity } => {
+                if let Some(act) = activity {
+                    track_tool_event(
+                        &mut self.activities,
+                        &act.call_id,
+                        &act.name,
+                        &act.title,
+                        act.raw_input.as_ref(),
+                        &act.output_text,
+                        &act.status,
+                    );
+                }
                 if tool.to_string().len() > 8192 {
                     if let Some(m) = self.messages.back_mut() {
                         m["tools_truncated"] = Value::Bool(true);
@@ -262,6 +325,11 @@ impl Session {
                     }
                 }
             }
+            Event::ActivitySystemMessage(raw) => {
+                if !self.activities.apply_system_message(&raw) {
+                    return Update::Noop;
+                }
+            }
             Event::Approval(v) => {
                 if v["request_id"].as_str().is_some_and(|s| !s.is_empty())
                     && v["expires_at_ms"].as_u64().is_some()
@@ -282,23 +350,71 @@ impl Session {
             Event::Finished => {
                 self.status = "done";
                 self.approvals.clear();
-                return "turn_completed";
+                self.published_msg_id = None;
+                return Update::Snapshot("turn_completed");
             }
             Event::Closed => {
                 self.questions.clear();
                 self.status = "exited";
                 self.approvals.clear();
-                return "session_updated";
+                self.published_msg_id = None;
+                return Update::Snapshot("session_updated");
             }
             Event::Failed => {
                 self.questions.clear();
                 self.status = "error";
                 self.approvals.clear();
-                return "session_updated";
+                self.published_msg_id = None;
+                return Update::Snapshot("session_updated");
             }
         }
         self.enforce_frame_budget();
-        "session_updated"
+        Update::Snapshot("session_updated")
+    }
+    fn append_delta_if_eligible(&mut self, key: &'static str, delta: &str) -> Option<TextDelta> {
+        let trunc_key = if key == "text" {
+            "text_truncated"
+        } else {
+            "thinking_truncated"
+        };
+        let is_acp = self.is_acp();
+        let eligible = self.published_msg_id.as_deref().and_then(|pub_id| {
+            let row = self.messages.back()?;
+            if row["role"] != "assistant" || row["id"].as_str() != Some(pub_id) {
+                return None;
+            }
+            if self.plan_id.as_deref() == Some(pub_id)
+                || (is_acp && row["tools"].as_array().is_some_and(|t| !t.is_empty()))
+                || row[trunc_key] == true
+            {
+                return None;
+            }
+            let existing = row[key].as_str()?;
+            if existing.len().checked_add(delta.len())? > ROW_TEXT_BYTES {
+                return None;
+            }
+            Some((pub_id.to_owned(), existing.chars().count()))
+        });
+        let Some((msg_id, offset)) = eligible else {
+            self.append(key, delta);
+            return None;
+        };
+        let omitted_before = self.omitted_messages;
+        if let Some(row) = self.messages.back_mut() {
+            if let Value::String(s) = &mut row[key] {
+                s.push_str(delta);
+            }
+        }
+        self.enforce_frame_budget();
+        if self.omitted_messages != omitted_before {
+            return None;
+        }
+        Some(TextDelta {
+            msg_id,
+            field: key,
+            offset,
+            chunk: delta.to_owned(),
+        })
     }
     fn is_acp(&self) -> bool {
         self.harness != "claude" && self.harness != "codex"
@@ -391,5 +507,102 @@ mod tests {
         let v = s.snapshot();
         assert!(v["omitted_messages"].as_u64().unwrap() > 0);
         assert!(v.to_string().len() < crate::wire::MAX_RESPONSE);
+    }
+    #[test]
+    fn text_delta_emits_after_first_snapshot_with_scalar_offset_and_falls_back_on_splits() {
+        let mut s = Session::new("t".into(), "agy", "/fixture".into(), "t".into());
+        s.begin("hi", "");
+        s.mark_snapshot_published("turn_started");
+        // First token must publish a full snapshot (not delta) to seed cache after send_input.
+        assert_eq!(
+            s.apply(Event::Text("你好💡".into())),
+            Update::Snapshot("session_updated")
+        );
+        s.mark_snapshot_published("session_updated");
+        let msg_id = s.messages.back().unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Subsequent tokens emit Update::Delta with Unicode scalar offset (3 chars, not 8 bytes).
+        assert_eq!(
+            s.apply(Event::Text("世界".into())),
+            Update::Delta(TextDelta {
+                msg_id: msg_id.clone(),
+                field: "text",
+                offset: 3,
+                chunk: "世界".into(),
+            })
+        );
+        assert_eq!(
+            s.apply(Event::Thought("思".into())),
+            Update::Delta(TextDelta {
+                msg_id: msg_id.clone(),
+                field: "thinking",
+                offset: 0,
+                chunk: "思".into(),
+            })
+        );
+        assert_eq!(s.apply(Event::Text(String::new())), Update::Noop);
+
+        // Overflowing ROW_TEXT_BYTES falls back to full Snapshot.
+        assert_eq!(
+            s.apply(Event::Text("a".repeat(ROW_TEXT_BYTES))),
+            Update::Snapshot("session_updated")
+        );
+        s.mark_snapshot_published("session_updated");
+
+        // ACP tool card splits next prose into a new row -> Snapshot fallback.
+        assert_eq!(
+            s.apply(Event::tool(
+                json!({"id":"tc1","name":"Bash","status":"done"})
+            )),
+            Update::Snapshot("session_updated")
+        );
+        s.mark_snapshot_published("session_updated");
+        assert_eq!(
+            s.apply(Event::Text("after tool".into())),
+            Update::Snapshot("session_updated")
+        );
+    }
+    #[test]
+    fn activities_track_oversized_tools_system_messages_and_clear_on_reset() {
+        let mut s = Session::new("t".into(), "agy", "/fixture".into(), "t".into());
+        s.begin("go", "");
+        let huge_tool = json!({"id":"c1","name":"run_command","output_detail":"x".repeat(9000),"status":"done"});
+        let act = crate::activities::ActivityToolEvent {
+            call_id: "c1".into(),
+            name: "run_command".into(),
+            title: "dev".into(),
+            raw_input: Some(json!({"CommandLine":"npm run dev","IsDaemon":true})),
+            output_text: "Tool is running as a background task with task id: conv-1/task-9\nTask logs are available at: file:///tmp/t9.log".into(),
+            status: "done".into(),
+        };
+        assert_eq!(
+            s.apply(Event::Tool {
+                tool: huge_tool,
+                activity: Some(act)
+            }),
+            Update::Snapshot("session_updated")
+        );
+        let snap = s.snapshot();
+        assert_eq!(snap["activities"].as_array().unwrap().len(), 1);
+        assert_eq!(snap["activities"][0]["id"], "conv-1/task-9");
+        assert_eq!(snap["activities"][0]["status"], "running");
+
+        assert_eq!(
+            s.apply(Event::ActivitySystemMessage("plain non-system text".into())),
+            Update::Noop
+        );
+        assert_eq!(
+            s.apply(Event::ActivitySystemMessage(
+                "[Message] sender=conv-1/task-9 content=Task finished with result:\nOK".into()
+            )),
+            Update::Snapshot("session_updated")
+        );
+        assert_eq!(s.snapshot()["activities"][0]["status"], "done");
+
+        s.apply(Event::Reset);
+        assert!(s.snapshot()["activities"].as_array().unwrap().is_empty());
     }
 }

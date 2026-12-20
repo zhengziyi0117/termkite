@@ -235,7 +235,11 @@ impl Core {
                         Event::Failed
                     });
             }
-            "item/agentMessage/delta" | "item/reasoning/summaryTextDelta" if same_turn => {
+            "item/agentMessage/delta"
+            | "item/reasoning/summaryTextDelta"
+            | "item/reasoning/textDelta"
+                if same_turn =>
+            {
                 if let Some(delta) = p["delta"].as_str().filter(|s| !s.is_empty()) {
                     self.sink.emit(if method == "item/agentMessage/delta" {
                         Event::Text(delta.into())
@@ -290,8 +294,8 @@ impl Core {
                 }
             }
             "item/started" | "item/completed" if same_turn => {
-                if let Some(tool) = wire::tool(method, &p["item"]) {
-                    self.sink.emit(Event::Tool(tool));
+                if let Some((tool, activity)) = wire::tool(method, &p["item"]) {
+                    self.sink.emit(Event::Tool { tool, activity });
                 }
             }
             _ => {}

@@ -8,11 +8,14 @@ pub use history::list as list_history;
 use setup::connect;
 pub use setup::launch;
 pub(crate) mod wire;
+use crate::activities::{
+    clip_utf8_bytes, extract_content_text, fit_tool_wire, resolve_acp_tool_name, ActivityToolEvent,
+};
 use crate::api::{Backend, Event, Sink};
 use approval::{cancelled, Request};
 use serde_json::{json, Value};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex},
     thread,
@@ -21,6 +24,7 @@ use std::{
 use wire::Pipe;
 
 const MAX_PENDING: usize = 32;
+const MAX_TOOL_META: usize = 256;
 const HANDSHAKE: Duration = Duration::from_secs(12);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(10);
 type PendingCall = (u64, mpsc::SyncSender<Result<Value, String>>);
@@ -37,6 +41,9 @@ struct State {
     cancelling: Option<Instant>,
     pending: VecDeque<Request>,
     question: Option<question::Hint>,
+    tool_inputs: HashMap<String, Value>,
+    tool_names: HashMap<String, String>,
+    tool_titles: HashMap<String, String>,
     closed: bool,
 }
 struct Inner {
@@ -67,6 +74,38 @@ fn detail(v: &Value) -> String {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
         other => other.to_string(),
+    }
+}
+fn cap_insert<V>(map: &mut HashMap<String, V>, key: &str, value: V) {
+    if !map.contains_key(key) && map.len() >= MAX_TOOL_META {
+        if let Some(old) = map.keys().next().cloned() {
+            map.remove(&old);
+        }
+    }
+    map.insert(key.to_owned(), value);
+}
+fn is_generic_tool_name(name: &str) -> bool {
+    matches!(
+        name.trim().to_lowercase().as_str(),
+        "" | "tool" | "other" | "execute" | "think"
+    )
+}
+fn subagent_summary(raw_in: Option<&Value>) -> Option<String> {
+    let map = raw_in.and_then(Value::as_object)?;
+    let role = map.get("Role").and_then(Value::as_str)?.trim();
+    if role.is_empty() {
+        return None;
+    }
+    let role_one = role.lines().collect::<Vec<_>>().join(" ");
+    let tname = map
+        .get("TypeName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if tname.is_empty() {
+        Some(role_one)
+    } else {
+        Some(format!("{role_one} ({tname})"))
     }
 }
 
@@ -184,9 +223,16 @@ impl Inner {
                             }
                             self.sink.emit(Event::Context(ctx));
                         }
+                        Some("user_message_chunk") if u["content"]["type"] == "text" => {
+                            if let Some(s) = u["content"]["text"].as_str() {
+                                if s.contains("[Message]") && s.contains("sender=") {
+                                    self.sink.emit(Event::ActivitySystemMessage(s.into()));
+                                }
+                            }
+                        }
                         _ if self.active(&st, p) => {
                             self.question_update(&mut st, u);
-                            self.update(u);
+                            self.update(&mut st, u);
                         }
                         _ => {}
                     }
@@ -284,7 +330,7 @@ impl Inner {
         self.sink.emit(Event::Approval(dto));
         Ok(())
     }
-    fn update(&self, u: &Value) {
+    fn update(&self, st: &mut State, u: &Value) {
         let kind = u["sessionUpdate"].as_str().unwrap_or("");
         match kind {
             "agent_message_chunk" | "agent_thought_chunk" if u["content"]["type"] == "text" => {
@@ -318,34 +364,87 @@ impl Inner {
             }
             "tool_call" | "tool_call_update" => {
                 if let Some(id) = text_value(&u["toolCallId"], 1024) {
+                    let raw_in = u
+                        .get("rawInput")
+                        .filter(|v| !v.is_null() && **v != json!(false))
+                        .or_else(|| u.get("args"));
+                    if let Some(v) = raw_in.filter(|v| v.is_object()) {
+                        cap_insert(&mut st.tool_inputs, id, v.clone());
+                    }
+                    let raw_in_eff = raw_in.or_else(|| st.tool_inputs.get(id));
+                    let resolved = resolve_acp_tool_name(u, raw_in_eff);
+                    let prev_name = st.tool_names.get(id).cloned().unwrap_or_default();
+                    let effective_name =
+                        if !is_generic_tool_name(&prev_name) && is_generic_tool_name(&resolved) {
+                            prev_name
+                        } else {
+                            if !resolved.is_empty() {
+                                cap_insert(&mut st.tool_names, id, resolved.clone());
+                            }
+                            resolved
+                        };
+                    if let Some(t) = u["title"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        cap_insert(&mut st.tool_titles, id, t.to_owned());
+                    }
+                    let effective_title = st.tool_titles.get(id).cloned().unwrap_or_default();
+                    let summary = if effective_name.eq_ignore_ascii_case("invoke_subagent")
+                        && matches!(
+                            effective_title.to_lowercase().as_str(),
+                            "" | "invoke_subagent" | "subagent" | "other"
+                        ) {
+                        subagent_summary(raw_in_eff).unwrap_or_else(|| effective_title.clone())
+                    } else {
+                        effective_title.clone()
+                    };
+                    let raw_out = u.get("rawOutput").or_else(|| u.get("content"));
+                    let out_text = raw_out.map(extract_content_text).unwrap_or_default();
+
                     let mut out = json!({"id":id});
-                    if let Some(v) = u["name"]
-                        .as_str()
-                        .or_else(|| u["kind"].as_str())
-                        .or_else(|| u["title"].as_str())
-                    {
-                        out["name"] = json!(v);
+                    if !effective_name.is_empty() {
+                        out["name"] = json!(clip_utf8_bytes(&effective_name, 256));
                     }
-                    if let Some(v) = u["title"].as_str() {
-                        out["summary"] = json!(v);
+                    if !summary.is_empty() {
+                        out["summary"] = json!(clip_utf8_bytes(&summary, 256));
                     }
-                    if let Some(v) = u.get("rawInput").or_else(|| u.get("args")) {
-                        out["input_detail"] = json!(detail(v));
+                    if let Some(v) = raw_in {
+                        out["input_detail"] = json!(clip_utf8_bytes(&detail(v), 1500));
                     }
-                    if let Some(v) = u.get("rawOutput").or_else(|| u.get("content")) {
-                        out["output_detail"] = json!(detail(v));
+                    if let Some(v) = raw_out {
+                        let wire_out = if out_text.is_empty() {
+                            detail(v)
+                        } else {
+                            out_text.clone()
+                        };
+                        out["output_detail"] = json!(clip_utf8_bytes(&wire_out, 4096));
                     }
-                    if let Some(v) = u["status"].as_str() {
-                        out["status"] = json!(match v {
+                    let eff_status = if let Some(v) = u["status"].as_str() {
+                        match v {
                             "pending" | "in_progress" | "running" => "running",
                             "completed" | "done" => "done",
                             "failed" | "error" | "cancelled" => "error",
                             _ => "unknown",
-                        });
+                        }
                     } else if kind == "tool_call" {
-                        out["status"] = json!("running");
+                        "running"
+                    } else {
+                        ""
+                    };
+                    if !eff_status.is_empty() {
+                        out["status"] = json!(eff_status);
                     }
-                    self.sink.emit(Event::Tool(out));
+                    fit_tool_wire(&mut out);
+                    let activity = Some(ActivityToolEvent {
+                        call_id: id.to_owned(),
+                        name: effective_name,
+                        title: effective_title,
+                        raw_input: raw_in_eff.cloned(),
+                        output_text: out_text,
+                        status: eff_status.to_owned(),
+                    });
+                    self.sink.emit(Event::Tool {
+                        tool: out,
+                        activity,
+                    });
                 }
             }
             _ => {}

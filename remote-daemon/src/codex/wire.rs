@@ -1,4 +1,5 @@
 //! Limits and projections at the native Codex wire boundary.
+use crate::activities::{clip_utf8_bytes, extract_content_text, fit_tool_wire, ActivityToolEvent};
 use serde_json::{json, Value};
 /// Never make an unfamiliar grant look like an ordinary one-shot action. Preserve the complete
 /// accepted native request for in-app review; the socket frame and card already have size limits.
@@ -49,13 +50,26 @@ pub(super) fn review<'a>(method: &str, p: &'a Value) -> (&'static str, Option<&'
 pub(super) fn details(p: &Value) -> String {
     p.to_string()
 }
-pub(super) fn tool(method: &str, item: &Value) -> Option<Value> {
+pub(super) fn tool(method: &str, item: &Value) -> Option<(Value, Option<ActivityToolEvent>)> {
     let id = item["id"].as_str().filter(|s| !s.is_empty())?;
-    let name = match item["type"].as_str()? {
-        "commandExecution" => "Bash",
-        "fileChange" => "Edit",
-        "mcpToolCall" => "MCP",
-        "webSearch" => "Web",
+    let kind = item["type"].as_str()?;
+    let name = match kind {
+        "commandExecution" => "Bash".to_owned(),
+        "fileChange" => "Edit".to_owned(),
+        "mcpToolCall" => item["tool"]
+            .as_str()
+            .or_else(|| item["server"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("MCP")
+            .to_owned(),
+        "webSearch" => "Web".to_owned(),
+        "collabToolCall" => item["tool"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("collabToolCall")
+            .to_owned(),
         _ => return None,
     };
     let state = if method == "item/started" {
@@ -68,11 +82,47 @@ pub(super) fn tool(method: &str, item: &Value) -> Option<Value> {
     let summary = item["command"]
         .as_str()
         .or_else(|| item["query"].as_str())
-        .unwrap_or(name);
-    Some(
-        json!({"id":id,"name":name,"summary":summary.chars().take(256).collect::<String>(),
-        "input_detail":summary.chars().take(2048).collect::<String>(),"output_detail":item["aggregatedOutput"].as_str().unwrap_or("").chars().take(12000).collect::<String>(),"status":state}),
-    )
+        .or_else(|| item["prompt"].as_str())
+        .or_else(|| item["role"].as_str())
+        .unwrap_or(name.as_str());
+    let out_text = item
+        .get("aggregatedOutput")
+        .or_else(|| item.get("result"))
+        .or_else(|| item.get("error"))
+        .map(extract_content_text)
+        .unwrap_or_default();
+    let raw_input = match kind {
+        "commandExecution" => item["command"].as_str().map(|c| json!({"command": c})),
+        "mcpToolCall" => item.get("arguments").filter(|v| v.is_object()).cloned(),
+        "collabToolCall" => item
+            .get("arguments")
+            .filter(|v| v.is_object())
+            .cloned()
+            .or_else(|| item.is_object().then(|| item.clone())),
+        _ => None,
+    };
+    let title = clip_utf8_bytes(summary, 128);
+    let mut tool = json!({
+        "id": id,
+        "name": clip_utf8_bytes(&name, 256),
+        "summary": clip_utf8_bytes(summary, 256),
+        "input_detail": clip_utf8_bytes(summary, 1500),
+        "output_detail": clip_utf8_bytes(&out_text, 4096),
+        "status": state,
+    });
+    fit_tool_wire(&mut tool);
+    let activity =
+        matches!(kind, "commandExecution" | "collabToolCall" | "mcpToolCall").then(|| {
+            ActivityToolEvent {
+                call_id: id.to_owned(),
+                name,
+                title,
+                raw_input,
+                output_text: out_text,
+                status: state.to_owned(),
+            }
+        });
+    Some((tool, activity))
 }
 
 /// Native error messages may contain paths, credentials or prompt fragments. Keep the

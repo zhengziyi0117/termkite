@@ -63,33 +63,92 @@ import androidx.compose.ui.platform.LocalResources
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
+internal fun isDelegatedActivityTool(toolName: String): Boolean =
+    toolName.trim().lowercase() in DELEGATED_ACTIVITY_TOOLS
+
+private val DELEGATED_ACTIVITY_TOOLS = setOf(
+    "invoke_subagent",
+    "agent",
+    "task",
+    "dispatch_agent",
+    "spawn_agent",
+    "subagent",
+    "swarm",
+    "schedule",
+    "run_workflow",
+)
+
 /**
- * Compact live banner shown beneath the sticky header whenever >= 1 subagent or background task is running.
+ * Compact strip beneath the sticky header showing active or recently completed subagents and background tasks.
  */
 @Composable
 fun ActiveBackgroundActivityStrip(
-    runningActivities: List<BackgroundActivityDto>,
-    totalCount: Int,
+    activities: List<BackgroundActivityDto>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val localized = LocalResources.current
-    if (runningActivities.isEmpty()) return
+    if (activities.isEmpty()) return
     val cs = MaterialTheme.colorScheme
 
-    val subagentCount = runningActivities.count { it.kind == "subagent" || it.kind == "swarm" }
-    val taskCount = runningActivities.size - subagentCount
-    val headline = when {
-        subagentCount > 0 && taskCount > 0 -> localized.getString(R.string.ai_subagents_background_tasks_running, subagentCount, taskCount)
-        subagentCount > 1 -> localized.getString(R.string.ai_subagents_running, subagentCount)
-        subagentCount == 1 -> "Subagent · ${runningActivities.first().title}"
-        taskCount > 1 -> localized.getString(R.string.ai_background_tasks_running, taskCount)
-        else -> localized.getString(R.string.ai_background_task, runningActivities.first().title)
+    val runningActivities = remember(activities) { activities.filter { it.status == "running" } }
+    val isRunning = runningActivities.isNotEmpty()
+    val hasRunningSubagent = runningActivities.any { it.kind == "subagent" || it.kind == "swarm" }
+    val hasAnySubagent = activities.any { it.kind == "subagent" || it.kind == "swarm" }
+
+    val headline: String
+    val subtitleText: String?
+    val trailingBadge: String?
+    if (isRunning) {
+        val subagentCount = runningActivities.count { it.kind == "subagent" || it.kind == "swarm" }
+        val taskCount = runningActivities.size - subagentCount
+        headline = when {
+            subagentCount > 0 && taskCount > 0 -> localized.getString(R.string.ai_subagents_background_tasks_running, subagentCount, taskCount)
+            subagentCount > 1 -> localized.getString(R.string.ai_subagents_running, subagentCount)
+            subagentCount == 1 -> "Subagent · ${runningActivities.first().title}"
+            taskCount > 1 -> localized.getString(R.string.ai_background_tasks_running, taskCount)
+            else -> localized.getString(R.string.ai_background_task, runningActivities.first().title)
+        }
+        subtitleText = if (runningActivities.size == 1) {
+            runningActivities.first().subtitle.takeIf { it.isNotBlank() }
+        } else null
+        trailingBadge = if (activities.size > runningActivities.size) {
+            localized.getString(R.string.ai_total, activities.size)
+        } else null
+    } else if (activities.size == 1) {
+        val only = activities.first()
+        headline = if (only.kind == "subagent" || only.kind == "swarm") {
+            "Subagent · ${only.title.ifBlank { only.id }}"
+        } else {
+            localized.getString(R.string.ai_background_task, only.title.ifBlank { only.id })
+        }
+        subtitleText = null
+        trailingBadge = when (only.status) {
+            "error" -> localized.getString(R.string.ai_failed)
+            "killed" -> localized.getString(R.string.ai_stopped)
+            else -> localized.getString(R.string.ai_completed)
+        }
+    } else {
+        headline = localized.getString(R.string.ai_subagents_background_tasks)
+        subtitleText = null
+        trailingBadge = localized.getString(R.string.ai_activities, activities.size)
     }
+
+    val containerColor = when {
+        isRunning && hasRunningSubagent -> cs.tertiaryContainer.copy(alpha = 0.86f)
+        isRunning -> cs.secondaryContainer.copy(alpha = 0.78f)
+        else -> cs.surfaceContainerHigh
+    }
+    val contentColor = when {
+        isRunning && hasRunningSubagent -> cs.onTertiaryContainer
+        isRunning -> cs.onSecondaryContainer
+        else -> cs.onSurface
+    }
+    val singleStatusError = !isRunning && activities.size == 1 && activities.first().status == "error"
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = cs.secondaryContainer.copy(alpha = 0.78f),
+        color = containerColor,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 2.dp)
@@ -103,32 +162,55 @@ fun ActiveBackgroundActivityStrip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(14.dp),
-                strokeWidth = 2.dp,
-                color = cs.primary,
-            )
-            Text(
-                text = headline,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                color = cs.onSecondaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            if (isRunning) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = if (hasRunningSubagent) cs.tertiary else cs.primary,
+                )
+            } else {
+                Icon(
+                    imageVector = if (hasAnySubagent) Icons.Rounded.Hub else Icons.Rounded.Terminal,
+                    contentDescription = null,
+                    tint = if (hasAnySubagent) SemanticColors.Violet else cs.primary,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            Column(
                 modifier = Modifier.weight(1f),
-            )
-            if (totalCount > runningActivities.size) {
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
                 Text(
-                    text = localized.getString(R.string.ai_total, totalCount),
-                    fontFamily = FontFamily.Monospace,
+                    text = headline,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitleText != null) {
+                    Text(
+                        text = subtitleText,
+                        fontSize = 10.5.sp,
+                        color = contentColor.copy(alpha = 0.76f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (trailingBadge != null) {
+                Text(
+                    text = trailingBadge,
+                    fontFamily = if (isRunning) FontFamily.Monospace else FontFamily.Default,
                     fontSize = 10.5.sp,
-                    color = cs.onSecondaryContainer.copy(alpha = 0.75f),
+                    fontWeight = if (singleStatusError) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (singleStatusError) cs.error else contentColor.copy(alpha = 0.78f),
                 )
             }
             Icon(
                 Icons.Rounded.ChevronRight,
                 contentDescription = localized.getString(R.string.ai_view_background_tasks_and_subagents),
-                tint = cs.onSecondaryContainer.copy(alpha = 0.75f),
+                tint = contentColor.copy(alpha = 0.75f),
                 modifier = Modifier.size(16.dp),
             )
         }

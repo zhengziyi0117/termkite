@@ -1,11 +1,12 @@
 //! Native Claude Code stream-json; never routed through ACP, a PTY, or a hook.
 mod history;
 mod native;
+use crate::activities::{clip_utf8_bytes, extract_content_text, fit_tool_wire, ActivityToolEvent};
 use crate::api::{Backend, Event, Sink};
 use crate::provider::wire::{receive_object, Pipe};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
@@ -48,6 +49,7 @@ struct Turn {
     // Indices in the current API message for which partial content was already delivered.
     text: HashSet<u64>,
     thought: HashSet<u64>,
+    tool_meta: HashMap<String, (String, Option<Value>)>,
 }
 #[derive(Default)]
 struct Session {
@@ -108,16 +110,6 @@ fn display(v: &Value) -> String {
         Value::Null => String::new(),
         v => v.to_string(),
     }
-}
-fn clipped(text: &str, limit: usize) -> String {
-    if text.len() <= limit {
-        return text.into();
-    }
-    let mut end = limit;
-    while !text.is_char_boundary(end) {
-        end -= 1
-    }
-    format!("{}…", &text[..end])
 }
 
 // A dedicated child pipe supplies provenance for control requests (which need not have
@@ -189,9 +181,33 @@ fn render(t: &mut Turn, ev: &Value, mut emit: impl FnMut(Event)) {
                             if let (Some(id), Some(name)) =
                                 (symbol(&b["id"], 512), symbol(&b["name"], 256))
                             {
-                                emit(Event::Tool(
-                                    json!({"id":id,"name":name,"summary":name,"input_detail":clipped(&display(&b["input"]),2048),"status":"running"}),
-                                ));
+                                let raw_in = b.get("input").filter(|v| v.is_object()).cloned();
+                                if !t.tool_meta.contains_key(id) && t.tool_meta.len() >= 256 {
+                                    if let Some(old) = t.tool_meta.keys().next().cloned() {
+                                        t.tool_meta.remove(&old);
+                                    }
+                                }
+                                t.tool_meta
+                                    .insert(id.to_owned(), (name.to_owned(), raw_in.clone()));
+                                let mut tool = json!({
+                                    "id": id,
+                                    "name": name,
+                                    "summary": name,
+                                    "input_detail": clip_utf8_bytes(&display(&b["input"]), 1500),
+                                    "status": "running",
+                                });
+                                fit_tool_wire(&mut tool);
+                                emit(Event::Tool {
+                                    tool,
+                                    activity: Some(ActivityToolEvent {
+                                        call_id: id.to_owned(),
+                                        name: name.to_owned(),
+                                        title: name.to_owned(),
+                                        raw_input: raw_in,
+                                        output_text: String::new(),
+                                        status: "running".to_owned(),
+                                    }),
+                                });
                             }
                         }
                         _ => {}
@@ -209,9 +225,33 @@ fn render(t: &mut Turn, ev: &Value, mut emit: impl FnMut(Event)) {
                     .filter(|b| b["type"] == "tool_result")
                 {
                     if let Some(id) = symbol(&b["tool_use_id"], 512) {
-                        emit(Event::Tool(
-                            json!({"id":id,"output_detail":clipped(&display(&b["content"]),2048),"status":if b["is_error"]==true{"error"}else{"done"}}),
-                        ));
+                        let status = if b["is_error"] == true {
+                            "error"
+                        } else {
+                            "done"
+                        };
+                        let out_text = extract_content_text(&b["content"]);
+                        let wire_out = if out_text.is_empty() {
+                            display(&b["content"])
+                        } else {
+                            out_text.clone()
+                        };
+                        let mut tool = json!({
+                            "id": id,
+                            "output_detail": clip_utf8_bytes(&wire_out, 4096),
+                            "status": status,
+                        });
+                        fit_tool_wire(&mut tool);
+                        let activity =
+                            t.tool_meta.get(id).map(|(name, raw_in)| ActivityToolEvent {
+                                call_id: id.to_owned(),
+                                name: name.clone(),
+                                title: String::new(),
+                                raw_input: raw_in.clone(),
+                                output_text: out_text,
+                                status: status.to_owned(),
+                            });
+                        emit(Event::Tool { tool, activity });
                     }
                 }
             }

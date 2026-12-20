@@ -1,4 +1,5 @@
 //! Provider-to-host boundary: the host constructs the sink, never a remote client.
+use crate::activities::ActivityToolEvent;
 use crate::state::Hub;
 use serde_json::Value;
 use std::sync::Weak;
@@ -26,12 +27,25 @@ pub enum Event {
     Plan(String),
     Text(String),
     Thought(String),
-    Tool(Value),
+    Tool {
+        tool: Value,
+        activity: Option<ActivityToolEvent>,
+    },
+    ActivitySystemMessage(String),
     Finished,
     Failed,
     Closed,
     Approval(Value),
     Resolved(String),
+}
+impl Event {
+    #[cfg(test)]
+    pub fn tool(tool: Value) -> Self {
+        Self::Tool {
+            tool,
+            activity: None,
+        }
+    }
 }
 
 #[derive(Clone)]

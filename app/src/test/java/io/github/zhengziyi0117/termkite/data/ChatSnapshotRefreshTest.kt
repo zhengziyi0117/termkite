@@ -46,4 +46,10 @@ class ChatSnapshotRefreshTest {
         assertFalse(ChatSnapshotRefresh.accepts(nativeReset, nativeReset.targetId, 7, true, isResetSettled = false))
         assertTrue(ChatSnapshotRefresh.accepts(nativeReset, nativeReset.targetId, 7, true, isResetSettled = true))
     }
+
+    @Test
+    fun peekIntervalsAreResponsive() {
+        assertEquals(50L, ChatSnapshotRefresh.peekIntervalMs(working = true))
+        assertEquals(250L, ChatSnapshotRefresh.peekIntervalMs(working = false))
+    }
 }

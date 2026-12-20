@@ -26,7 +26,7 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 | 工作内容 | Android 入口 | Rust 入口 |
 | --- | --- | --- |
 | 连接、主机与密钥 | [SessionManager](../app/src/main/java/io/github/zhengziyi0117/termkite/data/SessionManager.kt)、[SecureStore](../app/src/main/java/io/github/zhengziyi0117/termkite/data/SecureStore.kt) | [ssh.rs](../core/src/ssh.rs)、[keygen.rs](../core/src/keygen.rs) |
-| 聊天、工具详情、模型与额度 | [AiScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/AiScreen.kt)、[AiChatSheets](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AiChatSheets.kt) | [探测](../core/src/daemon/probe.rs)、[部署与订阅](../core/src/daemon/mod.rs)、[协议](../core/src/daemon/protocol.rs)、[能力发现](../core/src/agent_meta.rs) |
+| 聊天、工具详情、模型与额度 | [AiScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/AiScreen.kt)、[AiChatSheets](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AiChatSheets.kt) | [探测](../core/src/daemon/probe.rs)、[部署与订阅](../core/src/daemon/mod.rs)、[增量缓存](../core/src/daemon/live_cache.rs)、[协议](../core/src/daemon/protocol.rs)、[能力发现](../core/src/agent_meta.rs) |
 | 文件浏览、聊天中的文件链接 | [SftpScreen](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/screens/SftpScreen.kt)、[Sora 编辑器](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/SoraCodeEditorView.kt) | [sftp.rs](../core/src/sftp.rs) |
 | 终端、快捷键栏、修饰键与链接识别 | [TermlibTerminalSurface](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/NativeTerminalView.kt)、[TerminalSessionHost](../app/src/main/java/io/github/zhengziyi0117/termkite/data/TerminalSessionHost.kt)、[ExtraKeysBar](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ExtraKeysBar.kt) | [ssh.rs](../core/src/ssh.rs) |
 | 审批与提问 | [审批卡片](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/ApprovalCard.kt)、[提问卡片](../app/src/main/java/io/github/zhengziyi0117/termkite/ui/components/AcpQuestionCard.kt) | [请求路由与过期处理](../remote-daemon/src/state.rs) |
@@ -39,8 +39,8 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 
 1. 新建和续接共用结构化请求，工具、权限模式、目录、续接 ID 与继续上次的标志分别传递。会话 ID 按原值处理，不拼成 CLI 命令。SSH 连接时只读探测远端平台及匹配包，已部署时用离线探测列出可用 CLI。普通 SSH 主机可独立使用终端与文件。AI 工作区不会读取 PTY、会话日志或终端菜单。
 2. [Android 部署端](../core/src/daemon/deployment.rs) 按 OS/CPU 从受信 APK 内选包。用户在 AI 工作区主动刷新时，经 SSH 传入二进制，[原子安装](../core/src/daemon/deploy.sh)前核对 SHA-256。旧 Python v7 的二进制、socket 和会话不会被修改。常驻服务只使用私有 Unix socket，通过 `--health` 核验实例与 wire 版本，不开 TCP 端口。
-3. [服务](../remote-daemon/src/state.rs) 通过 JSON-RPC 处理会话操作，按 `target_id` 路由到对应适配器。订阅按序号重放近期事件，Rust 合并面板与快照。Android 仅在前台读取当前对话的新版 [本地快照](../app/src/main/java/io/github/zhengziyi0117/termkite/data/ChatSnapshotRefresh.kt)，低频请求用于恢复缺失的状态。工具进度与 Agent 通过协议发来的思考片段各自更新。进程退出后内存快照消失。
-4. [公共会话](../remote-daemon/src/session.rs) 统一消息、工具、用量、提问和审批数据。各适配器分别处理 [ACP](../remote-daemon/src/provider.rs)、[Codex](../remote-daemon/src/codex.rs) 和 [Claude](../remote-daemon/src/claude.rs)。自动续接必须限定在指定目录，禁止跨项目猜测。打开项目终端会新建 SSH 标签页。
+3. [服务](../remote-daemon/src/state.rs) 通过 JSON-RPC 处理会话操作，按 `target_id` 路由到对应适配器。订阅按序号重放近期事件，流式正文与思考增量可走轻量 `text_delta` 并由 Rust 在 [live_cache.rs](../core/src/daemon/live_cache.rs) 原地合并面板与快照（分段、工具切换或淘汰时自动回退整份快照）。Android 仅在前台读取当前对话的新版 [本地快照](../app/src/main/java/io/github/zhengziyi0117/termkite/data/ChatSnapshotRefresh.kt)，低频请求用于恢复缺失的状态。工具进度与 Agent 通过协议发来的思考片段各自更新。进程退出后内存快照消失。
+4. [公共会话](../remote-daemon/src/session.rs) 统一消息、工具、用量、提问和审批数据，并通过 [后台活动追踪](../remote-daemon/src/activities/mod.rs) 从协议工具事件与系统通知提取 subagent / swarm / workflow / 定时任务与后台命令写入 `activities`。各适配器分别处理 [ACP](../remote-daemon/src/provider.rs)、[Codex](../remote-daemon/src/codex.rs) 和 [Claude](../remote-daemon/src/claude.rs)。自动续接必须限定在指定目录，禁止跨项目猜测。打开项目终端会新建 SSH 标签页。
 5. 审批只接受当前请求的一次性 ID。并发工具请求按顺序呈现，提交前原子认领，10 分钟后拒绝或取消。ACP 只选明确匹配的 `allow_once` 或 `reject_once`。未知、重复或永久选项不能替代单次选择。Codex 权限配置请求暂时返回空授权，命令和文件变更走单次审批。
 
 ### 当前开发版的通用 ACP

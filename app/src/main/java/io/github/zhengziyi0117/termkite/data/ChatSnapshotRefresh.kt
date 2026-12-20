@@ -4,7 +4,7 @@ import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
 
 internal object ChatSnapshotRefresh {
     // New revisions only, from the existing SSH subscription cache. No network I/O.
-    fun peekIntervalMs(working: Boolean): Long = if (working) 100L else 300L
+    fun peekIntervalMs(working: Boolean): Long = if (working) 50L else 250L
     const val RECOVERY_INTERVAL_MS = 1_500L
 
     fun accepts(

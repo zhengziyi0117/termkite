@@ -1,4 +1,5 @@
 pub mod deployment;
+mod live_cache;
 pub mod probe;
 use deployment::RemoteDaemon;
 pub mod protocol;
@@ -261,6 +262,12 @@ fn apply_subscription_line(
                     .as_ref()
                     .is_some_and(|s| s.target_id != f.target_id)
                 || f.item.as_ref().is_some_and(|i| i.id != f.target_id)
+                || f.delta.as_ref().is_some_and(|d| {
+                    f.kind != "text_delta"
+                        || f.snapshot.is_some()
+                        || d.msg_id.is_empty()
+                        || !matches!(d.field.as_str(), "text" | "thinking")
+                })
             {
                 return false;
             }
@@ -567,5 +574,41 @@ mod tests {
         assert!(health("{}").is_err());
         assert!(health(r#"{"result":{"version":1,"implementation":"termkite-rust-preview","instance_id":"0000000000000000000000000000000a"}}"#).is_ok());
         assert!(!valid_instance("'; echo not-allowed; '"));
+    }
+
+    #[test]
+    fn subscription_applies_valid_text_delta_and_rejects_malformed_frames() {
+        let cache = Mutex::new(DaemonLiveCache::default());
+        let mut partial = Vec::new();
+        let mut attached = false;
+        let stream = [
+            "{\"type\":\"attached\",\"latest_seq\":0,\"version\":1,\"instance_id\":\"0123456789abcdef0123456789abcdef\",\"reset_required\":false}\n",
+            "{\"type\":\"event\",\"kind\":\"session_update\",\"seq\":1,\"target_id\":\"agy\",\"snapshot\":{\"target_id\":\"agy\",\"messages\":[{\"id\":\"m1\",\"role\":\"assistant\",\"text\":\"你好💡\"}]}}\n",
+            "{\"type\":\"event\",\"kind\":\"text_delta\",\"seq\":2,\"target_id\":\"agy\",\"delta\":{\"msg_id\":\"m1\",\"field\":\"text\",\"offset\":3,\"chunk\":\"世界\"}}\n",
+        ]
+        .concat();
+        assert!(apply_subscription_bytes(
+            &cache,
+            &mut attached,
+            &mut partial,
+            stream.as_bytes()
+        ));
+        assert_eq!(
+            cache
+                .lock()
+                .fresh_snapshot("agy", Duration::from_secs(1))
+                .unwrap()
+                .messages[0]
+                .text,
+            "你好💡世界"
+        );
+        for bad in [
+            r#"{"type":"event","kind":"session_update","seq":3,"target_id":"agy","delta":{"msg_id":"m1","field":"text","offset":5,"chunk":"x"}}"#,
+            r#"{"type":"event","kind":"text_delta","seq":3,"target_id":"agy","snapshot":{"target_id":"agy"},"delta":{"msg_id":"m1","field":"text","offset":5,"chunk":"x"}}"#,
+            r#"{"type":"event","kind":"text_delta","seq":3,"target_id":"agy","delta":{"msg_id":"","field":"text","offset":5,"chunk":"x"}}"#,
+            r#"{"type":"event","kind":"text_delta","seq":3,"target_id":"agy","delta":{"msg_id":"m1","field":"summary","offset":5,"chunk":"x"}}"#,
+        ] {
+            assert!(!apply_subscription_line(&cache, &mut attached, bad), "{bad}");
+        }
     }
 }

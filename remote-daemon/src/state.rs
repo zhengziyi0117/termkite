@@ -1,6 +1,6 @@
 use crate::{
     api::{Event, Sink},
-    session::{now_ms, Session},
+    session::{now_ms, Session, TextDelta, Update},
 };
 use serde_json::{json, Value};
 use std::{
@@ -39,14 +39,7 @@ impl Drop for LaunchGuard<'_> {
     }
 }
 impl Inner {
-    fn publish(&mut self, id: &str, kind: &str) {
-        self.seq += 1;
-        let mut v = json!({"type":"event","kind":kind,"seq":self.seq,"target_id":id});
-        if let Some(s) = self.sessions.get(id) {
-            v["item"] = s.item();
-            v["snapshot"] = s.snapshot();
-        }
-        let line: Arc<str> = v.to_string().into();
+    fn push_frame(&mut self, id: &str, line: Arc<str>) {
         self.bytes += line.len();
         self.ring.push_back((self.seq, id.to_owned(), line));
         while self.ring.len() > 256 || self.bytes > 8 * 1024 * 1024 {
@@ -54,6 +47,34 @@ impl Inner {
                 self.bytes -= e.2.len();
             }
         }
+    }
+    fn publish_snapshot(&mut self, id: &str, kind: &str) {
+        self.seq += 1;
+        let mut v = json!({"type":"event","kind":kind,"seq":self.seq,"target_id":id});
+        if let Some(s) = self.sessions.get_mut(id) {
+            s.mark_snapshot_published(kind);
+            v["item"] = s.item();
+            v["snapshot"] = s.snapshot();
+        }
+        let line: Arc<str> = v.to_string().into();
+        self.push_frame(id, line);
+    }
+    fn publish_delta(&mut self, id: &str, delta: &TextDelta) {
+        self.seq += 1;
+        let v = json!({
+            "type": "event",
+            "kind": "text_delta",
+            "seq": self.seq,
+            "target_id": id,
+            "delta": {
+                "msg_id": delta.msg_id,
+                "field": delta.field,
+                "offset": delta.offset,
+                "chunk": delta.chunk,
+            }
+        });
+        let line: Arc<str> = v.to_string().into();
+        self.push_frame(id, line);
     }
     fn items(&self, target: Option<&str>) -> Vec<Value> {
         let mut items: Vec<_> = self
@@ -110,9 +131,13 @@ impl Hub {
     pub fn receive(&self, id: &str, event: Event) {
         let mut i = self.inner.lock().unwrap();
         if let Some(s) = i.sessions.get_mut(id) {
-            let kind = s.apply(event);
+            let update = s.apply(event);
             if s.backend.is_some() {
-                i.publish(id, kind);
+                match update {
+                    Update::Noop => return,
+                    Update::Snapshot(kind) => i.publish_snapshot(id, kind),
+                    Update::Delta(delta) => i.publish_delta(id, &delta),
+                }
                 self.changed.notify_all();
             }
         }
@@ -298,7 +323,7 @@ impl Hub {
                 }
                 let mut item = s.item();
                 item["target_id"] = json!(id);
-                i.publish(&id, "session_created");
+                i.publish_snapshot(&id, "session_created");
                 self.changed.notify_all();
                 Ok(item)
             }
@@ -360,7 +385,7 @@ impl Hub {
                 let Some(s) = i.sessions.remove(id) else {
                     return Ok(json!({"closed":false}));
                 };
-                i.publish(id, "session_closed");
+                i.publish_snapshot(id, "session_closed");
                 self.changed.notify_all();
                 drop(i);
                 if let Some(b) = s.backend {
@@ -388,7 +413,7 @@ impl Hub {
                             return match delivered {Some(true)=>Ok(json!({"accepted":true,"deduplicated":true})),_=>Err("previous submission pending or unconfirmed; inspect this session before retrying".into())};
                         }
                         if s.controlling
-                            || !matches!(s.status, "idle" | "done")
+                            || !matches!(s.status, "idle" | "done" | "error")
                             || !s.approvals.is_empty()
                             || !s.questions.is_empty()
                         {
@@ -427,7 +452,7 @@ impl Hub {
                             );
                         }
                         s.begin(text, client);
-                        i.publish(id, "turn_started");
+                        i.publish_snapshot(id, "turn_started");
                         self.changed.notify_all();
                         drop(i);
                         let sent = b.prompt(text);
