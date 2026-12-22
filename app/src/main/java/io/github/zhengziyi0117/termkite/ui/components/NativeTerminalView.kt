@@ -95,6 +95,7 @@ fun TermlibTerminalSurface(
     onHyperlinkClick: (String) -> Unit,
     onPasteRequest: () -> Unit,
     onSendRawBytes: (ByteArray) -> Unit,
+    onClearDirectImeComposingAvailable: (() -> Unit) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -133,6 +134,7 @@ fun TermlibTerminalSurface(
     val currentOnPasteRequest by rememberUpdatedState(onPasteRequest)
     val currentOnSelectionControllerAvailable by rememberUpdatedState(onSelectionControllerAvailable)
     val currentOnComposeControllerAvailable by rememberUpdatedState(onComposeControllerAvailable)
+    val currentOnClearDirectImeComposingAvailable by rememberUpdatedState(onClearDirectImeComposingAvailable)
 
     val composeBuffer = remember(emulator) { TerminalComposeBuffer() }
     var selectionController by remember(emulator) { mutableStateOf<SelectionController?>(null) }
@@ -188,6 +190,11 @@ fun TermlibTerminalSurface(
 
     LaunchedEffect(composeController) {
         currentOnComposeControllerAvailable(composeController)
+    }
+
+    LaunchedEffect(imeInputView) {
+        val view = imeInputView ?: return@LaunchedEffect
+        currentOnClearDirectImeComposingAvailable { view.clearDirectComposing() }
     }
 
     LaunchedEffect(composeBuffer.isActive, imeInputView) {

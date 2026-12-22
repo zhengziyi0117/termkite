@@ -176,6 +176,7 @@ fun TerminalScreen(
     val modifierState = remember(activeSession.sessionId) { TerminalModifierState() }
     var selectionController by remember(activeSession.sessionId) { mutableStateOf<SelectionController?>(null) }
     var composeController by remember(activeSession.sessionId) { mutableStateOf<ComposeController?>(null) }
+    var clearDirectImeComposing by remember(activeSession.sessionId) { mutableStateOf<(() -> Unit)?>(null) }
     val focusRequester = remember { FocusRequester() }
 
     var wantSoftKeyboard by remember { mutableStateOf(false) }
@@ -494,6 +495,7 @@ fun TerminalScreen(
                 onSendRawBytes = { bytes ->
                     sessionManager.sendTerminalRawInput(activeSession.sessionId, bytes)
                 },
+                onClearDirectImeComposingAvailable = { clearDirectImeComposing = it },
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -554,6 +556,7 @@ fun TerminalScreen(
                 sessionManager.sendTerminalRawInput(activeSession.sessionId, bytes)
             },
             onOpenShortcutEditor = { showShortcutEditor = true },
+            onBeforeDirectKeySent = { clearDirectImeComposing?.invoke() },
         )
     }
 

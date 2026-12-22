@@ -435,4 +435,124 @@ class TerminalImeSessionTest {
         )
         assertEquals("", session.activeComposingText)
     }
+
+    @Test
+    fun directComposingEmitsIncrementalDiffsWithoutDuplicateCommitOrFinish() {
+        val session = TerminalImeSession(directComposing = true)
+
+        assertEquals(
+            listOf(TerminalImeEffect.SendText("l")),
+            session.onSetComposingText("l", hasShortcutModifiers = false),
+        )
+        assertEquals(
+            listOf(TerminalImeEffect.SendText("s")),
+            session.onSetComposingText("ls", hasShortcutModifiers = false),
+        )
+        // Committing the identical text emits nothing; appending a space emits only the space.
+        assertTrue(session.onCommitText("ls", hasShortcutModifiers = false).isEmpty())
+        assertEquals("", session.activeComposingText)
+
+        assertEquals(
+            listOf(TerminalImeEffect.SendText("g")),
+            session.onSetComposingText("g", hasShortcutModifiers = false),
+        )
+        assertEquals(
+            listOf(TerminalImeEffect.SendText("it")),
+            session.onSetComposingText("git", hasShortcutModifiers = false),
+        )
+        assertEquals(
+            listOf(TerminalImeEffect.SendText(" ")),
+            session.onCommitText("git ", hasShortcutModifiers = false),
+        )
+
+        // finishComposingText emits nothing extra because text is already synced.
+        assertEquals(
+            listOf(TerminalImeEffect.SendText("q")),
+            session.onSetComposingText("q", hasShortcutModifiers = false),
+        )
+        assertTrue(session.onFinishComposingText(hasShortcutModifiers = false).isEmpty())
+    }
+
+    @Test
+    fun directComposingHandlesPinyinReplacementEmojiSurrogatesAndContinuousDelete() {
+        val session = TerminalImeSession(directComposing = true)
+
+        // Pinyin composing replaced by Chinese candidate emits exact backspaces + Chinese text.
+        assertEquals(
+            listOf(TerminalImeEffect.SendText("ni'hao")),
+            session.onSetComposingText("ni'hao", hasShortcutModifiers = false),
+        )
+        assertEquals(
+            listOf(TerminalImeEffect.SendBackspaces(6), TerminalImeEffect.SendText("你好")),
+            session.onCommitText("你好", hasShortcutModifiers = false),
+        )
+
+        // Emoji sharing the same UTF-16 high surrogate diffs on whole code points, never half a pair.
+        assertEquals(
+            listOf(TerminalImeEffect.SendText("a\uD83D\uDE00")),
+            session.onSetComposingText("a\uD83D\uDE00", hasShortcutModifiers = false),
+        )
+        assertEquals(
+            listOf(TerminalImeEffect.SendBackspaces(1), TerminalImeEffect.SendText("\uD83D\uDE01")),
+            session.onSetComposingText("a\uD83D\uDE01", hasShortcutModifiers = false),
+        )
+        assertEquals(
+            listOf(TerminalImeEffect.SendBackspaces(1)),
+            session.onDeleteSurrounding(1, 0, inCodePoints = true),
+        )
+        assertEquals("a", session.activeComposingText)
+
+        // Deleting across the composing boundary into the virtual anchor emits every backspace cleanly.
+        assertEquals(
+            listOf(TerminalImeEffect.SendBackspaces(2)),
+            session.onDeleteSurrounding(2, 0, inCodePoints = false),
+        )
+        assertEquals("", session.activeComposingText)
+        assertEquals(TerminalImeSession.INITIAL_ANCHOR_LENGTH - 1, session.selectionEnd)
+
+        // Continued hold-to-repeat delete shrinks monotonically.
+        repeat(10) { idx ->
+            assertEquals(
+                listOf(TerminalImeEffect.SendBackspaces(1)),
+                session.onDeleteSurrounding(1, 0, inCodePoints = false),
+            )
+            assertEquals(TerminalImeSession.INITIAL_ANCHOR_LENGTH - 2 - idx, session.selectionEnd)
+        }
+    }
+
+    @Test
+    fun directComposingEnterAndClearDirectComposingDoNotDuplicateOrEraseSentText() {
+        val session = TerminalImeSession(directComposing = true)
+        assertEquals(
+            listOf(TerminalImeEffect.SendText("pwd")),
+            session.onSetComposingText("pwd", hasShortcutModifiers = false),
+        )
+
+        // Enter does not re-emit already-synced composing text and suppresses late commitText replay.
+        assertEquals(
+            listOf(TerminalImeEffect.ForwardRawKey),
+            session.onKeyEvent(
+                action = TerminalImeSession.ACTION_DOWN,
+                keyCode = TerminalImeSession.KEYCODE_ENTER,
+                repeatCount = 0,
+                characters = null,
+                isModifierKey = false,
+                hasShortcutModifiers = false,
+            ),
+        )
+        assertTrue(session.onCommitText("pwd", hasShortcutModifiers = false).isEmpty())
+
+        // External ExtraKeysBar Tab clears residual composing without emitting backspaces.
+        assertEquals(
+            listOf(TerminalImeEffect.SendText("cd")),
+            session.onSetComposingText("cd", hasShortcutModifiers = false),
+        )
+        assertTrue(session.clearDirectComposing())
+        assertEquals("", session.activeComposingText)
+        assertEquals(-1, session.composingStart)
+        assertEquals(
+            listOf(TerminalImeEffect.SendText(" /tmp")),
+            session.onCommitText(" /tmp", hasShortcutModifiers = false),
+        )
+    }
 }

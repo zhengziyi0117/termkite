@@ -34,7 +34,7 @@ class TerminalImeInputView(
 ) : View(context) {
     private val inputMethodManager =
         context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-    private val session = TerminalImeSession()
+    private val session = TerminalImeSession(directComposing = true)
 
     private var composeModeActive: Boolean = false
     private var imeAllowed: Boolean = true
@@ -59,6 +59,7 @@ class TerminalImeInputView(
         set(value) {
             if (composeModeActive == value) return
             composeModeActive = value
+            session.directComposing = !value
             if (!value) {
                 shortcutInputMode = ImeShortcutInputMode.DISABLED
             }
@@ -179,6 +180,12 @@ class TerminalImeInputView(
         activeConnection?.syncEditableToSession(notifyIme = true)
     }
 
+    fun clearDirectComposing() {
+        if (session.clearDirectComposing()) {
+            activeConnection?.syncEditableToSession(notifyIme = true)
+        }
+    }
+
     fun handleRawKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_UP) {
             return isHandledSpecialKey(event.keyCode)
@@ -212,13 +219,14 @@ class TerminalImeInputView(
             EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_ACTION_NONE
 
-        val useComposeInputType = composeModeActive && shortcutInputMode != ImeShortcutInputMode.TYPE_NULL
-        outAttrs.inputType = if (useComposeInputType) {
-            InputType.TYPE_CLASS_TEXT
-        } else {
-            InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
-                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        // Avoid TYPE_TEXT_VARIATION_VISIBLE_PASSWORD: Xiaomi XiaoAi and some vendor IMEs switch
+        // into a restricted password mode that aborts hold-to-repeat Backspace after 1 character.
+        // Direct terminal typing stays immediate because TerminalImeSession(directComposing = true)
+        // incrementally diffs composing updates directly to the PTY.
+        outAttrs.inputType = when {
+            shortcutInputMode == ImeShortcutInputMode.TYPE_NULL -> InputType.TYPE_NULL
+            composeModeActive -> InputType.TYPE_CLASS_TEXT
+            else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
         if (shortcutInputMode == ImeShortcutInputMode.FORCE_ASCII) {
             outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_FORCE_ASCII

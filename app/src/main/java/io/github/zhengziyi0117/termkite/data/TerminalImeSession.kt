@@ -17,10 +17,18 @@ sealed interface TerminalImeEffect {
  * Backspace works continuously across IMEs using `deleteSurroundingText`, `sendKeyEvent`,
  * `replaceText`, `setSelection` + `commitText("")`, or `setComposingRegion` + `setComposingText("")`.
  * Anchor spaces are strictly virtual and are never emitted to the PTY.
+ *
+ * When [directComposing] is enabled (default terminal input without `VISIBLE_PASSWORD`),
+ * composing text is incrementally synced to the PTY via code-point diffs so interactive terminal
+ * apps (`vim`, `less`, `htop`, shell `Tab` completion) receive keystrokes immediately while
+ * non-password `TYPE_CLASS_TEXT` keeps hold-to-repeat Backspace working on XiaoAi and other IMEs.
  */
-class TerminalImeSession {
+class TerminalImeSession(
+    var directComposing: Boolean = false,
+) {
     private var anchorLength: Int = INITIAL_ANCHOR_LENGTH
     private var composingText: String = ""
+    private var sentComposingText: String = ""
     private var anchorComposingStart: Int = -1
     private var anchorComposingEnd: Int = -1
     private var selectionStartIndex: Int = INITIAL_ANCHOR_LENGTH
@@ -70,10 +78,29 @@ class TerminalImeSession {
     fun reset() {
         anchorLength = INITIAL_ANCHOR_LENGTH
         composingText = ""
+        sentComposingText = ""
         clearAnchorComposing()
         collapseSelectionToEnd()
         shortcutSubmittedText = null
         postEnterFlushedText = null
+    }
+
+    /**
+     * Clears any already-emitted composing state in [directComposing] mode (for example when the
+     * user taps an ExtraKeysBar button like Tab/Esc/Enter) without erasing characters already sent
+     * to the PTY or resetting the virtual anchor runway.
+     */
+    fun clearDirectComposing(): Boolean {
+        if (!directComposing || (composingText.isEmpty() && composingAnchorCount == 0)) {
+            return false
+        }
+        composingText = ""
+        sentComposingText = ""
+        clearAnchorComposing()
+        collapseSelectionToEnd()
+        shortcutSubmittedText = null
+        postEnterFlushedText = null
+        return true
     }
 
     fun onSetSelection(start: Int, end: Int) {
@@ -103,8 +130,15 @@ class TerminalImeSession {
                 return emptyList()
             }
             val flushed = composingText
+            val alreadySent = sentComposingText
             composingText = ""
+            sentComposingText = ""
             collapseSelectionToEnd()
+            if (directComposing) {
+                val effects = mutableListOf<TerminalImeEffect>()
+                appendCodePointDiff(alreadySent, flushed, effects)
+                return effects
+            }
             return if (hasShortcutModifiers) {
                 listOf(
                     TerminalImeEffect.CommitShortcut(flushed),
@@ -132,6 +166,7 @@ class TerminalImeSession {
             if (text.isNotEmpty() && text == pendingPostEnter) {
                 postEnterFlushedText = null
                 composingText = ""
+                sentComposingText = ""
                 clearAnchorComposing()
                 collapseSelectionToEnd()
                 return emptyList()
@@ -151,20 +186,41 @@ class TerminalImeSession {
         val effectiveText = if (preservedAnchor > 0) text.substring(preservedAnchor) else text
 
         val effects = mutableListOf<TerminalImeEffect>()
-        if (netDeletedAnchor > 0) {
-            effects += TerminalImeEffect.SendBackspaces(netDeletedAnchor)
-            consumeAnchor(netDeletedAnchor)
-        }
-
         if (hasShortcutModifiers && effectiveText.isNotEmpty()) {
+            if (netDeletedAnchor > 0) {
+                effects += TerminalImeEffect.SendBackspaces(netDeletedAnchor)
+                consumeAnchor(netDeletedAnchor)
+            }
             shortcutSubmittedText = effectiveText
             composingText = ""
+            sentComposingText = ""
             collapseSelectionToEnd()
             effects += TerminalImeEffect.CommitShortcut(effectiveText)
             effects += TerminalImeEffect.FinishShortcutInput(restartInput = true)
             return effects
         }
 
+        if (directComposing) {
+            if (netDeletedAnchor > 0) {
+                val sentBackspaces = sentComposingText.codePointCount(0, sentComposingText.length)
+                effects += TerminalImeEffect.SendBackspaces(sentBackspaces + netDeletedAnchor)
+                consumeAnchor(netDeletedAnchor)
+                if (effectiveText.isNotEmpty()) {
+                    effects += TerminalImeEffect.SendText(effectiveText)
+                }
+            } else {
+                appendCodePointDiff(sentComposingText, effectiveText, effects)
+            }
+            composingText = effectiveText
+            sentComposingText = effectiveText
+            collapseSelectionToEnd()
+            return effects
+        }
+
+        if (netDeletedAnchor > 0) {
+            effects += TerminalImeEffect.SendBackspaces(netDeletedAnchor)
+            consumeAnchor(netDeletedAnchor)
+        }
         composingText = effectiveText
         collapseSelectionToEnd()
         return effects
@@ -175,6 +231,7 @@ class TerminalImeSession {
         shortcutSubmittedText = null
         if (prevShortcut != null && text == prevShortcut) {
             composingText = ""
+            sentComposingText = ""
             clearAnchorComposing()
             collapseSelectionToEnd()
             return emptyList()
@@ -183,6 +240,7 @@ class TerminalImeSession {
         postEnterFlushedText = null
         if (pendingPostEnter != null && text == pendingPostEnter) {
             composingText = ""
+            sentComposingText = ""
             clearAnchorComposing()
             collapseSelectionToEnd()
             return emptyList()
@@ -197,8 +255,40 @@ class TerminalImeSession {
         val netDeletedAnchor = replacedAnchor - preservedAnchor
         val effectiveText = if (preservedAnchor > 0) text.substring(preservedAnchor) else text
 
+        val previouslySent = sentComposingText
         composingText = ""
+        sentComposingText = ""
         val effects = mutableListOf<TerminalImeEffect>()
+
+        if (hasShortcutModifiers && effectiveText.isNotEmpty()) {
+            if (netDeletedAnchor > 0) {
+                effects += TerminalImeEffect.SendBackspaces(netDeletedAnchor)
+                consumeAnchor(netDeletedAnchor)
+            }
+            collapseSelectionToEnd()
+            effects += TerminalImeEffect.CommitShortcut(effectiveText)
+            effects += TerminalImeEffect.FinishShortcutInput(restartInput = true)
+            return effects
+        }
+
+        if (directComposing && previouslySent.isNotEmpty()) {
+            if (netDeletedAnchor > 0) {
+                val sentBackspaces = previouslySent.codePointCount(0, previouslySent.length)
+                effects += TerminalImeEffect.SendBackspaces(sentBackspaces + netDeletedAnchor)
+                consumeAnchor(netDeletedAnchor)
+                if (effectiveText.isNotEmpty()) {
+                    effects += TerminalImeEffect.SendText(effectiveText)
+                }
+            } else {
+                appendCodePointDiff(previouslySent, effectiveText, effects)
+                if (effectiveText.isNotEmpty() && anchorLength < INITIAL_ANCHOR_LENGTH) {
+                    anchorLength = INITIAL_ANCHOR_LENGTH
+                }
+            }
+            collapseSelectionToEnd()
+            return effects
+        }
+
         if (netDeletedAnchor > 0) {
             effects += TerminalImeEffect.SendBackspaces(netDeletedAnchor)
             consumeAnchor(netDeletedAnchor)
@@ -214,13 +304,7 @@ class TerminalImeSession {
             anchorLength = INITIAL_ANCHOR_LENGTH
         }
         collapseSelectionToEnd()
-
-        if (hasShortcutModifiers) {
-            effects += TerminalImeEffect.CommitShortcut(effectiveText)
-            effects += TerminalImeEffect.FinishShortcutInput(restartInput = true)
-        } else {
-            effects += TerminalImeEffect.SendText(effectiveText)
-        }
+        effects += TerminalImeEffect.SendText(effectiveText)
         return effects
     }
 
@@ -229,12 +313,20 @@ class TerminalImeSession {
         postEnterFlushedText = null
         clearAnchorComposing()
         if (composingText.isEmpty()) {
+            sentComposingText = ""
             collapseSelectionToEnd()
             return emptyList()
         }
         val flushed = composingText
+        val previouslySent = sentComposingText
         composingText = ""
+        sentComposingText = ""
         collapseSelectionToEnd()
+        if (directComposing) {
+            val effects = mutableListOf<TerminalImeEffect>()
+            appendCodePointDiff(previouslySent, flushed, effects)
+            return effects
+        }
         return if (hasShortcutModifiers) {
             listOf(
                 TerminalImeEffect.CommitShortcut(flushed),
@@ -267,7 +359,9 @@ class TerminalImeSession {
             effectiveAfter = afterLength.coerceIn(0, MAX_DELETE_SURROUNDING)
         }
 
+        var composingCodePointsDropped = 0
         if (remainingBefore > 0 && composingText.isNotEmpty()) {
+            val oldComposing = composingText
             if (inCodePoints) {
                 var end = composingText.length
                 while (remainingBefore > 0 && end > 0) {
@@ -289,13 +383,20 @@ class TerminalImeSession {
                 composingText = composingText.substring(0, cut)
                 remainingBefore = (remainingBefore - dropped).coerceAtLeast(0)
             }
+            if (directComposing) {
+                composingCodePointsDropped = oldComposing.codePointCount(composingText.length, oldComposing.length)
+                sentComposingText = composingText
+            }
         }
 
         val effects = mutableListOf<TerminalImeEffect>()
-        if (remainingBefore > 0) {
-            clearAnchorComposing()
-            effects += TerminalImeEffect.SendBackspaces(remainingBefore)
-            consumeAnchor(remainingBefore)
+        val totalBackspaces = composingCodePointsDropped + remainingBefore
+        if (totalBackspaces > 0) {
+            if (remainingBefore > 0) {
+                clearAnchorComposing()
+                consumeAnchor(remainingBefore)
+            }
+            effects += TerminalImeEffect.SendBackspaces(totalBackspaces)
         }
         if (effectiveAfter > 0) {
             effects += TerminalImeEffect.SendForwardDeletes(effectiveAfter)
@@ -318,9 +419,11 @@ class TerminalImeSession {
         val s = minOf(start, end).coerceIn(0, editableLen)
         val e = maxOf(start, end).coerceIn(s, editableLen)
         val anchorDeleted = (minOf(e, anchorLength) - minOf(s, anchorLength)).coerceAtLeast(0)
+        val previouslySent = sentComposingText
 
         if (text.isNotEmpty()) {
             composingText = ""
+            sentComposingText = ""
         } else if (composingText.isNotEmpty()) {
             val compStart = (s - anchorLength).coerceIn(0, composingText.length)
             val compEnd = (e - anchorLength).coerceIn(compStart, composingText.length)
@@ -330,6 +433,46 @@ class TerminalImeSession {
         }
 
         val effects = mutableListOf<TerminalImeEffect>()
+        if (directComposing) {
+            if (text.isNotEmpty()) {
+                if (anchorDeleted > 0) {
+                    val sentBackspaces = previouslySent.codePointCount(0, previouslySent.length)
+                    effects += TerminalImeEffect.SendBackspaces(sentBackspaces + anchorDeleted)
+                    consumeAnchor(anchorDeleted)
+                    if (hasShortcutModifiers) {
+                        effects += TerminalImeEffect.CommitShortcut(text)
+                        effects += TerminalImeEffect.FinishShortcutInput(restartInput = true)
+                    } else {
+                        effects += TerminalImeEffect.SendText(text)
+                    }
+                } else {
+                    if (hasShortcutModifiers) {
+                        effects += TerminalImeEffect.CommitShortcut(text)
+                        effects += TerminalImeEffect.FinishShortcutInput(restartInput = true)
+                    } else {
+                        appendCodePointDiff(previouslySent, text, effects)
+                    }
+                    if (anchorLength < INITIAL_ANCHOR_LENGTH) {
+                        anchorLength = INITIAL_ANCHOR_LENGTH
+                    }
+                }
+            } else {
+                if (anchorDeleted > 0) {
+                    val sentBackspaces = previouslySent.codePointCount(0, previouslySent.length)
+                    effects += TerminalImeEffect.SendBackspaces(sentBackspaces + anchorDeleted)
+                    consumeAnchor(anchorDeleted)
+                    if (composingText.isNotEmpty()) {
+                        effects += TerminalImeEffect.SendText(composingText)
+                    }
+                } else {
+                    appendCodePointDiff(previouslySent, composingText, effects)
+                }
+                sentComposingText = composingText
+            }
+            collapseSelectionToEnd()
+            return effects
+        }
+
         if (anchorDeleted > 0) {
             effects += TerminalImeEffect.SendBackspaces(anchorDeleted)
             consumeAnchor(anchorDeleted)
@@ -365,8 +508,13 @@ class TerminalImeSession {
                 clearAnchorComposing()
                 val effects = mutableListOf<TerminalImeEffect>()
                 if (composingText.isNotEmpty()) {
-                    effects += TerminalImeEffect.SendText(composingText)
+                    if (directComposing) {
+                        appendCodePointDiff(sentComposingText, composingText, effects)
+                    } else {
+                        effects += TerminalImeEffect.SendText(composingText)
+                    }
                     composingText = ""
+                    sentComposingText = ""
                 }
                 effects += TerminalImeEffect.SendText(characters)
                 collapseSelectionToEnd()
@@ -388,12 +536,22 @@ class TerminalImeSession {
                 clearAnchorComposing()
                 if (composingText.isNotEmpty()) {
                     val flushed = composingText
+                    val previouslySent = sentComposingText
                     composingText = ""
+                    sentComposingText = ""
                     postEnterFlushedText = flushed
                     collapseSelectionToEnd()
-                    listOf(TerminalImeEffect.SendText(flushed), TerminalImeEffect.ForwardRawKey)
+                    val effects = mutableListOf<TerminalImeEffect>()
+                    if (directComposing) {
+                        appendCodePointDiff(previouslySent, flushed, effects)
+                    } else {
+                        effects += TerminalImeEffect.SendText(flushed)
+                    }
+                    effects += TerminalImeEffect.ForwardRawKey
+                    effects
                 } else {
                     postEnterFlushedText = null
+                    sentComposingText = ""
                     collapseSelectionToEnd()
                     listOf(TerminalImeEffect.ForwardRawKey)
                 }
@@ -403,6 +561,7 @@ class TerminalImeSession {
                 postEnterFlushedText = null
                 clearAnchorComposing()
                 composingText = ""
+                sentComposingText = ""
                 collapseSelectionToEnd()
                 listOf(TerminalImeEffect.ForwardRawKey)
             }
@@ -415,10 +574,20 @@ class TerminalImeSession {
                     clearAnchorComposing()
                     if (composingText.isNotEmpty()) {
                         val flushed = composingText
+                        val previouslySent = sentComposingText
                         composingText = ""
+                        sentComposingText = ""
                         collapseSelectionToEnd()
-                        listOf(TerminalImeEffect.SendText(flushed), TerminalImeEffect.ForwardRawKey)
+                        val effects = mutableListOf<TerminalImeEffect>()
+                        if (directComposing) {
+                            appendCodePointDiff(previouslySent, flushed, effects)
+                        } else {
+                            effects += TerminalImeEffect.SendText(flushed)
+                        }
+                        effects += TerminalImeEffect.ForwardRawKey
+                        effects
                     } else {
+                        sentComposingText = ""
                         collapseSelectionToEnd()
                         listOf(TerminalImeEffect.ForwardRawKey)
                     }
@@ -432,6 +601,7 @@ class TerminalImeSession {
         val s = selectionStartIndex.coerceIn(0, editableText.length)
         val e = selectionEndIndex.coerceIn(s, editableText.length)
         val anchorDeleted = (minOf(e, anchorLength) - minOf(s, anchorLength)).coerceAtLeast(0)
+        val previouslySent = sentComposingText
         if (composingText.isNotEmpty()) {
             val compStart = (s - anchorLength).coerceIn(0, composingText.length)
             val compEnd = (e - anchorLength).coerceIn(compStart, composingText.length)
@@ -441,12 +611,46 @@ class TerminalImeSession {
         }
         clearAnchorComposing()
         val effects = mutableListOf<TerminalImeEffect>()
-        if (anchorDeleted > 0) {
+        if (directComposing) {
+            if (anchorDeleted > 0) {
+                val sentBackspaces = previouslySent.codePointCount(0, previouslySent.length)
+                effects += TerminalImeEffect.SendBackspaces(sentBackspaces + anchorDeleted)
+                consumeAnchor(anchorDeleted)
+                if (composingText.isNotEmpty()) {
+                    effects += TerminalImeEffect.SendText(composingText)
+                }
+            } else {
+                appendCodePointDiff(previouslySent, composingText, effects)
+            }
+            sentComposingText = composingText
+        } else if (anchorDeleted > 0) {
             effects += TerminalImeEffect.SendBackspaces(anchorDeleted)
             consumeAnchor(anchorDeleted)
         }
         collapseSelectionToEnd()
         return effects
+    }
+
+    private fun appendCodePointDiff(
+        previous: String,
+        target: String,
+        out: MutableList<TerminalImeEffect>,
+    ) {
+        if (previous == target) return
+        var prefixLen = 0
+        while (prefixLen < previous.length && prefixLen < target.length) {
+            val prevCp = previous.codePointAt(prefixLen)
+            val nextCp = target.codePointAt(prefixLen)
+            if (prevCp != nextCp) break
+            prefixLen += Character.charCount(prevCp)
+        }
+        val backspaces = previous.codePointCount(prefixLen, previous.length)
+        if (backspaces > 0) {
+            out += TerminalImeEffect.SendBackspaces(backspaces)
+        }
+        if (prefixLen < target.length) {
+            out += TerminalImeEffect.SendText(target.substring(prefixLen))
+        }
     }
 
     private fun takeReplacedAnchorCount(): Int {

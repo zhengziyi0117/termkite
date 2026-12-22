@@ -99,6 +99,7 @@ fun ExtraKeysBar(
     onClearSelection: () -> Unit,
     onSendRawBytes: (ByteArray) -> Unit,
     onOpenShortcutEditor: () -> Unit,
+    onBeforeDirectKeySent: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -110,6 +111,7 @@ fun ExtraKeysBar(
     }
 
     fun dispatchVTermKey(vtermKey: Int, extraMods: Int = 0) {
+        onBeforeDirectKeySent()
         val mods = modifierState.toVTermModifierMask() or extraMods
         runCatching { emulator.dispatchKey(mods, vtermKey) }
         modifierState.clearTransients()
@@ -117,6 +119,7 @@ fun ExtraKeysBar(
     }
 
     fun dispatchChar(ch: Char, forceCtrl: Boolean = false) {
+        onBeforeDirectKeySent()
         val mods = modifierState.toVTermModifierMask() or (if (forceCtrl) 4 else 0)
         runCatching { emulator.dispatchCharacter(mods, ch.code) }
         modifierState.clearTransients()
@@ -270,6 +273,7 @@ fun ExtraKeysBar(
                 onClick = {
                     // The same emulator and its session-bound input queue handle every stroke.
                     // Latches must not turn the second "c" of a tmux binding into Ctrl+C.
+                    onBeforeDirectKeySent()
                     try {
                         runCatching {
                             TerminalKeySequence.dispatch(
@@ -297,6 +301,7 @@ fun ExtraKeysBar(
                         } else {
                             val bytes = TerminalShortcutDefaults.encodeTextShortcut(spec)
                             if (bytes.isNotEmpty()) {
+                                onBeforeDirectKeySent()
                                 onSendRawBytes(bytes)
                             }
                             modifierState.clearTransients()
