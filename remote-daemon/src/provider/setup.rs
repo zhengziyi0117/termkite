@@ -100,7 +100,9 @@ pub fn launch(
     mode: &str,
     extras: &[(String, String)],
 ) -> Result<Box<dyn Backend>, String> {
-    launch_with_gen(harness, cwd, sink, 0, false, resume, latest, model, mode, extras)
+    launch_with_gen(
+        harness, cwd, sink, 0, false, resume, latest, model, mode, extras,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

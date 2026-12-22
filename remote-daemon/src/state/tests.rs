@@ -127,9 +127,8 @@ fn reject_malformed_launch_before_spawning() {
         p[k] = v;
         assert!(h.handle("daemon/create_session", &p).is_err(), "{k}={p}");
     }
-    let too_many: serde_json::Map<String, Value> = (0..17)
-        .map(|n| (format!("k{n}"), json!("v")))
-        .collect();
+    let too_many: serde_json::Map<String, Value> =
+        (0..17).map(|n| (format!("k{n}"), json!("v"))).collect();
     assert!(h
         .handle(
             "daemon/create_session",

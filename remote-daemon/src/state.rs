@@ -976,7 +976,17 @@ impl Hub {
         if !is_acp || sid.is_empty() || !b.supports_reload() {
             return Ok(json!({"reloaded": false, "session_id": sid}));
         }
-        let (old_backend, new_gen, harness, cwd, effective_model, strict_model, mode, extras, allow_fresh) = {
+        let (
+            old_backend,
+            new_gen,
+            harness,
+            cwd,
+            effective_model,
+            strict_model,
+            mode,
+            extras,
+            allow_fresh,
+        ) = {
             let mut i = self.inner.lock().unwrap();
             if i.launches >= 8 || self.stop.load(Ordering::Acquire) {
                 return Err("reload busy or shutdown".into());
