@@ -6,30 +6,43 @@ import org.junit.Test
 
 class TerminalImeSessionTest {
     @Test
-    fun continuousDeleteSurroundingTextEmitsEveryTickAndPingPongsSelection() {
+    fun continuousDeleteSurroundingTextMonotonicallyDecrementsAndRefillsAtWatermark() {
         val session = TerminalImeSession()
-        assertEquals(2, session.selectionIndex)
-        assertEquals("  ", session.editableText)
+        val initial = TerminalImeSession.INITIAL_ANCHOR_LENGTH
+        assertEquals(initial, session.selectionStart)
+        assertEquals(initial, session.selectionEnd)
+        assertEquals(initial, session.editableText.length)
 
-        val selections = mutableListOf<Int>()
+        var prevSel = initial
         var totalBackspaces = 0
-        repeat(20) {
+        val monotonicSteps = initial - TerminalImeSession.MIN_ANCHOR_LENGTH - 1
+        repeat(monotonicSteps) {
             val effects = session.onDeleteSurrounding(1, 0, inCodePoints = false)
             assertEquals(listOf(TerminalImeEffect.SendBackspaces(1)), effects)
             totalBackspaces += 1
-            selections += session.selectionIndex
+            assertEquals(prevSel - 1, session.selectionStart)
+            assertEquals(prevSel - 1, session.selectionEnd)
+            prevSel = session.selectionEnd
             assertTrue(session.editableText.isNotEmpty())
-            assertTrue(session.selectionIndex >= 1)
+            assertTrue(session.selectionIndex > TerminalImeSession.MIN_ANCHOR_LENGTH)
             assertEquals(-1, session.composingStart)
             assertEquals(-1, session.composingEnd)
         }
-        assertEquals(20, totalBackspaces)
-        assertEquals(List(20) { idx -> if (idx % 2 == 0) 1 else 2 }, selections)
+        assertEquals(monotonicSteps, totalBackspaces)
+
+        // Crossing the low watermark refills the virtual runway without ever hitting 0.
+        assertEquals(
+            listOf(TerminalImeEffect.SendBackspaces(1)),
+            session.onDeleteSurrounding(1, 0, inCodePoints = false),
+        )
+        assertEquals(initial, session.selectionStart)
+        assertEquals(initial, session.selectionEnd)
     }
 
     @Test
-    fun continuousDeleteSurroundingTextInCodePointsEmitsEveryTickAndPingPongsSelection() {
+    fun continuousDeleteSurroundingTextInCodePointsMonotonicallyDecrements() {
         val session = TerminalImeSession()
+        val initial = TerminalImeSession.INITIAL_ANCHOR_LENGTH
         val selections = mutableListOf<Int>()
         repeat(20) {
             val effects = session.onDeleteSurrounding(1, 0, inCodePoints = true)
@@ -37,12 +50,137 @@ class TerminalImeSessionTest {
             selections += session.selectionIndex
             assertTrue(session.editableText.isNotEmpty())
         }
-        assertEquals(List(20) { idx -> if (idx % 2 == 0) 1 else 2 }, selections)
+        assertEquals(List(20) { idx -> initial - idx - 1 }, selections)
+    }
+
+    @Test
+    fun setSelectionPlusEmptyCommitTextEmitsContinuousBackspaces() {
+        val session = TerminalImeSession()
+        val initial = TerminalImeSession.INITIAL_ANCHOR_LENGTH
+        repeat(20) { idx ->
+            val cur = initial - idx
+            session.onSetSelection(cur - 1, cur)
+            assertTrue(session.hasSelection)
+            assertEquals(cur - 1, session.selectionStart)
+            assertEquals(cur, session.selectionEnd)
+
+            val effects = session.onCommitText("", hasShortcutModifiers = false)
+            assertEquals(listOf(TerminalImeEffect.SendBackspaces(1)), effects)
+            assertEquals(cur - 1, session.selectionStart)
+            assertEquals(cur - 1, session.selectionEnd)
+        }
+
+        // Empty commitText without an active selection or composing anchor stays a no-op.
+        assertTrue(session.onCommitText("", hasShortcutModifiers = false).isEmpty())
+    }
+
+    @Test
+    fun setSelectionWithZeroStartPreservesRangeForDeletionButClampsCollapsedZero() {
+        val session = TerminalImeSession()
+        session.onSetSelection(0, 0)
+        assertEquals(1, session.selectionStart)
+        assertEquals(1, session.selectionEnd)
+
+        // Multi-char selection starting at 0 deletes the full selected range.
+        session.onSetSelection(0, 3)
+        assertEquals(0, session.selectionStart)
+        assertEquals(3, session.selectionEnd)
+        assertEquals(
+            listOf(TerminalImeEffect.SendBackspaces(3)),
+            session.onCommitText("", hasShortcutModifiers = false),
+        )
+    }
+
+    @Test
+    fun setSelectionPlusZeroDeleteSurroundingOrKeycodeDelDeletesSelection() {
+        val session = TerminalImeSession()
+        val cur = session.selectionEnd
+        session.onSetSelection(cur - 4, cur)
+        assertEquals(
+            listOf(TerminalImeEffect.SendBackspaces(4)),
+            session.onDeleteSurrounding(0, 0, inCodePoints = false),
+        )
+        assertEquals(cur - 4, session.selectionEnd)
+
+        val cur2 = session.selectionEnd
+        session.onSetSelection(cur2 - 3, cur2)
+        assertEquals(
+            listOf(TerminalImeEffect.SendBackspaces(3)),
+            session.onKeyEvent(
+                action = TerminalImeSession.ACTION_DOWN,
+                keyCode = TerminalImeSession.KEYCODE_DEL,
+                repeatCount = 0,
+                characters = null,
+                isModifierKey = false,
+                hasShortcutModifiers = false,
+            ),
+        )
+        assertEquals(cur2 - 3, session.selectionEnd)
+    }
+
+    @Test
+    fun setComposingRegionPlusEmptyComposingOrCommitEmitsContinuousBackspaces() {
+        val session = TerminalImeSession()
+        val initial = TerminalImeSession.INITIAL_ANCHOR_LENGTH
+        repeat(15) { idx ->
+            val cur = initial - idx
+            assertTrue(session.onSetComposingRegion(cur - 1, cur, hasShortcutModifiers = false).isEmpty())
+            assertEquals(cur - 1, session.composingStart)
+            assertEquals(cur, session.composingEnd)
+            assertEquals("", session.activeComposingText)
+
+            val effects = if (idx % 2 == 0) {
+                session.onSetComposingText("", hasShortcutModifiers = false)
+            } else {
+                session.onCommitText("", hasShortcutModifiers = false)
+            }
+            assertEquals(listOf(TerminalImeEffect.SendBackspaces(1)), effects)
+            assertEquals(-1, session.composingStart)
+            assertEquals(-1, session.composingEnd)
+            assertEquals(cur - 1, session.selectionEnd)
+        }
+    }
+
+    @Test
+    fun setComposingRegionOverAnchorNeverLeaksAnchorSpacesOnComposeCommitOrFinish() {
+        val session = TerminalImeSession()
+        val cur = session.selectionEnd
+
+        // IME captures 1 anchor space then replaces with " ni" -> no spurious backspace, no space leak.
+        session.onSetComposingRegion(cur - 1, cur, hasShortcutModifiers = false)
+        assertTrue(session.onSetComposingText(" ni", hasShortcutModifiers = false).isEmpty())
+        assertEquals("ni", session.activeComposingText)
+        assertEquals(
+            listOf(TerminalImeEffect.SendText("你")),
+            session.onCommitText("你", hasShortcutModifiers = false),
+        )
+
+        // IME captures 1 anchor space then finishes composing -> emits nothing.
+        val cur2 = session.selectionEnd
+        session.onSetComposingRegion(cur2 - 1, cur2, hasShortcutModifiers = false)
+        assertTrue(session.onFinishComposingText(hasShortcutModifiers = false).isEmpty())
+        assertEquals(-1, session.composingStart)
+    }
+
+    @Test
+    fun typingAfterDeletesReplenishesAnchorRunway() {
+        val session = TerminalImeSession()
+        repeat(30) {
+            session.onDeleteSurrounding(1, 0, inCodePoints = false)
+        }
+        assertEquals(TerminalImeSession.INITIAL_ANCHOR_LENGTH - 30, session.selectionEnd)
+
+        assertEquals(
+            listOf(TerminalImeEffect.SendText("a")),
+            session.onCommitText("a", hasShortcutModifiers = false),
+        )
+        assertEquals(TerminalImeSession.INITIAL_ANCHOR_LENGTH, session.selectionEnd)
     }
 
     @Test
     fun repeatedKeycodeDelDownUpPairsEmitExactCountAndNeverDropSelectionToZero() {
         val session = TerminalImeSession()
+        val initial = TerminalImeSession.INITIAL_ANCHOR_LENGTH
         var backspaces = 0
         repeat(10) {
             val downEffects = session.onKeyEvent(
@@ -55,7 +193,7 @@ class TerminalImeSessionTest {
             )
             assertEquals(listOf(TerminalImeEffect.SendBackspaces(1)), downEffects)
             backspaces += 1
-            assertTrue(session.selectionIndex >= 1)
+            assertEquals(initial - it - 1, session.selectionIndex)
 
             val upEffects = session.onKeyEvent(
                 action = TerminalImeSession.ACTION_UP,
@@ -66,7 +204,7 @@ class TerminalImeSessionTest {
                 hasShortcutModifiers = false,
             )
             assertTrue(upEffects.isEmpty())
-            assertTrue(session.selectionIndex >= 1)
+            assertEquals(initial - it - 1, session.selectionIndex)
         }
         assertEquals(10, backspaces)
     }
@@ -100,7 +238,7 @@ class TerminalImeSessionTest {
         val session = TerminalImeSession()
         val effects = session.onDeleteSurrounding(0, 0, inCodePoints = false)
         assertEquals(listOf(TerminalImeEffect.SendBackspaces(1)), effects)
-        assertEquals(1, session.selectionIndex)
+        assertEquals(TerminalImeSession.INITIAL_ANCHOR_LENGTH - 1, session.selectionIndex)
     }
 
     @Test
@@ -149,21 +287,24 @@ class TerminalImeSessionTest {
     @Test
     fun chinesePinyinComposingDoesNotLeakAnchorSpacesOrPrematureBytes() {
         val session = TerminalImeSession()
+        val anchor = TerminalImeSession.INITIAL_ANCHOR_LENGTH
+        val anchorPrefix = " ".repeat(anchor)
+
         assertTrue(session.onSetComposingText("ni", hasShortcutModifiers = false).isEmpty())
-        assertEquals("  ni", session.editableText)
-        assertEquals(2, session.composingStart)
-        assertEquals(4, session.composingEnd)
+        assertEquals(anchorPrefix + "ni", session.editableText)
+        assertEquals(anchor, session.composingStart)
+        assertEquals(anchor + 2, session.composingEnd)
 
         assertTrue(session.onSetComposingText("nihao", hasShortcutModifiers = false).isEmpty())
         assertEquals("nihao", session.activeComposingText)
-        assertEquals(7, session.selectionIndex)
+        assertEquals(anchor + 5, session.selectionIndex)
 
         // Deleting inside composing trims locally without sending terminal backspaces.
         assertTrue(session.onDeleteSurrounding(2, 0, inCodePoints = false).isEmpty())
         assertEquals("nih", session.activeComposingText)
-        assertEquals("  nih", session.editableText)
-        assertEquals(2, session.composingStart)
-        assertEquals(5, session.composingEnd)
+        assertEquals(anchorPrefix + "nih", session.editableText)
+        assertEquals(anchor, session.composingStart)
+        assertEquals(anchor + 3, session.composingEnd)
 
         // Committing Chinese emits only the committed string, never anchor spaces.
         assertEquals(
@@ -171,7 +312,7 @@ class TerminalImeSessionTest {
             session.onCommitText("你好", hasShortcutModifiers = false),
         )
         assertEquals("", session.activeComposingText)
-        assertEquals("  ", session.editableText)
+        assertEquals(anchorPrefix, session.editableText)
         assertEquals(-1, session.composingStart)
     }
 
@@ -199,6 +340,7 @@ class TerminalImeSessionTest {
     @Test
     fun finishComposingFlushesOnlyPendingComposingText() {
         val session = TerminalImeSession()
+        val anchorPrefix = " ".repeat(TerminalImeSession.INITIAL_ANCHOR_LENGTH)
         assertTrue(session.onFinishComposingText(hasShortcutModifiers = false).isEmpty())
 
         session.onSetComposingText("git", hasShortcutModifiers = false)
@@ -207,12 +349,13 @@ class TerminalImeSessionTest {
             session.onFinishComposingText(hasShortcutModifiers = false),
         )
         assertEquals("", session.activeComposingText)
-        assertEquals("  ", session.editableText)
+        assertEquals(anchorPrefix, session.editableText)
     }
 
     @Test
     fun postEnterReplayIsSuppressedForMatchingCommitOrComposing() {
         val session = TerminalImeSession()
+        val anchor = TerminalImeSession.INITIAL_ANCHOR_LENGTH
         session.onSetComposingText("ls", hasShortcutModifiers = false)
         val enterEffects = session.onKeyEvent(
             action = TerminalImeSession.ACTION_DOWN,
@@ -223,7 +366,7 @@ class TerminalImeSessionTest {
             hasShortcutModifiers = false,
         )
         assertEquals(listOf(TerminalImeEffect.SendText("ls"), TerminalImeEffect.ForwardRawKey), enterEffects)
-        assertEquals(2, session.selectionIndex)
+        assertEquals(anchor, session.selectionIndex)
         assertTrue(session.onCommitText("ls", hasShortcutModifiers = false).isEmpty())
 
         // Repeat test for post-Enter setComposingText replay.
@@ -254,15 +397,24 @@ class TerminalImeSessionTest {
     }
 
     @Test
-    fun replaceTextOverlappingAnchorNeverEmitsAnchorSpaces() {
+    fun replaceTextOverlappingAnchorNeverEmitsAnchorSpacesAndSupportsContinuousDelete() {
         val session = TerminalImeSession()
-        val effects = session.onReplaceText(0, 2, "hi", hasShortcutModifiers = false)
+        val initial = TerminalImeSession.INITIAL_ANCHOR_LENGTH
+        val effects = session.onReplaceText(initial - 2, initial, "hi", hasShortcutModifiers = false)
         assertEquals(
             listOf(TerminalImeEffect.SendBackspaces(2), TerminalImeEffect.SendText("hi")),
             effects,
         )
-        assertEquals(1, session.selectionIndex)
-        assertEquals(" ", session.editableText)
+        assertEquals(initial - 2, session.selectionIndex)
+
+        // API 34+ replaceText("", ...) continuous deletion shrinks cursor monotonically.
+        repeat(10) { idx ->
+            val cur = session.selectionEnd
+            val del = session.onReplaceText(cur - 1, cur, "", hasShortcutModifiers = false)
+            assertEquals(listOf(TerminalImeEffect.SendBackspaces(1)), del)
+            assertEquals(cur - 1, session.selectionEnd)
+            assertEquals(initial - 2 - idx - 1, session.selectionEnd)
+        }
     }
 
     @Test

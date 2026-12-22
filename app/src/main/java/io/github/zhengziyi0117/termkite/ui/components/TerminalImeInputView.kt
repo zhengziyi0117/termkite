@@ -180,6 +180,9 @@ class TerminalImeInputView(
     }
 
     fun handleRawKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_UP) {
+            return isHandledSpecialKey(event.keyCode)
+        }
         val effects = session.onKeyEvent(
             action = event.action,
             keyCode = event.keyCode,
@@ -191,6 +194,16 @@ class TerminalImeInputView(
         val consumed = applyEffects(effects, rawEvent = event)
         activeConnection?.syncEditableToSession(notifyIme = true)
         return consumed
+    }
+
+    private fun isHandledSpecialKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_DEL,
+        KeyEvent.KEYCODE_FORWARD_DEL,
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_ENTER,
+        KeyEvent.KEYCODE_ESCAPE,
+        -> true
+        else -> false
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
@@ -212,8 +225,8 @@ class TerminalImeInputView(
         }
 
         session.reset()
-        outAttrs.initialSelStart = session.selectionIndex
-        outAttrs.initialSelEnd = session.selectionIndex
+        outAttrs.initialSelStart = session.selectionStart
+        outAttrs.initialSelEnd = session.selectionEnd
         EditorInfoCompat.setInitialSurroundingText(outAttrs, session.editableText)
 
         return TerminalInputConnection(this).also { conn ->
@@ -301,9 +314,21 @@ class TerminalImeInputView(
         private var batchEditDepth: Int = 0
         private var selectionUpdatePending: Boolean = false
         private var extractedTextToken: Int = -1
+        private var lastReportedText: String = session.editableText
+        private var lastReportedSelStart: Int = session.selectionStart
+        private var lastReportedSelEnd: Int = session.selectionEnd
+        private var lastReportedCompStart: Int = session.composingStart
+        private var lastReportedCompEnd: Int = session.composingEnd
 
         init {
             syncEditableToSession(notifyIme = false)
+        }
+
+        override fun closeConnection() {
+            batchEditDepth = 0
+            selectionUpdatePending = false
+            extractedTextToken = -1
+            super.closeConnection()
         }
 
         override fun performContextMenuAction(id: Int): Boolean = when (id) {
@@ -336,7 +361,8 @@ class TerminalImeInputView(
             if (request != null && (flags and GET_EXTRACTED_TEXT_MONITOR) != 0) {
                 extractedTextToken = request.token
             }
-            return buildExtractedText(editable, includeStyle = (flags and GET_EXTRACTED_TEXT_MONITOR) != 0)
+            val includeStyle = request != null && (request.flags and GET_TEXT_WITH_STYLES) != 0
+            return buildExtractedText(editable, includeStyle = includeStyle)
         }
 
         private fun buildExtractedText(editable: Editable, includeStyle: Boolean): ExtractedText {
@@ -352,12 +378,19 @@ class TerminalImeInputView(
         }
 
         override fun setSelection(start: Int, end: Int): Boolean {
-            val editable = editable ?: return true
-            val minSel = if (editable.isNotEmpty()) 1 else 0
-            val clampedStart = start.coerceIn(minSel, editable.length)
-            val clampedEnd = end.coerceIn(minSel, editable.length)
-            Selection.setSelection(editable, clampedStart, clampedEnd)
-            scheduleSelectionUpdate()
+            session.onSetSelection(start, end)
+            syncEditableToSession(notifyIme = true)
+            return true
+        }
+
+        override fun setComposingRegion(start: Int, end: Int): Boolean {
+            val effects = session.onSetComposingRegion(
+                start = start,
+                end = end,
+                hasShortcutModifiers = dispatcher.hasShortcutModifiers(),
+            )
+            applyEffects(effects, rawEvent = null)
+            syncEditableToSession(notifyIme = true)
             return true
         }
 
@@ -429,6 +462,9 @@ class TerminalImeInputView(
         }
 
         override fun sendKeyEvent(event: KeyEvent): Boolean {
+            if (event.action == KeyEvent.ACTION_UP) {
+                return true
+            }
             val effects = session.onKeyEvent(
                 action = event.action,
                 keyCode = event.keyCode,
@@ -454,11 +490,25 @@ class TerminalImeInputView(
             if (compStart >= 0 && compEnd > compStart && compEnd <= editable.length) {
                 super.setComposingRegion(compStart, compEnd)
             }
-            val sel = session.selectionIndex.coerceIn(0, editable.length)
-            Selection.setSelection(editable, sel)
+            val selStart = session.selectionStart.coerceIn(0, editable.length)
+            val selEnd = session.selectionEnd.coerceIn(selStart, editable.length)
+            Selection.setSelection(editable, selStart, selEnd)
             onComposingTextChanged?.invoke(session.activeComposingText)
             if (notifyIme) {
-                scheduleSelectionUpdate()
+                val changed = targetText != lastReportedText ||
+                    selStart != lastReportedSelStart ||
+                    selEnd != lastReportedSelEnd ||
+                    compStart != lastReportedCompStart ||
+                    compEnd != lastReportedCompEnd
+                if (changed) {
+                    scheduleSelectionUpdate()
+                }
+            } else {
+                lastReportedText = targetText
+                lastReportedSelStart = selStart
+                lastReportedSelEnd = selEnd
+                lastReportedCompStart = compStart
+                lastReportedCompEnd = compEnd
             }
         }
 
@@ -472,10 +522,16 @@ class TerminalImeInputView(
 
         private fun reportSelectionToIme() {
             val editable = editable ?: return
+            val text = editable.toString()
             val selStart = Selection.getSelectionStart(editable).coerceAtLeast(0)
             val selEnd = Selection.getSelectionEnd(editable).coerceAtLeast(0)
             val compStart = BaseInputConnection.getComposingSpanStart(editable)
             val compEnd = BaseInputConnection.getComposingSpanEnd(editable)
+            lastReportedText = text
+            lastReportedSelStart = selStart
+            lastReportedSelEnd = selEnd
+            lastReportedCompStart = compStart
+            lastReportedCompEnd = compEnd
             inputMethodManager.updateSelection(
                 this@TerminalImeInputView,
                 selStart,
