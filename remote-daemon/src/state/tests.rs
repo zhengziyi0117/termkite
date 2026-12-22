@@ -462,3 +462,189 @@ fn stale_generation_events_are_ignored_and_non_reloadable_backend_is_safe() {
         .unwrap();
     assert_eq!(after["status"], "exited");
 }
+
+#[test]
+fn session_is_busy_covers_all_active_states_and_exited_clears_busy() {
+    let mut s = Session::new("s1".into(), "agy", "/fixture".into(), "s1".into());
+    assert!(s.is_busy()); // starting
+    s.status = "idle";
+    assert!(!s.is_busy());
+    s.status = "done";
+    assert!(!s.is_busy());
+    s.status = "error";
+    assert!(!s.is_busy());
+
+    s.status = "working";
+    assert!(s.is_busy());
+    s.status = "done";
+    s.controlling = true;
+    assert!(s.is_busy());
+    s.controlling = false;
+
+    s.apply(Event::Approval(
+        json!({"request_id":"a1","expires_at_ms":u64::MAX}),
+    ));
+    assert!(s.is_busy());
+    s.apply(Event::Resolved("a1".into()));
+    assert!(!s.is_busy());
+
+    s.apply(Event::Question(json!({"request_id":"q1"})));
+    assert!(s.is_busy());
+    s.apply(Event::Resolved("q1".into()));
+    assert!(!s.is_busy());
+
+    s.enqueue_prompt("queued").unwrap();
+    assert!(s.is_busy());
+    s.queued_prompts.clear();
+    assert!(!s.is_busy());
+
+    s.apply(Event::ActivityTool(crate::activities::ActivityToolEvent {
+        call_id: "c1".into(),
+        name: "run_command".into(),
+        title: "bg".into(),
+        raw_input: Some(json!({"CommandLine":"sleep 10","IsDaemon":true})),
+        output_text: "Tool is running as a background task with task id: conv/task-1".into(),
+        status: "done".into(),
+    }));
+    assert!(s.is_busy());
+    assert_eq!(s.running_activities(), 1);
+    s.status = "exited";
+    assert!(!s.is_busy());
+}
+
+#[test]
+fn drain_shuts_down_quiescent_and_waits_for_busy_with_grace() {
+    let policy = LifecyclePolicy {
+        empty_idle_ttl: None,
+        quiescent_idle_ttl: None,
+        drain_grace_no_subscribers: Duration::from_secs(2),
+        drain_grace_with_subscribers: Duration::from_secs(30),
+    };
+    let h = Hub::with_policy(policy).unwrap();
+    insert(&h, "one");
+    let drain_idle = h.handle("daemon/drain", &json!({})).unwrap();
+    assert_eq!(
+        drain_idle,
+        json!({"draining": true, "shutting_down": true, "busy_count": 0})
+    );
+    assert!(h
+        .handle(
+            "daemon/create_session",
+            &json!({"harness":"agy","cwd":"/tmp"})
+        )
+        .unwrap_err()
+        .contains("draining"));
+
+    let h = Hub::with_policy(policy).unwrap();
+    let b = RecordingBackend::new(false, SteerResult::Unsupported);
+    insert_with_backend(&h, "one", "agy", b);
+    h.handle(
+        "daemon/send_prompt",
+        &json!({"target_id":"one","text":"work"}),
+    )
+    .unwrap();
+    h.handle(
+        "daemon/send_prompt",
+        &json!({"target_id":"one","text":"queued-next"}),
+    )
+    .unwrap();
+    let drain_busy = h.handle("daemon/drain", &json!({})).unwrap();
+    assert_eq!(
+        drain_busy,
+        json!({"draining": true, "shutting_down": false, "busy_count": 1})
+    );
+    let health = h.handle("daemon/health", &json!({})).unwrap();
+    assert_eq!(health["busy_count"], 1);
+    assert_eq!(health["draining"], true);
+    assert_eq!(health["subscriber_count"], 0);
+    assert!(h
+        .handle(
+            "daemon/create_session",
+            &json!({"harness":"agy","cwd":"/tmp"})
+        )
+        .unwrap_err()
+        .contains("draining"));
+
+    let t0 = Instant::now();
+    assert!(!h.evaluate_lifecycle(t0));
+    h.receive("one", Event::Finished);
+    // Queued prompt keeps session busy until drained and finished.
+    assert!(!h.evaluate_lifecycle(t0 + Duration::from_secs(60)));
+    h.drain_queued();
+    assert!(!h.evaluate_lifecycle(t0 + Duration::from_secs(61)));
+    h.receive("one", Event::Finished);
+
+    let sub = h.subscribe_guard();
+    assert_eq!(
+        h.handle("daemon/health", &json!({})).unwrap()["subscriber_count"],
+        1
+    );
+    let q0 = t0 + Duration::from_secs(62);
+    assert!(!h.evaluate_lifecycle(q0));
+    assert!(!h.evaluate_lifecycle(q0 + Duration::from_secs(5)));
+    drop(sub);
+    assert!(h.evaluate_lifecycle(q0 + Duration::from_secs(2)));
+    assert!(h.stop.load(Ordering::Acquire));
+
+    let h = Hub::with_policy(policy).unwrap();
+    insert(&h, "one");
+    h.receive("one", Event::UserReply("run".into()));
+    assert_eq!(
+        h.handle("daemon/drain", &json!({})).unwrap()["shutting_down"],
+        false
+    );
+    h.receive("one", Event::Finished);
+    let sub = h.subscribe_guard();
+    let q0 = Instant::now();
+    assert!(!h.evaluate_lifecycle(q0));
+    assert!(!h.evaluate_lifecycle(q0 + Duration::from_secs(29)));
+    assert!(h.evaluate_lifecycle(q0 + Duration::from_secs(30)));
+    drop(sub);
+}
+
+#[test]
+fn idle_auto_exit_respects_subscribers_busy_state_and_non_health_rpcs() {
+    let policy = LifecyclePolicy {
+        empty_idle_ttl: Some(Duration::from_secs(10)),
+        quiescent_idle_ttl: Some(Duration::from_secs(100)),
+        drain_grace_no_subscribers: Duration::from_secs(2),
+        drain_grace_with_subscribers: Duration::from_secs(30),
+    };
+    let h = Hub::with_policy(policy).unwrap();
+    let start = Instant::now();
+    assert!(!h.evaluate_lifecycle(start));
+    let sub = h.subscribe_guard();
+    assert!(!h.evaluate_lifecycle(start + Duration::from_secs(20)));
+    drop(sub);
+
+    // Health must NOT reset last_activity.
+    let before = h.inner.lock().unwrap().last_activity;
+    let _ = h.handle("daemon/health", &json!({})).unwrap();
+    assert_eq!(h.inner.lock().unwrap().last_activity, before);
+
+    // Non-health RPC resets last_activity.
+    let earlier = Instant::now() - Duration::from_secs(5);
+    h.inner.lock().unwrap().last_activity = earlier;
+    let _ = h.handle("daemon/list_sessions", &json!({})).unwrap();
+    assert!(h.inner.lock().unwrap().last_activity > earlier);
+
+    let after_rpc = h.inner.lock().unwrap().last_activity;
+    h.inner.lock().unwrap().quiescent_since = Some(after_rpc);
+    assert!(!h.evaluate_lifecycle(after_rpc + Duration::from_secs(9)));
+    assert!(h.evaluate_lifecycle(after_rpc + Duration::from_secs(10)));
+
+    // Quiescent session uses longer TTL and stays alive if busy.
+    let h = Hub::with_policy(policy).unwrap();
+    insert(&h, "one");
+    let t0 = Instant::now();
+    assert!(!h.evaluate_lifecycle(t0));
+    h.inner.lock().unwrap().last_activity = t0;
+    h.inner.lock().unwrap().quiescent_since = Some(t0);
+    assert!(!h.evaluate_lifecycle(t0 + Duration::from_secs(50)));
+    assert!(h.evaluate_lifecycle(t0 + Duration::from_secs(100)));
+
+    let h = Hub::with_policy(policy).unwrap();
+    insert(&h, "one");
+    h.receive("one", Event::UserReply("busy".into()));
+    assert!(!h.evaluate_lifecycle(Instant::now() + Duration::from_secs(500)));
+}

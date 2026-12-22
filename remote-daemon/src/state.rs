@@ -10,13 +10,41 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Condvar, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub const VERSION: u32 = 1; // Independent preview wire version; never impersonate Python v7.
 type Reply = Result<Value, String>;
+
+#[derive(Debug, Clone, Copy)]
+pub struct LifecyclePolicy {
+    pub empty_idle_ttl: Option<Duration>,
+    pub quiescent_idle_ttl: Option<Duration>,
+    pub drain_grace_no_subscribers: Duration,
+    pub drain_grace_with_subscribers: Duration,
+}
+impl LifecyclePolicy {
+    pub const fn none() -> Self {
+        Self {
+            empty_idle_ttl: None,
+            quiescent_idle_ttl: None,
+            drain_grace_no_subscribers: Duration::from_secs(2),
+            drain_grace_with_subscribers: Duration::from_secs(30),
+        }
+    }
+    pub const fn persistent() -> Self {
+        Self {
+            empty_idle_ttl: Some(Duration::from_secs(30 * 60)),
+            quiescent_idle_ttl: Some(Duration::from_secs(24 * 60 * 60)),
+            drain_grace_no_subscribers: Duration::from_secs(2),
+            drain_grace_with_subscribers: Duration::from_secs(30),
+        }
+    }
+}
+
 pub struct Hub {
     pub instance: String,
+    policy: LifecyclePolicy,
     inner: Mutex<Inner>,
     pub changed: Condvar,
     pub stop: AtomicBool,
@@ -24,9 +52,21 @@ pub struct Hub {
 struct Inner {
     sessions: HashMap<String, Session>,
     launches: usize,
+    subscribers: usize,
+    draining: bool,
+    last_activity: Instant,
+    quiescent_since: Option<Instant>,
     seq: u64,
     bytes: usize,
     ring: VecDeque<(u64, String, Arc<str>)>,
+}
+pub struct SubscriberGuard(Arc<Hub>);
+impl Drop for SubscriberGuard {
+    fn drop(&mut self) {
+        let mut i = self.0.inner.lock().unwrap();
+        i.subscribers = i.subscribers.saturating_sub(1);
+        i.last_activity = Instant::now();
+    }
 }
 // A host shutdown must not return while an adapter is handshaking with a child
 // which hasn't yet been attached to its session.
@@ -39,6 +79,12 @@ impl Drop for LaunchGuard<'_> {
     }
 }
 impl Inner {
+    fn busy_count(&self) -> usize {
+        self.sessions.values().filter(|s| s.is_busy()).count()
+    }
+    fn is_busy(&self) -> bool {
+        self.launches > 0 || self.busy_count() > 0
+    }
     fn push_frame(&mut self, id: &str, line: Arc<str>) {
         self.bytes += line.len();
         self.ring.push_back((self.seq, id.to_owned(), line));
@@ -113,13 +159,21 @@ fn project(cwd: Option<&str>) -> Result<PathBuf, String> {
 }
 impl Hub {
     pub fn new() -> Result<Arc<Self>, String> {
+        Self::with_policy(LifecyclePolicy::none())
+    }
+    pub fn with_policy(policy: LifecyclePolicy) -> Result<Arc<Self>, String> {
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).map_err(|_| "system randomness unavailable")?;
         Ok(Arc::new(Self {
             instance: format!("{:032x}", u128::from_ne_bytes(bytes)),
+            policy,
             inner: Mutex::new(Inner {
                 sessions: HashMap::new(),
                 launches: 0,
+                subscribers: 0,
+                draining: false,
+                last_activity: Instant::now(),
+                quiescent_since: None,
                 seq: 0,
                 bytes: 0,
                 ring: VecDeque::new(),
@@ -127,6 +181,12 @@ impl Hub {
             changed: Condvar::new(),
             stop: AtomicBool::new(false),
         }))
+    }
+    pub fn subscribe_guard(self: &Arc<Self>) -> SubscriberGuard {
+        let mut i = self.inner.lock().unwrap();
+        i.subscribers += 1;
+        i.last_activity = Instant::now();
+        SubscriberGuard(self.clone())
     }
     pub fn receive(&self, id: &str, event: Event) {
         self.apply_event(id, None, event);
@@ -136,12 +196,23 @@ impl Hub {
     }
     fn apply_event(&self, id: &str, expected_gen: Option<u64>, event: Event) {
         let mut i = self.inner.lock().unwrap();
-        if let Some(s) = i.sessions.get_mut(id) {
+        let outcome = if let Some(s) = i.sessions.get_mut(id) {
             if expected_gen.is_some_and(|g| s.backend_gen != g) {
                 return;
             }
             let update = s.apply(event);
-            if s.backend.is_some() {
+            Some((update, s.backend.is_some()))
+        } else {
+            None
+        };
+        if let Some((update, has_backend)) = outcome {
+            if update != Update::Noop {
+                i.last_activity = Instant::now();
+                if i.is_busy() {
+                    i.quiescent_since = None;
+                }
+            }
+            if has_backend {
                 match update {
                     Update::Noop => return,
                     Update::Snapshot(kind) => i.publish_snapshot(id, kind),
@@ -164,6 +235,45 @@ impl Hub {
             b.tick();
         }
         self.drain_queued();
+        self.evaluate_lifecycle(Instant::now());
+    }
+    pub fn evaluate_lifecycle(&self, now: Instant) -> bool {
+        if self.stop.load(Ordering::Acquire) {
+            return true;
+        }
+        let should_stop = {
+            let mut i = self.inner.lock().unwrap();
+            if i.is_busy() {
+                i.quiescent_since = None;
+                false
+            } else {
+                let q_since = *i.quiescent_since.get_or_insert(now);
+                if i.draining {
+                    let grace = if i.subscribers == 0 {
+                        self.policy.drain_grace_no_subscribers
+                    } else {
+                        self.policy.drain_grace_with_subscribers
+                    };
+                    now.saturating_duration_since(q_since) >= grace
+                } else if i.subscribers > 0 {
+                    false
+                } else {
+                    let idle_for = now.saturating_duration_since(i.last_activity);
+                    let quiescent_for = now.saturating_duration_since(q_since);
+                    let ttl = if i.sessions.is_empty() {
+                        self.policy.empty_idle_ttl
+                    } else {
+                        self.policy.quiescent_idle_ttl
+                    };
+                    ttl.is_some_and(|t| idle_for >= t && quiescent_for >= t)
+                }
+            }
+        };
+        if should_stop {
+            self.stop.store(true, Ordering::Release);
+            self.changed.notify_all();
+        }
+        should_stop
     }
     pub fn drain_queued(&self) {
         loop {
@@ -310,6 +420,9 @@ impl Hub {
         let id = format!("{}-{:032x}", harness, u128::from_ne_bytes(nonce));
         {
             let mut i = self.inner.lock().unwrap();
+            if i.draining {
+                return Err("daemon is draining".into());
+            }
             if i.sessions.len() >= 16 || self.stop.load(Ordering::Acquire) {
                 return Err("session limit or shutdown".into());
             }
@@ -379,6 +492,9 @@ impl Hub {
         if !p.is_object() {
             return Err("params must be an object".into());
         }
+        if !matches!(method, "daemon/health" | "daemon/drain" | "daemon/shutdown") {
+            self.inner.lock().unwrap().last_activity = Instant::now();
+        }
         match method {
             "daemon/create_session" => self.create(p),
             "daemon/list_history" => {
@@ -414,7 +530,7 @@ impl Hub {
             "daemon/health" => {
                 let i = self.inner.lock().unwrap();
                 Ok(
-                    json!({"implementation":"termkite-rust-preview","version":VERSION,"instance_id":self.instance,"pid":std::process::id(),"latest_seq":i.seq,"session_count":i.sessions.len(),"pending_count":i.sessions.values().map(|s|s.approvals.len()).sum::<usize>()}),
+                    json!({"implementation":"termkite-rust-preview","version":VERSION,"instance_id":self.instance,"pid":std::process::id(),"latest_seq":i.seq,"session_count":i.sessions.len(),"pending_count":i.sessions.values().map(|s|s.approvals.len()).sum::<usize>(),"busy_count":i.busy_count(),"draining":i.draining,"subscriber_count":i.subscribers}),
                 )
             }
             "daemon/list_sessions" => {
@@ -423,6 +539,19 @@ impl Hub {
                 Ok(
                     json!({"version":"rust-preview-1","running":true,"workspaces":if items.is_empty(){vec![]}else{vec!["TermKite"]},"items":items}),
                 )
+            }
+            "daemon/drain" => {
+                let mut i = self.inner.lock().unwrap();
+                i.draining = true;
+                let busy_count = i.busy_count();
+                let busy = i.is_busy();
+                if !busy {
+                    i.quiescent_since.get_or_insert_with(Instant::now);
+                    Ok(json!({"draining": true, "shutting_down": true, "busy_count": 0}))
+                } else {
+                    i.quiescent_since = None;
+                    Ok(json!({"draining": true, "shutting_down": false, "busy_count": busy_count}))
+                }
             }
             "daemon/shutdown" => Ok(json!({"shutting_down":true})),
             "daemon/reload_session" => self.reload_session(p),

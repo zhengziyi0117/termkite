@@ -4,6 +4,7 @@ use super::{
 };
 use crate::ssh::{exec_on_handle_status, exec_on_handle_with_stdin, shell_quote, ClientHandler};
 use russh::client::Handle;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 pub struct Asset {
@@ -16,6 +17,7 @@ include!(concat!(env!("OUT_DIR"), "/host_assets.rs"));
 pub struct RemoteDaemon {
     asset: Result<&'static Asset, &'static str>,
     pub ensured: Mutex<Option<Instant>>,
+    pub retire_started: AtomicBool,
 }
 fn platform(s: &str) -> Option<&'static str> {
     let mut it = s.trim().lines().map(str::trim);
@@ -58,6 +60,7 @@ impl RemoteDaemon {
         Self {
             asset,
             ensured: Mutex::new(None),
+            retire_started: AtomicBool::new(false),
         }
     }
     pub fn command(&self, arg: &str) -> Result<String, String> {
@@ -68,6 +71,11 @@ impl RemoteDaemon {
             r#"{}; export PATH; exec "$HOME/.local/lib/termkite/rust-v1/{sha}/termkite-daemon" {arg} --root "$HOME/.cache/termkite/r1/{short}""#,
             daemon_path_prefix()
         ))
+    }
+    pub async fn retire_old(&self, h: &Handle<ClientHandler>) {
+        if let Ok(cmd) = self.command("--retire-old") {
+            let _ = exec_on_handle_status(h, &cmd, Duration::from_secs(10)).await;
+        }
     }
     pub async fn verify(&self, h: &Handle<ClientHandler>, install: bool) -> Result<(), String> {
         let a = self.asset?;
@@ -86,6 +94,8 @@ impl RemoteDaemon {
                 .await
                 .map_err(|_| "probe_failed")?;
                 if out.exit_code == Some(0) {
+                    self.retire_started.store(true, Ordering::Release);
+                    self.retire_old(h).await;
                     Ok(())
                 } else {
                     Err("untrusted_install".into())
@@ -136,5 +146,20 @@ mod tests {
         for s in ["Linux\narmv7", "Linux\nx86_64\nextra", "WinNT\nx86_64"] {
             assert!(platform(s).is_none())
         }
+    }
+    #[test]
+    fn retire_old_command_uses_pinned_binary_and_root() {
+        static ASSET: Asset = Asset {
+            platform: "linux-x86_64",
+            sha: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            bytes: b"",
+        };
+        let d = RemoteDaemon {
+            asset: Ok(&ASSET),
+            ensured: Mutex::new(None),
+            retire_started: AtomicBool::new(false),
+        };
+        let cmd = d.command("--retire-old").unwrap();
+        assert!(cmd.contains("/rust-v1/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/termkite-daemon\" --retire-old --root \"$HOME/.cache/termkite/r1/0123456789abcdef01234567\""));
     }
 }

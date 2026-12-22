@@ -146,6 +146,19 @@ pub(crate) fn spawn_event_subscriber(
                     _ = tokio::time::sleep(Duration::from_secs(3)) => continue,
                 }
             }
+            if !ensured_flag
+                .retire_started
+                .swap(true, std::sync::atomic::Ordering::AcqRel)
+            {
+                let h = handle.clone();
+                let d = ensured_flag.clone();
+                let cancel = cancel_rx.clone();
+                tokio::spawn(async move {
+                    if !*cancel.borrow() && !h.is_closed() {
+                        d.retire_old(&h).await;
+                    }
+                });
+            }
 
             let args = {
                 let cache = live_cache.lock();

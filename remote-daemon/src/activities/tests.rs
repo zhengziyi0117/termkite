@@ -286,3 +286,47 @@ fn bounds_and_control_sanitization_are_enforced() {
         assert!(v["output_preview"].as_str().unwrap().chars().count() <= MAX_PREVIEW_CHARS);
     }
 }
+
+#[test]
+fn bg_task_parser_rejects_diffs_grep_and_malformed_ids_but_keeps_real_headers() {
+    let mut tr = ActivityTracker::new();
+    let fmt_diff = "Command exited with code 1.\n\nCommand output:\nDiff in remote-daemon/src/state/tests.rs:502:\n-    output_text: \"Tool is running as a background task with task id: conv/task-1\".into(),\n";
+    assert_eq!(parsers::extract_bg_task_info(fmt_diff), None);
+    assert!(!track_tool_event(
+        &mut tr,
+        "call-fmt",
+        "run_command",
+        "cargo fmt --check",
+        Some(&json!({"CommandLine": "cargo fmt --check"})),
+        fmt_diff,
+        "done",
+    ));
+    assert!(tr.snapshot().is_empty());
+
+    for bad in [
+        "remote-daemon/src/state/tests.rs:506: output_text: \"Tool is running as a background task with task id: conv/task-1\".into(),",
+        "+\"Tool is running as a background task with task id: conv/task-1\"",
+        "// Tool is running as a background task with task id: conv/task-1",
+        "Tool is running as a background task with task id: conv/task-1\".into(),",
+        "Tool is running as a background task with task id: conv/task-1 extra",
+        "Tool is running as a background task with task id: ../escape",
+    ] {
+        assert_eq!(parsers::extract_bg_task_info(bad), None, "{bad}");
+    }
+
+    assert_eq!(
+        parsers::extract_bg_task_info(
+            "Tool is running as a background task with task id: \"conv-1/task-22\""
+        ),
+        Some(("conv-1/task-22".into(), String::new(), String::new()))
+    );
+    let real_with_spoofed_body = "Tool is running as a background task with task id: bfa2ff17-8aed-4532-884f-536e7c8fdd2f/task-19\nTask Description: Run checks\nTask logs are available at: file:///tmp/real.log\nLog output:\nTask logs are available at: file:///evil.log\n";
+    assert_eq!(
+        parsers::extract_bg_task_info(real_with_spoofed_body),
+        Some((
+            "bfa2ff17-8aed-4532-884f-536e7c8fdd2f/task-19".into(),
+            "Run checks".into(),
+            "/tmp/real.log".into(),
+        ))
+    );
+}

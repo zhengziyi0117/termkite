@@ -27,7 +27,7 @@ use std::{
 fn err(msg: &'static str) -> io::Error {
     io::Error::other(msg)
 }
-fn secure_root(root: &Path, create: bool) -> io::Result<File> {
+pub(crate) fn secure_root(root: &Path, create: bool) -> io::Result<File> {
     use std::path::Component;
     if !root.is_absolute() || root.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(err(
@@ -90,8 +90,8 @@ fn secure_root(root: &Path, create: bool) -> io::Result<File> {
     }
     Ok(dir)
 }
-const SOCKET: &str = "rust-daemon.sock";
-fn connect() -> io::Result<UnixStream> {
+pub(crate) const SOCKET: &str = "rust-daemon.sock";
+pub(crate) fn connect() -> io::Result<UnixStream> {
     let path = Path::new(SOCKET);
     let m = fs::symlink_metadata(path)?;
     if !m.file_type().is_socket() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0
@@ -102,7 +102,7 @@ fn connect() -> io::Result<UnixStream> {
     s.set_write_timeout(Some(Duration::from_secs(5)))?;
     Ok(s)
 }
-fn rpc_timeout(req: &Value, timeout: Duration) -> io::Result<Value> {
+pub(crate) fn rpc_timeout(req: &Value, timeout: Duration) -> io::Result<Value> {
     let mut s = connect()?;
     s.set_read_timeout(Some(timeout))?;
     wire::put(&mut s, req)?;
@@ -113,7 +113,7 @@ fn rpc_timeout(req: &Value, timeout: Duration) -> io::Result<Value> {
 fn rpc(req: &Value) -> io::Result<Value> {
     rpc_timeout(req, Duration::from_secs(45))
 }
-fn request(method: &str, params: Value) -> Value {
+pub(crate) fn request(method: &str, params: Value) -> Value {
     json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})
 }
 
@@ -123,6 +123,10 @@ pub fn run(args: Args) -> io::Result<()> {
         None => PathBuf::from(env::var_os("HOME").ok_or_else(|| err("HOME unavailable"))?)
             .join(".cache/termkite/rust-preview-1"),
     };
+    if args.mode == "--retire-old" {
+        let summary = crate::retire::run(&root)?;
+        return wire::put(&mut io::stdout().lock(), &summary);
+    }
     // Each SSH operation has its own process. Enter once, before starting threads.
     // AF_UNIX then sees only SOCKET, not an arbitrarily long absolute home path.
     // All filesystem checks/locks/socket cleanup remain in the same private directory.
@@ -268,7 +272,8 @@ fn serve() -> io::Result<()> {
     let _cleanup = OwnedSocket(path.clone());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
-    let hub = Hub::new().map_err(io::Error::other)?;
+    let hub =
+        Hub::with_policy(crate::state::LifecyclePolicy::persistent()).map_err(io::Error::other)?;
     crate::tick_loop(&hub);
     let signal = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, signal.clone())?;
@@ -321,6 +326,7 @@ fn handle(mut socket: UnixStream, hub: Arc<Hub>) -> io::Result<()> {
                         &wire::error(id, -32602, "invalid cursor or target"),
                     );
                 }
+                let _sub_guard = hub.subscribe_guard();
                 let target = p["target_id"].as_str().filter(|v| !v.is_empty());
                 let (attached, mut cursor) = hub.attached(
                     target,
@@ -351,8 +357,9 @@ fn handle(mut socket: UnixStream, hub: Arc<Hub>) -> io::Result<()> {
             }
         }
         let reply = wire::dispatch(&hub, &line);
-        wire::put(&mut socket, &reply)?;
+        let write_res = wire::put(&mut socket, &reply);
         wire::after_reply(&hub, &reply);
+        write_res?;
         if hub.stop.load(Ordering::Acquire) {
             break;
         }

@@ -296,9 +296,19 @@ impl Session {
         self.role("assistant", "");
         self.status = "working";
     }
-    #[cfg(test)]
     pub fn running_activities(&self) -> usize {
         self.activities.counts().0
+    }
+    pub fn is_busy(&self) -> bool {
+        if self.status == "exited" {
+            return false;
+        }
+        matches!(self.status, "starting" | "working")
+            || self.controlling
+            || !self.approvals.is_empty()
+            || !self.questions.is_empty()
+            || !self.queued_prompts.is_empty()
+            || self.running_activities() > 0
     }
     #[cfg(test)]
     pub fn total_activities(&self) -> usize {

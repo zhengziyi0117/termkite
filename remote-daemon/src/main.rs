@@ -8,6 +8,8 @@ mod loopback;
 mod peers;
 mod provider;
 mod questions;
+#[cfg(unix)]
+mod retire;
 mod session;
 mod state;
 #[cfg(unix)]
@@ -27,7 +29,7 @@ use std::{
     time::Duration,
 };
 
-const USAGE:&str = "termkite-daemon --probe | --stdio | --serve [--daemonize] | --rpc | --health | --subscribe [--since N] [--target ID] [--instance ID] [--root ABSOLUTE_PRIVATE_DIR]";
+const USAGE:&str = "termkite-daemon --probe | --stdio | --serve [--daemonize] | --rpc | --health | --retire-old | --subscribe [--since N] [--target ID] [--instance ID] [--root ABSOLUTE_PRIVATE_DIR]";
 #[derive(Default)]
 struct Args {
     mode: String,
@@ -43,7 +45,8 @@ impl Args {
         let mut it = args.into_iter();
         while let Some(k) = it.next() {
             match k.as_str() {
-                "--probe" | "--serve" | "--stdio" | "--rpc" | "--health" | "--subscribe"
+                "--probe" | "--serve" | "--stdio" | "--rpc" | "--health" | "--retire-old"
+                | "--subscribe"
                     if out.mode.is_empty() =>
                 {
                     out.mode = k
@@ -121,8 +124,9 @@ fn run() -> Result<(), String> {
                     break;
                 };
                 let reply = wire::dispatch(&hub, &line);
-                wire::put(&mut out, &reply).map_err(|e| e.to_string())?;
+                let write_res = wire::put(&mut out, &reply);
                 wire::after_reply(&hub, &reply);
+                write_res.map_err(|e| e.to_string())?;
             }
             Ok(())
         })();

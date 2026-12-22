@@ -88,27 +88,83 @@ fn find_uuid_in(raw: &str) -> Option<&str> {
     None
 }
 
+fn is_valid_bg_task_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 160
+        && !id.contains("..")
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'/' | b':' | b'.'))
+}
+
+fn unwrap_matching_quotes(raw: &str) -> &str {
+    let s = raw.trim();
+    if s.len() >= 2
+        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
+    {
+        &s[1..s.len() - 1]
+    } else {
+        s
+    }
+}
+
 pub fn extract_bg_task_info(raw: &str) -> Option<(String, String, String)> {
     if raw.is_empty() {
         return None;
     }
-    let marker = "background task with task id:";
-    let low = raw.to_lowercase();
-    let idx = low.find(marker)?;
-    let after = raw[idx + marker.len()..].trim_start();
-    let first_line = after.lines().next().unwrap_or("");
-    let task_id = first_line
-        .trim()
-        .trim_matches('"')
-        .trim_matches('\'')
-        .to_owned();
-    if task_id.is_empty() {
-        return None;
+    const MARKER: &str = "background task with task id:";
+    const BODY_BOUNDARIES: &[&str] = &[
+        "command exited with code",
+        "command output:",
+        "log output:",
+        "output:",
+        "diff in ",
+        "diff --git ",
+        "@@",
+    ];
+    let mut found: Option<(usize, String)> = None;
+    let mut non_empty = 0usize;
+    for (line_idx, raw_line) in raw.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let low = line.to_ascii_lowercase();
+        if BODY_BOUNDARIES.iter().any(|p| low.starts_with(p)) {
+            break;
+        }
+        if let Some(idx) = low.find(MARKER) {
+            let prefix = &line[..idx];
+            if !prefix.chars().all(|c| c.is_ascii_alphabetic() || c == ' ') {
+                return None;
+            }
+            let raw_id = unwrap_matching_quotes(&line[idx + MARKER.len()..]);
+            if !is_valid_bg_task_id(raw_id) {
+                return None;
+            }
+            found = Some((line_idx, raw_id.to_owned()));
+            break;
+        }
+        non_empty += 1;
+        if non_empty >= 3 {
+            break;
+        }
     }
+    let (matched_line_idx, task_id) = found?;
     let mut desc = String::new();
     let mut log_path = String::new();
-    for line in raw.lines() {
-        let t = line.trim();
+    for raw_line in raw.lines().skip(matched_line_idx + 1) {
+        let t = raw_line.trim();
+        let low = t.to_ascii_lowercase();
+        if low.starts_with("log output:")
+            || low.starts_with("command output:")
+            || low.starts_with("output:")
+        {
+            break;
+        }
         if let Some(rest) = t.strip_prefix("Task Description:") {
             desc = truncate_ellipsis(rest.trim(), 96);
         } else if let Some(rest) = t.strip_prefix("Task logs are available at:") {

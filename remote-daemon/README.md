@@ -16,7 +16,13 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"daemon/discover_providers","par
 printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"daemon/shutdown","params":{}}' | "$TK" --rpc
 ```
 
-Android 集成使用包内已校验二进制和按哈希隔离的目录，不下载可执行文件。以下不带 --root 的命令仅用于独立验收，不会选中 app 的运行目录。没有公开监听地址。常驻服务使用私有目录 `~/.cache/termkite/rust-preview-1`、独立锁、0600 的 `rust-daemon.sock`，不碰 `~/.cache/termkite/v7`。手机自动安装另用 `~/.local/lib/termkite/rust-v1/<sha256>/termkite-daemon`，运行目录为 `~/.cache/termkite/r1/<sha256前24位>`。可用 `--root /absolute/private/dir` 指定单独的测试目录（调用每条 CLI 时保持一致）。SSH 断开不会有意关闭常驻服务；**服务进程退出或重启会丢失内存会话**。不要把重要任务迁到这个预览。
+Android 集成使用包内已校验二进制和按哈希隔离的目录，不下载可执行文件。以下不带 --root 的命令仅用于独立验收，不会选中 app 的运行目录。没有公开监听地址。常驻服务使用私有目录 `~/.cache/termkite/rust-preview-1`、独立锁、0600 的 `rust-daemon.sock`，不碰 `~/.cache/termkite/v7`。手机自动安装另用 `~/.local/lib/termkite/rust-v1/<sha256>/termkite-daemon`，运行目录为 `~/.cache/termkite/r1/<sha256前24位>`。可用 `--root /absolute/private/dir` 指定单独的测试目录（调用每条 CLI 时保持一致）。SSH 断开不会立即关闭正在运行的会话；**服务进程退出或重启会丢失内存会话**。不要把重要任务迁到这个预览。
+
+常驻服务内置以下生命周期控制（`--stdio` 模式不启用空闲退出）：
+
+- `daemon/drain`：将实例标记为排空模式，拒绝 `daemon/create_session`。若当前无忙碌会话（`starting` / `working` / `controlling` / 待审批 / 待提问 / 排队消息 / 运行中后台活动）且无在途启动，立即返回 `shutting_down: true` 并退出；否则等全部任务静止且过缓冲期（无订阅者 2 秒、有订阅者 30 秒）后自动退出。`daemon/health` 额外返回 `busy_count`、`draining` 与 `subscriber_count`。
+- `--retire-old --root <r1/当前SHA前24位>`：仅扫描同级受信任的 `r1/<24位十六进制>` 与对应的 `rust-v1/<64位十六进制>`（忽略自定义 `--root`、符号链接和旧 Python 目录）。对无忙碌任务的旧 Rust 实例直接关闭（兼容尚无 `daemon/drain` 的旧版），对忙碌实例发送 `daemon/drain`；确认 `flock` 已释放后再清理对应的旧运行目录与旧二进制目录。
+- 空闲自动退出兜底：无订阅者且连续无非健康检查 RPC 与状态事件时，0 会话 30 分钟后自动退出；仅保留静止会话时 24 小时后自动退出。
 
 `--stdio` 是独立的单连接开发入口：每行 JSON 一个 RPC，stdin EOF 或 shutdown 时关闭本进程管理的子进程。它和 Unix socket 走同一会话路由；**它不提供跨 SSH 连接持续会话，也不替代 socket 测试**。
 
