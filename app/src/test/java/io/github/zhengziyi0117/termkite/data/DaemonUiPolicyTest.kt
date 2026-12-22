@@ -82,5 +82,34 @@ class DaemonUiPolicyTest {
         val fresh = DaemonUiPolicy.freshSession("agy", "/proj")
         assertFalse(fresh.continueLast)
         assertEquals("", fresh.resumeSessionId)
+
+        assertEquals("yolo", DaemonUiPolicy.launchRequest("agy", "/proj", permissionMode = "yolo").permissionMode)
+        assertEquals("yolo", DaemonUiPolicy.launchRequest("cursor", "/proj", permissionMode = "yolo").permissionMode)
+        assertEquals("default", DaemonUiPolicy.launchRequest("acp:custom", "/proj", permissionMode = "yolo").permissionMode)
+        assertEquals("Review_Only", DaemonUiPolicy.launchRequest("acp:custom", "/proj", permissionMode = "Review_Only").permissionMode)
+    }
+
+    @Test fun canReloadAcpDangerousModeRequiresIdleSupportedSession() {
+        val ctx = ChatContextInfoDto(
+            sessionId = "s1",
+            supportedControls = listOf("mode", "reload", "yolo"),
+        )
+        val ok = AiChatSnapshotDto(
+            targetId = "t1",
+            source = "acp_daemon",
+            agentKind = "agy",
+            status = "done",
+            context = ctx,
+        )
+        assertTrue(DaemonUiPolicy.canReloadAcpDangerousMode("t1", "s1", ok))
+        assertTrue(DaemonUiPolicy.canReloadAcpDangerousMode("t1", "s1", ok.copy(agentKind = "cursor")))
+        assertFalse(DaemonUiPolicy.canReloadAcpDangerousMode("t1", "s1", ok.copy(agentKind = "acp:custom")))
+        assertFalse(DaemonUiPolicy.canReloadAcpDangerousMode("t2", "s1", ok))
+        assertFalse(DaemonUiPolicy.canReloadAcpDangerousMode("t1", "s2", ok))
+        assertFalse(DaemonUiPolicy.canReloadAcpDangerousMode("t1", "s1", ok.copy(status = "working")))
+        assertFalse(DaemonUiPolicy.canReloadAcpDangerousMode("t1", "s1", ok.copy(pendingApproval = PendingApprovalDto(requestId = "r1"))))
+        assertFalse(DaemonUiPolicy.canReloadAcpDangerousMode("t1", "s1", ok.copy(pendingQuestion = PendingQuestionDto(requestId = "q1"))))
+        assertFalse(DaemonUiPolicy.canReloadAcpDangerousMode("t1", "s1", ok.copy(queuedPrompts = listOf(QueuedPromptDto(id = "q", text = "hi")))))
+        assertFalse(DaemonUiPolicy.canReloadAcpDangerousMode("t1", "s1", ok.copy(context = ctx.copy(supportedControls = listOf("mode")))))
     }
 }

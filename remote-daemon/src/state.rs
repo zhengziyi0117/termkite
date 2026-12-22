@@ -372,6 +372,7 @@ impl Hub {
                     | "continue_last"
                     | "resume_session_id"
                     | "model"
+                    | "session_options"
                     | "title"
             ) {
                 return Err("unsupported launch field".into());
@@ -391,6 +392,33 @@ impl Hub {
         if p.get("continue_last").is_some_and(|v| !v.is_boolean()) {
             return Err("invalid continue_last".into());
         }
+        let mut session_options = Vec::new();
+        if let Some(raw_opts) = p.get("session_options") {
+            let Some(map) = raw_opts.as_object() else {
+                return Err("invalid session_options".into());
+            };
+            if map.len() > 16 {
+                return Err("too many session_options".into());
+            }
+            for (k, v) in map {
+                let Some(val) = v.as_str() else {
+                    return Err("invalid session_options value".into());
+                };
+                if k.is_empty()
+                    || k.len() > 256
+                    || k.chars().any(|c| c.is_whitespace() || c.is_control())
+                    || k.eq_ignore_ascii_case("model")
+                    || k.eq_ignore_ascii_case("mode")
+                    || val.is_empty()
+                    || val.len() > 256
+                    || val != val.trim()
+                    || val.chars().any(char::is_control)
+                {
+                    return Err("invalid session_options entry".into());
+                }
+                session_options.push((k.clone(), val.to_owned()));
+            }
+        }
         let resume = p["resume_session_id"].as_str().filter(|s| !s.is_empty());
         let latest = p["continue_last"] == true;
         let mode = p["permission_mode"].as_str().unwrap_or("default");
@@ -399,11 +427,17 @@ impl Hub {
             || resume.is_some_and(|s| s.len() > 1024)
             || model.len() > 256
             || mode.len() > 256
+            || mode.chars().any(char::is_control)
         {
             return Err("invalid session options".into());
         }
-        if (harness == "claude" && (latest || !model.is_empty() || !matches!(mode, "" | "default")))
-            || (crate::catalog::is_provider(harness) && !matches!(mode, "" | "default"))
+        if (harness == "claude"
+            && (latest
+                || !model.is_empty()
+                || !matches!(mode, "" | "default")
+                || !session_options.is_empty()))
+            || (harness == "codex" && !session_options.is_empty())
+            || (crate::catalog::is_provider(harness) && mode.eq_ignore_ascii_case("yolo"))
         {
             return Err("unsupported launch options for provider".into());
         }
@@ -450,12 +484,26 @@ impl Hub {
                 crate::codex::launch_configured(harness, &cwd, sink, resume, latest, model, mode)
             }
             "claude" => crate::claude::launch(harness, &cwd, sink, resume),
-            "agy" | "cursor" => {
-                crate::provider::launch(harness, &cwd, sink, resume, latest, model, mode)
-            }
-            raw if crate::catalog::is_provider(raw) => {
-                crate::provider::launch(harness, &cwd, sink, resume, latest, model, mode)
-            }
+            "agy" | "cursor" => crate::provider::launch(
+                harness,
+                &cwd,
+                sink,
+                resume,
+                latest,
+                model,
+                mode,
+                &session_options,
+            ),
+            raw if crate::catalog::is_provider(raw) => crate::provider::launch(
+                harness,
+                &cwd,
+                sink,
+                resume,
+                latest,
+                model,
+                mode,
+                &session_options,
+            ),
             _ => Err("unknown provider".into()),
         };
         let mut i = self.inner.lock().unwrap();
@@ -628,6 +676,15 @@ impl Hub {
                         if is_control {
                             if !matches!(s.status, "idle" | "done" | "error") {
                                 return Err("session unavailable or busy".into());
+                            }
+                            let is_yolo_acp_reset = matches!(cmd, "/new" | "/clear" | "/reset")
+                                && arg.is_empty()
+                                && s.permission_mode().eq_ignore_ascii_case("yolo")
+                                && (matches!(s.harness.as_str(), "agy" | "cursor")
+                                    || crate::catalog::is_provider(&s.harness));
+                            if is_yolo_acp_reset {
+                                drop(i);
+                                return self.reset_yolo_acp_session(id, cmd, client);
                             }
                             s.controlling = true;
                             s.remember(client);
@@ -803,27 +860,123 @@ impl Hub {
             _ => Err("unsupported method".into()),
         }
     }
+    fn reset_yolo_acp_session(self: &Arc<Self>, id: &str, cmd: &str, client: &str) -> Reply {
+        let (old_backend, new_gen, harness, cwd, prev_model, prev_extras) = {
+            let mut i = self.inner.lock().unwrap();
+            if i.launches >= 8 || self.stop.load(Ordering::Acquire) {
+                return Err("reload busy or shutdown".into());
+            }
+            let s = i.sessions.get_mut(id).ok_or("unknown target")?;
+            if s.backend.is_none()
+                || s.controlling
+                || !matches!(s.status, "idle" | "done" | "error")
+                || !s.approvals.is_empty()
+                || !s.questions.is_empty()
+            {
+                return Err("session unavailable or busy".into());
+            }
+            s.controlling = true;
+            s.remember(client);
+            s.backend_gen = s.backend_gen.saturating_add(1);
+            let new_gen = s.backend_gen;
+            let old = s.backend.take();
+            let ret = (
+                old,
+                new_gen,
+                s.harness.clone(),
+                PathBuf::from(&s.cwd),
+                s.model().to_owned(),
+                s.extra_options(),
+            );
+            i.launches += 1;
+            ret
+        };
+        let _launch_guard = LaunchGuard(self);
+        if let Some(old) = old_backend {
+            old.close();
+        }
+        let new_sink = Sink {
+            hub: Arc::downgrade(self),
+            target: id.to_owned(),
+        };
+        let launch_res = crate::provider::launch_with_gen(
+            &harness,
+            &cwd,
+            new_sink,
+            new_gen,
+            true,
+            None,
+            false,
+            &prev_model,
+            "default",
+            &prev_extras,
+        );
+        let mut i = self.inner.lock().unwrap();
+        let Some(s) = i.sessions.get_mut(id) else {
+            drop(i);
+            if let Ok(new_b) = launch_res {
+                new_b.close();
+            }
+            return Err("session closed during reset".into());
+        };
+        s.controlling = false;
+        s.mark_delivered(client, launch_res.is_ok());
+        match launch_res {
+            Ok(new_b) => {
+                if s.status == "exited" {
+                    drop(i);
+                    new_b.close();
+                    return Err("provider exited during reset".into());
+                }
+                s.backend = Some(Arc::from(new_b));
+                if s.status == "error" {
+                    s.status = "idle";
+                }
+                i.publish_snapshot(id, "session_updated");
+                self.changed.notify_all();
+                Ok(json!({"accepted":true,"control":cmd.trim_start_matches('/')}))
+            }
+            Err(e) => {
+                s.status = "error";
+                i.publish_snapshot(id, "session_updated");
+                self.changed.notify_all();
+                Err(e)
+            }
+        }
+    }
     fn reload_session(self: &Arc<Self>, p: &Value) -> Reply {
         let id = required(p, "target_id")?;
         if p.get("model").is_some_and(|v| !v.is_string()) {
             return Err("invalid model".into());
         }
-        let model = p["model"].as_str().unwrap_or("");
-        if model.len() > 256 {
+        let requested_model = p["model"].as_str().unwrap_or("");
+        if requested_model.len() > 256 {
             return Err("invalid model".into());
         }
-        let (b, is_acp, sid) = {
+        if p.get("permission_mode").is_some_and(|v| !v.is_string()) {
+            return Err("invalid permission_mode".into());
+        }
+        let requested_mode = p["permission_mode"].as_str().unwrap_or("");
+        if requested_mode.len() > 256 || requested_mode.chars().any(char::is_control) {
+            return Err("invalid permission_mode".into());
+        }
+        let (b, is_acp, harness_name, sid) = {
             let i = self.inner.lock().unwrap();
             let s = i.sessions.get(id).ok_or("unknown target")?;
             let b = s.backend.clone().ok_or("session not ready")?;
             let is_acp = matches!(s.harness.as_str(), "agy" | "cursor")
                 || crate::catalog::is_provider(&s.harness);
-            (b, is_acp, s.session_id().to_owned())
+            (b, is_acp, s.harness.clone(), s.session_id().to_owned())
         };
+        if requested_mode.eq_ignore_ascii_case("yolo")
+            && !crate::catalog::supports_yolo_flag(&harness_name)
+        {
+            return Err("unsupported permission mode for provider".into());
+        }
         if !is_acp || sid.is_empty() || !b.supports_reload() {
             return Ok(json!({"reloaded": false, "session_id": sid}));
         }
-        let (old_backend, new_gen, harness, cwd, mode, allow_fresh) = {
+        let (old_backend, new_gen, harness, cwd, effective_model, strict_model, mode, extras, allow_fresh) = {
             let mut i = self.inner.lock().unwrap();
             if i.launches >= 8 || self.stop.load(Ordering::Acquire) {
                 return Err("reload busy or shutdown".into());
@@ -843,12 +996,25 @@ impl Hub {
             s.backend_gen = s.backend_gen.saturating_add(1);
             let new_gen = s.backend_gen;
             let old = s.backend.take();
+            let (effective_model, strict_model) = if requested_model.is_empty() {
+                (s.model().to_owned(), false)
+            } else {
+                (requested_model.to_owned(), true)
+            };
+            let effective_mode = if requested_mode.is_empty() {
+                s.permission_mode().to_owned()
+            } else {
+                requested_mode.to_owned()
+            };
             let ret = (
                 old,
                 new_gen,
                 s.harness.clone(),
                 PathBuf::from(&s.cwd),
-                s.permission_mode().to_owned(),
+                effective_model,
+                strict_model,
+                effective_mode,
+                s.extra_options(),
                 s.is_empty_messages(),
             );
             i.launches += 1;
@@ -869,8 +1035,10 @@ impl Hub {
             new_gen,
             &sid,
             allow_fresh,
-            model,
+            &effective_model,
+            strict_model,
             &mode,
+            &extras,
         );
         let mut i = self.inner.lock().unwrap();
         let Some(s) = i.sessions.get_mut(id) else {

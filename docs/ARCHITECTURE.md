@@ -73,6 +73,7 @@ RustBridge.kt ⇄ JNI lib.rs ⇄ SessionRegistry ──┬── SSH / PTY（有
 
 - `RemoteFileEditorController` 统一处理文件页和聊天链接的读取、草稿、保存与重试。
 - `ConversationStateStore` 按来源隔离草稿、附件和发送队列。结果不明时先对账，避免重复发送。
+- `AcpConfigMemory` 按 `hostId::harness` 保存 ACP（`agy`、`cursor`、`acp:*`）上次确认的模型、普通权限模式和额外会话选项，仅用于新建对话、`/new` 重置和会话重载，绝不保存或继承危险模式（YOLO）。`agy`（`--dangerously-skip-permissions`）与 `cursor`（`--force`）支持新建或经 `AcpDangerousModeDialog` 确认后调用 `daemon/reload_session` 原地热重载切换危险模式，第三方 `acp:*` 禁止注入绕过参数。
 - `SessionManager` 合并并发刷新。`LiveIslandSelector` 将通知路由到来源会话。
 - `TerminalSessionHost` 管理终端实例，`termlib` 负责仿真与渲染；`TermlibTerminalSurface` 将 `keyboardEnabled = false` 并挂载 `TerminalImeInputView`（状态机归 `TerminalImeSession`，输入分发与组合缓冲归 [TerminalInputDispatcher](../app/src/main/java/io/github/zhengziyi0117/termkite/data/TerminalInputDispatcher.kt)）以保留中文组合输入并修复软键盘长按退格连续删除。AI 消息不经过这条路径。
 - [TerminalKeySequence](../app/src/main/java/io/github/zhengziyi0117/termkite/data/TerminalKeySequence.kt) 在发送前验证整段序列；单行 `ExtraKeysBar`（右侧仅固定键盘按钮）将显式修饰键与字符/功能键依次交给当前会话的 termlib 实例，不经过粘贴或命令执行。

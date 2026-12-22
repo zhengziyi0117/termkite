@@ -15,6 +15,7 @@ import io.github.zhengziyi0117.termkite.nativecore.AgentCapabilitiesDto
 import io.github.zhengziyi0117.termkite.nativecore.CancelQueuedPromptResultDto
 import io.github.zhengziyi0117.termkite.nativecore.ReloadSessionResultDto
 import io.github.zhengziyi0117.termkite.nativecore.ApprovalDecisionResultDto
+import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import io.github.zhengziyi0117.termkite.nativecore.ConnectRequestDto
 import io.github.zhengziyi0117.termkite.nativecore.GitDiffSnapshotDto
@@ -426,8 +427,15 @@ class SessionManager(private val context: Context) {
             store.saveHosts(next)
             next
         }
-        if (_preferences.value.hostOrderIds?.contains(hostId) == true) {
-            updatePreferences { it.copy(hostOrderIds = it.hostOrderIds?.minus(hostId)) }
+        if (_preferences.value.hostOrderIds?.contains(hostId) == true ||
+            _preferences.value.acpSavedConfigs.keys.any { it.startsWith("$hostId::") }
+        ) {
+            updatePreferences { prefs ->
+                prefs.copy(
+                    hostOrderIds = prefs.hostOrderIds?.minus(hostId),
+                    acpSavedConfigs = AcpConfigMemory.pruneHost(prefs.acpSavedConfigs, hostId),
+                )
+            }
         }
         _sessions.value.filter { it.hostId == hostId }.forEach { disconnect(it.sessionId) }
     }
@@ -992,9 +1000,30 @@ class SessionManager(private val context: Context) {
     suspend fun reloadAiSession(
         sessionId: Long,
         targetId: String,
-        model: String,
+        model: String = "",
+        permissionMode: String = "",
     ): Result<ReloadSessionResultDto> = withContext(Dispatchers.IO) {
-        RustBridge.aiReloadSession(sessionId, targetId, model)
+        RustBridge.aiReloadSession(sessionId, targetId, model, permissionMode)
+    }
+
+    fun rememberAcpConfig(hostId: String, harness: String, context: ChatContextInfoDto) {
+        val current = _preferences.value.acpSavedConfigs
+        val next = AcpConfigMemory.put(current, hostId, harness, context)
+        if (next != current) {
+            updatePreferences {
+                it.copy(acpSavedConfigs = AcpConfigMemory.put(it.acpSavedConfigs, hostId, harness, context))
+            }
+        }
+    }
+
+    fun clearAcpConfig(hostId: String, harness: String) {
+        val current = _preferences.value.acpSavedConfigs
+        val next = AcpConfigMemory.clear(current, hostId, harness)
+        if (next != current) {
+            updatePreferences {
+                it.copy(acpSavedConfigs = AcpConfigMemory.clear(it.acpSavedConfigs, hostId, harness))
+            }
+        }
     }
 
     suspend fun setAgyOrchestratorConfig(

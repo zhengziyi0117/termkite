@@ -15,7 +15,7 @@
 - [x] **会话与连接** 通过 SSH 自动探测并部署远端 Daemon。AI 列表只展示服务管理的会话。普通 SSH 主机保留独立终端与 SFTP。
 - [x] **启动与续接** 支持 Codex App Server、Claude Code stream-json、Antigravity 和 Cursor ACP。可选项目目录和默认工具；新建弹窗支持「续接上次会话」（Codex/ACP）、「从历史会话选择」与手动粘贴「Session ID」恢复。会话列表、聊天控制面板、上下文面板及历史列表展示原生 `session_id`（短格式或完整值）并支持一键复制。自动续接限于当前项目，具体能力由协议和 CLI 决定。
 - [x] **开发版 · Codex 权限** 点击输入框旁的权限标签或输入 `/permissions`（兼容 `/approvals`）。按主机能力显示 Codex 内置选项「请求我审批」「替我审批」「完全访问」「只读」，切换从下一轮生效。「替我审批」由 Codex 自动审查权限请求。「完全访问」关闭 Codex 沙箱和审批，须在本会话确认。新建会话不继承这两项。旧命令 `/mode plan` 仅切换只读沙箱，未启用原生规划协作模式。
-- [x] **开发版 · [通用 ACP v1](ACP.md)** 按主机探测已安装的 stdio 客户端，支持内置命令预设及远端用户配置的参数数组。启动时不套用全局 YOLO，动态显示协议返回的模型和选择项。按能力与项目归属校验历史和续接，不自动安装或切换协议。
+- [x] **开发版 · [通用 ACP v1](ACP.md)** 按主机探测已安装的 stdio 客户端，支持内置命令预设及远端用户配置的参数数组。按「主机 + ACP 客户端」记住上次确认的模型、普通权限与会话选项，在新建、`/new` 重置和重载时自动继承（可一键恢复默认）；危险模式不跨会话继承。Agy（`--dangerously-skip-permissions`）与 Cursor（`--force`）支持在新建对话中开启危险模式，或在当前会话「权限与模式」中确认后原地热重载切换并保留记录，其他 `acp:*` 客户端保持不注入绕过参数。
 - [x] **模型和配额** 从原生会话、结构化配置和工具接口获取可用模型与用量。Agy 使用 `agy usage --json`（`/bin/sh -c` 兼容非 POSIX 登录 shell），支持识别 `acp:antigravity-acp` 与 `agentInfo.version`；Orchestrator 双模型编辑支持从模型后缀或独立 `thought_level` 选项合成子模型 effort（含 `Extra` / `None` / `Minimal`），顶栏展示 Planner effort，空闲应用双模型配置时经 `daemon/reload_session` 安全重载 ACP 会话生效。Cursor 模型来自 ACP。能力缺失时不得从终端字符推断。
 - [x] **Subagents 与后台任务** Daemon 采集 ACP / Claude / Codex 工具与系统通知（含 ACP 回合结束后的 `tool_call_update` 与 `session/load` 历史回放，跳过 `[Message] sender=...` 伪用户气泡），输出预览提升至 1200 字。会话列表与实况状态展示运行中数量；`BackgroundActivitySheet` 支持查看/复制活动 ID、按 UUID 恢复查看 Agy 子会话，以及发送「询问进度 / 让 AI 停止」指令。
 - [x] **命令与项目** 可查看 Git diff、选择项目或用户自定义命令，按需打开独立的项目终端。

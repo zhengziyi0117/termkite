@@ -44,6 +44,8 @@ data class AiLaunchRequest(
     @SerialName("permission_mode") val permissionMode: String,
     @SerialName("resume_session_id") val resumeSessionId: String,
     @SerialName("continue_last") val continueLast: Boolean,
+    val model: String = "",
+    @SerialName("session_options") val sessionOptions: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -478,7 +480,12 @@ object RustBridge {
     private external fun nativeAiCancelQueuedPrompt(sessionId: Long, targetId: String, queuedId: String): String
 
     @JvmStatic
-    private external fun nativeAiReloadSession(sessionId: Long, targetId: String, model: String): String
+    private external fun nativeAiReloadSession(
+        sessionId: Long,
+        targetId: String,
+        model: String,
+        permissionMode: String,
+    ): String
 
     @JvmStatic
     private external fun nativeCreateAiSession(sessionId: Long, request: String): String
@@ -620,8 +627,13 @@ object RustBridge {
     fun aiCancelQueuedPrompt(sessionId: Long, targetId: String, queuedId: String): Result<CancelQueuedPromptResultDto> =
         decodeResult(nativeAiCancelQueuedPrompt(sessionId, targetId, queuedId), "Failed to cancel queued message")
 
-    fun aiReloadSession(sessionId: Long, targetId: String, model: String): Result<ReloadSessionResultDto> =
-        decodeResult(nativeAiReloadSession(sessionId, targetId, model), "Failed to reload AI session")
+    fun aiReloadSession(
+        sessionId: Long,
+        targetId: String,
+        model: String = "",
+        permissionMode: String = "",
+    ): Result<ReloadSessionResultDto> =
+        decodeResult(nativeAiReloadSession(sessionId, targetId, model, permissionMode), "Failed to reload AI session")
 
     fun createAiSession(sessionId: Long, request: AiLaunchRequest): Result<AiItemDto> =
         decodeResult(nativeCreateAiSession(sessionId, json.encodeToString(request)), "Failed to start AI session")

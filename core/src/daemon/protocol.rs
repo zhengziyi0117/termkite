@@ -511,20 +511,77 @@ pub struct DaemonRpcError {
 #[serde(deny_unknown_fields)]
 pub struct LaunchRequest {
     pub harness: String,
-    pub permission_mode: PermissionMode,
+    pub permission_mode: String,
     pub cwd: String,
     pub resume_session_id: String,
     pub continue_last: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub session_options: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum PermissionMode {
-    Default,
-    Plan,
-    Auto,
-    Yolo,
-    Ask,
+impl LaunchRequest {
+    pub fn validate(&self) -> Result<(), String> {
+        let harness = self.harness.as_str();
+        let is_native = matches!(harness, "agy" | "claude" | "codex" | "cursor");
+        let is_acp_provider = crate::agents::Agent::is_acp_provider(harness);
+        if !is_native && !is_acp_provider {
+            return Err("不支持该 AI 客户端".into());
+        }
+        if self.continue_last && !self.resume_session_id.trim().is_empty() {
+            return Err("不能同时指定续接上次会话和 Session ID".into());
+        }
+        let mode = self.permission_mode.as_str();
+        if mode != mode.trim()
+            || mode.len() > 256
+            || mode.chars().any(char::is_control)
+            || mode.starts_with('-')
+        {
+            return Err("无效的权限模式".into());
+        }
+        match harness {
+            "claude" if !matches!(mode, "" | "default") => {
+                return Err("Claude 暂不支持在启动时切换该权限模式".into());
+            }
+            "codex" if !matches!(mode, "" | "default" | "plan" | "read-only") => {
+                return Err("Codex 不支持在启动时使用该权限模式".into());
+            }
+            _ if is_acp_provider && mode.eq_ignore_ascii_case("yolo") => {
+                return Err("通用 ACP 客户端不支持启动危险模式".into());
+            }
+            _ => {}
+        }
+        if !self.model.is_empty()
+            && (self.model != self.model.trim()
+                || self.model.len() > 256
+                || self.model.chars().any(char::is_control)
+                || self.model.starts_with('-'))
+        {
+            return Err("无效的模型 ID".into());
+        }
+        if self.session_options.len() > 16 {
+            return Err("会话选项数量超出上限".into());
+        }
+        if !self.session_options.is_empty() && matches!(harness, "claude" | "codex") {
+            return Err("当前客户端不支持启动时传递会话选项".into());
+        }
+        for (k, v) in &self.session_options {
+            if k.is_empty()
+                || k.len() > 256
+                || k.chars().any(|c| c.is_whitespace() || c.is_control())
+                || k.eq_ignore_ascii_case("model")
+                || k.eq_ignore_ascii_case("mode")
+                || v.is_empty()
+                || v.len() > 256
+                || v != v.trim()
+                || v.chars().any(char::is_control)
+            {
+                return Err("无效的会话选项".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -568,16 +625,68 @@ mod tests {
         let raw = r#"{"harness":"codex","cwd":"/work space","permission_mode":"plan",
             "resume_session_id":"abc --yolo","continue_last":false}"#;
         let launch: LaunchRequest = serde_json::from_str(raw).unwrap();
-        assert_eq!(launch.permission_mode, PermissionMode::Plan);
+        assert_eq!(launch.permission_mode, "plan");
         assert_eq!(launch.resume_session_id, "abc --yolo");
         assert_eq!(launch.cwd, "/work space");
+        assert!(launch.validate().is_ok());
+        let encoded = serde_json::to_value(&launch).unwrap();
+        assert!(encoded.get("model").is_none());
+        assert!(encoded.get("session_options").is_none());
+    }
+
+    #[test]
+    fn launch_request_validates_acp_options_and_yolo_boundaries() {
+        let raw = r#"{"harness":"agy","cwd":"/work","permission_mode":"accept-edits",
+            "resume_session_id":"","continue_last":false,
+            "model":"Gemini Neon (High)","session_options":{"thought_level":"Extra High"}}"#;
+        let req: LaunchRequest = serde_json::from_str(raw).unwrap();
+        assert!(req.validate().is_ok());
+        let encoded = serde_json::to_value(&req).unwrap();
+        assert_eq!(encoded["model"], "Gemini Neon (High)");
+        assert_eq!(encoded["session_options"]["thought_level"], "Extra High");
+
+        for ok in [
+            r#"{"harness":"agy","cwd":"~","permission_mode":"yolo","resume_session_id":"","continue_last":false}"#,
+            r#"{"harness":"cursor","cwd":"~","permission_mode":"yolo","resume_session_id":"","continue_last":false}"#,
+            r#"{"harness":"acp:custom","cwd":"~","permission_mode":"Review_Only","resume_session_id":"","continue_last":false}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<LaunchRequest>(ok)
+                    .unwrap()
+                    .validate()
+                    .is_ok(),
+                "{ok}"
+            );
+        }
+
+        for bad in [
+            r#"{"harness":"acp:custom","cwd":"~","permission_mode":"yolo","resume_session_id":"","continue_last":false}"#,
+            r#"{"harness":"acp:custom","cwd":"~","permission_mode":"YOLO","resume_session_id":"","continue_last":false}"#,
+            r#"{"harness":"codex","cwd":"~","permission_mode":"yolo","resume_session_id":"","continue_last":false}"#,
+            r#"{"harness":"claude","cwd":"~","permission_mode":"plan","resume_session_id":"","continue_last":false}"#,
+            r#"{"harness":"agy","cwd":"~","permission_mode":"--flag","resume_session_id":"","continue_last":false}"#,
+            r#"{"harness":"agy","cwd":"~","permission_mode":"default","resume_session_id":"","continue_last":false,"model":"--bad"}"#,
+            r#"{"harness":"agy","cwd":"~","permission_mode":"default","resume_session_id":"","continue_last":false,"session_options":{"mode":"yolo"}}"#,
+            r#"{"harness":"agy","cwd":"~","permission_mode":"default","resume_session_id":"","continue_last":false,"session_options":{"bad key":"v"}}"#,
+        ] {
+            let parsed: LaunchRequest = serde_json::from_str(bad).unwrap();
+            assert!(parsed.validate().is_err(), "{bad}");
+        }
     }
 
     #[test]
     fn launch_rejects_command_strings_and_unknown_modes() {
         let raw = r#"{"harness":"agy","cwd":"~","permission_mode":"always",
             "resume_session_id":"","continue_last":false}"#;
-        assert!(serde_json::from_str::<LaunchRequest>(raw).is_err());
+        let parsed: LaunchRequest = serde_json::from_str(raw).unwrap();
+        assert_eq!(parsed.permission_mode, "always");
+        assert!(parsed.validate().is_ok()); // opaque ACP mode IDs are validated against advertised choices on the daemon
+        let bad_ctrl = r#"{"harness":"agy","cwd":"~","permission_mode":"bad\nmode",
+            "resume_session_id":"","continue_last":false}"#;
+        assert!(serde_json::from_str::<LaunchRequest>(bad_ctrl)
+            .unwrap()
+            .validate()
+            .is_err());
         assert!(serde_json::from_str::<LaunchRequest>(r#"{"command":"agy --yolo"}"#).is_err());
     }
 

@@ -2,7 +2,7 @@ use super::options::{Kind, Options};
 use super::*;
 
 pub(super) fn connect(harness: &str, cwd: &Path, sink: Sink) -> Result<Acp, String> {
-    connect_with_gen(harness, cwd, sink, 0)
+    connect_with_gen(harness, cwd, sink, 0, false)
 }
 
 pub(super) fn connect_with_gen(
@@ -10,8 +10,9 @@ pub(super) fn connect_with_gen(
     cwd: &Path,
     sink: Sink,
     generation: u64,
+    yolo: bool,
 ) -> Result<Acp, String> {
-    let (pipe, out) = Pipe::spawn(crate::catalog::command(harness)?, cwd)?;
+    let (pipe, out) = Pipe::spawn(crate::catalog::command_with_yolo(harness, yolo)?, cwd)?;
     let inner = Arc::new(Inner {
         sink,
         generation,
@@ -28,6 +29,8 @@ pub(super) fn connect_with_gen(
             replay: None,
             replayed_title: None,
             agent_version: String::new(),
+            supports_yolo: crate::catalog::supports_yolo_flag(harness),
+            yolo,
             supports_resume: false,
             supports_close: false,
             hello: None,
@@ -86,6 +89,7 @@ pub(super) fn connect_with_gen(
     Ok(acp)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn launch(
     harness: &str,
     cwd: &Path,
@@ -94,8 +98,29 @@ pub fn launch(
     latest: bool,
     model: &str,
     mode: &str,
+    extras: &[(String, String)],
 ) -> Result<Box<dyn Backend>, String> {
-    let acp = connect(harness, cwd, sink)?;
+    launch_with_gen(harness, cwd, sink, 0, false, resume, latest, model, mode, extras)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn launch_with_gen(
+    harness: &str,
+    cwd: &Path,
+    sink: Sink,
+    generation: u64,
+    emit_reset: bool,
+    resume: Option<&str>,
+    latest: bool,
+    model: &str,
+    mode: &str,
+    extras: &[(String, String)],
+) -> Result<Box<dyn Backend>, String> {
+    let yolo = mode.eq_ignore_ascii_case("yolo") && crate::catalog::supports_yolo_flag(harness);
+    if mode.eq_ignore_ascii_case("yolo") && !yolo {
+        return Err("unsupported launch options for provider".into());
+    }
+    let acp = connect_with_gen(harness, cwd, sink, generation, yolo)?;
     let chosen = if resume.is_some() || latest {
         Some(history::choose(&acp, resume)?)
     } else {
@@ -140,6 +165,9 @@ pub fn launch(
             return Err("ACP session closed".into());
         }
         st.loading = None;
+        if emit_reset {
+            acp.0.emit(Event::Reset);
+        }
         if let Some(v) = st.replay.take() {
             acp.0.emit(Event::HistoryMessage(v));
         }
@@ -157,12 +185,7 @@ pub fn launch(
             acp.0.emit(Event::Title(t));
         }
     }
-    if !model.is_empty() {
-        acp.set_option("/model", model)?
-    }
-    if !matches!(mode, "" | "default") {
-        acp.set_option("/mode", mode)?
-    }
+    acp.apply_desired_options(model, if yolo { "" } else { mode }, extras, false)?;
     Ok(Box::new(acp))
 }
 
@@ -175,9 +198,15 @@ pub fn reload(
     session_id: &str,
     allow_fresh_fallback: bool,
     model: &str,
+    strict_model: bool,
     mode: &str,
+    extras: &[(String, String)],
 ) -> Result<(Box<dyn Backend>, String), String> {
-    let acp = connect_with_gen(harness, cwd, sink, generation)?;
+    let yolo = mode.eq_ignore_ascii_case("yolo") && crate::catalog::supports_yolo_flag(harness);
+    if mode.eq_ignore_ascii_case("yolo") && !yolo {
+        return Err("unsupported permission mode for provider".into());
+    }
+    let acp = connect_with_gen(harness, cwd, sink, generation, yolo)?;
     let (supports_resume, supports_load) = {
         let st = acp.0.state.lock().unwrap();
         (st.supports_resume, st.caps["loadSession"] == true)
@@ -237,29 +266,83 @@ pub fn reload(
         ctx["session_id"] = json!(sid);
         acp.0.emit(Event::Context(ctx));
     }
-    if !model.is_empty() {
-        acp.set_option("/model", model)?;
-    }
-    if !matches!(mode, "" | "default") {
-        let should_apply = {
-            let st = acp.0.state.lock().unwrap();
-            st.options
-                .by_category("mode")
-                .is_some_and(|o| o.current != mode && o.choices.iter().any(|c| c.0 == mode))
-        };
-        if should_apply {
-            let _ = acp.set_option("/mode", mode);
-        }
-    }
+    acp.apply_desired_options(model, if yolo { "" } else { mode }, extras, strict_model)?;
     Ok((Box::new(acp), sid))
 }
 
 impl Acp {
+    fn apply_desired_options(
+        &self,
+        model: &str,
+        mode: &str,
+        extras: &[(String, String)],
+        strict_model: bool,
+    ) -> Result<(), String> {
+        if !model.is_empty() {
+            let (already_current, advertised) = {
+                let st = self.0.state.lock().unwrap();
+                match st.options.by_category("model") {
+                    Some(opt) => (
+                        opt.current == model,
+                        opt.choices.iter().any(|c| c.0 == model),
+                    ),
+                    None => (false, false),
+                }
+            };
+            if !already_current {
+                if strict_model {
+                    self.set_option("/model", model)?;
+                } else if advertised {
+                    let _ = self.set_option("/model", model);
+                }
+            }
+        }
+        let is_yolo = self.0.state.lock().unwrap().yolo;
+        if !is_yolo && !mode.is_empty() {
+            let should_apply = {
+                let st = self.0.state.lock().unwrap();
+                st.options
+                    .by_category("mode")
+                    .is_some_and(|o| o.current != mode && o.choices.iter().any(|c| c.0 == mode))
+            };
+            if should_apply {
+                let _ = self.set_option("/mode", mode);
+            }
+        }
+        for (key, val) in extras {
+            if key.is_empty()
+                || val.is_empty()
+                || key.eq_ignore_ascii_case("model")
+                || key.eq_ignore_ascii_case("mode")
+            {
+                continue;
+            }
+            let should_apply = {
+                let st = self.0.state.lock().unwrap();
+                st.options.by_id(key).is_some_and(|o| {
+                    !o.category.eq_ignore_ascii_case("model")
+                        && !o.category.eq_ignore_ascii_case("mode")
+                        && o.current != *val
+                        && o.choices.iter().any(|c| c.0 == *val)
+                })
+            };
+            if should_apply {
+                let _ = self.set_option("/option", &format!("{key} {val}"));
+            }
+        }
+        if self.0.state.lock().unwrap().closed {
+            return Err("ACP session closed".into());
+        }
+        Ok(())
+    }
     pub(super) fn set_option(&self, cmd: &str, arg: &str) -> Result<(), String> {
         let (sid, opt, val) = {
             let st = self.0.state.lock().unwrap();
             if st.closed || st.turn.is_some() || st.hello.is_some() {
                 return Err("ACP session closed or busy".into());
+            }
+            if cmd == "/mode" && st.yolo {
+                return Err("reload session to leave YOLO mode".into());
             }
             let sid = st.sid.clone().ok_or("no ACP session")?;
             let (opt, val) = match cmd {
@@ -407,6 +490,79 @@ impl State {
         if self.options.by_id("fast").is_some() {
             supported.push("fast");
         }
+        let can_reload = self.supports_resume || self.caps["loadSession"] == true;
+        let supports_yolo = self.supports_yolo;
+        if can_reload {
+            supported.push("reload");
+        }
+        if supports_yolo {
+            supported.push("yolo");
+        }
+        if self.yolo {
+            c["permission_mode"] = json!("yolo");
+            if !supported.contains(&"mode") {
+                supported.push("mode");
+            }
+            if !c["session_options"].is_array() {
+                c["session_options"] = json!([]);
+            }
+            let arr = c["session_options"].as_array_mut().unwrap();
+            if let Some(opt) = arr
+                .iter_mut()
+                .find(|o| o["category"] == "mode" || o["id"] == "mode")
+            {
+                opt["current_value"] = json!("yolo");
+                if !opt["choices"].is_array() {
+                    opt["choices"] = json!([]);
+                }
+                let choices = opt["choices"].as_array_mut().unwrap();
+                if !choices.iter().any(|ch| ch["value"] == "yolo") {
+                    choices.push(json!({"value": "yolo", "name": "YOLO"}));
+                }
+            } else {
+                arr.push(json!({
+                    "id": "mode",
+                    "name": "mode",
+                    "category": "mode",
+                    "current_value": "yolo",
+                    "choices": [
+                        {"value": "default", "name": "Default"},
+                        {"value": "yolo", "name": "YOLO"}
+                    ]
+                }));
+            }
+        } else if supports_yolo && can_reload {
+            if !c["session_options"].is_array() {
+                c["session_options"] = json!([]);
+            }
+            let arr = c["session_options"].as_array_mut().unwrap();
+            if let Some(opt) = arr
+                .iter_mut()
+                .find(|o| o["category"] == "mode" || o["id"] == "mode")
+            {
+                if !opt["choices"].is_array() {
+                    opt["choices"] = json!([]);
+                }
+                let choices = opt["choices"].as_array_mut().unwrap();
+                if !choices.iter().any(|ch| ch["value"] == "yolo") {
+                    choices.push(json!({"value": "yolo", "name": "YOLO"}));
+                }
+            } else {
+                if !supported.contains(&"mode") {
+                    supported.push("mode");
+                }
+                arr.push(json!({
+                    "id": "mode",
+                    "name": "mode",
+                    "category": "mode",
+                    "current_value": "default",
+                    "choices": [
+                        {"value": "default", "name": "Default"},
+                        {"value": "yolo", "name": "YOLO"}
+                    ]
+                }));
+            }
+        }
         if c["session_options"]
             .as_array()
             .is_some_and(|v| !v.is_empty())
@@ -422,12 +578,41 @@ impl State {
 }
 impl Acp {
     pub(super) fn reset(&self) -> Result<(), String> {
-        let old = {
+        let (old, prev_model, prev_mode, prev_extras) = {
             let st = self.0.state.lock().unwrap();
             if st.closed || st.turn.is_some() || st.hello.is_some() {
                 return Err("session busy".into());
             }
-            st.sid.clone().ok_or("no session")?
+            let old = st.sid.clone().ok_or("no session")?;
+            let prev_model = st
+                .options
+                .by_category("model")
+                .map(|o| o.current.clone())
+                .unwrap_or_default();
+            let prev_mode = st
+                .options
+                .by_category("mode")
+                .map(|o| o.current.clone())
+                .unwrap_or_default();
+            let prev_extras: Vec<(String, String)> = st.options.context()["session_options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|o| {
+                    let id = o["id"].as_str().filter(|s| !s.is_empty())?;
+                    let cat = o["category"].as_str().unwrap_or("");
+                    if id.eq_ignore_ascii_case("model")
+                        || id.eq_ignore_ascii_case("mode")
+                        || cat.eq_ignore_ascii_case("model")
+                        || cat.eq_ignore_ascii_case("mode")
+                    {
+                        return None;
+                    }
+                    let val = o["current_value"].as_str().filter(|s| !s.is_empty())?;
+                    Some((id.to_owned(), val.to_owned()))
+                })
+                .collect();
+            (old, prev_model, prev_mode, prev_extras)
         };
         let m = self.0.call(
             "session/new",
@@ -437,25 +622,28 @@ impl Acp {
         let id = text_value(&m["sessionId"], 1024)
             .filter(|id| *id != old)
             .ok_or("provider did not confirm a new session")?;
-        let mut st = self.0.state.lock().unwrap();
-        if st.closed || st.sid.as_deref() != Some(&old) {
-            return Err("session changed".into());
+        {
+            let mut st = self.0.state.lock().unwrap();
+            if st.closed || st.sid.as_deref() != Some(&old) {
+                return Err("session changed".into());
+            }
+            st.sid = Some(id.into());
+            st.options = Options::initial(&m);
+            st.replayed_title = None;
+            st.tool_inputs.clear();
+            st.tool_names.clear();
+            st.tool_titles.clear();
+            st.usage_window_reported = false;
+            st.last_context_window = 0;
+            self.0.emit(Event::Reset);
+            let mut c = st.context();
+            c["session_id"] = json!(id);
+            self.0.emit(Event::Context(c));
+            if let Some(t) = text_value(&m["title"], 512) {
+                self.0.emit(Event::Title(t.into()));
+            }
         }
-        st.sid = Some(id.into());
-        st.options = Options::initial(&m);
-        st.replayed_title = None;
-        st.tool_inputs.clear();
-        st.tool_names.clear();
-        st.tool_titles.clear();
-        st.usage_window_reported = false;
-        st.last_context_window = 0;
-        self.0.emit(Event::Reset);
-        let mut c = st.context();
-        c["session_id"] = json!(id);
-        self.0.emit(Event::Context(c));
-        if let Some(t) = text_value(&m["title"], 512) {
-            self.0.emit(Event::Title(t.into()));
-        }
+        self.apply_desired_options(&prev_model, &prev_mode, &prev_extras, false)?;
         Ok(())
     }
 }

@@ -393,4 +393,18 @@
     <string name="ai_ask_ai_stop_activity">"让 AI 停止"</string>
     <string name="ai_activity_prompt_check">"请查看 %1$s（%2$s）的当前进度。"</string>
     <string name="ai_activity_prompt_stop">"请停止 %1$s（%2$s）。"</string>
+    <string name="ai_dangerous_mode_title">"危险模式（权限全放开）"</string>
+    <string name="ai_dangerous_mode_short">"危险模式 (YOLO)"</string>
+    <string name="ai_dangerous_mode_subtitle_agy">"附带 --dangerously-skip-permissions，自动批准所有工具和命令，不跨会话继承"</string>
+    <string name="ai_dangerous_mode_subtitle_cursor">"附带 --force，自动批准所有工具和命令，不跨会话继承"</string>
+    <string name="ai_dangerous_mode_confirm_title">"开启危险模式（权限全放开）？"</string>
+    <string name="ai_dangerous_mode_confirm_warning">"将原地重载当前 %1$s 会话并附带 %2$s，自动批准所有工具和命令，不再弹窗确认。现有对话记录会保留，仅对当前会话生效，不会继承到新会话。\n\n主机　%3$s\n项目　%4$s"</string>
+    <string name="ai_dangerous_mode_enable">"开启危险模式"</string>
+    <string name="ai_dangerous_mode_enabled">"已开启危险模式（权限全放开）"</string>
+    <string name="ai_dangerous_mode_disabled">"已退出危险模式"</string>
+    <string name="ai_reloading_permission_mode">"正在重载会话以切换权限模式…"</string>
+    <string name="ai_dangerous_mode_reload_busy">"请等待当前回合、审批、提问和排队消息完成后再切换危险模式"</string>
+    <string name="ai_inherits_last_config">"将继承上次配置：%1$s"</string>
+    <string name="ai_inherits_last_model_for_yolo">"将继承上次模型与选项（本次以危险模式启动）"</string>
+    <string name="ai_reset_inherited_config">"恢复默认"</string>
 </resources>

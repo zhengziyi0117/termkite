@@ -20,17 +20,43 @@ internal object DaemonUiPolicy {
     fun launchRequest(
         harness: String,
         cwd: String,
+        permissionMode: String = "default",
         continueLast: Boolean = false,
         resumeSessionId: String = "",
+        model: String = "",
+        sessionOptions: Map<String, String> = emptyMap(),
     ): AiLaunchRequest {
         val trimmedId = resumeSessionId.trim()
         val effContinue = trimmedId.isEmpty() && continueLast && supportsContinueLast(harness)
+        val rawMode = permissionMode.trim().ifBlank { "default" }
+        val effMode = if (
+            AcpConfigMemory.isDangerousPermissionMode(rawMode) &&
+            !AcpConfigMemory.supportsDangerousMode(harness)
+        ) {
+            "default"
+        } else {
+            rawMode
+        }
+        val effModel = model.trim()
+            .takeIf { it.isNotEmpty() && !it.startsWith("-") && choiceValue(it) }
+            .orEmpty()
+        val effOptions = sessionOptions.entries
+            .filter { (k, v) ->
+                keyId(k) &&
+                    !k.equals("model", ignoreCase = true) &&
+                    !k.equals("mode", ignoreCase = true) &&
+                    choiceValue(v)
+            }
+            .take(16)
+            .associate { it.key to it.value }
         return AiLaunchRequest(
             harness = harness,
             cwd = cwd.trim().ifBlank { "~" },
-            permissionMode = "default",
+            permissionMode = effMode,
             resumeSessionId = trimmedId,
             continueLast = effContinue,
+            model = effModel,
+            sessionOptions = effOptions,
         )
     }
 
@@ -77,6 +103,20 @@ internal object DaemonUiPolicy {
         ) return null
         val mode = picker(live.context).sessionOptions.singleOrNull { it.id == "mode" } ?: return null
         return "/mode full $thread".takeIf { mode.choices.any { it.value == "full" } }
+    }
+
+    fun canReloadAcpDangerousMode(
+        target: String,
+        sessionId: String,
+        live: AiChatSnapshotDto?,
+    ): Boolean {
+        if (target.isBlank() || sessionId.isBlank() || live == null || live.targetId != target) return false
+        if (live.source != "acp_daemon" || !AcpConfigMemory.supportsDangerousMode(live.agentKind)) return false
+        if (live.context.sessionId != sessionId) return false
+        if (live.status !in setOf("idle", "done", "error")) return false
+        if (live.pendingApproval != null || live.pendingQuestion != null || live.queuedPrompts.isNotEmpty()) return false
+        val controls = live.context.supportedControls
+        return "reload" in controls && "yolo" in controls
     }
 
     fun permitsControl(raw: String, controls: List<String>): Boolean {

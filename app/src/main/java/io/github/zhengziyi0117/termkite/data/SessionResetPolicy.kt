@@ -86,7 +86,24 @@ object SessionResetPolicy {
         val effectiveCwd = cwd.ifBlank { prevCtx?.cwd.orEmpty() }
         val codex = previous?.source == "codex_app_server" || AgentHarness.fromAgentKind(agentKind) == AgentHarness.CODEX
         val previousMode = prevCtx?.permissionMode.orEmpty().ifBlank { fallbackPermissionMode }
-        val effectivePerm = if (codex && previousMode in setOf("auto", "approve-for-me", "full")) "default" else previousMode
+        val effectivePerm = when {
+            codex && previousMode in setOf("auto", "approve-for-me", "full") -> "default"
+            AcpConfigMemory.isDangerousPermissionMode(previousMode) -> "default"
+            else -> previousMode
+        }
+        val resetSessionOptions = if (codex) {
+            emptyList()
+        } else {
+            prevCtx?.sessionOptions.orEmpty().map { opt ->
+                if ((opt.id.equals("mode", ignoreCase = true) || opt.category.equals("mode", ignoreCase = true)) &&
+                    AcpConfigMemory.isDangerousPermissionMode(opt.currentValue)
+                ) {
+                    opt.copy(currentValue = "default")
+                } else {
+                    opt
+                }
+            }
+        }
         return AiChatSnapshotDto(
             targetId = targetId,
             source = "new_session",
@@ -113,7 +130,7 @@ object SessionResetPolicy {
                 modelLabel = prevCtx?.modelLabel.orEmpty(),
                 fastMode = prevCtx?.fastMode == true,
                 modelChoices = prevCtx?.modelChoices.orEmpty(),
-                sessionOptions = if (codex) emptyList() else prevCtx?.sessionOptions.orEmpty(),
+                sessionOptions = resetSessionOptions,
             ),
             pendingQuestion = null,
             pendingApproval = null,

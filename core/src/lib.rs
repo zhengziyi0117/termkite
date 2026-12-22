@@ -350,18 +350,21 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
     session_id: jlong,
     target_id: JString,
     model: JString,
+    permission_mode: JString,
 ) -> jstring {
     let json = match (
         get_string(&mut env, &target_id),
         get_string(&mut env, &model),
+        get_string(&mut env, &permission_mode),
     ) {
-        (Ok(id), Ok(m)) => {
-            match runtime().block_on(registry().ai_reload_session(session_id as u64, &id, &m)) {
+        (Ok(id), Ok(m), Ok(pm)) => {
+            match runtime().block_on(registry().ai_reload_session(session_id as u64, &id, &m, &pm))
+            {
                 Ok(res) => ok_json(res),
                 Err(e) => err_json(e),
             }
         }
-        (Err(e), _) | (_, Err(e)) => err_json(e),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => err_json(e),
     };
     to_jstring(&mut env, &json)
 }

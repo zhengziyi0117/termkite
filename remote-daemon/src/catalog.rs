@@ -106,6 +106,9 @@ const UNSAFE: &[&str] = &[
     "--dangerously-bypass-approvals-and-sandbox",
 ];
 
+pub fn supports_yolo_flag(harness: &str) -> bool {
+    matches!(harness, "agy" | "cursor")
+}
 fn valid_id(s: &str) -> bool {
     let alpha = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     !s.is_empty()
@@ -379,11 +382,30 @@ impl Catalog {
         }
         self.path.iter().find_map(|p| resolve(p.join(exe)))
     }
-    fn command(&self, harness: &str) -> Result<Command, String> {
+    fn command(&self, harness: &str, yolo: bool) -> Result<Command, String> {
         let (id, names, args): (&str, Vec<&str>, Vec<&str>) = match harness {
-            "agy" => ("agy", vec!["agy", "antigravity"], vec!["acp", "--stdio"]),
-            "cursor" => ("cursor", vec!["cursor-agent", "agent"], vec!["acp"]),
+            "agy" => (
+                "agy",
+                vec!["agy", "antigravity"],
+                if yolo {
+                    vec!["acp", "--stdio", "--dangerously-skip-permissions"]
+                } else {
+                    vec!["acp", "--stdio"]
+                },
+            ),
+            "cursor" => (
+                "cursor",
+                vec!["cursor-agent", "agent"],
+                if yolo {
+                    vec!["--force", "acp"]
+                } else {
+                    vec!["acp"]
+                },
+            ),
             _ if is_provider(harness) => {
+                if yolo {
+                    return Err("unsupported launch options for provider".into());
+                }
                 let id = &harness[4..];
                 let argv = self
                     .entry(id)
@@ -428,8 +450,8 @@ impl Catalog {
         found
     }
 }
-pub fn command(harness: &str) -> Result<Command, String> {
-    Catalog::local(matches!(harness, "agy" | "cursor")).command(harness)
+pub fn command_with_yolo(harness: &str, yolo: bool) -> Result<Command, String> {
+    Catalog::local(matches!(harness, "agy" | "cursor")).command(harness, yolo)
 }
 pub(crate) fn native_command(name: &str) -> Result<Command, String> {
     Catalog::local(true).native_command(name)
@@ -446,7 +468,7 @@ pub(crate) fn probe() -> (Vec<&'static str>, Vec<String>, bool) {
     for harness in ["codex", "claude", "agy", "cursor"] {
         let command = match harness {
             "codex" | "claude" => native.native_command(harness),
-            _ => native.command(harness),
+            _ => native.command(harness, false),
         };
         if command.is_ok() {
             found.push(harness);
@@ -530,14 +552,15 @@ mod tests {
         let c = f.catalog();
         assert_eq!(c.discover().len(), 43);
         for (id, argv) in PRESETS {
-            let cmd = c.command(&format!("acp:{id}")).unwrap();
+            let cmd = c.command(&format!("acp:{id}"), false).unwrap();
             assert_eq!(Path::new(cmd.get_program()), f.bin().join(argv[0]));
             assert_eq!(cmd.get_args().collect::<Vec<_>>(), &argv[1..]);
         }
-        assert!(c.command("codex").is_err());
-        assert!(c.command("acp:codex").is_err());
-        assert!(c.command("acp:codex-acp").is_ok());
-        let cmd = c.command("acp:auggie").unwrap();
+        assert!(c.command("codex", false).is_err());
+        assert!(c.command("acp:codex", false).is_err());
+        assert!(c.command("acp:codex-acp", false).is_ok());
+        assert!(c.command("acp:gemini", true).is_err());
+        let cmd = c.command("acp:auggie", false).unwrap();
         assert!(cmd
             .get_envs()
             .any(|(k, v)| k == "AUGMENT_DISABLE_AUTO_UPDATE" && v == Some(OsStr::new("1"))));
@@ -576,12 +599,32 @@ mod tests {
         assert!(c.native_command("acp:codex-acp").is_err());
         assert!(c.native_command("/bin/sh").is_err());
         assert_eq!(
-            c.command("agy").unwrap().get_args().collect::<Vec<_>>(),
+            c.command("agy", false)
+                .unwrap()
+                .get_args()
+                .collect::<Vec<_>>(),
             ["acp", "--stdio"]
         );
         assert_eq!(
-            c.command("cursor").unwrap().get_args().collect::<Vec<_>>(),
+            c.command("agy", true)
+                .unwrap()
+                .get_args()
+                .collect::<Vec<_>>(),
+            ["acp", "--stdio", "--dangerously-skip-permissions"]
+        );
+        assert_eq!(
+            c.command("cursor", false)
+                .unwrap()
+                .get_args()
+                .collect::<Vec<_>>(),
             ["acp"]
+        );
+        assert_eq!(
+            c.command("cursor", true)
+                .unwrap()
+                .get_args()
+                .collect::<Vec<_>>(),
+            ["--force", "acp"]
         );
     }
 
@@ -594,14 +637,17 @@ mod tests {
         let c = f.catalog();
         assert!(!c.invalid);
         assert_eq!(c.discover(), ["acp:my-agent"]);
-        let cmd = c.command("acp:my-agent").unwrap();
+        let cmd = c.command("acp:my-agent", false).unwrap();
         assert_eq!(
             cmd.get_args().collect::<Vec<_>>(),
             ["$(literal)", "with spaces", "--stdio"]
         );
         // Launch sees a fresh disk snapshot; the phone cannot supply stale executable or argv.
         f.write(br#"{"my-agent":["missing"]}"#);
-        assert_eq!(f.catalog().command("acp:my-agent").unwrap_err(), MISSING);
+        assert_eq!(
+            f.catalog().command("acp:my-agent", false).unwrap_err(),
+            MISSING
+        );
     }
 
     #[test]
@@ -630,7 +676,7 @@ mod tests {
             let c = f.catalog();
             assert!(c.invalid, "{json}");
             assert_eq!(c.discover(), ["acp:gemini"]);
-            assert_eq!(c.command("acp:x").unwrap_err(), INVALID);
+            assert_eq!(c.command("acp:x", false).unwrap_err(), INVALID);
         }
         f.write(&vec![b' '; LIMIT + 1]);
         assert!(f.catalog().invalid);

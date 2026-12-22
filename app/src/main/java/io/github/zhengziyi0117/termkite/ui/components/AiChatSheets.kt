@@ -144,16 +144,19 @@ data class ModelOption(
     val commandValue: String = id,
 )
 
-fun normalizePermissionModeKey(rawMode: String): String =
-    when (rawMode.trim().lowercase().replace("_", "-")) {
+fun normalizePermissionModeKey(rawMode: String): String {
+    val clean = rawMode.trim().lowercase().replace("_", "-")
+    return when (clean) {
+        "", "default", "standard" -> "default"
         "yolo", "bypass", "bypasspermissions", "never" -> "yolo"
         "auto", "full-auto", "auto-review" -> "auto"
         "accept-edits", "acceptedits" -> "accept-edits"
         "plan", "architect" -> "plan"
         "ask", "chat", "search" -> "ask"
         "agent", "code" -> "agent"
-        else -> "default"
+        else -> "custom"
     }
+}
 
 fun isYoloPermissionMode(rawMode: String): Boolean =
     normalizePermissionModeKey(rawMode) == "yolo"
@@ -161,24 +164,26 @@ fun isYoloPermissionMode(rawMode: String): Boolean =
 @Composable
 fun permissionModeDisplay(rawMode: String): Triple<String, String, Color> =
     when (normalizePermissionModeKey(rawMode)) {
-        "yolo" -> Triple(stringResource(R.string.ai_yolo_mode), stringResource(R.string.ai_allow_all_tools_and_commands), SemanticColors.Coral)
+        "yolo" -> Triple(stringResource(R.string.ai_dangerous_mode_short), stringResource(R.string.ai_allow_all_tools_and_commands), MaterialTheme.colorScheme.error)
         "auto" -> Triple(stringResource(R.string.ai_auto_approvals), stringResource(R.string.ai_approve_routine_edits_and_safe_commands_automatically), SemanticColors.Emerald)
         "plan" -> Triple(stringResource(R.string.ai_plan_mode), stringResource(R.string.ai_make_a_plan_without_editing_files), SemanticColors.Indigo)
         "ask" -> Triple(stringResource(R.string.ai_ask_mode), stringResource(R.string.ai_answers_only_no_file_changes_or_commands), SemanticColors.Emerald)
         "agent" -> Triple("Agent", stringResource(R.string.ai_can_edit_files_and_run_commands), SemanticColors.Indigo)
         "accept-edits" -> Triple(stringResource(R.string.ai_edit_files_automatically), stringResource(R.string.ai_approve_changes_to_workspace_files_automatically), SemanticColors.Violet)
+        "custom" -> Triple(rawMode.trim(), "", MaterialTheme.colorScheme.primary)
         else -> Triple(stringResource(R.string.ai_standard_approvals), stringResource(R.string.ai_ask_before_each_action), SemanticColors.Indigo)
     }
 
 @Composable
 fun permissionModeShortBadge(rawMode: String): Triple<ImageVector, String, Color> =
     when (normalizePermissionModeKey(rawMode)) {
-        "yolo" -> Triple(Icons.Rounded.Bolt, "YOLO", SemanticColors.Coral)
+        "yolo" -> Triple(Icons.Rounded.Bolt, "YOLO", MaterialTheme.colorScheme.error)
         "plan" -> Triple(Icons.Rounded.Map, stringResource(R.string.ai_plan), SemanticColors.Indigo)
         "ask" -> Triple(Icons.Rounded.QuestionAnswer, stringResource(R.string.ai_ask), SemanticColors.Emerald)
         "agent" -> Triple(Icons.Rounded.Terminal, "Agent", SemanticColors.Indigo)
         "auto" -> Triple(Icons.Rounded.AutoAwesome, stringResource(R.string.ai_auto), SemanticColors.Emerald)
         "accept-edits" -> Triple(Icons.Rounded.Edit, stringResource(R.string.ai_edit_files_automatically), SemanticColors.Violet)
+        "custom" -> Triple(Icons.Rounded.Tune, rawMode.trim(), MaterialTheme.colorScheme.primary)
         else -> Triple(Icons.Rounded.Security, stringResource(R.string.ai_default), SemanticColors.Indigo)
     }
 
@@ -352,7 +357,7 @@ fun ModeControlSheet(
             stringResource(R.string.codex_mode_pending, stringResource(applied.title), title)
         } else stringResource(access.detail)
         Triple(title, detail, if (access == CodexAccess.Full) cs.error else cs.primary)
-    } else permissionModeDisplay(normMode)
+    } else permissionModeDisplay(effectiveCurrentRaw)
     val lower = agentName.lowercase()
 
     data class ModeChoiceRow(
@@ -418,9 +423,9 @@ fun ModeControlSheet(
             "yolo" -> ModeChoiceRow(
                 id = value,
                 icon = Icons.Rounded.Bolt,
-                badgeBg = if (isDark) SemanticColors.CoralDarkBg else SemanticColors.CoralLightBg,
-                badgeTint = SemanticColors.Coral,
-                title = "YOLO",
+                badgeBg = cs.errorContainer,
+                badgeTint = cs.onErrorContainer,
+                title = localized.getString(R.string.ai_dangerous_mode_short),
                 subtitle = localized.getString(R.string.ai_skip_all_approval_prompts),
             )
             "default" -> ModeChoiceRow(
@@ -489,7 +494,9 @@ fun ModeControlSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
                     choices.forEachIndexed { idx, choice ->
                         val active = choice.id == negotiatedModeOption.currentValue ||
-                            (negotiatedModeOption.currentValue.isBlank() && normalizePermissionModeKey(choice.id) == normMode)
+                            (negotiatedModeOption.currentValue.isBlank() &&
+                                normMode != "custom" &&
+                                normalizePermissionModeKey(choice.id) == normMode)
                         ExpressiveGroupedRow(
                             shape = groupedItemShape(idx, choices.size),
                             modifier = Modifier.semantics { selected = active },

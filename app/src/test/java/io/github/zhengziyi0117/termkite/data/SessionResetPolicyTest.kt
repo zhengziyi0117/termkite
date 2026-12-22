@@ -178,4 +178,39 @@ class SessionResetPolicyTest {
         assertEquals("default", reset.context.permissionMode)
         assertEquals(listOf("gpt-5.4"), reset.context.availableModels)
     }
+
+    @Test
+    fun buildResetSnapshotDropsAcpYoloWhilePreservingOrdinaryModeAndModel() {
+        val yoloSnap = AiChatSnapshotDto(
+            targetId = "agy-1",
+            source = "acp_daemon",
+            agentKind = "agy",
+            status = "done",
+            context = ChatContextInfoDto(
+                model = "gemini-pro",
+                permissionMode = "yolo",
+                sessionOptions = listOf(
+                    io.github.zhengziyi0117.termkite.nativecore.SessionOptionDto(
+                        id = "mode",
+                        category = "mode",
+                        currentValue = "yolo",
+                    ),
+                    io.github.zhengziyi0117.termkite.nativecore.SessionOptionDto(
+                        id = "thought_level",
+                        category = "thought_level",
+                        currentValue = "high",
+                    ),
+                ),
+            ),
+        )
+        val resetYolo = SessionResetPolicy.buildResetSnapshot(yoloSnap, "agy-1", "agy", "/repo", "yolo")
+        assertEquals("default", resetYolo.context.permissionMode)
+        assertEquals("gemini-pro", resetYolo.context.model)
+        assertEquals("default", resetYolo.context.sessionOptions.first { it.id == "mode" }.currentValue)
+        assertEquals("high", resetYolo.context.sessionOptions.first { it.id == "thought_level" }.currentValue)
+
+        val safeSnap = yoloSnap.copy(context = yoloSnap.context.copy(permissionMode = "accept-edits"))
+        val resetSafe = SessionResetPolicy.buildResetSnapshot(safeSnap, "agy-1", "agy", "/repo", "accept-edits")
+        assertEquals("accept-edits", resetSafe.context.permissionMode)
+    }
 }

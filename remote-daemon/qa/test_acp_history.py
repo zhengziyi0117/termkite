@@ -24,8 +24,10 @@ class AcpContract(unittest.TestCase):
         mock.write_text("#!" + sys.executable + "\n" + script.read_text())
         mock.chmod(0o700)
         self.trace = self.home / "trace"
+        self.argv_log = self.home / "argv.ndjson"
         self.env = dict(HOME=str(self.home), PATH=str(commands),
-                        ACP_MOCK_TRACE=str(self.trace))
+                        ACP_MOCK_TRACE=str(self.trace),
+                        ACP_MOCK_ARGV=str(self.argv_log))
         self.exe = str(Path(os.environ["TERMKITE_QA_BIN"]).resolve())
         self.seq = 0
 
@@ -175,3 +177,95 @@ class AcpContract(unittest.TestCase):
         self.assertTrue(self.ok("send_prompt", target_id=tid, text="/new")["accepted"])
         reset_snap = self.ok("get_snapshot", target_id=tid)
         self.assertEqual(reset_snap["session_title"], "agy")
+
+    def spawned_argvs(self):
+        return [json.loads(line) for line in self.argv_log.read_text().splitlines() if line.strip()]
+
+    def test_create_session_applies_options_and_reset_preserves_them(self):
+        self.start("inherit")
+        tid = self.create(
+            model="M-2",
+            permission_mode="Review_Only",
+            session_options={"thought_level": "high", "stale_opt": "gone"},
+        )
+        snap = self.ok("get_snapshot", target_id=tid)
+        self.assertEqual(snap["context"]["model"], "M-2")
+        self.assertEqual(snap["context"]["permission_mode"], "Review_Only")
+        self.assertEqual(snap["context"]["reasoning_effort"], "high")
+        self.assertEqual(self.spawned_argvs()[-1]["argv"], ["acp", "--stdio"])
+
+        self.assertTrue(self.ok("send_prompt", target_id=tid, text="/new")["accepted"])
+        after = self.ok("get_snapshot", target_id=tid)
+        self.assertEqual(after["context"]["session_id"], "fresh-session-2")
+        self.assertEqual(after["context"]["model"], "M-2")
+        self.assertEqual(after["context"]["permission_mode"], "Review_Only")
+        self.assertEqual(after["context"]["reasoning_effort"], "high")
+
+    def test_agy_yolo_launch_reload_toggle_and_reset(self):
+        self.start("inherit")
+        tid = self.create(
+            model="M-2",
+            permission_mode="yolo",
+            session_options={"thought_level": "high"},
+        )
+        snap = self.ok("get_snapshot", target_id=tid)
+        self.assertEqual(snap["context"]["permission_mode"], "yolo")
+        self.assertEqual(snap["context"]["model"], "M-2")
+        self.assertEqual(snap["context"]["reasoning_effort"], "high")
+        self.assertIn("reload", snap["context"]["supported_controls"])
+        self.assertIn("yolo", snap["context"]["supported_controls"])
+        self.assertEqual(
+            self.spawned_argvs()[-1]["argv"],
+            ["acp", "--stdio", "--dangerously-skip-permissions"],
+        )
+        # Cannot change mode in-place without reloading away from the YOLO process flag.
+        self.assertIn("error", self.req("send_prompt", target_id=tid, text="/mode Review_Only"))
+
+        self.ok("send_prompt", target_id=tid, text="keep me")
+        self.until(tid, lambda s: s["status"] == "done")
+        msg_count = len(self.ok("get_snapshot", target_id=tid)["messages"])
+
+        reloaded_off = self.ok("reload_session", target_id=tid, permission_mode="Review_Only")
+        self.assertTrue(reloaded_off["reloaded"])
+        self.assertEqual(self.spawned_argvs()[-1]["argv"], ["acp", "--stdio"])
+        self.assertNotEqual(self.spawned_argvs()[-1]["pid"], self.spawned_argvs()[-2]["pid"])
+        snap_off = self.ok("get_snapshot", target_id=tid)
+        self.assertEqual(snap_off["context"]["permission_mode"], "Review_Only")
+        self.assertEqual(snap_off["context"]["model"], "M-2")
+        self.assertEqual(snap_off["context"]["reasoning_effort"], "high")
+        self.assertEqual(len(snap_off["messages"]), msg_count)
+
+        reloaded_on = self.ok("reload_session", target_id=tid, permission_mode="yolo")
+        self.assertTrue(reloaded_on["reloaded"])
+        self.assertEqual(
+            self.spawned_argvs()[-1]["argv"],
+            ["acp", "--stdio", "--dangerously-skip-permissions"],
+        )
+        snap_on = self.ok("get_snapshot", target_id=tid)
+        self.assertEqual(snap_on["context"]["permission_mode"], "yolo")
+        self.assertEqual(len(snap_on["messages"]), msg_count)
+
+        # /new from a YOLO session must respawn without --dangerously-skip-permissions while keeping model/options.
+        self.assertTrue(self.ok("send_prompt", target_id=tid, text="/new")["accepted"])
+        snap_reset = self.ok("get_snapshot", target_id=tid)
+        self.assertEqual(self.spawned_argvs()[-1]["argv"], ["acp", "--stdio"])
+        self.assertEqual(snap_reset["context"]["permission_mode"], "Default")
+        self.assertEqual(snap_reset["context"]["model"], "M-2")
+        self.assertEqual(snap_reset["context"]["reasoning_effort"], "high")
+        self.assertEqual(snap_reset["messages"], [])
+
+    def test_cursor_yolo_places_force_before_acp(self):
+        script = Path(__file__).with_name("fixture_acp_standard.py")
+        cursor_bin = self.home / "bin" / "cursor-agent"
+        cursor_bin.write_text("#!" + sys.executable + "\n" + script.read_text())
+        cursor_bin.chmod(0o700)
+        self.start("inherit")
+        tid = self.ok(
+            "create_session",
+            harness="cursor",
+            cwd=str(self.home),
+            permission_mode="yolo",
+        )["target_id"]
+        self.assertEqual(self.spawned_argvs()[-1]["argv"], ["--force", "acp"])
+        snap = self.ok("get_snapshot", target_id=tid)
+        self.assertEqual(snap["context"]["permission_mode"], "yolo")

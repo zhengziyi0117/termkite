@@ -113,13 +113,83 @@ fn reject_malformed_launch_before_spawning() {
     for (k, v) in [
         ("cwd", json!(3)),
         ("permission_mode", json!([])),
+        ("permission_mode", json!("bad\nmode")),
         ("continue_last", json!("true")),
         ("command", json!("ignored")),
+        ("session_options", json!([])),
+        ("session_options", json!({"mode": "yolo"})),
+        ("session_options", json!({"model": "x"})),
+        ("session_options", json!({"bad key": "v"})),
+        ("session_options", json!({"ok": 123})),
+        ("session_options", json!({"ok": " lead"})),
     ] {
         let mut p = json!({"harness":"codex"});
         p[k] = v;
-        assert!(h.handle("daemon/create_session", &p).is_err());
+        assert!(h.handle("daemon/create_session", &p).is_err(), "{k}={p}");
     }
+    let too_many: serde_json::Map<String, Value> = (0..17)
+        .map(|n| (format!("k{n}"), json!("v")))
+        .collect();
+    assert!(h
+        .handle(
+            "daemon/create_session",
+            &json!({"harness":"agy","cwd":"/tmp","session_options":too_many})
+        )
+        .is_err());
+    assert!(h
+        .handle(
+            "daemon/create_session",
+            &json!({"harness":"codex","cwd":"/tmp","session_options":{"effort":"high"}})
+        )
+        .is_err());
+    assert!(h
+        .handle(
+            "daemon/create_session",
+            &json!({"harness":"acp:custom","cwd":"/tmp","permission_mode":"yolo"})
+        )
+        .is_err());
+    assert!(h
+        .handle(
+            "daemon/create_session",
+            &json!({"harness":"acp:custom","cwd":"/tmp","permission_mode":"YOLO"})
+        )
+        .is_err());
+    assert!(h
+        .handle(
+            "daemon/create_session",
+            &json!({"harness":"claude","cwd":"/tmp","session_options":{"effort":"high"}})
+        )
+        .is_err());
+}
+
+#[test]
+fn reload_rejects_invalid_or_unsupported_yolo_permission_mode() {
+    let h = Hub::new().unwrap();
+    insert_with_backend(
+        &h,
+        "custom",
+        "acp:custom",
+        RecordingBackend::new(false, SteerResult::Unsupported),
+    );
+    h.receive("custom", Event::Context(json!({"session_id": "s1"})));
+    assert!(h
+        .handle(
+            "daemon/reload_session",
+            &json!({"target_id":"custom","permission_mode":"yolo"})
+        )
+        .is_err());
+    assert!(h
+        .handle(
+            "daemon/reload_session",
+            &json!({"target_id":"custom","permission_mode":123})
+        )
+        .is_err());
+    assert!(h
+        .handle(
+            "daemon/reload_session",
+            &json!({"target_id":"custom","permission_mode":"bad\nmode"})
+        )
+        .is_err());
 }
 #[test]
 fn text_delta_event_framing_and_failed_turn_recovery() {

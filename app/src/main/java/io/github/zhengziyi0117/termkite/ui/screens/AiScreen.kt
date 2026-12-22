@@ -112,6 +112,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.zhengziyi0117.termkite.data.DaemonUiPolicy
 import io.github.zhengziyi0117.termkite.data.ActiveSession
+import io.github.zhengziyi0117.termkite.data.AcpConfigMemory
 import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.data.CodexChangeResult
 import io.github.zhengziyi0117.termkite.data.CodexModelChange
@@ -178,6 +179,7 @@ import io.github.zhengziyi0117.termkite.ui.components.ImagePreviewRequest
 import io.github.zhengziyi0117.termkite.ui.components.LiveContextQuotaGauge
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.components.ModeControlSheet
+import io.github.zhengziyi0117.termkite.ui.components.AcpDangerousModeDialog
 import io.github.zhengziyi0117.termkite.ui.components.CodexFullAccessDialog
 import io.github.zhengziyi0117.termkite.ui.components.codexAccessBadge
 import io.github.zhengziyi0117.termkite.ui.components.ModelOption
@@ -252,6 +254,7 @@ fun AiScreen(
     var showNewChatSheet by remember(currentSession?.sessionId) { mutableStateOf(false) }
     var prefillNewChatCwd by remember(currentSession?.sessionId) { mutableStateOf("") }
     var prefillNewChatAgent by remember(currentSession?.sessionId) { mutableStateOf<String?>(null) }
+    var prefillNewChatPerm by remember(currentSession?.sessionId) { mutableStateOf<AiPermissionMode?>(null) }
     val context = LocalContext.current
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
@@ -334,6 +337,14 @@ fun AiScreen(
                     cachedOpenedItem = null
                     sessionManager.setActiveAiConversation(null, null)
                 }
+            },
+            onStartNewSessionWithMode = { agentId, cwd, mode ->
+                cachedOpenedItem = null
+                sessionManager.setActiveAiConversation(null, null)
+                prefillNewChatAgent = agentId
+                prefillNewChatCwd = cwd
+                prefillNewChatPerm = mode
+                showNewChatSheet = true
             },
             onResumeHistorySession = { agentKind, historyItem ->
                 val request = HarnessCommandAdapter.resumeRequest(
@@ -591,21 +602,25 @@ fun AiScreen(
             }
             NewAiChatSheet(
                 sessionId = currentSession.sessionId,
+                hostId = currentSession.hostId,
                 probe = currentSession.ai,
                 preferences = preferences,
                 sessionManager = sessionManager,
                 initialAgent = prefillNewChatAgent,
+                initialPermissionMode = prefillNewChatPerm,
                 initialCwd = prefillNewChatCwd,
                 recentCwds = recentCwds,
                 onDismiss = {
                     showNewChatSheet = false
                     prefillNewChatAgent = null
                     prefillNewChatCwd = ""
+                    prefillNewChatPerm = null
                 },
                 onStart = { request ->
                     showNewChatSheet = false
                     prefillNewChatAgent = null
                     prefillNewChatCwd = ""
+                    prefillNewChatPerm = null
                     statusBanner = localized.getString(R.string.ai_starting, request.harness)
                     scope.launch {
                         sessionManager.createAiSession(currentSession.sessionId, request)
@@ -808,6 +823,7 @@ private fun AiChatView(
     onOpenHostFiles: () -> Unit,
     onOpenProjectTerminal: () -> Unit,
     onKillConversation: () -> Unit,
+    onStartNewSessionWithMode: (agentId: String, cwd: String, mode: AiPermissionMode) -> Unit,
     onResumeHistorySession: (String, HistorySessionDto) -> Unit,
 ) {
     val localized = LocalResources.current
@@ -850,6 +866,11 @@ private fun AiChatView(
     var compactingBaselineCompactCount by remember(session.hostId, item.id) { mutableStateOf(0) }
     var changingCodexModel by remember(session.sessionId, item.id) { mutableStateOf(false) }
     var resettingSession by remember(session.sessionId, item.id) { mutableStateOf(false) }
+    var reloadingPermission by remember(memKey) { mutableStateOf(false) }
+    var pendingAcpConfigSave by remember(memKey) { mutableStateOf(false) }
+    var lastObservedAcpSessionId by remember(session.hostId, item.id) { mutableStateOf("") }
+    var lastObservedAcpSig by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
+    var pendingDangerousSessionId by remember(memKey) { mutableStateOf("") }
     var resetGeneration by remember(memKey) { mutableStateOf(0L) }
     var resetClearedItemMeta by remember(session.hostId, item.id) { mutableStateOf(false) }
     var initialScrollDone by remember(item.id) { mutableStateOf(false) }
@@ -904,6 +925,7 @@ private fun AiChatView(
     }
     val controls = liveContext.supportedControls
     var confirmFull by remember(memKey, liveContext.sessionId, isConnected, resettingSession) { mutableStateOf(false) }
+    var confirmAcpDangerous by remember(memKey, liveContext.sessionId, isConnected, resettingSession) { mutableStateOf(false) }
     val fullCommand = if (isConnected && !resettingSession) {
         DaemonUiPolicy.fullAccessCommand(item.id, liveContext.sessionId, verifiedSnapshot)
     } else null
@@ -982,8 +1004,8 @@ private fun AiChatView(
         commandFeedback = commandFeedback,
     )
 
-    LaunchedEffect(commandFeedback, changingCodexModel, resettingSession) {
-        if (commandFeedback != null && !changingCodexModel && !resettingSession) {
+    LaunchedEffect(commandFeedback, changingCodexModel, resettingSession, reloadingPermission) {
+        if (commandFeedback != null && !changingCodexModel && !resettingSession && !reloadingPermission) {
             delay(2_800)
             commandFeedback = null
         }
@@ -1007,6 +1029,34 @@ private fun AiChatView(
         val prevMsgCount = chatSnapshot?.messages?.size ?: 0
         chatSnapshot = snap
         sessionManager.rememberChatSnapshot(session.hostId, session.sessionId, snap)
+        if (snap.source == "acp_daemon" && snap.context.sessionId.isNotBlank()) {
+            val acpSig = buildString {
+                append(snap.context.model)
+                append('\u0000')
+                append(snap.context.permissionMode)
+                snap.context.sessionOptions
+                    .sortedBy { it.id }
+                    .forEach { opt ->
+                        append('\u0001')
+                        append(opt.id)
+                        append('=')
+                        append(opt.currentValue)
+                    }
+            }
+            val sessionConfigChanged = lastObservedAcpSessionId == snap.context.sessionId &&
+                lastObservedAcpSig != null &&
+                lastObservedAcpSig != acpSig
+            if (pendingAcpConfigSave || sessionConfigChanged) {
+                sessionManager.rememberAcpConfig(
+                    hostId = session.hostId,
+                    harness = snap.agentKind.ifBlank { agentName },
+                    context = snap.context,
+                )
+                pendingAcpConfigSave = false
+            }
+            lastObservedAcpSessionId = snap.context.sessionId
+            lastObservedAcpSig = acpSig
+        }
         if (snap.messages.isNotEmpty() || snap.sessionTitle.isNotBlank()) {
             resetClearedItemMeta = false
         }
@@ -1036,6 +1086,43 @@ private fun AiChatView(
         val requestGeneration = resetGeneration
         sessionManager.fetchAiChatSnapshot(session.sessionId, item.id)
             .onSuccess { applyChatSnapshot(it, requestGeneration) }
+    }
+
+    fun reloadAcpPermissionMode(targetMode: String) {
+        if (!isConnected || resettingSession || reloadingPermission || activeMemKey != memKey) return
+        if (!DaemonUiPolicy.canReloadAcpDangerousMode(item.id, liveContext.sessionId, verifiedSnapshot)) {
+            commandFeedback = localized.getString(R.string.ai_dangerous_mode_reload_busy)
+            return
+        }
+        val enteringYolo = AcpConfigMemory.isDangerousPermissionMode(targetMode)
+        reloadingPermission = true
+        commandFeedback = localized.getString(R.string.ai_reloading_permission_mode)
+        scope.launch {
+            try {
+                val res = sessionManager.reloadAiSession(
+                    sessionId = session.sessionId,
+                    targetId = item.id,
+                    model = "",
+                    permissionMode = if (enteringYolo) "yolo" else targetMode,
+                )
+                if (!isConnected || activeMemKey != memKey) return@launch
+                if (res.getOrNull()?.reloaded == true) {
+                    if (!enteringYolo) {
+                        pendingAcpConfigSave = true
+                    }
+                    pollChat()
+                    commandFeedback = localized.getString(
+                        if (enteringYolo) R.string.ai_dangerous_mode_enabled
+                        else R.string.ai_dangerous_mode_disabled,
+                    )
+                } else {
+                    commandFeedback = res.exceptionOrNull()?.message
+                        ?: localized.getString(R.string.daemon_control_unavailable)
+                }
+            } finally {
+                reloadingPermission = false
+            }
+        }
     }
 
     fun refreshCapabilities(force: Boolean) {
@@ -1169,6 +1256,8 @@ private fun AiChatView(
                 clearSubmittedDraft()
                 val shown = displayModelOverride?.takeIf { it.isNotBlank() } ?: action.displayModel
                 val rawTarget = action.commandToSend.removePrefix("/model ").trim()
+                val markAcpSave = chatSnapshot?.source == "acp_daemon"
+                if (markAcpSave) pendingAcpConfigSave = true
                 optimisticModelLabel = shown
                 if (ModelCatalogGrouper.isOrchestratorModel(rawTarget, shown)) {
                     optimisticEffort = ""
@@ -1185,35 +1274,76 @@ private fun AiChatView(
                     pendingFeedback = localized.getString(R.string.ai_switching_model),
                     successFeedback = successFeedbackOverride
                         ?: localized.getString(R.string.ai_model_switched_to, shown),
-                    onFailed = { optimisticModelLabel = null },
+                    onFailed = {
+                        optimisticModelLabel = null
+                        if (markAcpSave) pendingAcpConfigSave = false
+                    },
                 )
             }
             is HarnessCommandAction.SwitchEffortSilent -> {
                 clearSubmittedDraft()
                 val previousEffort = optimisticEffort
+                val markAcpSave = chatSnapshot?.source == "acp_daemon"
+                if (markAcpSave) pendingAcpConfigSave = true
                 optimisticEffort = action.effort
                 dispatchPrompt(
                     action.commandToSend,
                     showOptimistic = false,
                     pendingFeedback = localized.getString(R.string.ai_setting_reasoning_effort),
                     successFeedback = localized.getString(R.string.ai_reasoning_effort_set_to, ModelCatalogGrouper.effortDisplayLabel(action.effort)),
-                    onFailed = { optimisticEffort = previousEffort },
+                    onFailed = {
+                        optimisticEffort = previousEffort
+                        if (markAcpSave) pendingAcpConfigSave = false
+                    },
                 )
             }
             is HarnessCommandAction.ToggleFastModeSilent -> {
                 clearSubmittedDraft()
                 val previousFast = optimisticFastMode
+                val markAcpSave = chatSnapshot?.source == "acp_daemon"
+                if (markAcpSave) pendingAcpConfigSave = true
                 optimisticFastMode = action.explicitEnabled ?: !activeFastMode
                 dispatchPrompt(
                     action.commandToSend,
                     showOptimistic = false,
                     pendingFeedback = localized.getString(R.string.ai_updating_fast_mode),
                     successFeedback = action.feedbackText,
-                    onFailed = { optimisticFastMode = previousFast },
+                    onFailed = {
+                        optimisticFastMode = previousFast
+                        if (markAcpSave) pendingAcpConfigSave = false
+                    },
                 )
             }
             is HarnessCommandAction.RunSilentControl -> {
                 val head = action.commandToSend.trim().substringBefore(' ').lowercase()
+                if (head == "/mode" && chatSnapshot?.source == "acp_daemon") {
+                    val targetMode = action.commandToSend.substringAfter(' ').trim()
+                    val currentlyYolo = AcpConfigMemory.isDangerousPermissionMode(effectivePermissionMode) ||
+                        AcpConfigMemory.isDangerousPermissionMode(negotiatedModeOption?.currentValue.orEmpty())
+                    val targetIsYolo = AcpConfigMemory.isDangerousPermissionMode(targetMode)
+                    if (targetIsYolo != currentlyYolo) {
+                        if (!AcpConfigMemory.supportsDangerousMode(agentName)) {
+                            commandFeedback = localized.getString(R.string.daemon_control_unavailable)
+                            return
+                        }
+                        if (!DaemonUiPolicy.canReloadAcpDangerousMode(item.id, liveContext.sessionId, verifiedSnapshot)) {
+                            commandFeedback = localized.getString(R.string.ai_dangerous_mode_reload_busy)
+                            return
+                        }
+                        if (targetIsYolo) {
+                            pendingDangerousSessionId = liveContext.sessionId
+                            confirmAcpDangerous = true
+                        } else {
+                            clearSubmittedDraft()
+                            reloadAcpPermissionMode(targetMode)
+                        }
+                        return
+                    }
+                    if (targetIsYolo) {
+                        clearSubmittedDraft()
+                        return
+                    }
+                }
                 if (harness == AgentHarness.CODEX && head == "/mode") {
                     val mode = action.commandToSend.substringAfter(' ')
                     if (mode == "full" && fullCommand != null) {
@@ -1229,6 +1359,8 @@ private fun AiChatView(
                 }
                 clearSubmittedDraft()
                 if (head == "/mode" || head == "/option" || head == "/fast") {
+                    val markAcpSave = chatSnapshot?.source == "acp_daemon"
+                    if (markAcpSave) pendingAcpConfigSave = true
                     dispatchPrompt(
                         action.commandToSend,
                         showOptimistic = false,
@@ -1236,6 +1368,9 @@ private fun AiChatView(
                         successFeedback = if (harness == AgentHarness.ACP) {
                             localized.getString(R.string.acp_settings_updated)
                         } else action.feedbackText,
+                        onFailed = {
+                            if (markAcpSave) pendingAcpConfigSave = false
+                        },
                     )
                     return
                 }
@@ -2734,6 +2869,7 @@ private fun AiChatView(
                                 return@map
                             }
                             val optRes = sessionManager.sendAiInput(session.sessionId, item.id, optionCmd)
+                            if (optRes.isSuccess) pendingAcpConfigSave = true
                             optimisticModelLabel = null
                             optimisticEffort = null
                             pollChat()
@@ -2760,6 +2896,7 @@ private fun AiChatView(
                             model = targetModelId,
                         )
                         if (reloadRes.getOrNull()?.reloaded == true) {
+                            pendingAcpConfigSave = true
                             optimisticModelLabel = null
                             optimisticEffort = null
                             pollChat()
@@ -2804,7 +2941,34 @@ private fun AiChatView(
             },
         )
     }
+    if (confirmAcpDangerous) {
+        val flagName = if (agentName.equals("cursor", ignoreCase = true)) "--force" else "--dangerously-skip-permissions"
+        val agentLabel = if (agentName.equals("cursor", ignoreCase = true)) "Cursor" else "Agy"
+        AcpDangerousModeDialog(
+            agentLabel = agentLabel,
+            flagName = flagName,
+            host = session.address,
+            cwd = effectiveCwd,
+            onDismiss = { confirmAcpDangerous = false },
+            onConfirm = {
+                confirmAcpDangerous = false
+                if (!isConnected || resettingSession || reloadingPermission || activeMemKey != memKey ||
+                    liveContext.sessionId != pendingDangerousSessionId ||
+                    !DaemonUiPolicy.canReloadAcpDangerousMode(item.id, liveContext.sessionId, verifiedSnapshot)
+                ) {
+                    commandFeedback = localized.getString(R.string.ai_dangerous_mode_reload_busy)
+                    return@AcpDangerousModeDialog
+                }
+                if (composerText.trim().equals("/mode yolo", ignoreCase = true)) {
+                    sessionManager.updateChatDraft(session.hostId, item.id, "")
+                }
+                reloadAcpPermissionMode("yolo")
+            },
+        )
+    }
     if (showModeSheet && negotiatedModeOption != null) {
+        val supportsDangerousFallback = AcpConfigMemory.supportsDangerousMode(agentName) &&
+            !("reload" in controls && "yolo" in controls)
         ModeControlSheet(
             agentName = agentName,
             currentPermissionMode = effectivePermissionMode,
@@ -2815,6 +2979,9 @@ private fun AiChatView(
             onPrefillCommand = { prefill ->
                 sessionManager.updateChatDraft(session.hostId, item.id, prefill)
             },
+            onStartNewSessionWithMode = if (supportsDangerousFallback) {
+                { mode -> onStartNewSessionWithMode(agentName, effectiveCwd, mode) }
+            } else null,
         )
     }
 

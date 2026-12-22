@@ -19,13 +19,15 @@ def line():
     return msg
 
 
-def options(model):
+def options(model, mode="Default", effort="low"):
     return [
         {"id": "engine", "type": "select", "category": "model", "name": "Engine", "currentValue": model,
          "options": [{"group": "test", "name": "Test", "options": [
              {"value": "M-1", "name": "One"}, {"value": "M-2", "name": "Two"}]}]},
-        {"id": "permissionPolicy", "category": "mode", "currentValue": "Default",
+        {"id": "permissionPolicy", "category": "mode", "currentValue": mode,
          "options": [{"value": "Default", "name": "Default"}, {"value": "Review_Only", "name": "Review"}]},
+        {"id": "thought_level", "type": "select", "category": "thought_level", "name": "Effort", "currentValue": effort,
+         "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]},
     ]
 
 
@@ -39,7 +41,13 @@ def request(sid, rpc_id):
 
 
 scenario = os.environ.get("ACP_MOCK_SCENARIO", "normal")
+if os.environ.get("ACP_MOCK_ARGV"):
+    with open(os.environ["ACP_MOCK_ARGV"], "a") as argv_log:
+        argv_log.write(json.dumps({"pid": os.getpid(), "argv": sys.argv[1:]}) + "\n")
 sid = "test-session"
+cur_model = "M-1"
+cur_mode = "Default"
+cur_effort = "low"
 new_count = 0
 while True:
     try:
@@ -50,9 +58,10 @@ while True:
     method = msg["method"]
     params = msg.get("params") or {}
     if method == "initialize":
-        assert params["clientCapabilities"] == {}
         assert params["protocolVersion"] == 1
         caps = {} if scenario == "minimal" else {"loadSession": True, "sessionCapabilities": {"list": {}, "close": {}}}
+        if scenario == "inherit":
+            caps = {"loadSession": True, "sessionCapabilities": {"list": {}, "resume": {}, "close": {}}}
         if scenario == "load-only":
             caps = {"loadSession": True}
         emit(id=mid, result={"protocolVersion": 2 if scenario == "v2" else 1, "agentCapabilities": caps,
@@ -61,13 +70,14 @@ while True:
         new_count += 1
         if new_count > 1:
             sid = "fresh-session-" + str(new_count)
+        cur_model, cur_mode, cur_effort = "M-1", "Default", "low"
         assert params == {"cwd": os.getcwd(), "mcpServers": []}
         if scenario == "auth":
             emit(id=mid, error={"code": -32000, "message": "PRIVATE_ERROR_DATA"})
         elif scenario == "no-id":
             emit(id=mid, result={})
         else:
-            emit(id=mid, result={"sessionId": sid, "configOptions": options("M-1")})
+            emit(id=mid, result={"sessionId": sid, "configOptions": options(cur_model, cur_mode, cur_effort)})
     elif method == "session/list":
         if "cursor" not in params:
             emit(id=mid, result={"sessions": [
@@ -78,6 +88,10 @@ while True:
             emit(id=mid, result={"sessions": [
                 {"sessionId": "recent", "title": "Recent session title", "cwd": os.getcwd(), "updatedAt": "2026-01-02T01:00:00Z"},
             ], "nextCursor": "second"})
+    elif method == "session/resume":
+        sid = params["sessionId"]
+        cur_model, cur_mode, cur_effort = "M-1", "Default", "low"
+        emit(id=mid, result={"sessionId": sid, "configOptions": options(cur_model, cur_mode, cur_effort)})
     elif method == "session/load":
         sid = params["sessionId"]
         update("other", "agent_message_chunk", content={"type": "text", "text": "wrong"})
@@ -92,15 +106,25 @@ while True:
         elif scenario == "unconfirmed":
             emit(id=mid, result={})
         elif params["configId"] == "engine":
-            assert params["value"] == "M-2"
-            emit(id=mid, result={"configOptions": options("M-2")})
+            assert params["value"] in ("M-1", "M-2")
+            cur_model = params["value"]
+            emit(id=mid, result={"configOptions": options(cur_model, cur_mode, cur_effort)})
+        elif params["configId"] == "permissionPolicy":
+            assert params["value"] in ("Default", "Review_Only")
+            cur_mode = params["value"]
+            emit(id=mid, result={"configOptions": options(cur_model, cur_mode, cur_effort)})
+        elif params["configId"] == "thought_level":
+            assert params["value"] in ("low", "high")
+            cur_effort = params["value"]
+            emit(id=mid, result={"configOptions": options(cur_model, cur_mode, cur_effort)})
         else:
-            assert params["configId"] == "permissionPolicy" and params["value"] == "Review_Only"
-            opts = options("M-2")
-            opts[1]["currentValue"] = params["value"]
-            emit(id=mid, result={"configOptions": opts})
+            emit(id=mid, error={"code": -32602, "message": "unknown configId"})
     elif method == "session/prompt":
         assert params["sessionId"] == sid
+        if scenario == "inherit":
+            update(sid, "agent_message_chunk", content={"type": "text", "text": "echo:" + params["prompt"][0]["text"]})
+            emit(id=mid, result={"stopReason": "end_turn"})
+            continue
         if scenario == "questions":
             text=params["prompt"][0]["text"]
             if text=="ask":

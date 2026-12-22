@@ -371,21 +371,32 @@ pub(crate) async fn create_session(
     live_cache: &Mutex<DaemonLiveCache>,
     request: LaunchRequest,
 ) -> Result<AiItem, String> {
-    if !matches!(
-        request.harness.as_str(),
-        "agy" | "claude" | "codex" | "cursor"
-    ) && !crate::agents::Agent::is_acp_provider(&request.harness)
-    {
-        return Err("不支持该 AI 客户端".into());
-    }
-    let dto: DaemonItemDto = daemon_rpc(
+    request.validate()?;
+    let had_options = !request.session_options.is_empty();
+    let dto: DaemonItemDto = match daemon_rpc(
         handle,
         ensured_flag,
         "daemon/create_session",
         json!(request),
         RPC_TIMEOUT,
     )
-    .await?;
+    .await
+    {
+        Ok(res) => res,
+        Err(e) if had_options && e.contains("unsupported launch field") => {
+            let mut fallback = request;
+            fallback.session_options.clear();
+            daemon_rpc(
+                handle,
+                ensured_flag,
+                "daemon/create_session",
+                json!(fallback),
+                RPC_TIMEOUT,
+            )
+            .await?
+        }
+        Err(e) => return Err(e),
+    };
     let item = AiItem::from(dto);
     if item.id.is_empty() {
         return Err("会话缺少 ID".into());
@@ -505,13 +516,18 @@ pub(crate) async fn reload_session(
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
     model: &str,
+    permission_mode: &str,
 ) -> Result<ReloadSessionResult, String> {
     let started = Instant::now();
+    let mut params = json!({ "target_id": target_id, "model": model });
+    if !permission_mode.is_empty() {
+        params["permission_mode"] = json!(permission_mode);
+    }
     let res: ReloadSessionResult = daemon_rpc(
         handle,
         ensured_flag,
         "daemon/reload_session",
-        json!({ "target_id": target_id, "model": model }),
+        params,
         Duration::from_secs(20),
     )
     .await?;

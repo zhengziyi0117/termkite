@@ -393,4 +393,18 @@
     <string name="ai_ask_ai_stop_activity">"Ask AI to stop"</string>
     <string name="ai_activity_prompt_check">"Check the status of %1$s (%2$s)."</string>
     <string name="ai_activity_prompt_stop">"Please stop %1$s (%2$s)."</string>
+    <string name="ai_dangerous_mode_title">"Dangerous mode (skip permissions)"</string>
+    <string name="ai_dangerous_mode_short">"Dangerous (YOLO)"</string>
+    <string name="ai_dangerous_mode_subtitle_agy">"Launch with --dangerously-skip-permissions; auto-approves all tools and commands for this session only"</string>
+    <string name="ai_dangerous_mode_subtitle_cursor">"Launch with --force; auto-approves all tools and commands for this session only"</string>
+    <string name="ai_dangerous_mode_confirm_title">"Enable dangerous mode?"</string>
+    <string name="ai_dangerous_mode_confirm_warning">"This will hot-reload the current %1$s session with %2$s and auto-approve all tools and commands without prompting. Chat history is preserved. Applies to this session only and will not carry over to new sessions.\n\nHost  %3$s\nProject  %4$s"</string>
+    <string name="ai_dangerous_mode_enable">"Enable dangerous mode"</string>
+    <string name="ai_dangerous_mode_enabled">"Dangerous mode enabled"</string>
+    <string name="ai_dangerous_mode_disabled">"Exited dangerous mode"</string>
+    <string name="ai_reloading_permission_mode">"Reloading session to switch permission mode…"</string>
+    <string name="ai_dangerous_mode_reload_busy">"Wait for the active turn, approvals, questions, and queued messages to finish before toggling dangerous mode"</string>
+    <string name="ai_inherits_last_config">"Inherits last settings: %1$s"</string>
+    <string name="ai_inherits_last_model_for_yolo">"Inherits last model &amp; options (starting in dangerous mode)"</string>
+    <string name="ai_reset_inherited_config">"Reset"</string>
 </resources>

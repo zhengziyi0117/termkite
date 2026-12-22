@@ -6,7 +6,7 @@ mod question;
 mod setup;
 pub use history::list as list_history;
 use setup::connect;
-pub use setup::{launch, reload};
+pub use setup::{launch, launch_with_gen, reload};
 pub(crate) mod wire;
 use crate::activities::{
     clip_utf8_bytes, extract_content_text, fit_tool_wire, resolve_acp_tool_name, ActivityToolEvent,
@@ -40,6 +40,8 @@ struct State {
     replay: Option<Value>,
     replayed_title: Option<String>,
     agent_version: String,
+    supports_yolo: bool,
+    yolo: bool,
     supports_resume: bool,
     supports_close: bool,
     hello: Option<PendingCall>,

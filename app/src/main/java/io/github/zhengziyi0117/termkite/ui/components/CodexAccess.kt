@@ -73,3 +73,32 @@ internal fun CodexFullAccessDialog(host: String, cwd: String, onDismiss: () -> U
         },
     )
 }
+
+@Composable
+internal fun AcpDangerousModeDialog(
+    agentLabel: String,
+    flagName: String,
+    host: String,
+    cwd: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.ai_dangerous_mode_confirm_title)) },
+        text = {
+            Text(
+                stringResource(R.string.ai_dangerous_mode_confirm_warning, agentLabel, flagName, host, cwd),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(stringResource(R.string.ai_dangerous_mode_enable), color = MaterialTheme.colorScheme.error)
+            }
+        },
+    )
+}

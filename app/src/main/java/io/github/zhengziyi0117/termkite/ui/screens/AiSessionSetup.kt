@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.ManageHistory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -61,27 +63,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.R
-import io.github.zhengziyi0117.termkite.data.DaemonUiPolicy
+import io.github.zhengziyi0117.termkite.data.AcpConfigMemory
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AgentHarness
+import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
 import io.github.zhengziyi0117.termkite.data.AppPreferences
+import io.github.zhengziyi0117.termkite.data.DaemonUiPolicy
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.RemoteDirectoryPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ResumeHistorySheet
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
+import io.github.zhengziyi0117.termkite.ui.components.permissionModeDisplay
 import androidx.compose.ui.platform.LocalResources
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NewAiChatSheet(
     sessionId: Long,
+    hostId: String,
     probe: AiProbeDto,
     preferences: AppPreferences,
     sessionManager: SessionManager,
     initialAgent: String?,
+    initialPermissionMode: AiPermissionMode? = null,
     initialCwd: String,
     recentCwds: List<String>,
     onDismiss: () -> Unit,
@@ -98,6 +105,15 @@ internal fun NewAiChatSheet(
     }
     val canLaunch = selectedAgent in available
     val supportsContinue = DaemonUiPolicy.supportsContinueLast(selectedAgent)
+    val supportsDangerous = AcpConfigMemory.supportsDangerousMode(selectedAgent)
+    val isAcp = AcpConfigMemory.isAcpHarness(selectedAgent)
+    val savedAcpConfig = remember(preferences.acpSavedConfigs, hostId, selectedAgent) {
+        AcpConfigMemory.get(preferences.acpSavedConfigs, hostId, selectedAgent)
+    }
+    var useInheritedConfig by remember(sessionId, hostId, selectedAgent) { mutableStateOf(true) }
+    var dangerousMode by remember(sessionId, selectedAgent, initialPermissionMode) {
+        mutableStateOf(initialPermissionMode == AiPermissionMode.YOLO && supportsDangerous)
+    }
     var cwd by remember(sessionId) { mutableStateOf(initialCwd) }
     var continueLast by remember(sessionId) { mutableStateOf(false) }
     var resumeSessionId by remember(sessionId) { mutableStateOf("") }
@@ -137,14 +153,19 @@ internal fun NewAiChatSheet(
                     onClick = {
                         if (submitting) return@Button
                         submitting = true
-                        onStart(
-                            DaemonUiPolicy.launchRequest(
-                                harness = selectedAgent,
-                                cwd = cwd,
-                                continueLast = continueLast,
-                                resumeSessionId = resumeSessionId,
-                            ),
+                        val base = DaemonUiPolicy.launchRequest(
+                            harness = selectedAgent,
+                            cwd = cwd,
+                            permissionMode = if (supportsDangerous && dangerousMode) "yolo" else "default",
+                            continueLast = continueLast,
+                            resumeSessionId = resumeSessionId,
                         )
+                        val finalRequest = if (useInheritedConfig) {
+                            AcpConfigMemory.applyToLaunchRequest(base, savedAcpConfig)
+                        } else {
+                            base
+                        }
+                        onStart(finalRequest)
                     },
                 ) {
                     Text(
@@ -302,6 +323,115 @@ internal fun NewAiChatSheet(
 
 
             if (canLaunch) {
+                if (isAcp && savedAcpConfig != null && useInheritedConfig && !continueLast && resumeSessionId.isBlank()) {
+                    val modeLabel = savedAcpConfig.permissionMode.takeIf { it.isNotBlank() }?.let {
+                        permissionModeDisplay(it).first
+                    }.orEmpty()
+                    val summaryParts = AcpConfigMemory.summaryParts(savedAcpConfig) { raw ->
+                        if (raw == savedAcpConfig.permissionMode && modeLabel.isNotBlank()) modeLabel else raw
+                    }
+                    val bannerText = when {
+                        supportsDangerous && dangerousMode -> localized.getString(R.string.ai_inherits_last_model_for_yolo)
+                        summaryParts.isNotEmpty() -> localized.getString(R.string.ai_inherits_last_config, summaryParts.joinToString(" · "))
+                        else -> ""
+                    }
+                    if (bannerText.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = cs.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = null,
+                                    tint = cs.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = bannerText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        sessionManager.clearAcpConfig(hostId, selectedAgent)
+                                        useInheritedConfig = false
+                                    },
+                                ) {
+                                    Text(localized.getString(R.string.ai_reset_inherited_config))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (supportsDangerous) {
+                    val subtitleRes = if (selectedAgent.equals("cursor", ignoreCase = true)) {
+                        R.string.ai_dangerous_mode_subtitle_cursor
+                    } else {
+                        R.string.ai_dangerous_mode_subtitle_agy
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (dangerousMode) cs.errorContainer.copy(alpha = 0.22f) else cs.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { dangerousMode = !dangerousMode },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(if (dangerousMode) cs.errorContainer else cs.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bolt,
+                                    contentDescription = null,
+                                    tint = if (dangerousMode) cs.onErrorContainer else cs.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = localized.getString(R.string.ai_dangerous_mode_title),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (dangerousMode) cs.error else cs.onSurface,
+                                )
+                                Text(
+                                    text = localized.getString(subtitleRes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Switch(
+                                checked = dangerousMode,
+                                onCheckedChange = { dangerousMode = it },
+                            )
+                        }
+                    }
+                }
+
                 val totalRows = (if (supportsContinue) 1 else 0) + 2
                 var rowIdx = 0
                 Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
@@ -539,6 +669,7 @@ internal fun NewAiChatSheet(
                         DaemonUiPolicy.launchRequest(
                             harness = selectedAgent,
                             cwd = historyItem.cwd.ifBlank { cwd },
+                            permissionMode = if (supportsDangerous && dangerousMode) "yolo" else "default",
                             resumeSessionId = historyItem.id,
                         ),
                     )

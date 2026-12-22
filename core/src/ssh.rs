@@ -626,6 +626,7 @@ impl SessionRegistry {
         session_id: u64,
         target_id: &str,
         model: &str,
+        permission_mode: &str,
     ) -> Result<daemon::protocol::ReloadSessionResult, String> {
         let session = self.ai_session(session_id)?;
         daemon::reload_session(
@@ -634,6 +635,7 @@ impl SessionRegistry {
             &session.daemon_live,
             target_id,
             model,
+            permission_mode,
         )
         .await
     }

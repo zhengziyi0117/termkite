@@ -114,6 +114,8 @@ data class AppPreferences(
     val lastAutoUpdateAttemptAt: Long = 0L,
     /** Null keeps the original recent-connection ordering. Contains only opaque host IDs. */
     val hostOrderIds: List<String>? = null,
+    /** Per-(hostId::harness) last confirmed ACP model, ordinary permission mode, and options. */
+    val acpSavedConfigs: Map<String, AcpSavedConfig> = emptyMap(),
 )
 
 data class ActiveSession(

@@ -322,6 +322,29 @@ impl Session {
             .as_str()
             .unwrap_or("default")
     }
+    pub fn model(&self) -> &str {
+        self.context["model"].as_str().unwrap_or("")
+    }
+    pub fn extra_options(&self) -> Vec<(String, String)> {
+        self.context["session_options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|o| {
+                let id = o["id"].as_str().filter(|s| !s.is_empty())?;
+                let cat = o["category"].as_str().unwrap_or("");
+                if id.eq_ignore_ascii_case("model")
+                    || id.eq_ignore_ascii_case("mode")
+                    || cat.eq_ignore_ascii_case("model")
+                    || cat.eq_ignore_ascii_case("mode")
+                {
+                    return None;
+                }
+                let val = o["current_value"].as_str().filter(|s| !s.is_empty())?;
+                Some((id.to_owned(), val.to_owned()))
+            })
+            .collect()
+    }
     pub fn is_empty_messages(&self) -> bool {
         self.messages.is_empty()
     }
