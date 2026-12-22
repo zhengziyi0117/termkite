@@ -268,11 +268,28 @@ class DaemonLifecycleQA(unittest.TestCase):
             os.fchdir(fd)
             s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
+                s.settimeout(3)
                 s.connect("rust-daemon.sock")
+                # Ensure accept() completed and handle() is live before closing
+                # the read side, avoiding the macOS unaccepted-close race.
                 s.sendall(
-                    b'{"jsonrpc":"2.0","id":1,"method":"daemon/shutdown","params":{}}\n'
+                    b'{"jsonrpc":"2.0","id":1,"method":"daemon/health","params":{}}\n'
+                )
+                reply = b""
+                while b"\n" not in reply:
+                    chunk = s.recv(4096)
+                    self.assertTrue(chunk, "daemon closed socket before health reply")
+                    reply += chunk
+                self.assertIn(b'"result"', reply)
+                s.shutdown(socket.SHUT_RD)
+                s.sendall(
+                    b'{"jsonrpc":"2.0","id":2,"method":"daemon/shutdown","params":{}}\n'
                 )
             finally:
+                try:
+                    s.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
                 s.close()
         finally:
             os.fchdir(prev)

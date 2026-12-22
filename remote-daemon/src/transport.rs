@@ -310,6 +310,8 @@ fn serve() -> io::Result<()> {
     result
 }
 fn handle(mut socket: UnixStream, hub: Arc<Hub>) -> io::Result<()> {
+    // BSD/macOS inherits O_NONBLOCK from the listener onto accepted sockets.
+    socket.set_nonblocking(false)?;
     socket.set_read_timeout(Some(Duration::from_secs(10)))?;
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut input = BufReader::new(socket.try_clone()?);
