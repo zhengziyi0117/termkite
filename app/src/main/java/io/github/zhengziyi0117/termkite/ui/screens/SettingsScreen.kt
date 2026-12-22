@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -358,7 +359,11 @@ fun SettingsScreen(
                                 color = cs.onSurface,
                             )
                             Text(
-                                text = stringResource(R.string.home_shortcut_key_counts, preferences.terminalPrimaryKeys.size, preferences.terminalSecondaryKeys.size),
+                                text = pluralStringResource(
+                                    R.plurals.home_shortcut_key_count,
+                                    preferences.terminalPrimaryKeys.size,
+                                    preferences.terminalPrimaryKeys.size,
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSurfaceVariant,
                             )
@@ -472,14 +477,10 @@ fun SettingsScreen(
 
     if (showShortcutEditor) {
         TerminalShortcutEditorSheet(
-            primaryKeys = preferences.terminalPrimaryKeys,
-            secondaryKeys = preferences.terminalSecondaryKeys,
-            onSaveKeys = { primary, secondary ->
+            keys = preferences.terminalPrimaryKeys,
+            onSaveKeys = { next ->
                 onUpdatePreferences {
-                    it.copy(
-                        terminalPrimaryKeys = primary,
-                        terminalSecondaryKeys = secondary,
-                    )
+                    it.copy(terminalPrimaryKeys = next)
                 }
             },
             onDismiss = { showShortcutEditor = false },

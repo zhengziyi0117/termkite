@@ -281,7 +281,7 @@ internal fun CustomShortcutDialog(
                             label = label.trim().ifEmpty { specialKey },
                             kind = TerminalKeyKind.VTERM_KEY,
                             value = specialKey,
-                            repeatable = specialKey in setOf("UP", "DOWN", "LEFT", "RIGHT", "HOME", "END", "PAGEUP", "PAGEDOWN", "DEL"),
+                            repeatable = specialKey in setOf("UP", "DOWN", "LEFT", "RIGHT", "HOME", "END", "PAGEUP", "PAGEDOWN", "DEL", "BACKSPACE"),
                         )
                     }
                     onConfirm(created)

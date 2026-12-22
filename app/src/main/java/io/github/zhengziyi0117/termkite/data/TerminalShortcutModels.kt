@@ -43,22 +43,6 @@ object TerminalShortcutDefaults {
         TerminalKeySpec("ctrl_c", "^C", TerminalKeyKind.CTRL_CHAR, "c"),
     )
 
-    val defaultSecondaryKeys: List<TerminalKeySpec> = listOf(
-        TerminalKeySpec("shift", "⇧", TerminalKeyKind.MODIFIER, "SHIFT"),
-        TerminalKeySpec("shift_tab", "S-Tab", TerminalKeyKind.VTERM_KEY, "SHIFT_TAB"),
-        TerminalKeySpec("home", "Home", TerminalKeyKind.VTERM_KEY, "HOME", repeatable = true),
-        TerminalKeySpec("end", "End", TerminalKeyKind.VTERM_KEY, "END", repeatable = true),
-        TerminalKeySpec("pgu", "PgU", TerminalKeyKind.VTERM_KEY, "PAGEUP", repeatable = true),
-        TerminalKeySpec("pgd", "PgD", TerminalKeyKind.VTERM_KEY, "PAGEDOWN", repeatable = true),
-        TerminalKeySpec("pipe", "|", TerminalKeyKind.TEXT, "|"),
-        TerminalKeySpec("slash", "/", TerminalKeyKind.TEXT, "/"),
-        TerminalKeySpec("dash", "-", TerminalKeyKind.TEXT, "-"),
-        TerminalKeySpec("tilde", "~", TerminalKeyKind.TEXT, "~"),
-        TerminalKeySpec("compose", "拼", TerminalKeyKind.ACTION, "COMPOSE"),
-        TerminalKeySpec("selection", "选", TerminalKeyKind.ACTION, "SELECTION"),
-        TerminalKeySpec("paste", "贴", TerminalKeyKind.ACTION, "PASTE"),
-    )
-
     val presetGroups: List<TerminalKeyPresetGroup> = listOf(
         TerminalKeyPresetGroup(
             category = TerminalKeyPresetCategory.CONTROLS,
@@ -67,6 +51,7 @@ object TerminalShortcutDefaults {
                 TerminalKeySpec("tab", "TAB", TerminalKeyKind.VTERM_KEY, "TAB"),
                 TerminalKeySpec("shift_tab", "S-Tab", TerminalKeyKind.VTERM_KEY, "SHIFT_TAB"),
                 TerminalKeySpec("enter", "Enter", TerminalKeyKind.VTERM_KEY, "ENTER"),
+                TerminalKeySpec("backspace", "⌫", TerminalKeyKind.VTERM_KEY, "BACKSPACE", repeatable = true),
                 TerminalKeySpec("del", "Del", TerminalKeyKind.VTERM_KEY, "DEL", repeatable = true),
                 TerminalKeySpec("ctrl_c", "^C", TerminalKeyKind.CTRL_CHAR, "c"),
                 TerminalKeySpec("ctrl_d", "^D", TerminalKeyKind.CTRL_CHAR, "d"),
@@ -150,6 +135,7 @@ object TerminalShortcutDefaults {
         "TAB" to "TAB",
         "SHIFT_TAB" to "S-Tab",
         "ENTER" to "Enter",
+        "BACKSPACE" to "⌫",
         "DEL" to "Del",
         "INS" to "Ins",
         "HOME" to "Home",

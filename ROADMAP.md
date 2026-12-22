@@ -26,7 +26,7 @@
 ### 其他体验改进
 
 - [x] **终端文本选择与手势增强**
-  - 已接入 `connectbot/termlib`（`libvterm`）原生 Compose 终端底座与 Rust 原始 PTY 字节流，支持长按拖选与水滴手柄/放大镜、识别 URL 与远端文件路径直达 Sora 编辑器、触摸点击与上下滑动鼠标上报（适配 `tmux` / `vim` / `less` / AI TUI）、DECCKM、Bracketed Paste、OSC 52/133、中文组合输入浮层，以及可自定义快捷键的两页 `ExtraKeysBar`（预设添加与自定义文本/命令、三态修饰键、长按连发、选区操作条）与顶栏多标签/工具面板。
+  - 已接入 `connectbot/termlib`（`libvterm`）原生 Compose 终端底座与 Rust 原始 PTY 字节流，支持长按拖选与水滴手柄/放大镜、识别 URL 与远端文件路径直达 Sora 编辑器、触摸点击与上下滑动鼠标上报（适配 `tmux` / `vim` / `less` / AI TUI）、DECCKM、Bracketed Paste、OSC 52/133、软键盘长按连续退格与中文组合输入浮层，以及可自定义快捷键的单行 `ExtraKeysBar`（右侧仅固定键盘按钮，预设添加与自定义文本/命令、三态修饰键、长按连发、选区操作条）与顶栏多标签/工具面板。
 - [ ] **国产 ROM 灵动岛扩展与快捷审批**
   - 已提供[标准实况通知安全操作](docs/LIVE_APPROVALS.md)：仅可在解锁并二次核实同一请求后拒绝一次；允许必须在应用内查看完整请求。OPPO 流体云和 vivo 原子岛专属模板及实机上屏尚未验收。
 - [ ] **SFTP 批量操作与传输进度**

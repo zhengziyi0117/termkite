@@ -48,12 +48,12 @@
 - [ ] 批量多选操作（批量下载/删除）与大文件传输进度通知增强（规划）。
 
 ## 4 原生终端（`TerminalScreen` + `TermlibTerminalSurface`）
-- **自定义按键**：设置 → 终端 → 自定义终端快捷键，可将 Enter 加到任一排，编辑、排序或移除。选择「按键序列」可依次发送最多 16 个按键；例如 tmux 默认前缀的 `Ctrl+b c`、`Ctrl+b n`、`Ctrl+b p`、`Ctrl+b d`。动作不会自动加回车、粘贴命令或安装 tmux。自定义前缀时编辑序列，空格键用 `Space`，加号键用 `Plus`。
+- **自定义按键**：设置 → 终端 → 自定义终端快捷键，可编辑、排序或移除快捷键，或将 Enter / 退格等加入单行快捷键栏。选择「按键序列」可依次发送最多 16 个按键；例如 tmux 默认前缀的 `Ctrl+b c`、`Ctrl+b n`、`Ctrl+b p`、`Ctrl+b d`。动作不会自动加回车、粘贴命令或安装 tmux。自定义前缀时编辑序列，空格键用 `Space`，加号键用 `Plus`。
 
 
 - [x] **ConnectBot `termlib`（`libvterm`）原生 Compose 终端底座** Rust 侧通过直接 JNI（`nativeDrainOutput`）输出有界原始 PTY 字节流，`SessionManager`（`TerminalSessionHost`）为每个会话独立维护后台字节泵与 `TerminalEmulator` 状态机，切 Tab / 切页不丢屏与 Scrollback；支持 90 ms 防抖 PTY 尺寸同步、DECCKM、Bracketed Paste、OSC 52 剪贴板同步、OSC 133 最近命令输出提取与 Kitty / iTerm2 内联图片按会话开关。
 - [x] **文本选择、链接与触摸鼠标上报** 支持长按或工具栏触发拖选（水滴手柄与放大镜、按字/词/行切换、全选当前屏）、终端内 URL 自动识别与 OSC 8 超链接点击打开、从选区或最近命令输出识别远端文件路径并直达 Sora 编辑器（`ChatRemoteFileViewerSheet`）；基于 PTY 私有模式跟踪（`?1000`/`?1002`/`?1003`/`?1006`/`?1015`/`?1049`/`?1`）支持终端内单指点击定位与上下滑动/惯性滚动上报（适配 `tmux`、`vim`、`less` 与 AI TUI，并在终端工具栏提供按需开关）。
-- [x] **中文输入与可自定义 `ExtraKeysBar` / 工具面板** 支持系统输入法与 `termlib` 光标处中文/语音组合输入浮层（`ComposeController`）；`ExtraKeysBar` 采用两页布局，支持从预设添加或自定义文本/命令/`Ctrl` 组合/特殊键、排序删改与恢复默认（支持在「终端工具」或「设置」编辑，超出单行容量自动切换横向滑动），保留 `CTRL`/`ALT`/`SHIFT` 三态（单击粘滞、双击或长按锁定）、方向与导航键长按连发、选中态自动切换为选区操作条、多行粘贴安全确认；顶栏支持当前主机新建终端标签页、活跃会话防误关确认及「终端工具」Sheet（字号步进、清屏、识别链接/文件、复制最近命令输出）。
+- [x] **中文输入、连续退格与可自定义单行 `ExtraKeysBar` / 工具面板** 通过自建 `TerminalImeInputView` + `TerminalImeSession` 接管软键盘 `InputConnection`，支持系统输入法长按退格连续删除、拼音/语音组合输入及中文组合输入浮层（`ComposeController`）；`ExtraKeysBar` 精简为单一可自定义行，右侧仅固定键盘展开/收起按钮（长按可打开快捷键编辑器），支持从预设添加或自定义文本/命令/`Ctrl` 组合/特殊键（含可连发退格）、排序删改与恢复默认（也可在「终端工具」或「设置」编辑，超出单行容量自动切换横向滑动），保留 `CTRL`/`ALT`/`SHIFT` 三态（单击粘滞、双击或长按锁定）、方向与导航键长按连发、选中态自动切换为选区操作条、多行粘贴安全确认；顶栏支持当前主机新建终端标签页、活跃会话防误关确认及「终端工具」Sheet（字号步进、清屏、识别链接/文件、复制最近命令输出）。
 - [x] 终端支持多套内置配色主题（如 Tokyo Night 等）、内置 `JetBrains Mono` / 系统等宽 / 导入本地 `.ttf` `.otf` 自定义字体、字号与默认光标样式（竖线/方块/下划线）实时调节。
 
 ## 5 后台保活、实况通知与灵动岛（`SshForegroundService`）

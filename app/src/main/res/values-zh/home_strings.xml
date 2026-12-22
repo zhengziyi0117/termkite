@@ -83,7 +83,9 @@
     <string name="home_search">搜索</string>
     <string name="home_search_hosts">搜索主机 / IP / 用户</string>
     <string name="home_settings">设置</string>
-    <string name="home_shortcut_key_counts">主栏 %1$d 键 · 扩展 %2$d 键</string>
+    <plurals name="home_shortcut_key_count">
+        <item quantity="other">已配置 %1$d 个按键</item>
+    </plurals>
     <string name="home_show_password">显示密码</string>
     <string name="home_single_host">主机</string>
     <string name="home_skip_version">跳过此版本</string>

@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="workspace_add_shortcut">添加自定义快捷键</string>
-    <string name="workspace_add_to_extra">从预设一键添加到扩展栏</string>
-    <string name="workspace_add_to_main">从预设一键添加到主栏</string>
+    <string name="workspace_add_presets">从预设一键添加</string>
     <string name="workspace_ai_chat">AI 对话</string>
     <string name="workspace_back_hosts">返回主机</string>
     <string name="workspace_back_to_host_list">返回主机列表</string>
@@ -18,6 +17,7 @@
     <string name="workspace_close_tab">关闭标签 %1$s</string>
     <string name="workspace_close_terminal_body">将断开「%1$s」(%2$s) 的当前 Shell 连接，运行中的前台命令可能会终止。</string>
     <string name="workspace_close_terminal_question">关闭终端会话？</string>
+    <string name="workspace_compose_placeholder">组合输入中…</string>
     <string name="workspace_compose_off_hint">在光标处缓冲拼音与语音输入</string>
     <string name="workspace_compose_on_hint">已开启（回车提交、Esc 取消）</string>
     <string name="workspace_confirm">确定</string>
@@ -73,8 +73,6 @@
     <string name="workspace_last_output_hint">基于 OSC 133 语义边界提取 (%1$s 字符)</string>
     <string name="workspace_link_open_failed">无法打开链接：%1$s</string>
     <string name="workspace_load_image_failed">无法加载图片</string>
-    <string name="workspace_main_key">主</string>
-    <string name="workspace_main_key_desc">返回主快捷键页（长按自定义快捷键）</string>
     <string name="workspace_markdown_preview">Markdown 预览</string>
     <string name="workspace_more">更多</string>
     <string name="workspace_mouse_reporting">触摸点击与滑动上报</string>
@@ -126,8 +124,6 @@
     <string name="workspace_shortcut_ctrl">Ctrl+键</string>
     <string name="workspace_shortcut_editor_hint">用下方箭头调整按键顺序。终端栏放不下所有按键时，可左右滑动查看。</string>
     <string name="workspace_shortcut_editor_title">自定义终端快捷键</string>
-    <string name="workspace_shortcut_extra_count">扩展栏 (第 2 页 · %1$s)</string>
-    <string name="workspace_shortcut_main_count">主栏 (第 1 页 · %1$s)</string>
     <string name="workspace_shortcut_special">特殊键</string>
     <string name="workspace_shortcut_text">文本/命令</string>
     <string name="workspace_show_keyboard">展开系统键盘</string>
@@ -136,8 +132,6 @@
     <string name="workspace_sort_size">按大小</string>
     <string name="workspace_sort_time">按时间</string>
     <string name="workspace_switch_host">切换主机</string>
-    <string name="workspace_symbols_key">符</string>
-    <string name="workspace_symbols_key_desc">更多符号与工具键（长按自定义快捷键）</string>
     <string name="workspace_terminal_font_size">终端字号</string>
     <string name="workspace_terminal_tools">终端工具</string>
     <string name="workspace_undo">撤销</string>

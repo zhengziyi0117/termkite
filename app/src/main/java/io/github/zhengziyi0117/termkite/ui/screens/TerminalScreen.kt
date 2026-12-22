@@ -513,7 +513,6 @@ fun TerminalScreen(
             selectionActive = selectionActive,
             composeActive = composeActive,
             primaryKeys = preferences.terminalPrimaryKeys,
-            secondaryKeys = preferences.terminalSecondaryKeys,
             onToggleKeyboard = {
                 if (imeVisible) {
                     wantSoftKeyboard = false
@@ -635,14 +634,10 @@ fun TerminalScreen(
 
     if (showShortcutEditor) {
         TerminalShortcutEditorSheet(
-            primaryKeys = preferences.terminalPrimaryKeys,
-            secondaryKeys = preferences.terminalSecondaryKeys,
-            onSaveKeys = { primary, secondary ->
+            keys = preferences.terminalPrimaryKeys,
+            onSaveKeys = { next ->
                 sessionManager.updatePreferences {
-                    it.copy(
-                        terminalPrimaryKeys = primary,
-                        terminalSecondaryKeys = secondary,
-                    )
+                    it.copy(terminalPrimaryKeys = next)
                 }
             },
             onDismiss = { showShortcutEditor = false },

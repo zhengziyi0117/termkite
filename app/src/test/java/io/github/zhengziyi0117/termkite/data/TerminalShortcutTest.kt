@@ -14,12 +14,16 @@ class TerminalShortcutTest {
     }
 
     @Test
-    fun decodesLegacyPreferencesWithoutShortcutFieldsToSensibleDefaults() {
+    fun decodesLegacyPreferencesWithAndWithoutRemovedSecondaryKeys() {
         val legacyJson = """{"themeMode":"DARK","terminalThemeId":"tokyo_night","terminalFontSizeSp":14.0}"""
         val decoded = json.decodeFromString<AppPreferences>(legacyJson)
         assertTrue(decoded.terminalMouseReporting)
         assertEquals(TerminalShortcutDefaults.defaultPrimaryKeys, decoded.terminalPrimaryKeys)
-        assertEquals(TerminalShortcutDefaults.defaultSecondaryKeys, decoded.terminalSecondaryKeys)
+
+        val oldTwoRowJson = """{"terminalPrimaryKeys":[{"id":"esc","label":"ESC","kind":"VTERM_KEY","value":"ESCAPE"}],"terminalSecondaryKeys":[{"id":"pipe","label":"|","kind":"TEXT","value":"|"}]}"""
+        val migrated = json.decodeFromString<AppPreferences>(oldTwoRowJson)
+        assertEquals(1, migrated.terminalPrimaryKeys.size)
+        assertEquals("esc", migrated.terminalPrimaryKeys[0].id)
     }
 
     @Test
@@ -42,15 +46,24 @@ class TerminalShortcutTest {
 
     @Test
     fun builtInActionKeysKeepTheirStoredIdsAndDispatchValues() {
-        val storedActionKeys = TerminalShortcutDefaults.defaultSecondaryKeys
-            .filter { it.kind == TerminalKeyKind.ACTION }
-        assertEquals(
-            listOf("compose" to "COMPOSE", "selection" to "SELECTION", "paste" to "PASTE"),
-            storedActionKeys.map { it.id to it.value },
-        )
         val toolPresets = TerminalShortcutDefaults.presetGroups
             .single { it.category == TerminalKeyPresetCategory.TOOLS }
-        assertEquals(storedActionKeys, toolPresets.keys)
+        assertEquals(
+            listOf("compose" to "COMPOSE", "selection" to "SELECTION", "paste" to "PASTE"),
+            toolPresets.keys.map { it.id to it.value },
+        )
+    }
+
+    @Test
+    fun backspacePresetIsRepeatableAndResolvesToVTermKey() {
+        val controls = TerminalShortcutDefaults.presetGroups
+            .single { it.category == TerminalKeyPresetCategory.CONTROLS }
+        val backspace = controls.keys.single { it.id == "backspace" }
+        assertEquals(TerminalKeyKind.VTERM_KEY, backspace.kind)
+        assertEquals("BACKSPACE", backspace.value)
+        assertTrue(backspace.repeatable)
+        assertEquals(VTermKey.BACKSPACE, TerminalShortcutDefaults.resolveVTermKeyCode("backspace"))
+        assertTrue(TerminalShortcutDefaults.specialVTermOptions.any { it.first == "BACKSPACE" })
     }
 
     @Test
@@ -107,10 +120,12 @@ class TerminalShortcutTest {
                 TerminalKeySpec("custom1", "New", TerminalKeyKind.SEQUENCE, "Ctrl+a c"),
                 TerminalKeySpec("return", "Go", TerminalKeyKind.VTERM_KEY, "ENTER"),
             ),
-            terminalSecondaryKeys = emptyList(),
         )
         val decoded = json.decodeFromString<AppPreferences>(json.encodeToString(prefs))
         assertEquals(prefs.terminalPrimaryKeys, decoded.terminalPrimaryKeys)
-        assertTrue(decoded.terminalSecondaryKeys.isEmpty())
+
+        val emptyPrefs = AppPreferences(terminalPrimaryKeys = emptyList())
+        val decodedEmpty = json.decodeFromString<AppPreferences>(json.encodeToString(emptyPrefs))
+        assertTrue(decodedEmpty.terminalPrimaryKeys.isEmpty())
     }
 }

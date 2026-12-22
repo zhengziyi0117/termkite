@@ -100,7 +100,6 @@ data class AppPreferences(
     val cursorStyle: CursorStyle = CursorStyle.BAR,
     val terminalMouseReporting: Boolean = true,
     val terminalPrimaryKeys: List<TerminalKeySpec> = TerminalShortcutDefaults.defaultPrimaryKeys,
-    val terminalSecondaryKeys: List<TerminalKeySpec> = TerminalShortcutDefaults.defaultSecondaryKeys,
     val keepScreenOn: Boolean = true,
     val liveNotificationEnabled: Boolean = true,
     val quickNotificationApproval: Boolean = false,

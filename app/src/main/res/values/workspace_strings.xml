@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="workspace_add_shortcut">Add custom key</string>
-    <string name="workspace_add_to_extra">Add presets to extra bar</string>
-    <string name="workspace_add_to_main">Add presets to main bar</string>
+    <string name="workspace_add_presets">Add from presets</string>
     <string name="workspace_ai_chat">AI chat</string>
     <string name="workspace_back_hosts">Back to hosts</string>
     <string name="workspace_back_to_host_list">Return to the host list</string>
@@ -18,6 +17,7 @@
     <string name="workspace_close_tab">Close tab %1$s</string>
     <string name="workspace_close_terminal_body">This disconnects the shell for %1$s (%2$s). Running foreground commands may stop.</string>
     <string name="workspace_close_terminal_question">Close terminal session?</string>
+    <string name="workspace_compose_placeholder">Composing…</string>
     <string name="workspace_compose_off_hint">Buffer Pinyin and voice input at the cursor</string>
     <string name="workspace_compose_on_hint">On (Enter to submit, Esc to cancel)</string>
     <string name="workspace_confirm">Confirm</string>
@@ -73,8 +73,6 @@
     <string name="workspace_last_output_hint">Captured at OSC 133 markers (%1$s characters)</string>
     <string name="workspace_link_open_failed">Couldn\'t open link: %1$s</string>
     <string name="workspace_load_image_failed">Couldn\'t load the image</string>
-    <string name="workspace_main_key">Main</string>
-    <string name="workspace_main_key_desc">Back to main keys (long-press to customize)</string>
     <string name="workspace_markdown_preview">Markdown preview</string>
     <string name="workspace_more">More</string>
     <string name="workspace_mouse_reporting">Send taps and swipes to terminal</string>
@@ -126,8 +124,6 @@
     <string name="workspace_shortcut_ctrl">Ctrl+key</string>
     <string name="workspace_shortcut_editor_hint">Use the arrows below to reorder keys. In the terminal, swipe the bar sideways if not all keys fit.</string>
     <string name="workspace_shortcut_editor_title">Customize terminal keys</string>
-    <string name="workspace_shortcut_extra_count">Extra (%1$s)</string>
-    <string name="workspace_shortcut_main_count">Main (%1$s)</string>
     <string name="workspace_shortcut_special">Special key</string>
     <string name="workspace_shortcut_text">Text/command</string>
     <string name="workspace_show_keyboard">Show on-screen keyboard</string>
@@ -136,8 +132,6 @@
     <string name="workspace_sort_size">By size</string>
     <string name="workspace_sort_time">By date</string>
     <string name="workspace_switch_host">Switch host</string>
-    <string name="workspace_symbols_key">Sym</string>
-    <string name="workspace_symbols_key_desc">More symbols and tools (long-press to customize)</string>
     <string name="workspace_terminal_font_size">Terminal font size</string>
     <string name="workspace_terminal_tools">Terminal tools</string>
     <string name="workspace_undo">Undo</string>

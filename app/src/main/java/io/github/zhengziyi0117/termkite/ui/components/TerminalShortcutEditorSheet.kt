@@ -40,7 +40,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -62,9 +61,8 @@ import io.github.zhengziyi0117.termkite.data.TerminalShortcutDefaults
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TerminalShortcutEditorSheet(
-    primaryKeys: List<TerminalKeySpec>,
-    secondaryKeys: List<TerminalKeySpec>,
-    onSaveKeys: (primary: List<TerminalKeySpec>, secondary: List<TerminalKeySpec>) -> Unit,
+    keys: List<TerminalKeySpec>,
+    onSaveKeys: (List<TerminalKeySpec>) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -73,20 +71,9 @@ fun TerminalShortcutEditorSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
 
-    var selectedPage by rememberSaveable { mutableIntStateOf(0) }
     var editingIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
-
-    val activeKeys = if (selectedPage == 0) primaryKeys else secondaryKeys
-
-    fun updateActiveKeys(next: List<TerminalKeySpec>) {
-        if (selectedPage == 0) {
-            onSaveKeys(next, secondaryKeys)
-        } else {
-            onSaveKeys(primaryKeys, next)
-        }
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -134,18 +121,6 @@ fun TerminalShortcutEditorSheet(
                 }
             }
 
-            item(key = "page_switch") {
-                ExpressiveSegmentedGroup(
-                    options = listOf(
-                        SegmentedOption(0, stringResource(R.string.workspace_shortcut_main_count, primaryKeys.size)),
-                        SegmentedOption(1, stringResource(R.string.workspace_shortcut_extra_count, secondaryKeys.size)),
-                    ),
-                    selected = selectedPage,
-                    onSelect = { selectedPage = it },
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-            }
-
             item(key = "add_custom") {
                 FilledTonalButton(
                     onClick = {
@@ -169,23 +144,23 @@ fun TerminalShortcutEditorSheet(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((key, title) in listOf(enter to R.string.shortcut_add_enter, tmux to R.string.shortcut_add_tmux_window)) {
                         AssistChip(
-                            onClick = { updateActiveKeys(activeKeys + key.copy(id = java.util.UUID.randomUUID().toString())) },
+                            onClick = { onSaveKeys(keys + key.copy(id = java.util.UUID.randomUUID().toString())) },
                             label = { Text(stringResource(title)) },
-                            enabled = activeKeys.none { it.kind == key.kind && it.value == key.value },
+                            enabled = keys.none { it.kind == key.kind && it.value == key.value },
                         )
                     }
                 }
             }
 
             item(key = "current_header") {
-                ExpressiveSectionHeader(stringResource(R.string.workspace_current_keys), count = activeKeys.size)
+                ExpressiveSectionHeader(stringResource(R.string.workspace_current_keys), count = keys.size)
             }
 
             itemsIndexed(
-                activeKeys,
-                key = { idx, item -> "cur_${selectedPage}_${item.id}_$idx" },
+                keys,
+                key = { idx, item -> "cur_${item.id}_$idx" },
             ) { idx, spec ->
-                ExpressiveGroupedRow(shape = groupedItemShape(idx, activeKeys.size)) {
+                ExpressiveGroupedRow(shape = groupedItemShape(idx, keys.size)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -254,10 +229,10 @@ fun TerminalShortcutEditorSheet(
                             enabled = idx > 0,
                             onClick = {
                                 if (idx > 0) {
-                                    val mutable = activeKeys.toMutableList()
+                                    val mutable = keys.toMutableList()
                                     val moved = mutable.removeAt(idx)
                                     mutable.add(idx - 1, moved)
-                                    updateActiveKeys(mutable)
+                                    onSaveKeys(mutable)
                                 }
                             },
                         )
@@ -267,13 +242,13 @@ fun TerminalShortcutEditorSheet(
                             contentDescription = stringResource(R.string.workspace_move_key_down, localizedTerminalKeyLabel(spec)),
                             size = 34.dp,
                             iconSize = 18.dp,
-                            enabled = idx < activeKeys.lastIndex,
+                            enabled = idx < keys.lastIndex,
                             onClick = {
-                                if (idx < activeKeys.lastIndex) {
-                                    val mutable = activeKeys.toMutableList()
+                                if (idx < keys.lastIndex) {
+                                    val mutable = keys.toMutableList()
                                     val moved = mutable.removeAt(idx)
                                     mutable.add(idx + 1, moved)
-                                    updateActiveKeys(mutable)
+                                    onSaveKeys(mutable)
                                 }
                             },
                         )
@@ -285,7 +260,7 @@ fun TerminalShortcutEditorSheet(
                             iconSize = 17.dp,
                             contentColor = cs.error,
                             onClick = {
-                                updateActiveKeys(activeKeys.filterIndexed { index, _ -> index != idx })
+                                onSaveKeys(keys.filterIndexed { index, _ -> index != idx })
                             },
                         )
                     }
@@ -294,9 +269,7 @@ fun TerminalShortcutEditorSheet(
 
             item(key = "presets_intro") {
                 Spacer(Modifier.height(12.dp))
-                ExpressiveSectionHeader(
-                    stringResource(if (selectedPage == 0) R.string.workspace_add_to_main else R.string.workspace_add_to_extra),
-                )
+                ExpressiveSectionHeader(stringResource(R.string.workspace_add_presets))
             }
 
             TerminalShortcutDefaults.presetGroups.forEach { group ->
@@ -334,7 +307,7 @@ fun TerminalShortcutEditorSheet(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             group.keys.forEach { preset ->
-                                val alreadyPresent = activeKeys.any {
+                                val alreadyPresent = keys.any {
                                     it.kind == preset.kind &&
                                         it.value.equals(preset.value, ignoreCase = preset.kind !in setOf(TerminalKeyKind.TEXT, TerminalKeyKind.SEQUENCE))
                                 }
@@ -345,8 +318,8 @@ fun TerminalShortcutEditorSheet(
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable {
                                             val suffix = java.util.UUID.randomUUID().toString()
-                                            updateActiveKeys(
-                                                activeKeys + preset.copy(id = "${preset.id}_$suffix"),
+                                            onSaveKeys(
+                                                keys + preset.copy(id = "${preset.id}_$suffix"),
                                             )
                                         },
                                 ) {
@@ -379,7 +352,7 @@ fun TerminalShortcutEditorSheet(
             text = { Text(stringResource(R.string.shortcut_confirm_reset)) },
             confirmButton = {
                 TextButton(onClick = {
-                    onSaveKeys(TerminalShortcutDefaults.defaultPrimaryKeys, TerminalShortcutDefaults.defaultSecondaryKeys)
+                    onSaveKeys(TerminalShortcutDefaults.defaultPrimaryKeys)
                     confirmReset = false
                 }) { Text(stringResource(R.string.workspace_restore_defaults)) }
             },
@@ -390,7 +363,7 @@ fun TerminalShortcutEditorSheet(
     }
 
     if (showCreateDialog) {
-        val editingSpec = editingIndex?.let { activeKeys.getOrNull(it) }
+        val editingSpec = editingIndex?.let { keys.getOrNull(it) }
         CustomShortcutDialog(
             initial = editingSpec,
             onDismiss = {
@@ -398,14 +371,14 @@ fun TerminalShortcutEditorSheet(
                 editingIndex = null
             },
             onConfirm = { newSpec ->
-                val mutable = activeKeys.toMutableList()
+                val mutable = keys.toMutableList()
                 val idx = editingIndex
                 if (idx != null && idx in mutable.indices) {
                     mutable[idx] = newSpec
                 } else {
                     mutable.add(newSpec)
                 }
-                updateActiveKeys(mutable)
+                onSaveKeys(mutable)
                 showCreateDialog = false
                 editingIndex = null
             },

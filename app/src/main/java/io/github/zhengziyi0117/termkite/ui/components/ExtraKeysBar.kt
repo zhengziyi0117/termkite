@@ -42,7 +42,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,7 +89,6 @@ fun ExtraKeysBar(
     selectionActive: Boolean,
     composeActive: Boolean,
     primaryKeys: List<TerminalKeySpec>,
-    secondaryKeys: List<TerminalKeySpec>,
     onToggleKeyboard: () -> Unit,
     onPaste: () -> Unit,
     onToggleSelection: () -> Unit,
@@ -105,7 +103,6 @@ fun ExtraKeysBar(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    var page by remember { mutableIntStateOf(0) }
 
 
     fun syncComposeShortcutMode() {
@@ -387,9 +384,15 @@ fun ExtraKeysBar(
                         },
                     )
                 }
-            } else if (page == 0) {
+            } else {
+                val customizeDesc = stringResource(R.string.workspace_customize_shortcut_bar)
+                val keyboardDesc = if (imeVisible) {
+                    stringResource(R.string.workspace_hide_keyboard)
+                } else {
+                    stringResource(R.string.workspace_show_keyboard)
+                }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val fits = maxWidth >= 8.dp + (48.dp + 3.dp) * (primaryKeys.size + 2)
+                    val fits = primaryKeys.isNotEmpty() && maxWidth >= 8.dp + (48.dp + 3.dp) * (primaryKeys.size + 1)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -397,37 +400,22 @@ fun ExtraKeysBar(
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (fits) {
-                            primaryKeys.forEach { spec ->
+                        when {
+                            primaryKeys.isEmpty() -> Spacer(Modifier.weight(1f))
+                            fits -> primaryKeys.forEach { spec ->
                                 RenderDynamicKey(
                                     spec = spec,
                                     keyModifier = Modifier.weight(keyCapWeight(spec)),
                                 )
                             }
-                            ActionKeyCap(
-                                label = stringResource(R.string.workspace_symbols_key),
-                                active = composeActive,
-                                contentDesc = stringResource(R.string.workspace_symbols_key_desc),
-                                modifier = Modifier.weight(0.9f),
-                                onLongClick = onOpenShortcutEditor,
-                                onClick = { page = 1 },
-                            )
-                            IconKeyCap(
-                                icon = if (imeVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
-                                contentDesc = if (imeVisible) stringResource(R.string.workspace_hide_keyboard) else stringResource(R.string.workspace_show_keyboard),
-                                active = imeVisible,
-                                modifier = Modifier.weight(0.95f),
-                                onClick = onToggleKeyboard,
-                            )
-                        } else {
-                            LazyRow(
+                            else -> LazyRow(
                                 modifier = Modifier.weight(1f),
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 itemsIndexed(
                                     primaryKeys,
-                                    key = { idx, item -> "p_${item.id}_$idx" },
+                                    key = { idx, item -> "k_${item.id}_$idx" },
                                 ) { _, spec ->
                                     RenderDynamicKey(
                                         spec = spec,
@@ -435,74 +423,16 @@ fun ExtraKeysBar(
                                     )
                                 }
                             }
-                            ActionKeyCap(
-                                label = stringResource(R.string.workspace_symbols_key),
-                                active = composeActive,
-                                contentDesc = stringResource(R.string.workspace_symbols_key_desc),
-                                modifier = Modifier.width(48.dp),
-                                onLongClick = onOpenShortcutEditor,
-                                onClick = { page = 1 },
-                            )
-                            IconKeyCap(
-                                icon = if (imeVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
-                                contentDesc = if (imeVisible) stringResource(R.string.workspace_hide_keyboard) else stringResource(R.string.workspace_show_keyboard),
-                                active = imeVisible,
-                                modifier = Modifier.width(48.dp),
-                                onClick = onToggleKeyboard,
-                            )
                         }
-                    }
-                }
-            } else {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val fits = maxWidth >= 8.dp + (48.dp + 2.dp) * (secondaryKeys.size + 1)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (fits) {
-                            secondaryKeys.forEach { spec ->
-                                RenderDynamicKey(
-                                    spec = spec,
-                                    keyModifier = Modifier.weight(keyCapWeight(spec, compact = true)),
-                                )
-                            }
-                            ActionKeyCap(
-                                label = stringResource(R.string.workspace_main_key),
-                                contentDesc = stringResource(R.string.workspace_main_key_desc),
-                                fontSize = 11.sp,
-                                modifier = Modifier.weight(0.9f),
-                                onLongClick = onOpenShortcutEditor,
-                                onClick = { page = 0 },
-                            )
-                        } else {
-                            LazyRow(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                itemsIndexed(
-                                    secondaryKeys,
-                                    key = { idx, item -> "s_${item.id}_$idx" },
-                                ) { _, spec ->
-                                    RenderDynamicKey(
-                                        spec = spec,
-                                        keyModifier = Modifier.defaultMinSize(minWidth = 48.dp),
-                                    )
-                                }
-                            }
-                            ActionKeyCap(
-                                label = stringResource(R.string.workspace_main_key),
-                                contentDesc = stringResource(R.string.workspace_main_key_desc),
-                                fontSize = 11.sp,
-                                modifier = Modifier.width(48.dp),
-                                onLongClick = onOpenShortcutEditor,
-                                onClick = { page = 0 },
-                            )
-                        }
+                        IconKeyCap(
+                            icon = if (imeVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
+                            contentDesc = keyboardDesc,
+                            active = imeVisible,
+                            modifier = Modifier.width(48.dp),
+                            onLongClickLabel = customizeDesc,
+                            onLongClick = onOpenShortcutEditor,
+                            onClick = onToggleKeyboard,
+                        )
                     }
                 }
             }
@@ -510,7 +440,7 @@ fun ExtraKeysBar(
     }
 }
 
-private fun keyCapWeight(spec: TerminalKeySpec, compact: Boolean = false): Float = when (spec.kind) {
+private fun keyCapWeight(spec: TerminalKeySpec): Float = when (spec.kind) {
     TerminalKeyKind.MODIFIER -> when (spec.value.uppercase()) {
         "CTRL" -> 1.2f
         "ALT" -> 1.0f
@@ -526,7 +456,7 @@ private fun keyCapWeight(spec: TerminalKeySpec, compact: Boolean = false): Float
     TerminalKeyKind.CTRL_CHAR -> 0.95f
     TerminalKeyKind.ACTION -> 0.9f
     TerminalKeyKind.TEXT -> when {
-        spec.label.length == 1 -> if (compact) 0.75f else 0.85f
+        spec.label.length == 1 -> 0.85f
         spec.label.length >= 3 -> 1.15f
         else -> 0.95f
     }
@@ -675,12 +605,15 @@ private fun ActionKeyCap(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IconKeyCap(
     icon: ImageVector,
     contentDesc: String,
     active: Boolean,
     modifier: Modifier = Modifier,
+    onLongClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -716,13 +649,22 @@ private fun IconKeyCap(
                 contentDescription = contentDesc
                 selected = active
             }
-            .clickable(
+            .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
+                onLongClickLabel = onLongClickLabel,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
+                },
+                onLongClick = if (onLongClick != null) {
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClick()
+                    }
+                } else {
+                    null
                 },
             ),
         contentAlignment = Alignment.Center,
@@ -928,6 +870,7 @@ internal fun localizedTerminalKeyDescription(spec: TerminalKeySpec): String {
                 "ESCAPE" -> "Escape"
                 "TAB" -> "Tab"
                 "ENTER" -> "Enter"
+                "BACKSPACE", "BS" -> "Backspace"
                 "DEL" -> "Delete"
                 "INS" -> "Insert"
                 "LEFT" -> stringResource(R.string.workspace_key_arrow_left)
