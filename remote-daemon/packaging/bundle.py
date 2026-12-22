@@ -9,8 +9,8 @@ import struct
 import subprocess
 
 TARGETS = {
-    "linux-x86_64": "x86_64-unknown-linux-musl", "linux-aarch64": "aarch64-unknown-linux-musl",
-    "darwin-x86_64": "x86_64-apple-darwin", "darwin-aarch64": "aarch64-apple-darwin",
+    "linux-x86_64": "x86_64-unknown-linux-musl",
+    "linux-aarch64": "aarch64-unknown-linux-musl",
 }
 MAX = 64 * 1024 * 1024
 WIRE = 1
@@ -48,28 +48,24 @@ def read(p, limit):
 
 def inspect(data, key):
     require(key in TARGETS and 64 <= len(data) <= MAX, "unsupported artifact")
-    if key.startswith("linux-"):
-        require(data[:7] == b"\x7fELF\x02\x01\x01", "expected 64-bit little-endian ELF")
-        kind, cpu = struct.unpack_from("<HH", data, 16)
-        require(kind in (2, 3) and cpu == (62 if key.endswith("x86_64") else 183), "incorrect ELF architecture")
-        phoff = struct.unpack_from("<Q", data, 32)[0]
-        stride, count = struct.unpack_from("<HH", data, 54)
-        require(stride == 56 and 0 < count <= 1024 and phoff + count * stride <= len(data), "invalid ELF headers")
-        executable = False
-        for i in range(count):
-            typ, flags, pos, _, _, size, _, _ = struct.unpack_from("<IIQQQQQQ", data, phoff + i*stride)
-            require(typ != 3, "host bundle requires static Linux ELF without interpreter")
-            if typ in (1, 2):
-                require(pos + size <= len(data), "invalid ELF segment")
-            if typ == 1 and size and flags & 1:
-                executable = True
-            if typ == 2:
-                require(size % 16 == 0, "invalid ELF dynamic section")
-                require(not any(struct.unpack_from("<q",data,n)[0] == 1 for n in range(pos,pos+size,16)), "dynamic Linux dependency")
-        require(executable, "no executable segment")
-    else:
-        magic, cpu, _, kind = struct.unpack_from("<IIII", data)
-        require((magic, kind) == (0xfeedfacf, 2) and cpu == (0x01000007 if key.endswith("x86_64") else 0x0100000c), "incorrect Mach-O architecture or file type")
+    require(data[:7] == b"\x7fELF\x02\x01\x01", "expected 64-bit little-endian ELF")
+    kind, cpu = struct.unpack_from("<HH", data, 16)
+    require(kind in (2, 3) and cpu == (62 if key.endswith("x86_64") else 183), "incorrect ELF architecture")
+    phoff = struct.unpack_from("<Q", data, 32)[0]
+    stride, count = struct.unpack_from("<HH", data, 54)
+    require(stride == 56 and 0 < count <= 1024 and phoff + count * stride <= len(data), "invalid ELF headers")
+    executable = False
+    for i in range(count):
+        typ, flags, pos, _, _, size, _, _ = struct.unpack_from("<IIQQQQQQ", data, phoff + i*stride)
+        require(typ != 3, "host bundle requires static Linux ELF without interpreter")
+        if typ in (1, 2):
+            require(pos + size <= len(data), "invalid ELF segment")
+        if typ == 1 and size and flags & 1:
+            executable = True
+        if typ == 2:
+            require(size % 16 == 0, "invalid ELF dynamic section")
+            require(not any(struct.unpack_from("<q",data,n)[0] == 1 for n in range(pos,pos+size,16)), "dynamic Linux dependency")
+    require(executable, "no executable segment")
     return hashlib.sha256(data).hexdigest()
 
 
@@ -99,7 +95,7 @@ def pack(binary, key, commit, out):
 def stage(artifacts, commit, out):
     require(not artifacts.is_symlink(), "unexpected artifact directory")
     expected = {"termkite-host-"+k for k in TARGETS}
-    require({p.name for p in artifacts.iterdir()} == expected, "expected exactly four same-run target artifacts")
+    require({p.name for p in artifacts.iterdir()} == expected, "expected exactly two same-run Linux target artifacts")
     verified = []
     for k in TARGETS:
         base = artifacts/("termkite-host-"+k)

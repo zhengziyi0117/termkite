@@ -14,8 +14,8 @@ class DaemonDiagnosticTest {
         assertFalse(json.toString().contains(secret))
         assertEquals("unknown", json.getValue("host_platform").jsonPrimitive.content)
         assertEquals("unknown", json.getValue("last_probe").jsonPrimitive.content)
-        val ok = Json.parseToJsonElement(daemonDiagnostic(334, 35, false, AiProbeDto(hostPlatform="darwin-aarch64", probeError="needs_deploy"))).jsonObject
-        assertEquals("darwin-aarch64", ok.getValue("host_platform").jsonPrimitive.content)
+        val ok = Json.parseToJsonElement(daemonDiagnostic(334, 35, false, AiProbeDto(hostPlatform="linux-aarch64", probeError="needs_deploy"))).jsonObject
+        assertEquals("linux-aarch64", ok.getValue("host_platform").jsonPrimitive.content)
         assertEquals("needs_deploy", ok.getValue("last_probe").jsonPrimitive.content)
         assertFalse(ok.getValue("connected").jsonPrimitive.boolean)
     }

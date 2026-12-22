@@ -8,16 +8,11 @@ fn main() {
     let mut src = String::from("pub const ASSETS: &[Asset] = &[\n");
     let dir = env::var_os("TERMKITE_HOST_BUNDLE_DIR");
     if env::var("CARGO_CFG_TARGET_OS").unwrap() == "android" && dir.is_none() {
-        panic!("Android requires TERMKITE_HOST_BUNDLE_DIR with 4 verified binaries; see remote-daemon packaging docs")
+        panic!("Android requires TERMKITE_HOST_BUNDLE_DIR with 2 verified Linux binaries; see remote-daemon packaging docs")
     }
     if let Some(dir) = dir {
         let dir = fs::canonicalize(dir).expect("host bundle directory");
-        for name in [
-            "linux-x86_64",
-            "linux-aarch64",
-            "darwin-x86_64",
-            "darwin-aarch64",
-        ] {
+        for name in ["linux-x86_64", "linux-aarch64"] {
             let path = dir.join(name);
             let sum = dir.join(format!("{name}.sha256"));
             println!("cargo:rerun-if-changed={}", path.display());
@@ -39,19 +34,9 @@ fn main() {
                 "invalid payload size: {name}"
             );
             // Recheck executable architecture (CI also validates actual target/artifact provenance).
-            let matches = if name.starts_with("linux") {
-                bytes.starts_with(b"\x7fELF\x02\x01")
-                    && u16::from_le_bytes([bytes[18], bytes[19]])
-                        == if name.ends_with("x86_64") { 62 } else { 183 }
-            } else {
-                bytes[..4] == [0xcf, 0xfa, 0xed, 0xfe]
-                    && u32::from_le_bytes(bytes[4..8].try_into().unwrap())
-                        == if name.ends_with("x86_64") {
-                            0x01000007
-                        } else {
-                            0x0100000c
-                        }
-            };
+            let matches = bytes.starts_with(b"\x7fELF\x02\x01")
+                && u16::from_le_bytes([bytes[18], bytes[19]])
+                    == if name.ends_with("x86_64") { 62 } else { 183 };
             assert!(matches, "payload architecture mismatch: {name}");
             writeln!(
                 src,

@@ -9,4 +9,4 @@ for key in TARGETS:
     raw=read(inputs/key,MAX)
     require(inspect(raw,key)==(inputs/(key+".sha256")).read_text().strip(), "unexpected payload SHA")
     require(raw in image, f"{key} absent from packaged JNI")
-print("Verified all four full host payloads inside the APK's actual JNI library.")
+print("Verified all Linux host payloads inside the APK's actual JNI library.")

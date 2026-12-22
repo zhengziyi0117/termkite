@@ -15,18 +15,15 @@ import install_source
 
 def sample(key):
     data=bytearray(160)
-    if key.startswith("linux-"):
-        data[:7]=b"\x7fELF\x02\x01\x01"
-        struct.pack_into("<HH",data,16,3,62 if key.endswith("x86_64") else 183)
-        struct.pack_into("<Q",data,32,64); struct.pack_into("<HH",data,54,56,1)
-        struct.pack_into("<IIQQQQQQ",data,64,1,5,0,0,0,len(data),len(data),4096)
-    else:
-        struct.pack_into("<IIII",data,0,0xfeedfacf,0x01000007 if key.endswith("x86_64") else 0x0100000c,0,2)
+    data[:7]=b"\x7fELF\x02\x01\x01"
+    struct.pack_into("<HH",data,16,3,62 if key.endswith("x86_64") else 183)
+    struct.pack_into("<Q",data,32,64); struct.pack_into("<HH",data,54,56,1)
+    struct.pack_into("<IIQQQQQQ",data,64,1,5,0,0,0,len(data),len(data),4096)
     return bytes(data)
 
 
 class Packaging(unittest.TestCase):
-    def test_stage_all_four_fails_closed_on_wrong_commit_missing_corruption_or_cpu(self):
+    def test_stage_all_targets_fails_closed_on_wrong_commit_missing_corruption_or_cpu(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t); art=root/"art";art.mkdir(); rev="1"*40
             for key in bundle.TARGETS:
@@ -34,7 +31,7 @@ class Packaging(unittest.TestCase):
                 (d/"binary").write_bytes(data)
                 (d/"manifest.json").write_text(json.dumps(bundle.metadata(data,key,rev)))
             out=root/"ok"; bundle.stage(art,rev,out)
-            self.assertEqual(len(list(out.iterdir())),8)
+            self.assertEqual(len(list(out.iterdir())),len(bundle.TARGETS)*2)
             self.assertEqual((out/"linux-aarch64.sha256").read_text().strip(),bundle.inspect(sample("linux-aarch64"),"linux-aarch64"))
             for data,commit in [(sample(key),"2"*40),(sample("linux-x86_64"),rev),(sample(key)+b"x",rev)]:
                 (d/"binary").write_bytes(data)

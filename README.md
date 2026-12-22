@@ -35,7 +35,7 @@
 | --- | --- |
 | 登录服务器、查日志、跑命令 | 一台手机能访问的 SSH 主机，以及密码或 SSH 私钥 |
 | 收发文件、在线改代码 | 同一账号可使用 SFTP，编辑时还要有目标目录的写入权限 |
-| 在手机上继续 AI 对话 | 远端 Linux 或 macOS 主机，适配的 Rust 主机服务，以及已安装并登录的 Codex、Claude Code、Antigravity 或 Cursor CLI；开发版还可接入 [ACP v1 stdio](docs/ACP.md) |
+| 在手机上继续 AI 对话 | 远端 Linux（x86_64 / ARM64）主机，适配的 Rust 主机服务，以及已安装并登录的 Codex、Claude Code、Antigravity 或 Cursor CLI；开发版还可接入 [ACP v1 stdio](docs/ACP.md) |
 
 1. **添加主机。** 在「主机」点 ＋，填写 IP 或域名、端口（通常是 `22`）和用户名。选择密码或私钥，点「保存并连接」。如果已经在用 Tailscale，也可以填手机能访问的 MagicDNS 名称或地址。
 2. **确认连接的是自己的机器。** 首次连接时，把应用显示的 SSH 主机指纹与可信控制台或管理员提供的指纹核对。以后遇到指纹变化提示时，先查清原因。

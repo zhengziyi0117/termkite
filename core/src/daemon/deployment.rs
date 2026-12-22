@@ -24,8 +24,6 @@ fn platform(s: &str) -> Option<&'static str> {
     let key = match (it.next()?, it.next()?) {
         ("Linux", "x86_64" | "amd64") => "linux-x86_64",
         ("Linux", "aarch64" | "arm64") => "linux-aarch64",
-        ("Darwin", "x86_64") => "darwin-x86_64",
-        ("Darwin", "arm64" | "aarch64") => "darwin-aarch64",
         _ => return None,
     };
     it.next().is_none().then_some(key)
@@ -139,11 +137,17 @@ mod tests {
     fn strict_architecture_mapping() {
         for (s, id) in [
             ("Linux\nx86_64\n", "linux-x86_64"),
-            ("Darwin\narm64", "darwin-aarch64"),
+            ("Linux\naarch64", "linux-aarch64"),
         ] {
             assert_eq!(platform(s), Some(id));
         }
-        for s in ["Linux\narmv7", "Linux\nx86_64\nextra", "WinNT\nx86_64"] {
+        for s in [
+            "Linux\narmv7",
+            "Linux\nx86_64\nextra",
+            "Darwin\narm64",
+            "Darwin\nx86_64",
+            "WinNT\nx86_64",
+        ] {
             assert!(platform(s).is_none())
         }
     }

@@ -5,17 +5,15 @@
 | SSH 主机 | APK 内包名 | Rust target | 本次验证 |
 |---|---|---|---|
 | Linux x86_64 | linux-x86_64 | x86_64-unknown-linux-musl | 静态 release 已构建、在 Linux x86_64 运行；不是所有发行版认证 |
-| Linux ARM64 | linux-aarch64 | aarch64-unknown-linux-musl | 静态 release 已交叉编译并检查 ELF；未在 ARM64 主机原生运行 |
-| macOS Intel | darwin-x86_64 | x86_64-apple-darwin | 需对应 macOS runner 建包和运行；无本地原生运行成绩 |
-| macOS Apple Silicon | darwin-aarch64 | aarch64-apple-darwin | 同上；ad-hoc 签名不等于 Apple 公证 |
+| Linux ARM64 | linux-aarch64 | aarch64-unknown-linux-musl | 静态 release 在 Linux ARM64 runner 构建并测试；不是所有发行版认证 |
 
-不向 Windows、其他内核或 CPU 投递“最接近”的文件。Linux 目标为静态 musl，不需要远端 glibc 动态加载器。旧版 macOS 的系统 API 和最低版本限制仍须在目标系统上验证。
+不向 macOS、Windows、其他内核或 CPU 投递“最接近”的文件（非 Linux 主机仍可使用终端和 SFTP）。Linux 目标为静态 musl，不需要远端 glibc 动态加载器。
 
 ## APK 从哪里取得二进制？
 
-[四平台构建](../../.github/workflows/remote-daemon.yml)在与目标 CPU 匹配的原生 runner 上，从和 Android **同一个 Git 提交**使用 Cargo.lock 构建；先跑本机单测、真实二进制的 stdio/Unix socket 模拟回归和离线探测，再生成二进制与清单。Android 工作流只取**同次运行**的四份产物，验证提交、OS/CPU、格式、大小、SHA-256 和 wire 版本。少一份或不匹配都停止；不借用上一次构建。没有远端包的独立公开签名；信任根是本仓库的受控构建及用户验证的 APK 签名。陌生程序和同处下载的 checksum 不代表已认证。
+[双平台构建](../../.github/workflows/remote-daemon.yml)在与目标 CPU 匹配的原生 Linux runner 上，从和 Android **同一个 Git 提交**使用 Cargo.lock 构建；先跑本机单测、真实二进制的 stdio/Unix socket 模拟回归和离线探测，再生成二进制与清单。Android 工作流只取**同次运行**的两份产物，验证提交、OS/CPU、格式、大小、SHA-256 和 wire 版本。少一份或不匹配都停止；不借用上一次构建。没有远端包的独立公开签名；信任根是本仓库的受控构建及用户验证的 APK 签名。陌生程序和同处下载的 checksum 不代表已认证。
 
-TERMKITE_HOST_BUNDLE_DIR 指向已校验目录，内含上述四个文件及相应的“包名.sha256”（小写十六进制 + 换行）。Android 目标缺少有效 bundle 时应拒绝构建。可在同一提交的可信原生 runner 上运行 packaging/bundle.py 的 pack 与 stage 子命令复现步骤。不要提供占位或不明 payload 绕过检查。
+TERMKITE_HOST_BUNDLE_DIR 指向已校验目录，内含上述两个文件及相应的“包名.sha256”（小写十六进制 + 换行）。Android 目标缺少有效 bundle 时应拒绝构建。可在同一提交的可信原生 runner 上运行 packaging/bundle.py 的 pack 与 stage 子命令复现步骤。不要提供占位或不明 payload 绕过检查。
 
 ## SSH 部署、升级与边界
 

@@ -84,7 +84,7 @@ jobs:
             ~/.cargo/git
             core/target
 
-      - name: Obtain the four tested native host binaries from THIS workflow run
+      - name: Obtain the two tested native Linux host binaries from THIS workflow run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: termkite-host-*

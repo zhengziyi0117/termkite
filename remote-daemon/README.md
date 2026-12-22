@@ -40,7 +40,7 @@ Android 集成使用包内已校验二进制和按哈希隔离的目录，不下
 
 ACP、Codex 和 Claude 的模型/配置、历史与提问能力不相同。历史选择必须验证项目目录；没有精确匹配的续接路径就拒绝。应用只应展示协议协商出的操作，不推断模型档位，不读取 CLI 私有令牌以实现配额或诊断。完整的旧版本功能及所有第三方发行版的 CLI 尚未逐项做过真机对照。
 
-Linux x86_64/ARM64、macOS Intel/Apple Silicon 是当前打包目标，Windows 的命名管道、ACL 和进程生命周期未实现。真实 SSH 与 Android ARM64 真机 × 四种实际 CLI 仍须记录启动、长对话、审批、断线、恢复和关闭结果。模拟回归或交叉编译不能代替此门禁。不同服务进程互不合并；没有让 Agent 隐式互读会话或共享审批。
+Linux x86_64/ARM64 是当前打包目标，不打包 macOS，Windows 的命名管道、ACL 和进程生命周期未实现。真实 SSH 与 Android ARM64 真机 × 四种实际 CLI 仍须记录启动、长对话、审批、断线、恢复和关闭结果。模拟回归或交叉编译不能代替此门禁。不同服务进程互不合并；没有让 Agent 隐式互读会话或共享审批。
 
 ## 回归测试（不使用真实账号）
 
@@ -54,4 +54,4 @@ export TERMKITE_QA_BIN="$PWD/target/debug/termkite-daemon"
 (cd qa && TMPDIR=/tmp python3 -m unittest -v test_native.RustQA)
 ```
 
-第一套跑实际二进制的 stdio 入口和本地假 CLI；第二套从私有 Unix socket 入口测试，包括断线后重放，要求系统允许 AF_UNIX。没有 socket 权限时第二套应失败，不能按通过计。单独的 [Linux/macOS 测试流程](../.github/workflows/remote-daemon.yml) 本身不发布 APK。仓库现有 Android 工作流可能在合并代码到 main 时另行刷新滚动 Preview；请在独立分支验证，不要把这个 host 预览当作已经发布的手机功能。库依赖限于 JSON、有 OS 熵的会话身份、Unix 系统调用和安全信号通知；未增加 Android 构建依赖。
+第一套跑实际二进制的 stdio 入口和本地假 CLI；第二套从私有 Unix socket 入口测试，包括断线后重放，要求系统允许 AF_UNIX。没有 socket 权限时第二套应失败，不能按通过计。单独的 [Linux 构建测试流程](../.github/workflows/remote-daemon.yml) 本身不发布 APK。仓库现有 Android 工作流可能在合并代码到 main 时另行刷新滚动 Preview；请在独立分支验证，不要把这个 host 预览当作已经发布的手机功能。库依赖限于 JSON、有 OS 熵的会话身份、Unix 系统调用和安全信号通知；未增加 Android 构建依赖。

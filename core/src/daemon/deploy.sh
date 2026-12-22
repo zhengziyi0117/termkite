@@ -11,7 +11,7 @@ case "$op" in inspect|install) ;; *) exit 42;; esac
 me=$(id -u)
 system=$(uname -s)
 metadata() {
-    case "$system" in Linux) stat -c '%u %a' -- "$1";; Darwin) stat -f '%u %Lp' "$1";; *) exit 42;; esac
+    case "$system" in Linux) stat -c '%u %a' -- "$1";; *) exit 42;; esac
 }
 owned() {
     [ ! -L "$1" ] || return 1
@@ -40,7 +40,7 @@ verify() {
 check() {
     case "$system" in
         Linux) actual=$(sha256sum < "$1") || return 1;;
-        Darwin) actual=$(shasum -a 256 < "$1") || return 1;;
+        *) return 1;;
     esac
     [ "${actual%% *}" = "$sha" ]
 }

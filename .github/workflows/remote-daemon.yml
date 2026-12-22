@@ -14,8 +14,6 @@ jobs:
         include:
           - { os: ubuntu-24.04, key: linux-x86_64, target: x86_64-unknown-linux-musl }
           - { os: ubuntu-24.04-arm, key: linux-aarch64, target: aarch64-unknown-linux-musl }
-          - { os: macos-15, key: darwin-aarch64, target: aarch64-apple-darwin }
-          - { os: macos-15-intel, key: darwin-x86_64, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.os }}
     env:
       KEY: ${{ matrix.key }}
@@ -34,10 +32,6 @@ jobs:
           cargo fmt --check
           cargo test --locked --target "$TARGET"
           cargo build --locked --release --target "$TARGET"
-          if [[ "$KEY" = darwin-* ]]; then
-            codesign --force --sign - --timestamp=none "target/$TARGET/release/termkite-daemon"
-            codesign --verify --strict "target/$TARGET/release/termkite-daemon"
-          fi
       - name: Verify final executable on its target (stdio, UDS and credential-free fixtures)
         env:
           TMPDIR: /tmp
