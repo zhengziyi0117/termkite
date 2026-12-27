@@ -104,7 +104,7 @@
     <string name="ai_current_model">"Current model"</string>
     <string name="ai_current_session">"Current session"</string>
     <string name="ai_current_session_context">"Current session · Context"</string>
-    <string name="ai_cursor_account">"Cursor account"</string>
+    <string name="ai_cursor_account">"Grok Build account"</string>
     <string name="ai_custom_model_id">"Custom model ID…"</string>
     <string name="ai_custom_response">"Custom response"</string>
     <string name="ai_daily_quota">"Daily quota"</string>

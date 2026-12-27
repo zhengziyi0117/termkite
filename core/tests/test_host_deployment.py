@@ -15,7 +15,8 @@ class Deployment(unittest.TestCase):
         self.scratch = tempfile.TemporaryDirectory()
         self.addCleanup(self.scratch.cleanup)
         self.home = Path(self.scratch.name)
-        self.file = self.home / ".local/lib/termkite/rust-v1" / SHA / "termkite-daemon"
+        self.lib = self.home / ".local/lib/termkite"
+        self.file = self.lib / "managed/rust-v1" / SHA / "termkite-daemon"
 
     def call(self, op, data=b""):
         return subprocess.run(["/bin/sh", "-c", SCRIPT, "termkite", op, SHA],
@@ -24,6 +25,25 @@ class Deployment(unittest.TestCase):
     def test_readonly_probe_is_side_effect_free(self):
         self.assertEqual(self.call("inspect"), 41)
         self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_matching_legacy_binary_is_not_reused(self):
+        legacy = self.lib / "rust-v1" / SHA / "termkite-daemon"
+        legacy.parent.mkdir(parents=True, mode=0o700)
+        legacy.write_bytes(DATA)
+        legacy.chmod(0o700)
+        self.assertEqual(self.call("inspect"), 41)
+        self.assertFalse((self.lib / "managed").exists())
+        self.assertEqual(self.call("install", DATA), 0)
+        self.assertEqual(self.call("inspect"), 0)
+        self.assertFalse(self.file.samefile(legacy))
+        self.assertEqual(legacy.read_bytes(), DATA)
+
+    def test_managed_directory_cannot_redirect_install_to_legacy_tree(self):
+        self.lib.mkdir(parents=True)
+        (self.lib / "managed").symlink_to(self.lib)
+        self.assertEqual(self.call("inspect"), 42)
+        self.assertEqual(self.call("install", DATA), 42)
+        self.assertFalse((self.lib / "rust-v1").exists())
 
     def test_atomic_verified_install_preserves_legacy_and_refuses_overwrite(self):
         old = self.home / ".cache/termkite/v7"

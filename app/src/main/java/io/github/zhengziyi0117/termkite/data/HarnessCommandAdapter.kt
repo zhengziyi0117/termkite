@@ -7,7 +7,7 @@ enum class AgentHarness(val id: String, val displayName: String) {
     AGY("agy", "Antigravity"),
     CLAUDE("claude", "Claude Code"),
     CODEX("codex", "Codex"),
-    CURSOR("cursor", "Cursor"),
+    CURSOR("cursor", "Grok Build"),
     ACP("acp", "ACP"),
     GENERIC("generic", "AI"),
     ;
@@ -16,6 +16,9 @@ enum class AgentHarness(val id: String, val displayName: String) {
         private val acpProvider = Regex("acp:[a-z0-9][a-z0-9._-]{0,47}")
 
         fun isAcpProvider(id: String): Boolean = acpProvider.matches(id)
+
+        fun displayNameForId(id: String): String =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) }?.displayName ?: id.ifBlank { "Agent" }
 
         fun fromAgentKind(agentKind: String): AgentHarness {
             val lower = agentKind.trim().lowercase()
@@ -444,18 +447,18 @@ object HarnessCommandAdapter {
 
         AgentHarness.CURSOR -> listOf(
             HarnessSlashSpec("/status", "状态与上下文", "查看当前会话上下文状态", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/model", "切换模型", "查看并切换 Cursor 可用模型", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/model", "切换模型", "查看并切换可用模型", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             optionSpec,
             HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/resume", "历史会话", "从 Cursor 历史对话一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/resume", "历史会话", "从历史对话一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/permissions", "权限模式", "切换 Agent / Plan / Ask，或新建 YOLO 会话", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/config", "Cursor 配置", "查看脱敏后的 cli-config.json", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/mcp", "MCP 服务器", "查看 cursor-agent MCP 服务列表", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/plugins", "已装插件", "查看 cursor-agent 已安装插件", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/config", "${harness.displayName} 配置", "查看脱敏后的 cli-config.json", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/mcp", "MCP 服务器", "查看 MCP 服务列表", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/plugins", "已装插件", "查看已安装的插件", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/compact", "压缩上下文", "静默压缩当前对话上下文", "会话控制", CommandExecutionMode.SILENT_CONTROL),
-            HarnessSlashSpec("/new", "新建会话", "开启全新 Cursor 对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/new", "新建会话", "在当前项目开启新对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/clear", "清空对话", "重置当前会话上下文（映射到 /new）", "会话控制", CommandExecutionMode.SILENT_CONTROL),
-            HarnessSlashSpec("/fast", "Fast 模式", "选择 Cursor 响应速度", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/fast", "Fast 模式", "选择响应速度", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/plan", "规划模式", "打开 Agent / Plan / Ask 模式", "原生面板", CommandExecutionMode.NATIVE_PANEL),
         )
 

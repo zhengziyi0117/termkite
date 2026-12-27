@@ -47,11 +47,11 @@
     <section class="hero">
       <div class="wrap hero-layout">
         <div class="intro">
-          <a class="release" href="https://github.com/zhengziyi0117/termkite/releases/latest"><i></i><span data-version data-en="Stable release">最新正式版</span><span>·</span> Android 8.0+ &nbsp;ARM64 <span>↗</span></a>
+          <a class="release" href="https://github.com/zhengziyi0117/termkite/releases/tag/v3.14.1"><i></i><span data-version>v3.14.1</span><span>·</span> Android 8.0+ &nbsp;ARM64 <span>↗</span></a>
           <h1><span data-en="Your dev box,">把开发机</span><br><em data-en="in your pocket.">装进口袋。</em></h1>
           <p data-en="An open-source SSH client for Android. Pick up a Codex session, edit files over SFTP and run tests on your own machine.">TermKite 是一款开源的 Android SSH 客户端。连上你的开发机，继续和 Codex 对话、修改远程文件，在终端跑完测试。</p>
           <div class="actions">
-            <a class="btn primary" href="https://github.com/zhengziyi0117/termkite/releases/latest/download/TermKite-arm64.apk"><svg><use href="#download-icon"/></svg><span data-en="Download APK">下载正式版 APK</span></a>
+            <a class="btn primary" href="https://github.com/zhengziyi0117/termkite/releases/download/v3.14.1/TermKite-arm64.apk"><svg><use href="#download-icon"/></svg><span data-en="Download APK">下载正式版 APK</span></a>
             <a class="btn" href="#start"><span data-en="Get started">快速上手</span> ↓</a>
           </div>
           <div class="meta"><span data-size></span>AGPL-3.0+ <span>·</span> Kotlin + Rust <span>·</span> <a href="#verify" data-en="Verify APK">安装包校验</a></div>
@@ -110,19 +110,19 @@
         <article>
           <svg><use href="#spark"/></svg>
           <h3 data-en="Resume an AI session">接着聊，再看它改了什么</h3>
-          <p data-en="Start Codex, Claude Code, Cursor or Antigravity in a project folder. Return to a running TermKite session, inspect tool output and review approvals.">选择项目目录，启动 Codex、Claude Code、Cursor 或 Antigravity。重新连接后，回到仍在运行的纸鸢会话，查看工具输出、核对改动并处理审批。</p>
+          <p data-en="Start Codex, Claude Code, Antigravity or Grok Build (formerly Cursor) in a project folder. Reconnect to a running TermKite session to inspect tool output, review changes and handle approvals.">选择项目目录，启动 Codex、Claude Code、Antigravity 或 Grok Build（原 Cursor）。重连后可以回到仍在运行的纸鸢会话，查看工具输出、核对改动并处理审批。</p>
           <small>ACP · App Server · stream-json</small>
         </article>
         <article>
           <svg><use href="#folder"/></svg>
           <h3 data-en="Jump to the line">点一下，跳到那行代码</h3>
-          <p data-en="Follow a file link in a reply or browse over SFTP. Search and edit text, preview Markdown and images, or move files between your phone and the host.">点开回复里带行号的文件路径，直接定位到源码。也可以在「文件」里通过 SFTP 搜索、编辑、上传和下载，或预览 Markdown 和图片。</p>
+          <p data-en="Tap a file link in a reply to jump to the cited line. Scroll or pinch to zoom in the editor. Use SFTP to search, edit and transfer files or preview Markdown and images.">点开回复里带行号的文件路径，直接定位到源码。在编辑器里滑动浏览、双指缩放。也可以通过 SFTP 搜索、编辑、上传和下载文件，或预览 Markdown 和图片。</p>
           <small>SFTP · UTF-8 · Sora Editor</small>
         </article>
         <article>
           <svg><use href="#shell"/></svg>
           <h3 data-en="Run the tests yourself">切到终端，亲手跑一遍</h3>
-          <p data-en="Run a test suite in one terminal and watch logs in another. Customize the shortcut bar, select text with a long press, or open a file path from command output.">一个终端跑测试，另一个看日志。把常用命令放进快捷键栏，长按拖选文本，直接打开输出里的文件路径。用 Vim 或 tmux 时，还能开启触摸鼠标上报。</p>
+          <p data-en="Run tests in one terminal and watch logs in another. Customize the shortcut bar, long-press to select text or open a path from command output. Enable mouse reporting for Vim or tmux.">一个终端跑测试，另一个看日志。把常用命令放进快捷键栏，长按拖选文本，直接打开输出里的文件路径。用 Vim 或 tmux 时，还能开启触摸鼠标上报。</p>
           <small>SSH · ConnectBot termlib · TrueColor</small>
         </article>
       </div>
@@ -138,28 +138,28 @@
         <ol>
           <li><h3 data-en="Add the SSH connection">在「主机」点 ＋</h3><p data-en="Enter the host address, port (usually 22) and user. Select a password or SSH key, then save and connect.">填写 IP 或域名、端口（通常为 22）和用户名，选择密码或 SSH 私钥，点「保存并连接」。</p></li>
           <li><h3 data-en="Verify the host fingerprint">核对主机指纹</h3><p data-en="Compare the SHA-256 fingerprint with one from a trusted console or your administrator. Once connected, open Terminal and run pwd to see your working directory.">通过可信控制台或管理员核对 SSH 主机密钥的 SHA-256 指纹。确认一致后进入「终端」，输入 pwd 查看当前目录。</p></li>
-          <li><h3 data-en="Optional · Connect an AI tool">可选 · 接入 AI 会话</h3><p data-en="For the development build, install and sign in to your CLI on a supported Linux (x86_64 / ARM64) host. In AI → New chat, you can also select a compatible ACP v1 agent installed on this host. TermKite sets up only its session service over SSH.">在支持的 Linux（x86_64 / ARM64）主机上安装并登录 AI 工具；开发树的 Rust 服务不需要远端 Python。在「AI → 新建对话」还可选择这台主机已安装的兼容 ACP v1 客户端。纸鸢仅通过 SSH 部署会话服务，不代装工具。</p></li>
+          <li><h3 data-en="Optional · Connect an AI tool">可选 · 接入 AI 会话</h3><p data-en="Install and sign in to your CLI on a Linux host (x86_64 or ARM64). In AI, tap Deploy AI service when prompted, then tap ＋ to choose a tool and project folder. Compatible ACP v1 clients are supported. The TermKite service runs without Python.">在 Linux（x86_64 或 ARM64）主机上安装并登录 AI 工具。打开「AI」，按提示点「部署 AI 服务」，再点「＋」选择工具和项目目录。也可选用兼容 ACP v1 的客户端。纸鸢服务无需 Python。</p></li>
         </ol>
       </div>
     </section>
     <section id="download" class="wrap block">
       <div class="eyebrow">03 / DOWNLOAD</div>
       <h2 data-en="Get TermKite for Android.">下载 TermKite</h2>
-      <p data-en="For ARM64 devices running Android 8.0 or later. Both channels use the same package ID and signing certificate.">适用于 Android 8.0 及以上的 ARM64 设备。两个渠道共用包名和签名，无法并排安装。</p>
+      <p data-en="For ARM64 devices running Android 8.0 or later. Both channels share a package ID and signing certificate, so you can install only one at a time.">适用于 Android 8.0 及以上的 ARM64 设备。两个渠道共用包名和签名，无法并排安装。</p>
       <div class="builds">
         <article>
           <h3 data-en="Stable">正式版</h3>
-          <p data-en="Recommended for daily use.">日常使用推荐，跟随正式版本发布。</p>
-          <small><span data-version data-en="Latest release">最新正式版</span> <span data-info></span></small>
+          <p data-en="Recommended for daily use. See the model, session and permission controls your tool supports. Send a follow-up while it works or return a queued message to your draft.">推荐日常使用。会话中只显示当前工具支持的模型、参数和权限选项。任务运行时可补充要求，排队中的消息也能撤回到草稿。</p>
+          <small><span data-version>v3.14.1</span><span data-info></span></small>
           <div class="actions">
-            <a class="btn primary" href="https://github.com/zhengziyi0117/termkite/releases/latest/download/TermKite-arm64.apk"><svg><use href="#download-icon"/></svg><span data-en="Download APK">下载正式版</span></a>
-            <a href="https://github.com/zhengziyi0117/termkite/releases/latest" data-en="Release notes ↗">发布记录 ↗</a>
-            <a href="https://github.com/zhengziyi0117/termkite/releases/latest/download/TermKite-arm64.apk.sha256">SHA-256</a>
+            <a class="btn primary" href="https://github.com/zhengziyi0117/termkite/releases/download/v3.14.1/TermKite-arm64.apk"><svg><use href="#download-icon"/></svg><span data-en="Download APK">下载正式版</span></a>
+            <a href="https://github.com/zhengziyi0117/termkite/releases/tag/v3.14.1" data-en="Release notes ↗">发布记录 ↗</a>
+            <a href="https://github.com/zhengziyi0117/termkite/releases/download/v3.14.1/TermKite-arm64.apk.sha256">SHA-256</a>
           </div>
         </article>
         <article>
           <h3 data-en="Preview">预览版</h3>
-          <p data-en="Try changes from main. New builds replace older previews.">提前体验主分支的改动，每次构建都会替换上一份预览包。</p>
+          <p data-en="Try changes from main. Each build replaces the last preview. To check for new builds in the app, turn on Use preview releases in Settings → App updates.">提前体验主分支的改动，每次构建都会替换上一份预览包。在「设置 → 应用更新」打开「使用预览版本」，即可在应用内检查预览版更新。</p>
           <small>main <span data-preview></span></small>
           <div class="actions">
             <a class="btn" href="https://github.com/zhengziyi0117/termkite/releases/download/preview/TermKite-arm64.apk"><svg><use href="#download-icon"/></svg><span data-en="Get Preview">下载预览版</span></a>
@@ -196,7 +196,11 @@
         </details>
         <details>
           <summary data-en="How do I update?">如何更新？</summary>
-          <p data-en="Save your work first. Install a newer signed release over your current version. In Settings → App updates, check manually or let the app check stable releases at startup, at least six hours apart. You can skip a version or download it and confirm installation in Android. Preview builds are manual.">先保存工作，再用同签名的较新正式版覆盖安装。在「设置 → 应用更新」手动检查，或让应用在启动时检查正式版，两次自动检查至少间隔 6 小时。可以跳过某个版本，或点「下载并安装」后按系统提示确认。预览版请手动下载。</p>
+          <p data-en="Save your work first. In Settings → App updates, choose a channel and check manually or at startup. Stable is the default. Automatic checks run at least six hours apart. After the app verifies the download, tap Install now and confirm in Android.">先保存工作。在「设置 → 应用更新」选择渠道，默认检查正式版。可手动检查或在启动时自动检查，两次自动检查至少间隔 6 小时。下载并校验通过后，点「立即安装」并按系统提示确认。</p>
+        </details>
+        <details>
+          <summary data-en="Will my AI sessions carry over to v3.14.1?">升级到 v3.14.1 后，原来的 AI 会话还在吗？</summary>
+          <p data-en="Finish any important tasks in the old version before upgrading. In AI, tap Deploy AI service when prompted. The new service runs separately and cannot import live sessions from the old service. If your tool supports history, select the same project folder in New chat to resume a saved session.">升级前请在旧版中完成重要任务。升级后到「AI」按提示点「部署 AI 服务」。新旧服务独立运行，旧服务内存中的会话不会迁移。若工具支持历史续接，可在「新建对话」选择原项目目录，从历史中恢复已保存的会话。</p>
         </details>
       </div>
     </section>

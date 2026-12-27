@@ -1,6 +1,6 @@
 # Rust 主机包：构建、校验与首次安装
 
-这是开发树的部署契约，不表示当前发布 APK 已包含这些能力。Android 仍只构建 ARM64；下表指 **SSH 对端**，与手机架构无关。
+以下为 v3.14.1 的部署方式。Android 只构建 ARM64，下表指 **SSH 对端**，与手机架构无关。
 
 | SSH 主机 | APK 内包名 | Rust target | 本次验证 |
 |---|---|---|---|
@@ -20,10 +20,14 @@ TERMKITE_HOST_BUNDLE_DIR 指向已校验目录，内含上述两个文件及相�
 开发 APK 通过现有 SSH 上传包内字节，不会让对端运行 curl、包管理器或联网安装脚本。不要 sudo。安装使用登录账号的私有目录：
 
 ~~~text
-~/.local/lib/termkite/rust-v1/<完整 SHA-256>/termkite-daemon
+~/.local/lib/termkite/managed/rust-v1/<完整 SHA-256>/termkite-daemon
 ~~~
 
-先验证文件权限与完整 SHA，再执行 --probe 获取版本、独立原生 CLI 标识和 ACP ID。**探测不启动 daemon 或 CLI**，也不表示已登录。常驻进程使用独立 --root：$HOME/.cache/termkite/r1/<SHA 前 24 个字符>；各 CLI 在启动线程前进入已验证的私有目录，仅以文件名访问 Unix socket；较长的 HOME 不会占用 socket 地址长度。启动后用 --health 校验身份和版本。失败请看 SSH、权限、架构或协议提示，**不改走 Python**。旧 v7 进程、目录和历史不删除、不接管，也不会自动出现在新服务内。安装新哈希仍不覆盖旧二进制；但部署完成及 SSH 连接建立事件订阅后会运行 `--retire-old`：对已静止的旧 Rust 实例直接优雅关闭，对仍有忙碌任务的旧 Rust 实例发送 `daemon/drain` 待其完成后自动退出，并在确认锁文件已释放后清理对应的旧 `r1/` 与 `rust-v1/` 目录。请先保存/结束重要旧任务。
+先验证文件权限与完整 SHA，再执行 `--probe` 获取版本、原生 CLI 和 ACP ID。探测不启动服务或 CLI，也不表示已登录。常驻进程使用 `$HOME/.cache/termkite/managed/r1/<SHA 前 24 个字符>`。进入已验证的私有目录后以文件名访问 Unix socket，启动后通过 `--health` 校验身份和协议版本。
+
+从 Preview #82 首次升级需要在 AI 页刷新部署。新增的 `managed` 目录隔开旧版清理器的扫描范围，避免旧客户端关闭新的服务或删除安装中的程序。新服务不会接管旧目录中的会话。跨版本可同时看到多个进程，运行中的实例各自按空闲策略退出。旧版之间的相互影响仍取决于旧程序本身。
+
+部署完成和 SSH 订阅启动时运行的 `--retire-old` 只回收同一布局下已退出的实例。清理期间持有对应的运行锁，未取得锁、没有启动过、存在安装临时文件或路径无法验证时保留对应内容。旧 Python v7 与旧 Rust 目录均不参与自动清理。
 
 ## 开发者手动离线验收
 

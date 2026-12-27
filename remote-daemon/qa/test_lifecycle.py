@@ -1,4 +1,4 @@
-"""Black-box lifecycle tests for --retire-old, daemon/drain, GC, and early-disconnect shutdown."""
+"""Black-box tests for passive GC, explicit drain, and early-disconnect shutdown."""
 
 import fcntl
 import hashlib
@@ -43,31 +43,31 @@ class DaemonLifecycleQA(unittest.TestCase):
             tool.chmod(0o700)
 
         source = Path(os.environ["TERMKITE_QA_BIN"]).resolve()
-        raw = source.read_bytes()
-        self.new_sha = hashlib.sha256(raw).hexdigest()
-        with source.open("rb") as stream:
-            install = ["/bin/sh", "-c", INSTALLER, "termkite", "install", self.new_sha]
-            subprocess.run(install, stdin=stream, env=self.env, check=True, timeout=45)
-
-        rust_v1 = self.base / ".local/lib/termkite/rust-v1"
+        self.new_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+        rust_v1 = self.base / ".local/lib/termkite/managed/rust-v1"
+        r1 = self.base / ".cache/termkite/managed/r1"
         self.new_exe = rust_v1 / self.new_sha / "termkite-daemon"
-        self.new_root = self.base / ".cache/termkite/r1" / self.new_sha[:24]
+        self.new_root = r1 / self.new_sha[:24]
+        if sys.platform.startswith("linux"):
+            with source.open("rb") as stream:
+                install = ["/bin/sh", "-c", INSTALLER, "termkite", "install", self.new_sha]
+                subprocess.run(install, stdin=stream, env=self.env, check=True, timeout=45)
+        else:
+            # The APK installer only supports Linux. Recreate its private layout for socket QA.
+            directory = self.base
+            for part in self.new_exe.parent.relative_to(self.base).parts:
+                directory = directory / part
+                directory.mkdir(mode=0o700)
+            shutil.copyfile(source, self.new_exe)
+            self.new_exe.chmod(0o700)
 
-        self.old_sha = "a" * 64 if self.new_sha != "a" * 64 else "b" * 64
+        self.old_sha = ("a" if self.new_sha[0] != "a" else "b") * 64
         self.old_bin_dir = rust_v1 / self.old_sha
         self.old_bin_dir.mkdir(mode=0o700)
         self.old_exe = self.old_bin_dir / "termkite-daemon"
-        shutil.copy2(self.new_exe, self.old_exe)
+        shutil.copyfile(self.new_exe, self.old_exe)
         self.old_exe.chmod(0o700)
-        self.old_root = self.base / ".cache/termkite/r1" / self.old_sha[:24]
-        self.old_root.mkdir(parents=True, mode=0o700)
-        for p in (
-            self.base / ".cache",
-            self.base / ".cache/termkite",
-            self.base / ".cache/termkite/r1",
-            self.old_root,
-        ):
-            p.chmod(0o700)
+        self.old_root = r1 / self.old_sha[:24]
 
     def start_old(self):
         proc = subprocess.Popen(
@@ -159,7 +159,45 @@ class DaemonLifecycleQA(unittest.TestCase):
             time.sleep(0.03)
         self.fail("Timed out waiting for snapshot condition on " + tid)
 
-    def test_retire_old_shuts_down_idle_sibling_with_finished_session_and_cleans_dirs(self):
+    def assert_live_sibling_preserved(self, proc):
+        before = self.rpc(self.old_exe, self.old_root, "health")["result"]
+        summary = self.retire_old()
+        self.assertEqual(summary["skipped_busy"], [self.old_sha[:24]])
+        for field in ("retired", "draining", "cleaned_roots", "cleaned_binaries"):
+            self.assertEqual(summary[field], [], field)
+        self.assertIsNone(proc.poll())
+        self.assertTrue(self.old_exe.is_file())
+        health = self.rpc(self.old_exe, self.old_root, "health")["result"]
+        self.assertEqual(health["instance_id"], before["instance_id"])
+        self.assertFalse(health["draining"])
+        return health
+
+    def assert_cleaned_after_exit(self, proc):
+        self.assertEqual(proc.wait(timeout=6), 0)
+        self.assertTrue((self.old_root / "rust-daemon.lock").is_file())
+        self.assertTrue(self.old_exe.is_file())
+        summary = self.retire_old()
+        for field in ("retired", "draining", "skipped_busy"):
+            self.assertEqual(summary[field], [], field)
+        self.assertEqual(summary["cleaned_roots"], [self.old_sha[:24]])
+        self.assertEqual(summary["cleaned_binaries"], [self.old_sha])
+        self.assertFalse(self.old_root.exists())
+        self.assertFalse(self.old_bin_dir.exists())
+        self.assertFalse(self.new_root.exists())
+        self.assertTrue(self.new_exe.is_file())
+
+    def test_retire_old_preserves_subscriber_without_sessions(self):
+        proc = self.start_old()
+        with self.old_socket() as sock, sock.makefile("rb") as stream:
+            sock.sendall(b'{"jsonrpc":"2.0","id":1,"method":"daemon/subscribe","params":{}}\n')
+            attached = json.loads(stream.readline())
+            self.assertEqual(attached["type"], "attached")
+            health = self.assert_live_sibling_preserved(proc)
+            self.assertEqual(health["instance_id"], attached["instance_id"])
+            self.assertEqual(health["subscriber_count"], 1)
+            self.assertEqual(health["session_count"], 0)
+
+    def test_retire_old_preserves_finished_session_until_explicit_shutdown(self):
         proc = self.start_old()
         tid = self.rpc(
             self.old_exe,
@@ -180,21 +218,17 @@ class DaemonLifecycleQA(unittest.TestCase):
             )["result"]["accepted"]
         )
         self.wait_snapshot(self.old_exe, self.old_root, tid, lambda s: s["status"] == "done")
-        health = self.rpc(self.old_exe, self.old_root, "health")["result"]
+        health = self.assert_live_sibling_preserved(proc)
         self.assertEqual(health["session_count"], 1)
         self.assertEqual(health["busy_count"], 0)
+        snapshot = self.rpc(self.old_exe, self.old_root, "get_snapshot", target_id=tid)["result"]
+        self.assertEqual(snapshot["status"], "done")
 
-        summary = self.retire_old()
-        self.assertFalse(self.new_root.exists())
-        self.assertEqual(summary["retired"], [self.old_sha[:24]])
-        self.assertEqual(summary["cleaned_roots"], [self.old_sha[:24]])
-        self.assertEqual(summary["cleaned_binaries"], [self.old_sha])
-        self.assertIsNotNone(proc.wait(timeout=3))
-        self.assertFalse(self.old_root.exists())
-        self.assertFalse(self.old_bin_dir.exists())
-        self.assertTrue(self.new_exe.is_file())
+        result = self.rpc(self.old_exe, self.old_root, "shutdown")["result"]
+        self.assertTrue(result["shutting_down"])
+        self.assert_cleaned_after_exit(proc)
 
-    def test_retire_old_drains_busy_sibling_until_turn_completes_then_gcs(self):
+    def test_retire_old_preserves_pending_approval_until_explicit_drain(self):
         proc = self.start_old()
         tid = self.rpc(
             self.old_exe,
@@ -217,16 +251,12 @@ class DaemonLifecycleQA(unittest.TestCase):
         )
         req_id = snap["pending_approval"]["request_id"]
 
-        summary = self.retire_old()
-        self.assertEqual(summary["draining"], [self.old_sha[:24]])
-        self.assertEqual(summary["retired"], [])
-        self.assertIsNone(proc.poll())
-        self.assertTrue(self.old_root.exists())
-        self.assertTrue(self.old_bin_dir.exists())
-
-        health = self.rpc(self.old_exe, self.old_root, "health")["result"]
-        self.assertTrue(health["draining"])
+        health = self.assert_live_sibling_preserved(proc)
+        self.assertEqual(health["pending_count"], 1)
         self.assertEqual(health["busy_count"], 1)
+        result = self.rpc(self.old_exe, self.old_root, "drain")["result"]
+        self.assertTrue(result["draining"])
+        self.assertFalse(result["shutting_down"])
         rejected = self.rpc(
             self.old_exe,
             self.old_root,
@@ -249,52 +279,61 @@ class DaemonLifecycleQA(unittest.TestCase):
         )
         self.wait_snapshot(self.old_exe, self.old_root, tid, lambda s: s["status"] == "done")
         # With 0 subscribers, the drained daemon exits after the 2s grace period.
-        self.assertIsNotNone(proc.wait(timeout=6))
+        self.assert_cleaned_after_exit(proc)
 
-        summary2 = self.retire_old()
-        self.assertEqual(summary2["cleaned_roots"], [self.old_sha[:24]])
-        self.assertEqual(summary2["cleaned_binaries"], [self.old_sha])
+    def test_retire_old_preserves_install_before_first_lock(self):
+        # A private r1 is required for the scanner to actually inspect this lockless root.
+        self.old_root.parent.mkdir(mode=0o700, parents=True)
         self.assertFalse(self.old_root.exists())
-        self.assertFalse(self.old_bin_dir.exists())
-        self.assertTrue(self.new_exe.is_file())
+        self.assertEqual(self.retire_old()["cleaned_binaries"], [])
+        self.assertTrue(self.old_exe.is_file())
+
+        self.old_root.mkdir(mode=0o700)
+        summary = self.retire_old()
+        self.assertEqual(summary["cleaned_roots"], [])
+        self.assertEqual(summary["cleaned_binaries"], [])
+        self.assertTrue(self.old_root.is_dir())
+        self.assertTrue(self.old_exe.is_file())
+
+    def test_retire_old_preserves_install_even_with_a_previous_exit(self):
+        proc = self.start_old()
+        self.rpc(self.old_exe, self.old_root, "shutdown")
+        self.assertEqual(proc.wait(timeout=3), 0)
+        incoming = self.old_bin_dir / ".incoming.fixture"
+        incoming.write_bytes(b"partial")
+        self.assertEqual(self.retire_old()["cleaned_binaries"], [])
+        self.assertTrue(self.old_exe.is_file())
+        self.assertEqual(incoming.read_bytes(), b"partial")
+
+    def old_socket(self):
+        # Use the basename so deep temporary roots fit the Unix socket address on macOS.
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(s.close)
+        s.settimeout(3)
+        prev = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.chdir(self.old_root)
+            s.connect("rust-daemon.sock")
+        finally:
+            os.fchdir(prev)
+            os.close(prev)
+        return s
 
     def test_shutdown_completes_even_if_client_disconnects_immediately(self):
         proc = self.start_old()
         sock_path = self.old_root / "rust-daemon.sock"
         lock_path = self.old_root / "rust-daemon.lock"
-        fd = os.open(self.old_root, os.O_RDONLY | os.O_DIRECTORY)
-        prev = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fchdir(fd)
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        with self.old_socket() as s:
+            # Wait for accept() before closing the read side on macOS.
+            s.sendall(b'{"jsonrpc":"2.0","id":1,"method":"daemon/health","params":{}}\n')
+            with s.makefile("rb") as stream:
+                self.assertIn("result", json.loads(stream.readline()))
+            s.shutdown(socket.SHUT_RD)
+            s.sendall(b'{"jsonrpc":"2.0","id":2,"method":"daemon/shutdown","params":{}}\n')
             try:
-                s.settimeout(3)
-                s.connect("rust-daemon.sock")
-                # Ensure accept() completed and handle() is live before closing
-                # the read side, avoiding the macOS unaccepted-close race.
-                s.sendall(
-                    b'{"jsonrpc":"2.0","id":1,"method":"daemon/health","params":{}}\n'
-                )
-                reply = b""
-                while b"\n" not in reply:
-                    chunk = s.recv(4096)
-                    self.assertTrue(chunk, "daemon closed socket before health reply")
-                    reply += chunk
-                self.assertIn(b'"result"', reply)
-                s.shutdown(socket.SHUT_RD)
-                s.sendall(
-                    b'{"jsonrpc":"2.0","id":2,"method":"daemon/shutdown","params":{}}\n'
-                )
-            finally:
-                try:
-                    s.shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
-                s.close()
-        finally:
-            os.fchdir(prev)
-            os.close(prev)
-            os.close(fd)
+                s.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
 
         self.assertIsNotNone(proc.wait(timeout=3))
         self.assertFalse(sock_path.exists())

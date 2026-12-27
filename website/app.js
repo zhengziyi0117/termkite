@@ -17,9 +17,7 @@ function setLanguage(lang) {
   const en = lang === 'en';
   root.lang = en ? 'en' : 'zh-CN';
   document.title = en ? 'TermKite · SSH, AI sessions and SFTP for Android' : zhTitle;
-  for (const [el, zh] of words) {
-    if (!el.hasAttribute('data-loaded')) el.textContent = en ? el.dataset.en : zh;
-  }
+  for (const [el, zh] of words) el.textContent = en ? el.dataset.en : zh;
   $('#lang-toggle').textContent = en ? '中文' : 'EN';
   $('#lang-toggle').ariaLabel = en ? '切换为中文' : 'Switch to English';
   $('#theme-toggle').ariaLabel = en ? 'Toggle theme' : '切换主题';
@@ -98,27 +96,21 @@ all('.value').forEach(row => {
   row.append(button);
 });
 
-// Only enhance the labels. A rate limit or a missing asset must never switch channels.
+// Only add metadata for the tag pinned in the static download and checksum links.
 async function releaseInfo(preview) {
-  const suffix = preview ? 'tags/preview' : 'latest';
+  const tag = preview ? 'preview' : $('[data-version]').textContent.trim();
+  if (!preview && !/^v\d+\.\d+\.\d+$/.test(tag)) return;
   try {
-    const response = await fetch('https://api.github.com/repos/zhengziyi0117/termkite/releases/' + suffix);
+    const response = await fetch('https://api.github.com/repos/zhengziyi0117/termkite/releases/tags/' + tag);
     if (!response.ok) return;
     const release = await response.json();
-    if (release.draft || (preview ? release.tag_name !== 'preview'
-      : release.prerelease || !/^v\d+\.\d+\.\d+$/.test(release.tag_name))) return;
+    if (release.draft || release.tag_name !== tag || (!preview && release.prerelease)) return;
     const apk = release.assets.find(asset => asset.name === 'TermKite-arm64.apk');
-    if (!apk?.size) return;
+    if (!Number.isSafeInteger(apk?.size) || apk.size <= 0) return;
     const size = (apk.size / 1048576).toFixed(1) + ' MiB';
     const date = new Date(apk.updated_at || release.published_at).toISOString().slice(0, 10);
     $(preview ? '[data-preview]' : '[data-info]').textContent = ' · ' + size + ' · ' + date;
-    if (!preview) {
-      all('[data-version]').forEach(el => {
-        el.dataset.loaded = '';
-        el.textContent = release.tag_name;
-      });
-      $('[data-size]').textContent = size + '  ·';
-    }
+    if (!preview) $('[data-size]').textContent = size + '  ·';
   } catch { /* Static download and checksum links are always available. */ }
 }
 

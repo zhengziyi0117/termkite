@@ -31,11 +31,11 @@ android {
         minSdk = 26
         targetSdk = 35
         if (termkiteStable) {
-            versionCode = 333
-            versionName = "3.14.0"
+            versionCode = 335
+            versionName = "3.14.1"
         } else {
-            versionCode = 334
-            versionName = "3.14.1-preview"
+            versionCode = 336
+            versionName = "3.15.0-preview"
         }
 
         ndk {

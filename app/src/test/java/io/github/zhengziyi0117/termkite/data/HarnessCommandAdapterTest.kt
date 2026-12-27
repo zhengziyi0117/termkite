@@ -144,6 +144,10 @@ class HarnessCommandAdapterTest {
 
     @Test
     fun cursorHarnessCommandsAndResumeBuildProperly() {
+        assertEquals("Grok Build", AgentHarness.displayNameForId("cursor"))
+        assertEquals("cursor", AgentHarness.CURSOR.id)
+        assertEquals("acp:grok-build", AgentHarness.displayNameForId("acp:grok-build"))
+        assertEquals(AgentHarness.ACP, AgentHarness.fromAgentKind("acp:grok-build"))
         assertEquals(AgentHarness.CURSOR, AgentHarness.fromAgentKind("Cursor"))
         assertEquals(AgentHarness.CURSOR, AgentHarness.fromAgentKind("cursor-agent"))
         assertEquals(

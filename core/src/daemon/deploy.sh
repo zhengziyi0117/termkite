@@ -24,7 +24,8 @@ owned() {
 case "${HOME:-}" in /*) ;; *) exit 42;; esac
 [ -d "$HOME" ] && owned "$HOME" || exit 42
 dir=$HOME
-for name in .local lib termkite rust-v1 "$sha"; do
+# Older clients scan every SHA directly under termkite/rust-v1 during retirement.
+for name in .local lib termkite managed rust-v1 "$sha"; do
     dir=$dir/$name
     if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
         [ "$op" = install ] || exit 41

@@ -1,6 +1,7 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
 import android.graphics.Typeface
+import android.view.MotionEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -89,6 +90,13 @@ class SoraEditorController {
 
 @Composable
 fun rememberSoraEditorController(): SoraEditorController = remember { SoraEditorController() }
+
+// Keep a drag inside Sora until the last finger lifts, even in a draggable bottom sheet.
+internal fun editorDisallowInterceptRequest(actionMasked: Int): Boolean? = when (actionMasked) {
+    MotionEvent.ACTION_DOWN -> true
+    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> false
+    else -> null
+}
 
 /**
  * Full-featured native code viewer & editor backed by Rosemoe Sora Editor (`0.23.7`).
@@ -276,6 +284,12 @@ fun SoraCodeViewerEditor(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     CodeEditor(ctx).apply {
+                        setOnTouchListener { view, event ->
+                            editorDisallowInterceptRequest(event.actionMasked)?.let {
+                                view.parent?.requestDisallowInterceptTouchEvent(it)
+                            }
+                            false
+                        }
                         setColorScheme(colorScheme)
                         setEditorLanguage(language)
                         setTypefaceText(typeface)
@@ -294,11 +308,11 @@ fun SoraCodeViewerEditor(
                 },
                 update = { editor ->
                     controller.editor = editor
-                    editor.setColorScheme(colorScheme)
-                    editor.setTypefaceText(typeface)
-                    editor.setTypefaceLineNumber(typeface)
+                    if (editor.colorScheme !== colorScheme) editor.setColorScheme(colorScheme)
+                    if (editor.typefaceText != typeface) editor.setTypefaceText(typeface)
+                    if (editor.typefaceLineNumber != typeface) editor.setTypefaceLineNumber(typeface)
                     editor.setWordwrap(wordWrap)
-                    editor.setEditable(editable)
+                    if (editor.getEditable() != editable) editor.setEditable(editable)
                     if (appliedTextKey != text && !editable) {
                         editor.setText(text)
                         appliedTextKey = text

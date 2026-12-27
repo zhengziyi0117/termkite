@@ -56,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,12 +72,14 @@ import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.DaemonUiPolicy
 import io.github.zhengziyi0117.termkite.data.SessionManager
+import io.github.zhengziyi0117.termkite.ui.components.AgentBrandGlyph
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.RemoteDirectoryPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ResumeHistorySheet
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.permissionModeDisplay
+import io.github.zhengziyi0117.termkite.ui.components.resolveAgentBrand
 import androidx.compose.ui.platform.LocalResources
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,7 +102,7 @@ internal fun NewAiChatSheet(
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val available = remember(probe) { DaemonUiPolicy.launchable(probe) }
-    val providers = available.filter { AgentHarness.isAcpProvider(it) }
+    val (providers, nativeAgents) = available.partition(AgentHarness::isAcpProvider)
     var selectedAgent by remember(sessionId, available, initialAgent) {
         mutableStateOf(initialAgent ?: preferences.defaultAiAgent.takeIf { it in available } ?: available.firstOrNull().orEmpty())
     }
@@ -183,13 +186,7 @@ internal fun NewAiChatSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val agents = listOf(
-                    Triple("agy", "Agy", R.drawable.ic_agent_agy),
-                    Triple("claude", "Claude", R.drawable.ic_agent_claude),
-                    Triple("codex", "Codex", R.drawable.ic_agent_codex),
-                    Triple("cursor", "Cursor", R.drawable.ic_agent_cursor),
-                )
-                agents.filter { it.first in available }.forEach { (id, label, resId) ->
+                nativeAgents.forEach { id ->
                     val selected = selectedAgent == id
                     val bg = if (selected) cs.primaryContainer else cs.surfaceContainerHigh
                     val fg = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
@@ -207,14 +204,15 @@ internal fun NewAiChatSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(
-                                painter = androidx.compose.ui.res.painterResource(resId),
-                                contentDescription = null,
-                                tint = fg,
-                                modifier = Modifier.size(16.dp),
+                            AgentBrandGlyph(
+                                agentKind = id,
+                                size = 16.dp,
+                                containerColor = bg,
+                                fallbackTint = fg,
+                                modifier = Modifier.clearAndSetSemantics { },
                             )
                             Text(
-                                text = label,
+                                text = resolveAgentBrand(id).shortTag,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = fg,

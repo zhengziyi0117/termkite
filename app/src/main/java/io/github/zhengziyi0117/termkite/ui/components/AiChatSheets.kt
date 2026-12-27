@@ -205,7 +205,7 @@ fun modelOptionsForAgent(
 
     fun sourceHint(src: String): String = when (src) {
         "agy_cli" -> "agy models"
-        "cursor_cli" -> "Cursor CLI"
+        "cursor_cli" -> "${AgentHarness.CURSOR.displayName} CLI"
         "cursor_acp" -> stringValue(R.string.ai_cursor_account)
         "codex_catalog" -> stringValue(R.string.ai_codex_folder)
         "claude_settings" -> stringValue(R.string.ai_claude_settings)
@@ -1974,7 +1974,8 @@ fun ModelPickerSheet(
                                     AgentBrandGlyph(
                                         agentKind = family.brandKey,
                                         size = 20.dp,
-                                        tint = if (isSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        containerColor = if (isSelected) cs.primaryContainer else cs.surfaceContainer,
+                                        fallbackTint = if (isSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
@@ -2368,7 +2369,8 @@ private fun OrchestratorRoleSelectorBlock(
                         AgentBrandGlyph(
                             agentKind = fam.brandKey,
                             size = 15.dp,
-                            tint = if (famSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                            containerColor = if (famSelected) cs.primaryContainer else cs.surfaceContainer,
+                            fallbackTint = if (famSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
                         )
                         Text(
                             text = fam.displayName,

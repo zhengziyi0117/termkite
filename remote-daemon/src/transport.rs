@@ -91,7 +91,8 @@ pub(crate) fn secure_root(root: &Path, create: bool) -> io::Result<File> {
     Ok(dir)
 }
 pub(crate) const SOCKET: &str = "rust-daemon.sock";
-pub(crate) fn connect() -> io::Result<UnixStream> {
+pub(crate) const LOCK_FILE: &str = "rust-daemon.lock";
+fn connect() -> io::Result<UnixStream> {
     let path = Path::new(SOCKET);
     let m = fs::symlink_metadata(path)?;
     if !m.file_type().is_socket() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0
@@ -102,7 +103,7 @@ pub(crate) fn connect() -> io::Result<UnixStream> {
     s.set_write_timeout(Some(Duration::from_secs(5)))?;
     Ok(s)
 }
-pub(crate) fn rpc_timeout(req: &Value, timeout: Duration) -> io::Result<Value> {
+fn rpc_timeout(req: &Value, timeout: Duration) -> io::Result<Value> {
     let mut s = connect()?;
     s.set_read_timeout(Some(timeout))?;
     wire::put(&mut s, req)?;
@@ -113,7 +114,7 @@ pub(crate) fn rpc_timeout(req: &Value, timeout: Duration) -> io::Result<Value> {
 fn rpc(req: &Value) -> io::Result<Value> {
     rpc_timeout(req, Duration::from_secs(45))
 }
-pub(crate) fn request(method: &str, params: Value) -> Value {
+fn request(method: &str, params: Value) -> Value {
     json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})
 }
 
@@ -235,15 +236,15 @@ impl Drop for OwnedSocket {
         let _ = fs::remove_file(&self.0);
     }
 }
-fn serve() -> io::Result<()> {
+pub(crate) fn lock_runtime(create: bool) -> io::Result<File> {
     let lock = OpenOptions::new()
-        .create(true)
+        .create(create)
         .truncate(false)
         .read(true)
         .write(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open("rust-daemon.lock")?;
+        .open(LOCK_FILE)?;
     let md = lock.metadata()?;
     if !md.is_file()
         || md.uid() != unsafe { libc::geteuid() }
@@ -252,10 +253,19 @@ fn serve() -> io::Result<()> {
     {
         return Err(err("unsafe lock file"));
     }
-    // A lock held across the lifetime of the listener, including stale-socket cleanup.
+    // SAFETY: lock holds an open file descriptor for the duration of the call.
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(err("preview already running or lock unavailable"));
     }
+    // Cleanup may have unlinked an old lock between open and flock.
+    let current = fs::symlink_metadata(LOCK_FILE)?;
+    if current.dev() != md.dev() || current.ino() != md.ino() || current.nlink() != 1 {
+        return Err(err("runtime lock changed"));
+    }
+    Ok(lock)
+}
+
+pub(crate) fn remove_stale_socket() -> io::Result<()> {
     let path = PathBuf::from(SOCKET);
     match fs::symlink_metadata(&path) {
         Ok(md) if md.file_type().is_socket() && md.uid() == unsafe { libc::geteuid() } => {
@@ -268,6 +278,13 @@ fn serve() -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
         Err(e) => return Err(e),
     }
+    Ok(())
+}
+
+fn serve() -> io::Result<()> {
+    let _lock = lock_runtime(true)?;
+    remove_stale_socket()?;
+    let path = PathBuf::from(SOCKET);
     let listener = UnixListener::bind(&path)?;
     let _cleanup = OwnedSocket(path.clone());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;

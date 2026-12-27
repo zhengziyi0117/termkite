@@ -66,7 +66,7 @@ impl RemoteDaemon {
         let sha = asset.sha;
         let short = &sha[..24]; // generated and validated by the local build, never remotely supplied.
         Ok(format!(
-            r#"{}; export PATH; exec "$HOME/.local/lib/termkite/rust-v1/{sha}/termkite-daemon" {arg} --root "$HOME/.cache/termkite/r1/{short}""#,
+            r#"{}; export PATH; exec "$HOME/.local/lib/termkite/managed/rust-v1/{sha}/termkite-daemon" {arg} --root "$HOME/.cache/termkite/managed/r1/{short}""#,
             daemon_path_prefix()
         ))
     }
@@ -164,6 +164,10 @@ mod tests {
             retire_started: AtomicBool::new(false),
         };
         let cmd = d.command("--retire-old").unwrap();
-        assert!(cmd.contains("/rust-v1/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/termkite-daemon\" --retire-old --root \"$HOME/.cache/termkite/r1/0123456789abcdef01234567\""));
+        assert!(cmd.ends_with(concat!(
+            r#"exec "$HOME/.local/lib/termkite/managed/rust-v1/"#,
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            r#"/termkite-daemon" --retire-old --root "$HOME/.cache/termkite/managed/r1/0123456789abcdef01234567""#,
+        )));
     }
 }

@@ -104,7 +104,7 @@
     <string name="ai_current_model">"当前模型"</string>
     <string name="ai_current_session">"当前会话"</string>
     <string name="ai_current_session_context">"当前会话 · 上下文"</string>
-    <string name="ai_cursor_account">"Cursor 账号"</string>
+    <string name="ai_cursor_account">"Grok Build 账号"</string>
     <string name="ai_custom_model_id">"自定义模型 ID…"</string>
     <string name="ai_custom_response">"自定义回复"</string>
     <string name="ai_daily_quota">"日额度"</string>

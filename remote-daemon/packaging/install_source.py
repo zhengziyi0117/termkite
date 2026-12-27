@@ -17,7 +17,7 @@ def install(data, key, home):
     require(home.is_absolute(), "HOME must be absolute")
     fd = os.open(home, flags)
     try:
-        names = [".local", "lib", "termkite", "rust-v1", digest]
+        names = [".local", "lib", "termkite", "managed", "rust-v1", digest]
         for part in [None, *names]:
             if part is not None:
                 try: os.mkdir(part, 0o700, dir_fd=fd)
@@ -25,7 +25,7 @@ def install(data, key, home):
                 child = os.open(part, flags, dir_fd=fd)
                 os.close(fd); fd = child
             m = os.fstat(fd)
-            mask = 0o077 if part in ("termkite", "rust-v1", digest) else 0o022
+            mask = 0o077 if part in ("termkite", "managed", "rust-v1", digest) else 0o022
             require(m.st_uid == os.getuid() and not (m.st_mode & mask), "unsafe installation directory")
         tmp = ".install-" + secrets.token_hex(12)
         newfd = os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o700,dir_fd=fd)

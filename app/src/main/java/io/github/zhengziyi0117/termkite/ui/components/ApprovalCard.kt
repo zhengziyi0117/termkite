@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalResources
 import io.github.zhengziyi0117.termkite.R
+import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.nativecore.PendingApprovalDto
 
 @Composable
@@ -59,13 +60,7 @@ internal fun ApprovalCard(
     val cs = MaterialTheme.colorScheme
     val turnGrant = approval.harness == "codex" && approval.toolName == "Permissions"
     var detailExpanded by remember(approval.requestId) { mutableStateOf(false) }
-    val harnessLabel = when (approval.harness.lowercase()) {
-        "claude" -> "Claude Code"
-        "codex" -> "Codex"
-        "agy" -> "Antigravity"
-        "cursor" -> "Cursor"
-        else -> approval.harness.ifBlank { "Agent" }
-    }
+    val harnessLabel = AgentHarness.displayNameForId(approval.harness)
     val busy = submittingDecision != null
 
     Surface(

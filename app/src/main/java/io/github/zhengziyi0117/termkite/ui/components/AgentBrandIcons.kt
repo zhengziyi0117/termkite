@@ -21,12 +21,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import io.github.zhengziyi0117.termkite.R
+import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
 data class AgentBrandMeta(
@@ -35,12 +37,15 @@ data class AgentBrandMeta(
     val shortTag: String,
     @DrawableRes val monoDrawableRes: Int?,
     @DrawableRes val colorDrawableRes: Int? = null,
+    val brandLight: Color,
     val brandDark: Color,
     val containerDark: Color,
     val accentHex: String,
 ) {
     val hasDistinctBrandIcon: Boolean get() = monoDrawableRes != null || colorDrawableRes != null
 }
+
+private val grokBuildNames = setOf("grok build", "grokbuild", "grok-build")
 
 fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
     val raw = rawKind.orEmpty().trim().lowercase()
@@ -53,6 +58,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             shortTag = "Agy",
             monoDrawableRes = R.drawable.ic_agent_agy,
             colorDrawableRes = R.drawable.ic_agent_agy_color,
+            brandLight = Color(0xFF1A73E8),
             brandDark = Color(0xFF8AB4F8),
             containerDark = Color(0xFF172840),
             accentHex = "#3186FF",
@@ -62,6 +68,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             displayName = "Claude",
             shortTag = "Claude",
             monoDrawableRes = R.drawable.ic_agent_claude,
+            brandLight = Color(0xFFC85D3B),
             brandDark = Color(0xFFF09A7B),
             containerDark = Color(0xFF3A221A),
             accentHex = "#D97757",
@@ -71,6 +78,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             displayName = "Codex",
             shortTag = "Codex",
             monoDrawableRes = R.drawable.ic_agent_codex,
+            brandLight = Color(0xFF0E8A6B),
             brandDark = Color(0xFF34D399),
             containerDark = Color(0xFF14322A),
             accentHex = "#10A37F",
@@ -81,24 +89,27 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             shortTag = "Gemini",
             monoDrawableRes = R.drawable.ic_agent_gemini,
             colorDrawableRes = R.drawable.ic_agent_gemini_color,
+            brandLight = Color(0xFF3186FF),
             brandDark = Color(0xFF93C5FD),
             containerDark = Color(0xFF182847),
             accentHex = "#4E7BF5",
         )
-        lower.contains("cursor") -> AgentBrandMeta(
+        lower.contains("cursor") || lower in grokBuildNames -> AgentBrandMeta(
             key = "cursor",
-            displayName = "Cursor",
-            shortTag = "Cursor",
+            displayName = AgentHarness.CURSOR.displayName,
+            shortTag = AgentHarness.CURSOR.displayName,
             monoDrawableRes = R.drawable.ic_agent_cursor,
-            brandDark = Color(0xFF5EEAD4),
-            containerDark = Color(0xFF132E2B),
-            accentHex = "#14B8A6",
+            brandLight = Color(0xFF181818),
+            brandDark = Color(0xFFF5F5F5),
+            containerDark = Color(0xFF202020),
+            accentHex = "#808080",
         )
         lower.contains("deepseek") -> AgentBrandMeta(
             key = "deepseek",
             displayName = "DeepSeek",
             shortTag = "DeepSeek",
             monoDrawableRes = R.drawable.ic_agent_deepseek,
+            brandLight = Color(0xFF4D6BFE),
             brandDark = Color(0xFF8CA4FF),
             containerDark = Color(0xFF1C2447),
             accentHex = "#4D6BFE",
@@ -108,6 +119,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             displayName = rawKind?.trim()?.ifBlank { "AI" } ?: "AI",
             shortTag = rawKind?.trim()?.take(8)?.ifBlank { "AI" } ?: "AI",
             monoDrawableRes = null,
+            brandLight = Color(0xFF4F46E5),
             brandDark = Color(0xFFA5B4FC),
             containerDark = Color(0xFF232248),
             accentHex = "#6366F1",
@@ -116,7 +128,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
 }
 
 private val LEADING_HARNESS_PREFIX_RE = Regex(
-    """^(?:agy|antigravity|claude(?:\s+code)?|codex|cursor(?:\s+agent)?|gemini|deepseek)\s*[·•:\-|/]\s*""",
+    """^(?:agy|antigravity|claude(?:\s+code)?|codex|cursor(?:\s+agent)?|grok[\s-]?build|gemini|deepseek)\s*[·•:\-|/]\s*""",
     RegexOption.IGNORE_CASE,
 )
 
@@ -133,26 +145,54 @@ fun stripLeadingHarnessPrefix(title: String, agentKind: String?): String {
     return stripped.ifEmpty { trimmed }
 }
 
+internal data class AgentGlyphStyle(@DrawableRes val drawable: Int?, val tint: Color)
+
+private val WaitingOnLight = Color(0xFFA96300)
+
+internal fun AgentBrandMeta.glyphStyle(
+    containerColor: Color,
+    fallbackTint: Color,
+    waiting: Boolean = false,
+): AgentGlyphStyle {
+    if (!waiting && colorDrawableRes != null) return AgentGlyphStyle(colorDrawableRes, Color.Unspecified)
+    if (!waiting && monoDrawableRes == null) return AgentGlyphStyle(null, fallbackTint)
+
+    // The app may override the system theme. Dynamic selection fills can also be mid-tone.
+    val background = containerColor.luminance()
+    val dark = background < 0.5f
+    val tint = when {
+        waiting -> if (dark) SemanticColors.Amber else WaitingOnLight
+        dark -> brandDark
+        else -> brandLight
+    }
+    val foreground = tint.luminance()
+    val contrast = (maxOf(background, foreground) + 0.05f) / (minOf(background, foreground) + 0.05f)
+    return AgentGlyphStyle(monoDrawableRes, if (contrast >= 3f) tint else fallbackTint)
+}
+
 @Composable
 fun AgentBrandGlyph(
     agentKind: String?,
     modifier: Modifier = Modifier,
     size: Dp = 18.dp,
-    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    fallbackTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    waiting: Boolean = false,
 ) {
     val meta = resolveAgentBrand(agentKind)
-    if (meta.monoDrawableRes != null) {
+    val style = meta.glyphStyle(containerColor, fallbackTint, waiting)
+    if (style.drawable != null) {
         Icon(
-            painter = painterResource(meta.monoDrawableRes),
+            painter = painterResource(style.drawable),
             contentDescription = meta.displayName,
-            tint = tint,
+            tint = style.tint,
             modifier = modifier.size(size),
         )
     } else {
         Icon(
             imageVector = Icons.Outlined.AutoAwesome,
             contentDescription = meta.displayName,
-            tint = tint,
+            tint = style.tint,
             modifier = modifier.size(size),
         )
     }
@@ -177,7 +217,8 @@ fun AgentBrandAvatar(
             AgentBrandGlyph(
                 agentKind = agentKind,
                 size = glyphSize,
-                tint = if (status == "waiting") SemanticColors.Amber else cs.onSurface,
+                fallbackTint = cs.onSurface,
+                waiting = status == "waiting",
             )
         } else {
             Icon(

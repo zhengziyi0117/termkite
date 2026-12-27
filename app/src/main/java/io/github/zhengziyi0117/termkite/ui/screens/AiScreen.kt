@@ -2933,7 +2933,7 @@ private fun AiChatView(
     }
     if (confirmAcpDangerous) {
         val flagName = if (agentName.equals("cursor", ignoreCase = true)) "--force" else "--dangerously-skip-permissions"
-        val agentLabel = if (agentName.equals("cursor", ignoreCase = true)) "Cursor" else "Agy"
+        val agentLabel = resolveAgentBrand(agentName).shortTag
         AcpDangerousModeDialog(
             agentLabel = agentLabel,
             flagName = flagName,

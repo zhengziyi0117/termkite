@@ -56,6 +56,7 @@ import io.github.zhengziyi0117.termkite.data.QuestionAnswerDraft
 import io.github.zhengziyi0117.termkite.nativecore.PendingQuestionDto
 import androidx.compose.ui.platform.LocalResources
 import io.github.zhengziyi0117.termkite.R
+import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.nativecore.QuestionItemDto
 
 /**
@@ -85,13 +86,7 @@ fun AcpQuestionCard(
     val allComplete = AcpQuestionPayload.isComplete(question, drafts)
     val canAdvanceNext = questions.size > 1 && safeIndex < questions.lastIndex && !allComplete
 
-    val harnessLabel = when (question.harness.lowercase()) {
-        "claude" -> "Claude Code"
-        "codex" -> "Codex"
-        "agy" -> "Antigravity"
-        "cursor" -> "Cursor"
-        else -> question.harness.ifBlank { "Agent" }
-    }
+    val harnessLabel = AgentHarness.displayNameForId(question.harness)
 
     fun updateDraft(q: QuestionItemDto, transform: (QuestionAnswerDraft) -> QuestionAnswerDraft) {
         val current = drafts[q.id] ?: QuestionAnswerDraft()
