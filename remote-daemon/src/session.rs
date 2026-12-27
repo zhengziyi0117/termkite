@@ -317,6 +317,14 @@ impl Session {
     pub fn session_id(&self) -> &str {
         self.context["session_id"].as_str().unwrap_or("")
     }
+    pub fn matches_assistant_quote(&self, id: &str, quote: &str) -> bool {
+        self.messages.iter().any(|row| {
+            row["id"] == id
+                && row["role"] == "assistant"
+                && row["text_truncated"] != true
+                && row["text"] == quote
+        })
+    }
     pub fn permission_mode(&self) -> &str {
         self.context["permission_mode"]
             .as_str()

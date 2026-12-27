@@ -1,5 +1,8 @@
 use super::*;
 use crate::api::Backend;
+
+mod handoff;
+
 struct Dummy;
 impl Backend for Dummy {
     fn prompt(&self, _: &str) -> Result<(), String> {

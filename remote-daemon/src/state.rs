@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod handoff;
+
 pub const VERSION: u32 = 1; // Independent preview wire version; never impersonate Python v7.
 type Reply = Result<Value, String>;
 
@@ -619,11 +621,16 @@ impl Hub {
             }
             "daemon/get_snapshot"
             | "daemon/send_prompt"
+            | "daemon/send_handoff"
             | "daemon/cancel_turn"
             | "daemon/cancel_queued_prompt"
             | "daemon/respond_permission" => {
                 let id = required(p, "target_id")?;
                 let mut i = self.inner.lock().unwrap();
+                let is_handoff = method == "daemon/send_handoff";
+                if is_handoff {
+                    handoff::validate(&i, id, p)?;
+                }
                 let s = i.sessions.get_mut(id).ok_or("unknown target")?;
                 let b = s.backend.clone().ok_or("session not ready")?;
                 match method {
@@ -639,7 +646,7 @@ impl Hub {
                             Ok(json!({"removed": false, "text": ""}))
                         }
                     }
-                    "daemon/send_prompt" => {
+                    "daemon/send_prompt" | "daemon/send_handoff" => {
                         let text = required(p, "text")?;
                         let client = p["client_msg_id"].as_str().unwrap_or("");
                         if text.trim().is_empty() || text.len() > 16_384 || client.len() > 256 {
@@ -647,6 +654,11 @@ impl Hub {
                         }
                         if let Some((_, delivered)) = s.seen.iter().find(|(k, _)| k == client) {
                             return match delivered {Some(true)=>Ok(json!({"accepted":true,"deduplicated":true})),_=>Err("previous submission pending or unconfirmed; inspect this session before retrying".into())};
+                        }
+                        // A replay can be acknowledged during the original turn. A new handoff
+                        // must start its own turn under this same lock, never steer or enqueue.
+                        if is_handoff && (s.is_busy() || !matches!(s.status, "idle" | "done")) {
+                            return Err("handoff target unavailable or busy".into());
                         }
                         if s.controlling || matches!(s.status, "starting" | "exited") {
                             return Err("session unavailable or busy".into());

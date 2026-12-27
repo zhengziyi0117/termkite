@@ -22,6 +22,7 @@ import io.github.zhengziyi0117.termkite.nativecore.GitDiffSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HarnessQueryResultDto
 import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
+import io.github.zhengziyi0117.termkite.nativecore.AiHandoffRequest
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
 import io.github.zhengziyi0117.termkite.nativecore.HostKeyVerifyPayloadDto
 import io.github.zhengziyi0117.termkite.nativecore.RustBridge
@@ -972,6 +973,18 @@ class SessionManager(private val context: Context) {
     // Keep the single reset command alive if the user leaves the screen before it acknowledges.
     fun sendSessionReset(sessionId: Long, targetId: String, command: String) =
         scope.async { sendAiInput(sessionId, targetId, command) }
+
+    internal fun handoffIsCurrent(session: ActiveSession, sourceId: String): Boolean =
+        activeAiConversationKey.value == ConversationKeys.memoryKey(session.sessionId, sourceId) &&
+            sessions.value.any { it.connected && it.sessionId == session.sessionId && it.hostId == session.hostId }
+
+    // A confirmed handoff survives closing the sheet. Never replay it as a normal chat message.
+    internal fun sendHandoff(session: ActiveSession, request: AiHandoffRequest) = scope.async {
+        if (!handoffIsCurrent(session, request.sourceId)) {
+            return@async Result.failure<Unit>(IllegalStateException("Handoff source changed"))
+        }
+        RustBridge.aiSendHandoff(session.sessionId, request)
+    }
 
     fun setActiveAiConversation(sessionId: Long?, targetId: String?) {
         conversationStore.setActiveConversation(sessionId, targetId)

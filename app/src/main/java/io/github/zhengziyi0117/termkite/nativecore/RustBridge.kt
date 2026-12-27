@@ -49,6 +49,22 @@ data class AiLaunchRequest(
 )
 
 @Serializable
+data class AiHandoffRequest(
+    @SerialName("target_id") val targetId: String,
+    @SerialName("target_session_id") val targetSessionId: String,
+    @SerialName("target_agent") val targetAgent: String,
+    @SerialName("target_cwd") val targetCwd: String,
+    @SerialName("source_id") val sourceId: String,
+    @SerialName("source_session_id") val sourceSessionId: String,
+    @SerialName("source_agent") val sourceAgent: String,
+    @SerialName("source_cwd") val sourceCwd: String,
+    @SerialName("message_id") val messageId: String,
+    @SerialName("quote") val quote: String,
+    @SerialName("text") val text: String,
+    @SerialName("client_msg_id") val clientMsgId: String,
+)
+
+@Serializable
 data class AiProbeDto(
     @SerialName("host_platform") val hostPlatform: String = "",
     @SerialName("installed_harnesses") val installedHarnesses: List<String> = emptyList(),
@@ -474,6 +490,9 @@ object RustBridge {
     private external fun nativeAiSendInput(sessionId: Long, targetId: String, text: String): String
 
     @JvmStatic
+    private external fun nativeAiSendHandoff(sessionId: Long, request: String): String
+
+    @JvmStatic
     private external fun nativeAiCancelTurn(sessionId: Long, targetId: String): String
 
     @JvmStatic
@@ -620,6 +639,10 @@ object RustBridge {
 
     fun aiSendInput(sessionId: Long, targetId: String, text: String): Result<Unit> =
         decodeResult<Boolean>(nativeAiSendInput(sessionId, targetId, text), "Failed to send input").map { }
+
+    fun aiSendHandoff(sessionId: Long, request: AiHandoffRequest): Result<Unit> =
+        decodeResult<Boolean>(nativeAiSendHandoff(sessionId, json.encodeToString(request)), "Failed to send handoff")
+            .mapCatching { check(it) { "Handoff was not confirmed" } }
 
     fun aiCancelTurn(sessionId: Long, targetId: String): Result<Unit> =
         decodeResult<Boolean>(nativeAiCancelTurn(sessionId, targetId), "Failed to cancel turn").map { }

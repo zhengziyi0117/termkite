@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.PendingActions
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -73,6 +74,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -113,6 +115,7 @@ import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.ChatAttachment
 import io.github.zhengziyi0117.termkite.data.ChatSnapshotRefresh
 import io.github.zhengziyi0117.termkite.data.ConversationKeys
+import io.github.zhengziyi0117.termkite.data.BotHandoff
 import io.github.zhengziyi0117.termkite.data.ConversationNavigator
 import io.github.zhengziyi0117.termkite.data.HarnessCommandAction
 import io.github.zhengziyi0117.termkite.data.HarnessCommandAdapter
@@ -205,6 +208,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalResources
+import io.github.zhengziyi0117.termkite.BuildConfig
 import io.github.zhengziyi0117.termkite.R
 import java.io.File
 
@@ -308,59 +312,71 @@ fun AiScreen(
 
     if (openedItem != null) {
         val latestItem = dashboards[currentSession.sessionId]?.items?.find { it.id == openedItem.id } ?: openedItem
-        BackHandler {
-            cachedOpenedItem = null
-            sessionManager.setActiveAiConversation(null, null)
+        var route by remember(currentSession.sessionId) { mutableStateOf<Pair<AiItemDto, AiItemDto>?>(null) }
+        val returnTo = route?.takeIf { BotHandoff.sameSession(it.second, latestItem) }?.first
+        fun back() {
+            val previous = dashboards[currentSession.sessionId]?.items?.singleOrNull {
+                returnTo != null && BotHandoff.sameSession(it, returnTo)
+            }
+            route = null
+            cachedOpenedItem = previous
+            sessionManager.setActiveAiConversation(currentSession.sessionId, previous?.id)
         }
-        AiChatView(
-            session = currentSession,
-            isReconnecting = isCurrentReconnecting,
-            item = latestItem,
-            preferences = preferences,
-            sessionManager = sessionManager,
-            onReconnect = { onReconnectSession(currentSession) },
-            onBack = {
-                cachedOpenedItem = null
-                sessionManager.setActiveAiConversation(null, null)
-            },
-            onOpenHostFiles = onOpenHostFiles,
-            onOpenProjectTerminal = { onOpenProjectTerminal(currentSession, latestItem.id) },
-            onKillConversation = {
-                scope.launch {
-                    sessionManager.killAiItem(currentSession.sessionId, latestItem.id)
+        BackHandler { back() }
+        key(currentSession.hostId, latestItem.id) {
+            AiChatView(
+                session = currentSession,
+                isReconnecting = isCurrentReconnecting,
+                item = latestItem,
+                preferences = preferences,
+                sessionManager = sessionManager,
+                onReconnect = { onReconnectSession(currentSession) },
+                onBack = { back() },
+                returnTo = returnTo,
+                onHandoff = { from, recipient ->
+                    route = from to recipient
+                    cachedOpenedItem = recipient
+                    sessionManager.setActiveAiConversation(currentSession.sessionId, recipient.id)
+                },
+                onOpenHostFiles = onOpenHostFiles,
+                onOpenProjectTerminal = { onOpenProjectTerminal(currentSession, latestItem.id) },
+                onKillConversation = {
+                    scope.launch {
+                        sessionManager.killAiItem(currentSession.sessionId, latestItem.id)
+                        cachedOpenedItem = null
+                        sessionManager.setActiveAiConversation(null, null)
+                    }
+                },
+                onStartNewSessionWithMode = { agentId, cwd, mode ->
                     cachedOpenedItem = null
                     sessionManager.setActiveAiConversation(null, null)
-                }
-            },
-            onStartNewSessionWithMode = { agentId, cwd, mode ->
-                cachedOpenedItem = null
-                sessionManager.setActiveAiConversation(null, null)
-                prefillNewChatAgent = agentId
-                prefillNewChatCwd = cwd
-                prefillNewChatPerm = mode
-                showNewChatSheet = true
-            },
-            onResumeHistorySession = { agentKind, historyItem ->
-                val request = HarnessCommandAdapter.resumeRequest(
-                    AgentHarness.fromAgentKind(agentKind), historyItem.id, historyItem.cwd,
-                    AiPermissionMode.DEFAULT, agentKind,
-                )
-                if (request == null) {
-                    Toast.makeText(context, localized.getString(R.string.ai_session_id_or_project_folder_is_missing_cannot_resume), Toast.LENGTH_LONG).show()
-                } else {
-                    scope.launch {
-                        sessionManager.createAiSession(currentSession.sessionId, request)
-                            .onSuccess { created ->
-                                cachedOpenedItem = created
-                                sessionManager.setActiveAiConversation(currentSession.sessionId, created.id)
-                            }
-                            .onFailure { err ->
-                                Toast.makeText(context, err.message ?: localized.getString(R.string.ai_could_not_resume), Toast.LENGTH_LONG).show()
-                            }
+                    prefillNewChatAgent = agentId
+                    prefillNewChatCwd = cwd
+                    prefillNewChatPerm = mode
+                    showNewChatSheet = true
+                },
+                onResumeHistorySession = { agentKind, historyItem ->
+                    val request = HarnessCommandAdapter.resumeRequest(
+                        AgentHarness.fromAgentKind(agentKind), historyItem.id, historyItem.cwd,
+                        AiPermissionMode.DEFAULT, agentKind,
+                    )
+                    if (request == null) {
+                        Toast.makeText(context, localized.getString(R.string.ai_session_id_or_project_folder_is_missing_cannot_resume), Toast.LENGTH_LONG).show()
+                    } else {
+                        scope.launch {
+                            sessionManager.createAiSession(currentSession.sessionId, request)
+                                .onSuccess { created ->
+                                    cachedOpenedItem = created
+                                    sessionManager.setActiveAiConversation(currentSession.sessionId, created.id)
+                                }
+                                .onFailure { err ->
+                                    Toast.makeText(context, err.message ?: localized.getString(R.string.ai_could_not_resume), Toast.LENGTH_LONG).show()
+                                }
+                        }
                     }
-                }
-            },
-        )
+                },
+            )
+        }
         return
     }
 
@@ -813,6 +829,8 @@ private fun AiChatView(
     sessionManager: SessionManager,
     onReconnect: () -> Unit,
     onBack: () -> Unit,
+    returnTo: AiItemDto?,
+    onHandoff: (AiItemDto, AiItemDto) -> Unit,
     onOpenHostFiles: () -> Unit,
     onOpenProjectTerminal: () -> Unit,
     onKillConversation: () -> Unit,
@@ -911,6 +929,26 @@ private fun AiChatView(
     val liveContext = verifiedSnapshot?.takeIf {
         isConnected && !resettingSession && !reloadingPermission && it.targetId == item.id
     }?.context ?: ChatContextInfoDto()
+    val handoffSource = if (BuildConfig.VERSION_NAME.endsWith("-preview") && liveContext.sessionId.isNotBlank()) {
+        BotHandoff.source(item, verifiedSnapshot)
+    } else null
+    var shareReply by remember(memKey, liveContext.sessionId) { mutableStateOf<ChatMessageDto?>(null) }
+    if (handoffSource != null) {
+        shareReply?.let { reply ->
+            ChatHandoff(
+                manager = sessionManager,
+                session = session,
+                source = handoffSource,
+                message = reply,
+                preferred = returnTo,
+                onSent = { target ->
+                    shareReply = null
+                    onHandoff(handoffSource, target)
+                },
+                onDismiss = { shareReply = null },
+            )
+        }
+    }
     val picker = remember(liveContext, harness) { DaemonUiPolicy.picker(liveContext, harness) }
     val controls = liveContext.supportedControls
     val negotiatedModeOption = picker.mode
@@ -1962,6 +2000,10 @@ private fun AiChatView(
                                     baseCwd = effectiveCwd,
                                     onOpenFileLink = { link -> previewFileLink = link },
                                     onInspectTool = { tool -> selectedToolDetail = tool },
+                                    returning = returnTo != null,
+                                    onShare = if (handoffSource != null && BotHandoff.canQuote(msg)) {
+                                        { shareReply = msg }
+                                    } else null,
                                 )
                             }
                             if (msg.hasTruncatedContent) TruncatedMessageNotice(msg)
@@ -3507,6 +3549,8 @@ private fun AssistantChatTurn(
     baseCwd: String,
     onOpenFileLink: (ParsedFileLink) -> Unit,
     onInspectTool: (ChatToolCallDto) -> Unit,
+    returning: Boolean,
+    onShare: (() -> Unit)?,
 ) {
     val localized = LocalResources.current
     val cs = MaterialTheme.colorScheme
@@ -3635,6 +3679,21 @@ private fun AssistantChatTurn(
                             text = if (copiedReply) localized.getString(R.string.ai_copied) else localized.getString(R.string.ai_copy),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (copiedReply) SemanticColors.Emerald else cs.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (onShare != null) {
+                    Row(
+                        modifier = Modifier.clip(CircleShape).clickable(onClick = onShare)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Outlined.SwapHoriz, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                        Text(
+                            localized.getString(if (returning) R.string.bot_reply else R.string.bot_share),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.primary,
                         )
                     }
                 }

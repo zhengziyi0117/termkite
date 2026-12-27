@@ -408,4 +408,23 @@
     <string name="ai_inherits_last_config">"将继承上次配置：%1$s"</string>
     <string name="ai_inherits_last_model_for_yolo">"将继承上次模型与选项（本次以危险模式启动）"</string>
     <string name="ai_reset_inherited_config">"恢复默认"</string>
+    <string name="ai_handoff_title">Bot 协作</string>
+    <string name="ai_handoff_share_hint">选择同一主机上的会话。仅分享这条回复和你填写的任务。</string>
+    <string name="ai_handoff_empty">请先在这台主机上新建另一个会话，并完成一轮对话。</string>
+    <string name="ai_handoff_load_failed">未能加载这台主机上的会话。</string>
+    <string name="ai_handoff_ready">可选</string>
+    <string name="ai_handoff_not_ready">未就绪</string>
+    <string name="ai_handoff_permissions">任务将在上面的目录中执行，使用目标会话的权限。如需审批，请到目标会话处理。</string>
+    <string name="ai_handoff_review">检查</string>
+    <string name="ai_handoff_continue">继续</string>
+    <string name="ai_handoff_review_prompt">请检查下面的回复，指出风险和改进建议。</string>
+    <string name="ai_handoff_continue_prompt">请结合下面的反馈继续。</string>
+    <string name="ai_handoff_task">任务</string>
+    <string name="ai_handoff_too_long">任务和回复合计过长，请缩短任务或改选较短的回复。</string>
+    <string name="ai_handoff_quote">来自 %1$s 的回复</string>
+    <string name="ai_handoff_expand">展开完整回复</string>
+    <string name="ai_handoff_send">确认发送</string>
+    <string name="ai_handoff_uncertain">发送结果未知，请先到目标会话核对，避免重复发送。</string>
+    <string name="bot_share">协作</string>
+    <string name="bot_reply">回传</string>
 </resources>

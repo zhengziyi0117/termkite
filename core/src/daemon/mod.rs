@@ -1,7 +1,9 @@
 pub mod deployment;
+mod handoff;
 mod live_cache;
 pub mod probe;
 use deployment::RemoteDaemon;
+pub(crate) use handoff::{send_handoff, HandoffRequest};
 pub mod protocol;
 
 use std::sync::Arc;

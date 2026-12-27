@@ -252,6 +252,82 @@ class RustQA(unittest.TestCase):
         self.assertNotIn("session/new", methods)
         self.assertFalse(any(r[0] == "agy" for r in rows))
 
+    def test_cross_project_handoff_and_target_approval(self):
+        other = self.base / "other project"
+        other.mkdir()
+        codex = self.create("codex")
+        agy = self.rpc(
+            "create_session", harness="agy", cwd=str(other), permission_mode="default"
+        )["id"]
+        items = {item["id"]: item for item in self.rpc("list_sessions")["items"]}
+        self.assertEqual(set(items), {codex, agy})
+        for tid, agent, sid, cwd in (
+            (codex, "codex", "thread-fixture", self.cwd),
+            (agy, "agy", "session-fixture", other),
+        ):
+            item = items[tid]
+            self.assertEqual(item["session_id"], sid)
+            self.assertEqual(item["agent_kind"], agent)
+            self.assertEqual(item["cwd"], str(cwd.resolve()))
+            snap = self.rpc("get_snapshot", target_id=tid)
+            self.assertEqual(snap["context"]["cwd"], item["cwd"])
+            self.assertEqual(snap["context"]["session_id"], sid)
+
+        def handoff(source, target, name, nonce):
+            done = self.until(source, lambda s: s["status"] == "done")
+            reply = done["messages"][-1]
+            self.assertEqual(reply["role"], "assistant")
+            self.assertTrue(reply["text"])
+            self.assertFalse(reply.get("text_truncated", False))
+            text = f"[TermKite] {name}\n检查\n\n> {reply['text']}"
+            params = dict(
+                source_id=source,
+                source_session_id=items[source]["session_id"],
+                source_agent=items[source]["agent_kind"],
+                source_cwd=items[source]["cwd"],
+                target_id=target,
+                target_session_id=items[target]["session_id"],
+                target_agent=items[target]["agent_kind"],
+                target_cwd=items[target]["cwd"],
+                message_id=reply["id"],
+                quote=reply["text"],
+                text=text,
+                client_msg_id=nonce,
+            )
+            stale = dict(params, target_cwd=items[source]["cwd"])
+            self.assertIn("error", self.request("send_handoff", **stale))
+            self.assertEqual(self.rpc("send_handoff", **params), {"accepted": True})
+            self.assertEqual(
+                self.rpc("send_handoff", **params),
+                {"accepted": True, "deduplicated": True},
+            )
+            return text
+
+        self.prompt(codex, "plain", "seed")
+        seed = self.until(codex, lambda s: s["pending_approval"])["pending_approval"]
+        self.assertTrue(
+            self.approve(codex, seed["request_id"], "deny")["result"]["delivered"]
+        )
+        outgoing = handoff(codex, agy, "Codex", "to-agy")
+        returning = handoff(agy, codex, "Agy", "to-codex")
+        self.assertEqual(outgoing, "[TermKite] Codex\n检查\n\n> native")
+        self.assertEqual(returning, "[TermKite] Agy\n检查\n\n> fixture text")
+        pending = self.until(codex, lambda s: s["pending_approval"])["pending_approval"]
+        self.assertEqual(pending["target_id"], codex)
+        self.assertIsNone(self.rpc("get_snapshot", target_id=agy)["pending_approval"])
+        self.not_delivered(self.approve(agy, pending["request_id"], "allow"))
+        self.assertTrue(
+            self.approve(codex, pending["request_id"], "deny")["result"]["delivered"]
+        )
+        done = self.until(codex, lambda s: s["status"] == "done")
+        self.assertEqual(
+            [m["text"] for m in done["messages"] if m["role"] == "user"],
+            ["plain", returning],
+        )
+        rows = self.rows()
+        self.assertEqual([r[2] for r in rows if r[:2] == ["agy", "prompt"]], [outgoing])
+        self.assertEqual(rows.count(["codex", "method", "turn/start"]), 2)
+
     def test_unknown_native_grant_never_offers_mobile_approval(self):
         tid = self.create("codex")
         self.prompt(tid, "extra grant fixture", "denied-shape")

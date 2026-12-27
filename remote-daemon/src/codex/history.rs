@@ -175,7 +175,16 @@ pub(super) fn messages(v: &Value) -> Vec<Value> {
             if out.len() == 24 {
                 out.pop_front();
             }
-            out.push_back(json!({"role":role,"text":content}));
+            // A clipped history preview cannot stand in for a complete reply in a handoff.
+            let mut message = json!({"role":role,"text":content});
+            if role == "assistant"
+                && item["text"]
+                    .as_str()
+                    .is_some_and(|s| s.len() > content.len())
+            {
+                message["text_truncated"] = json!(true);
+            }
+            out.push_back(message);
         }
     }
     out.into()
@@ -219,6 +228,19 @@ mod tests {
                 json!({"role":"assistant","text":"answer"})
             ]
         );
+    }
+
+    #[test]
+    fn clipped_assistant_history_is_marked_before_it_can_be_quoted() {
+        let exact = "文".repeat(4096);
+        let rows = messages(&json!({"thread":{"turns":[{"items":[
+            {"type":"agentMessage","text":exact},
+            {"type":"agentMessage","text":format!("{exact}余")}
+        ]}]}}));
+        assert_eq!(rows[0]["text"], exact);
+        assert_ne!(rows[0]["text_truncated"], true);
+        assert_eq!(rows[1]["text"], exact);
+        assert_eq!(rows[1]["text_truncated"], true);
     }
 }
 

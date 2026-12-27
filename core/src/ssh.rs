@@ -593,6 +593,21 @@ impl SessionRegistry {
         .await
     }
 
+    pub async fn ai_send_handoff(
+        &self,
+        session_id: u64,
+        request: daemon::HandoffRequest,
+    ) -> Result<(), String> {
+        let session = self.ai_session(session_id)?;
+        daemon::send_handoff(
+            &session.handle,
+            &session.daemon_ensured,
+            &session.daemon_live,
+            request,
+        )
+        .await
+    }
+
     pub async fn ai_cancel_turn(&self, session_id: u64, target_id: &str) -> Result<(), String> {
         let session = self.ai_session(session_id)?;
         daemon::cancel_turn(
