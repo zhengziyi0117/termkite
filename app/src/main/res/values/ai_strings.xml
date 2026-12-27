@@ -278,6 +278,7 @@
     <string name="ai_session">"Session"</string>
     <string name="ai_session_ended">"Session ended"</string>
     <string name="ai_session_id_or_project_folder_is_missing_cannot_resume">"Session ID or project folder is missing. Cannot resume."</string>
+    <string name="ai_session_parameters">Session options</string>
     <string name="ai_session_settings_and_tools">"Session settings and tools"</string>
     <string name="ai_session_tools">"Session tools"</string>
     <string name="ai_setting_reasoning_effort">"Setting reasoning effort…"</string>

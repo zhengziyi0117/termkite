@@ -278,6 +278,7 @@
     <string name="ai_session">"会话"</string>
     <string name="ai_session_ended">"会话已结束"</string>
     <string name="ai_session_id_or_project_folder_is_missing_cannot_resume">"缺少会话 ID 或项目目录，无法续接"</string>
+    <string name="ai_session_parameters">会话参数</string>
     <string name="ai_session_settings_and_tools">"会话配置与工具"</string>
     <string name="ai_session_tools">"会话工具"</string>
     <string name="ai_setting_reasoning_effort">"正在设置推理强度…"</string>

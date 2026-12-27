@@ -29,9 +29,7 @@ import io.github.zhengziyi0117.termkite.nativecore.SftpDirListingDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpFileContentDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpWriteResultDto
 import io.github.zhengziyi0117.termkite.service.SshForegroundService
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -47,7 +45,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
 data class ChatAttachment(
     val id: String,
@@ -143,8 +140,15 @@ class SessionManager(private val context: Context) {
     private val _pendingNotificationNav = MutableStateFlow<NotificationNavTarget?>(null)
     val pendingNotificationNav: StateFlow<NotificationNavTarget?> = _pendingNotificationNav.asStateFlow()
 
-    private val _aiDashboards = MutableStateFlow<Map<Long, AiDashboardDto>>(emptyMap())
-    val aiDashboards: StateFlow<Map<Long, AiDashboardDto>> = _aiDashboards.asStateFlow()
+    private val dashboardStore = AiDashboardStore(
+        scope = scope,
+        isConnected = { id -> _sessions.value.any { it.sessionId == id && it.connected } },
+        fetch = { id -> RustBridge.aiDashboard(id) },
+        onApplied = ::onDashboardApplied,
+        onFailure = { id, error -> inspectSessionAfterRpcFailure(id, error.message) },
+        nowMs = android.os.SystemClock::elapsedRealtime,
+    )
+    val aiDashboards: StateFlow<Map<Long, AiDashboardDto>> = dashboardStore.dashboards
 
     private val updateManager = AppUpdateManager(
         context = context,
@@ -164,12 +168,6 @@ class SessionManager(private val context: Context) {
     private data class CachedChat(val sessionId: Long, val snapshot: AiChatSnapshotDto)
     private val chatSnapshotCache = ConcurrentHashMap<String, CachedChat>()
     private val lastAutoReconnectMs = ConcurrentHashMap<String, Long>()
-
-    // Single-flight deduplication & monotonic sequence protection for dashboard refreshes
-    private val inFlightDashboards = ConcurrentHashMap<Long, Deferred<Result<AiDashboardDto>>>()
-    private val lastDashboardFetchMs = ConcurrentHashMap<Long, Long>()
-    private val dashboardSeq = AtomicLong(0L)
-    private val appliedDashboardSeq = ConcurrentHashMap<Long, Long>()
 
     @Volatile
     private var activeChatTelemetry: ActiveChatLiveTelemetry? = null
@@ -351,7 +349,7 @@ class SessionManager(private val context: Context) {
         if (!target.openAi || target.itemId.isBlank()) {
             return session.sessionId to null
         }
-        val dash = _aiDashboards.value[session.sessionId]
+        val dash = aiDashboards.value[session.sessionId]
         val itemStillExists = dash == null || dash.items.any { it.id == target.itemId }
         return session.sessionId to if (itemStillExists) target.itemId else null
     }
@@ -362,27 +360,8 @@ class SessionManager(private val context: Context) {
             while (isActive) {
                 delay(5_000)
                 tick += 1
-                val current = _sessions.value
-                if (current.isEmpty()) continue
-                var changed = false
-                val newlyDropped = mutableListOf<Long>()
-                val updated = current.map { s ->
-                    val status = RustBridge.getStatus(s.sessionId)
-                    if (status == null || status.state == "closed") {
-                        if (s.connected) {
-                            changed = true
-                            newlyDropped += s.sessionId
-                        }
-                        s.copy(connected = false, error = status?.error ?: s.error)
-                    } else if (status.latencyMs != null && status.latencyMs != s.latencyMs) {
-                        changed = true
-                        s.copy(latencyMs = status.latencyMs)
-                    } else {
-                        s
-                    }
-                }
-                if (changed) {
-                    _sessions.value = updated
+                if (_sessions.value.isEmpty()) continue
+                refreshSessionHealth(_sessions, RustBridge::getStatus) { newlyDropped ->
                     syncLiveService()
                     if (appInForeground && newlyDropped.isNotEmpty()) {
                         newlyDropped.forEach { sid ->
@@ -394,7 +373,7 @@ class SessionManager(private val context: Context) {
                 // app is in background (foreground screens already drive shared single-flight refreshes),
                 // and system FGS quota has not timed out.
                 if (!appInForeground && !fgsTimedOutInBackground && tick % 2 == 0 && _preferences.value.liveNotificationEnabled) {
-                    updated.filter { it.connected && it.ai.installed }.distinctBy { it.hostId }.forEach { s ->
+                    _sessions.value.filter { it.connected && it.ai.installed }.distinctBy { it.hostId }.forEach { s ->
                         runCatching { refreshAiDashboard(s.sessionId, force = false) }
                     }
                 }
@@ -593,9 +572,8 @@ class SessionManager(private val context: Context) {
     }
 
     /**
-     * Reconnects a dropped SSH session IN PLACE: preserves the open Host Workspace, AI conversation,
-     * cached dashboard/transcript, pending attachments, and outgoing messages by atomically migrating
-     * runtime bindings from [deadSessionId] to the newly established SSH session ID.
+     * Reconnects a dropped or manually selected SSH session in place. Runtime bindings move only
+     * if the original tab still owns [deadSessionId] when the new connection is ready.
      */
     fun reconnectSession(
         deadSessionId: Long,
@@ -603,6 +581,7 @@ class SessionManager(private val context: Context) {
         isAuto: Boolean = false,
     ) {
         val deadSession = _sessions.value.find { it.sessionId == deadSessionId } ?: return
+        if (isAuto && deadSession.connected) return
         val profile = _hosts.value.find { it.id == deadSession.hostId } ?: return
 
         if (isAuto) {
@@ -654,6 +633,44 @@ class SessionManager(private val context: Context) {
             _connectingHostIds.update { it - profile.id }
 
             result.onSuccess { resp ->
+                val newSessionId = resp.sessionId
+                val replacement = deadSession.copy(
+                    sessionId = newSessionId,
+                    verifiedFingerprint = resp.hostKeyFingerprint,
+                    hostKeyScope = hostPortKey,
+                    address = profile.addressLine,
+                    connected = true,
+                    latencyMs = resp.latencyMs,
+                    error = null,
+                    ai = resp.ai,
+                )
+
+                if (!replaceReconnectedSession(_sessions, _activeSessionId, deadSession, replacement)) {
+                    runCatching { RustBridge.disconnect(newSessionId) }
+                    return@onSuccess
+                }
+
+                dashboardStore.remove(deadSessionId, migrateTo = newSessionId.takeIf { resp.ai.installed })
+                val oldCapPrefix = "$deadSessionId|"
+                val newCapPrefix = "$newSessionId|"
+                capabilitiesCache.keys.filter { it.startsWith(oldCapPrefix) }.forEach { oldKey ->
+                    capabilitiesCache.remove(oldKey)?.let { cap ->
+                        capabilitiesCache[newCapPrefix + oldKey.removePrefix(oldCapPrefix)] = cap
+                    }
+                }
+                conversationStore.migrateSessionId(deadSessionId, newSessionId)
+
+                activeChatTelemetry?.let { tel ->
+                    if (tel.sessionId == deadSessionId) {
+                        activeChatTelemetry = tel.copy(sessionId = newSessionId)
+                    }
+                }
+
+                // Dispose old native handle and emulator cleanly
+                terminalHost.disposeSession(deadSessionId)
+                terminalHost.getOrCreateEmulator(newSessionId, _preferences.value)
+                runCatching { RustBridge.disconnect(deadSessionId) }
+
                 if (resp.hostKeyFingerprint.isNotBlank() && _trustedHostKeys.value[hostPortKey]?.fingerprint != resp.hostKeyFingerprint) {
                     val savedKey = TrustedHostKey(
                         hostPort = hostPortKey,
@@ -667,59 +684,6 @@ class SessionManager(private val context: Context) {
                     }
                 }
 
-                val newSessionId = resp.sessionId
-                val replacement = deadSession.copy(
-                    sessionId = newSessionId,
-                    verifiedFingerprint = resp.hostKeyFingerprint,
-                    hostKeyScope = hostPortKey,
-                    address = profile.addressLine,
-                    connected = true,
-                    latencyMs = resp.latencyMs,
-                    error = null,
-                    ai = resp.ai,
-                )
-
-                // Migrate dashboard, capabilities, conversation store, and active session atomically
-                val oldDash = _aiDashboards.value[deadSessionId]
-                _aiDashboards.update { map ->
-                    val withoutOld = map - deadSessionId
-                    if (resp.ai.installed && oldDash != null) withoutOld + (newSessionId to oldDash) else withoutOld
-                }
-                val oldCapPrefix = "$deadSessionId|"
-                val newCapPrefix = "$newSessionId|"
-                capabilitiesCache.keys.filter { it.startsWith(oldCapPrefix) }.forEach { oldKey ->
-                    capabilitiesCache.remove(oldKey)?.let { cap ->
-                        capabilitiesCache[newCapPrefix + oldKey.removePrefix(oldCapPrefix)] = cap
-                    }
-                }
-                conversationStore.migrateSessionId(deadSessionId, newSessionId)
-
-                lastDashboardFetchMs.remove(deadSessionId)
-                appliedDashboardSeq.remove(deadSessionId)
-                inFlightDashboards.remove(deadSessionId)
-
-                _sessions.update { list ->
-                    val hasOld = list.any { it.sessionId == deadSessionId }
-                    if (hasOld) {
-                        list.map { if (it.sessionId == deadSessionId) replacement else it }
-                    } else {
-                        list + replacement
-                    }
-                }
-                if (_activeSessionId.value == deadSessionId || _activeSessionId.value == null) {
-                    _activeSessionId.value = newSessionId
-                }
-                activeChatTelemetry?.let { tel ->
-                    if (tel.sessionId == deadSessionId) {
-                        activeChatTelemetry = tel.copy(sessionId = newSessionId)
-                    }
-                }
-
-                // Dispose old native handle and emulator cleanly
-                terminalHost.disposeSession(deadSessionId)
-                terminalHost.getOrCreateEmulator(newSessionId, _preferences.value)
-                runCatching { RustBridge.disconnect(deadSessionId) }
-
                 fgsTimedOutInBackground = false
                 _fgsTimeoutNotice.value = null
                 syncLiveService()
@@ -728,6 +692,7 @@ class SessionManager(private val context: Context) {
                     scope.launch { refreshAiDashboard(newSessionId, force = true) }
                 }
             }.onFailure { err ->
+                if (_sessions.value.none { it.matchesReconnectSource(deadSession) }) return@onFailure
                 val hostKeyPrompt = RustBridge.parseHostKeyVerifyError(err.message)
                 if (hostKeyPrompt != null && !silent) {
                     _pendingHostKeyPrompt.value = PendingHostKeyPrompt(
@@ -833,11 +798,7 @@ class SessionManager(private val context: Context) {
                     .filter { it.hostId == profile.id && !it.connected }
                     .map { it.sessionId }
                 staleDeadIds.forEach { oldId ->
-                    val oldDash = _aiDashboards.value[oldId]
-                    _aiDashboards.update { map ->
-                        val remaining = map - oldId
-                        if (resp.ai.installed && oldDash != null) remaining + (session.sessionId to oldDash) else remaining
-                    }
+                    dashboardStore.remove(oldId, migrateTo = session.sessionId.takeIf { resp.ai.installed })
                     conversationStore.migrateSessionId(oldId, session.sessionId)
                     terminalHost.disposeSession(oldId)
                     runCatching { RustBridge.disconnect(oldId) }
@@ -886,73 +847,27 @@ class SessionManager(private val context: Context) {
             if (probe.installed) {
                 refreshAiDashboard(sessionId, force = true)
             } else {
-                _aiDashboards.update { it - sessionId }
+                dashboardStore.remove(sessionId)
             }
         } finally {
             probingHosts.remove(sessionId)
         }
     }
 
-    /**
-     * Shared single-flight dashboard refresh per SSH session with monotonic sequence guard so
-     * manual refresh, list polling, chat view, and live notifications reuse one request and
-     * older in-flight responses can never overwrite newer state.
-     */
-    suspend fun refreshAiDashboard(
-        sessionId: Long,
-        force: Boolean = false,
-    ): Result<AiDashboardDto> {
-        val now = System.currentTimeMillis()
-        if (!force) {
-            val lastMs = lastDashboardFetchMs[sessionId] ?: 0L
-            val existingDash = _aiDashboards.value[sessionId]
-            if (existingDash != null && (now - lastMs) < 1_200L) {
-                return Result.success(existingDash)
-            }
-            inFlightDashboards[sessionId]?.let { ongoing ->
-                return ongoing.await()
-            }
-        }
+    suspend fun refreshAiDashboard(sessionId: Long, force: Boolean = false): Result<AiDashboardDto> =
+        dashboardStore.refresh(sessionId, force)
 
-        val deferred = CompletableDeferred<Result<AiDashboardDto>>()
-        val previous = inFlightDashboards.putIfAbsent(sessionId, deferred)
-        if (previous != null && !force) {
-            return previous.await()
-        }
-        val activeDeferred = if (previous == null) deferred else {
-            inFlightDashboards[sessionId] = deferred
-            deferred
-        }
-
-        val seq = dashboardSeq.incrementAndGet()
-        val result = withContext(Dispatchers.IO) {
-            RustBridge.aiDashboard(sessionId)
-        }
-        try {
-            result.onSuccess { dash ->
-                val stillAlive = _sessions.value.any { it.sessionId == sessionId && it.connected }
-                val prevApplied = appliedDashboardSeq[sessionId] ?: 0L
-                if (stillAlive && seq >= prevApplied) {
-                    appliedDashboardSeq[sessionId] = seq
-                    lastDashboardFetchMs[sessionId] = System.currentTimeMillis()
-                    _aiDashboards.update { it + (sessionId to dash) }
-                    _sessions.update { list ->
-                        list.map { s ->
-                            if (s.sessionId == sessionId && dash.running) {
-                                s.copy(ai = s.ai.copy(installed = true))
-                            } else s
-                        }
-                    }
-                    syncLiveService()
+    private fun onDashboardApplied(sessionId: Long, dashboard: AiDashboardDto) {
+        if (dashboard.running) {
+            _sessions.update { list ->
+                list.map { session ->
+                    if (session.sessionId == sessionId && session.connected && !session.ai.installed) {
+                        session.copy(ai = session.ai.copy(installed = true))
+                    } else session
                 }
-            }.onFailure { err ->
-                inspectSessionAfterRpcFailure(sessionId, err.message)
             }
-            activeDeferred.complete(result)
-        } finally {
-            inFlightDashboards.remove(sessionId, activeDeferred)
         }
-        return result
+        syncLiveService()
     }
 
     suspend fun fetchAiChatSnapshot(sessionId: Long, targetId: String): Result<AiChatSnapshotDto> =
@@ -1213,7 +1128,7 @@ class SessionManager(private val context: Context) {
     fun openProjectTerminal(session: ActiveSession, targetId: String? = null, onOpened: () -> Unit) {
         val host = _hosts.value.find { it.id == session.hostId } ?: return
         val targetCwd = targetId?.let { tid ->
-            _aiDashboards.value[session.sessionId]?.items?.find { it.id == tid }?.cwd
+            aiDashboards.value[session.sessionId]?.items?.find { it.id == tid }?.cwd
         }?.trim().orEmpty()
         val cmd = if (targetCwd.isNotEmpty() && targetCwd != "~") {
             "cd ${shellQuote(targetCwd)} && exec \"\${SHELL:-/bin/sh}\" -l"
@@ -1440,10 +1355,7 @@ class SessionManager(private val context: Context) {
             RustBridge.disconnect(sessionId)
         }
         _sessions.update { list -> list.filterNot { it.sessionId == sessionId } }
-        _aiDashboards.update { it - sessionId }
-        lastDashboardFetchMs.remove(sessionId)
-        appliedDashboardSeq.remove(sessionId)
-        inFlightDashboards.remove(sessionId)
+        dashboardStore.remove(sessionId)
         conversationStore.clearSessionRuntimeState(sessionId)
         if (activeChatTelemetry?.sessionId == sessionId) {
             activeChatTelemetry = null
@@ -1458,10 +1370,7 @@ class SessionManager(private val context: Context) {
         val ids = _sessions.value.map { it.sessionId }
         terminalHost.disposeAll()
         _sessions.value = emptyList()
-        _aiDashboards.value = emptyMap()
-        lastDashboardFetchMs.clear()
-        appliedDashboardSeq.clear()
-        inFlightDashboards.clear()
+        dashboardStore.clear()
         ids.forEach { conversationStore.clearSessionRuntimeState(it) }
         activeChatTelemetry = null
         _activeSessionId.value = null
@@ -1523,7 +1432,7 @@ class SessionManager(private val context: Context) {
         val state = LiveIslandSelector.select(
             liveSessions = _sessions.value,
             activeSessionId = _activeSessionId.value,
-            dashboards = _aiDashboards.value,
+            dashboards = aiDashboards.value,
             activeChat = activeChatTelemetry,
         )
         if (state == null) {

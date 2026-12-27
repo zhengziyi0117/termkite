@@ -75,8 +75,8 @@ fun ChatControlSheet(
     runningActivities: Int,
     onDismiss: () -> Unit,
     onReconnectHost: () -> Unit,
-    canPickModel: Boolean,
-    canPickOptions: Boolean,
+    modelPanelLabel: String?,
+    canPickPermissions: Boolean,
     canResume: Boolean,
     onOpenModelPicker: () -> Unit,
     onOpenModeControl: () -> Unit,
@@ -213,9 +213,9 @@ fun ChatControlSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (canPickModel) QuickStatusTile(
+                if (modelPanelLabel != null) QuickStatusTile(
                     icon = Icons.Outlined.Tune,
-                    label = localized.getString(R.string.ai_model),
+                    label = modelPanelLabel,
                     value = modelSummary.ifBlank { localized.getString(R.string.ai_default) },
                     onClick = {
                         onDismiss()
@@ -223,7 +223,7 @@ fun ChatControlSheet(
                     },
                     modifier = Modifier.weight(1f),
                 )
-                if (canPickOptions) QuickStatusTile(
+                if (canPickPermissions) QuickStatusTile(
                     icon = permIcon,
                     iconTint = permTint,
                     label = localized.getString(R.string.ai_permissions),

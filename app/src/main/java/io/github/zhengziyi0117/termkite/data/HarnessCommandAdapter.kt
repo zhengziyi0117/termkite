@@ -128,6 +128,7 @@ object HarnessCommandAdapter {
         harness: AgentHarness,
         rawInput: String,
         fromMenuClick: Boolean = false,
+        nativeAcp: Boolean = harness == AgentHarness.ACP,
     ): HarnessCommandAction {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty() || !trimmed.startsWith("/")) {
@@ -137,6 +138,12 @@ object HarnessCommandAdapter {
         val firstSpace = trimmed.indexOfFirst { it.isWhitespace() }
         val cmd = (if (firstSpace < 0) trimmed else trimmed.substring(0, firstSpace)).lowercase()
         val args = if (firstSpace < 0) "" else trimmed.substring(firstSpace + 1).trim()
+
+        // ACP option IDs and values are opaque, including on Agy and Cursor.
+        if (nativeAcp && (cmd == "/option" || cmd == "/effort" || cmd == "/fast")) {
+            return if (args.isEmpty()) HarnessCommandAction.OpenModelPicker
+            else HarnessCommandAction.RunSilentControl("$cmd $args", "")
+        }
 
         // 1. Cross-harness native query & control commands
         when (cmd) {
@@ -160,7 +167,7 @@ object HarnessCommandAdapter {
             "/mode" -> return if (args.isEmpty()) {
                 HarnessCommandAction.OpenModeAndPermissions
             } else {
-                val norm = if (harness == AgentHarness.ACP) args else args.lowercase().replace("_", "-")
+                val norm = if (nativeAcp) args else args.lowercase().replace("_", "-")
                 HarnessCommandAction.RunSilentControl(
                     commandToSend = "/mode $norm",
                     feedbackText = "已切换权限模式 → $norm",
@@ -259,7 +266,7 @@ object HarnessCommandAdapter {
                             ?: HarnessCommandAction.InvalidCodexSetting
                     }
                     "/fast" -> return when (args.lowercase()) {
-                        "" -> CodexModelChange()
+                        "" -> HarnessCommandAction.OpenModelPicker
                         "on", "true", "enable", "1" -> CodexModelChange(speed = "fast")
                         "off", "false", "disable", "0" -> CodexModelChange(speed = "standard")
                         else -> HarnessCommandAction.InvalidCodexSetting
@@ -305,13 +312,7 @@ object HarnessCommandAdapter {
                 }
             }
 
-            AgentHarness.ACP -> {
-                if (cmd == "/option") {
-                    return if (args.isBlank()) HarnessCommandAction.OpenModelPicker
-                    else HarnessCommandAction.RunSilentControl(trimmed, "")
-                }
-            }
-            AgentHarness.GENERIC -> Unit
+            AgentHarness.ACP, AgentHarness.GENERIC -> Unit
         }
 
         // 3. Custom / remote skill or command: if clicked from menu without args, prefill so user can add context.
@@ -382,11 +383,14 @@ object HarnessCommandAdapter {
         return AiLaunchRequest(harness.id, cwd, permissionMode.name.lowercase(), sessionId, false)
     }
 
+    private val optionSpec = HarnessSlashSpec("/option", "会话参数", "查看客户端提供的选项", "原生面板", CommandExecutionMode.NATIVE_PANEL)
+
     fun builtinCatalog(harness: AgentHarness): List<HarnessSlashSpec> = when (harness) {
         AgentHarness.AGY -> listOf(
             HarnessSlashSpec("/usage", "用量与额度", "查看模型用量和剩余额度", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/context", "上下文占用", "查看 Token 占比、模型与会话信息", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/model", "切换模型", "打开 Agy 实时模型列表与推理强度", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            optionSpec,
             HarnessSlashSpec("/effort", "推理强度", "原生切换 Low / Med / High / xHigh / Max", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看工作区改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/resume", "历史会话", "从 Agy 历史记录一键恢复对话", "原生面板", CommandExecutionMode.NATIVE_PANEL),
@@ -427,7 +431,7 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/status", "状态与上下文", "打开原生上下文与模型状态面板", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/model", "切换模型", "选择 Codex 模型、推理强度与 Fast 模式", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/effort", "推理强度", "切换 Low / Med / High / xHigh 深度", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/fast", "Fast 模式", "静默开关 Codex Fast 极速模式", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/fast", "Fast 模式", "选择 Codex 响应速度", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/resume", "历史会话", "从 Codex 历史记录一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/permissions", "Codex 权限", "查看或切换当前会话的权限", "原生面板", CommandExecutionMode.NATIVE_PANEL),
@@ -441,6 +445,7 @@ object HarnessCommandAdapter {
         AgentHarness.CURSOR -> listOf(
             HarnessSlashSpec("/status", "状态与上下文", "查看当前会话上下文状态", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/model", "切换模型", "查看并切换 Cursor 可用模型", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            optionSpec,
             HarnessSlashSpec("/diff", "查看 Git 变更", "原生彩色 Diff 面板查看改动", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/resume", "历史会话", "从 Cursor 历史对话一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/permissions", "权限模式", "切换 Agent / Plan / Ask，或新建 YOLO 会话", "原生面板", CommandExecutionMode.NATIVE_PANEL),
@@ -450,13 +455,14 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/compact", "压缩上下文", "静默压缩当前对话上下文", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/new", "新建会话", "开启全新 Cursor 对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/clear", "清空对话", "重置当前会话上下文（映射到 /new）", "会话控制", CommandExecutionMode.SILENT_CONTROL),
-            HarnessSlashSpec("/fast", "Fast 模式", "切换当前模型的 Fast 输出", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/fast", "Fast 模式", "选择 Cursor 响应速度", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/plan", "规划模式", "打开 Agent / Plan / Ask 模式", "原生面板", CommandExecutionMode.NATIVE_PANEL),
         )
 
         AgentHarness.ACP -> builtinCatalog(AgentHarness.GENERIC).filterNot { it.command == "/compact" } + listOf(
+            optionSpec,
             HarnessSlashSpec("/resume", "历史会话", "仅恢复当前项目的会话", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/option", "会话设置", "查看客户端提供的选项", "原生面板", CommandExecutionMode.NATIVE_PANEL),
+            HarnessSlashSpec("/permissions", "权限与模式", "查看会话提供的权限选项", "原生面板", CommandExecutionMode.NATIVE_PANEL),
         )
 
         AgentHarness.GENERIC -> listOf(

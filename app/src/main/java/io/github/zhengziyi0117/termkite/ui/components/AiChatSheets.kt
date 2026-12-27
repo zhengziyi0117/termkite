@@ -830,7 +830,7 @@ fun ChatContextSheet(
     onRunSlashCommand: (String) -> Unit,
     onOpenGitDiff: () -> Unit,
     onOpenResumeHistory: () -> Unit,
-    canPickModel: Boolean,
+    modelPanelLabel: String?,
     onOpenModelPicker: () -> Unit,
 ) {
     val localized = LocalResources.current
@@ -889,7 +889,7 @@ fun ChatContextSheet(
                     enabled = !loadingQuotas,
                     onClick = onRefreshQuotas,
                 )
-                if (canPickModel) FilledTonalButton(
+                if (modelPanelLabel != null) FilledTonalButton(
                     onClick = {
                         onDismiss()
                         onOpenModelPicker()
@@ -900,7 +900,7 @@ fun ChatContextSheet(
                 ) {
                     Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(localized.getString(R.string.ai_model), fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    Text(modelPanelLabel, fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
             }
 
@@ -1062,7 +1062,9 @@ fun ChatContextSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    ContextMetaRow(localized.getString(R.string.ai_permissions), permBadge)
+                    if (contextInfo.permissionMode.isNotBlank()) {
+                        ContextMetaRow(localized.getString(R.string.ai_permissions), permBadge)
+                    }
                     val sourceLabel = when (source) {
                         "acp_daemon" -> "ACP"
                         "codex_app_server" -> "Codex App Server"
@@ -1364,18 +1366,7 @@ fun ModelPickerSheet(
     } else {
         isClaude || isCodex
     }
-    val negotiatedParameters = remember(sessionOptions, isCodex) {
-        if (isCodex) {
-            emptyList()
-        } else {
-            sessionOptions.filter { opt ->
-                opt.id.isNotBlank() &&
-                    !opt.id.equals("mode", ignoreCase = true) &&
-                    !opt.category.equals("mode", ignoreCase = true) &&
-                    opt.choices.isNotEmpty()
-            }
-        }
-    }
+    val negotiatedParameters = if (isCodex) emptyList() else sessionOptions
 
     val activeFamily = remember(families, activeModel) {
         families.firstOrNull { ModelCatalogGrouper.isFamilySelected(it, activeModel) }
@@ -1438,7 +1429,7 @@ fun ModelPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (families.isNotEmpty()) Modifier.fillMaxHeight(0.84f) else Modifier)
+                .then(if (families.isNotEmpty()) Modifier.fillMaxHeight(0.84f) else Modifier.verticalScroll(rememberScrollState()))
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1455,7 +1446,10 @@ fun ModelPickerSheet(
                     status = "idle",
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(localized.getString(R.string.ai_model_and_reasoning), style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = localized.getString(if (options.isEmpty()) R.string.ai_session_parameters else R.string.ai_model_and_reasoning),
+                        style = MaterialTheme.typography.titleLarge,
+                    )
                     val cursorContext = sessionOptions.firstOrNull { it.id == "context" }?.currentValue.orEmpty()
                     val cursorName = modelChoices.firstOrNull { it.id.equals(activeModel, ignoreCase = true) }?.label
                         ?: activeModel
@@ -1635,7 +1629,9 @@ fun ModelPickerSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .then(if (families.isEmpty()) Modifier else Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         negotiatedParameters.forEach { opt ->

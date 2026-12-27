@@ -29,11 +29,19 @@ class DaemonUiPolicyTest {
         val ctx=Json.decodeFromString<ChatContextInfoDto>("""{"supported_controls":["mode"],"available_models":["hidden"],"session_options":[{"id":"mode","choices":[{"value":"Case-Sensitive"}]},{"id":"fake","choices":[{"value":"hidden"}]}]}""")
         val picker=DaemonUiPolicy.picker(ctx)
         assertTrue(picker.modelChoices.isEmpty())
-        assertEquals(listOf("Case-Sensitive"), picker.sessionOptions.single().choices.map { it.value })
-        assertFalse(DaemonUiPolicy.permitsControl("/model demo --reasoning=high", listOf("model")))
-        assertTrue(DaemonUiPolicy.permitsControl("/model --reasoning=high", listOf("effort")))
-        assertFalse(DaemonUiPolicy.permitsControl("/history", emptyList()))
-        assertTrue(DaemonUiPolicy.permitsControl("/diff", emptyList()))
+        assertEquals(listOf("Case-Sensitive"), picker.mode!!.choices.map { it.value })
+        assertTrue(picker.parameters.isEmpty())
+        val modelOnly = DaemonUiPolicy.picker(ChatContextInfoDto(supportedControls = listOf("model")), AgentHarness.CODEX)
+        assertFalse(modelOnly.permits("/model demo --reasoning=high"))
+        val effortOnly = DaemonUiPolicy.picker(ChatContextInfoDto(
+            supportedControls = listOf("effort"),
+            sessionOptions = listOf(SessionOptionDto(id = "effort", choices = listOf(SessionChoiceDto("high")))),
+        ), AgentHarness.CODEX)
+        assertTrue(effortOnly.permits("/model --reasoning=high"))
+        assertFalse(effortOnly.permits("/model --reasoning=xhigh"))
+        val none = DaemonUiPolicy.picker(ChatContextInfoDto())
+        assertFalse(none.permits("/history"))
+        assertTrue(none.permits("/diff"))
     }
 
     @Test fun preservesOpaqueModelIdsContainingSpacesWhileRejectingFlagsAndControlChars() {
@@ -49,9 +57,9 @@ class DaemonUiPolicyTest {
         )
         val picker = DaemonUiPolicy.picker(ctx)
         assertEquals(listOf("Gemini Neon (High)"), picker.modelChoices.map { it.id })
-        assertEquals(listOf("thought_level"), picker.sessionOptions.map { it.id })
-        assertEquals(listOf("Extra High"), picker.sessionOptions.single().choices.map { it.value })
-        assertTrue(DaemonUiPolicy.permitsControl("/model Gemini Neon (High)", listOf("model")))
+        assertEquals(listOf("thought_level"), picker.parameters.map { it.id })
+        assertEquals(listOf("Extra High"), picker.parameters.single().choices.map { it.value })
+        assertTrue(picker.permits("/model Gemini Neon (High)"))
     }
 
     @Test fun launchRequestEnforcesContinueLastSupportAndExclusiveResumeId() {

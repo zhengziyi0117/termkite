@@ -130,7 +130,7 @@ class HarnessCommandAdapterTest {
         assertEquals(true, claudeFast.explicitEnabled)
 
         val codexFast = HarnessCommandAdapter.resolve(AgentHarness.CODEX, "/fast")
-        assertEquals("/fast", (codexFast as CodexModelChange).command)
+        assertEquals(HarnessCommandAction.OpenModelPicker, codexFast)
 
         assertEquals(
             HarnessCommandAction.SwitchEffortSilent("/effort high", "high"),

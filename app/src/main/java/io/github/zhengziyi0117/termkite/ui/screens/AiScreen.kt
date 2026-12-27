@@ -846,7 +846,7 @@ private fun AiChatView(
     var appliedRevision by remember(memKey) {
         mutableStateOf(sessionManager.cachedChatRevision(session.hostId, item.id, session.sessionId))
     }
-    var verifiedSnapshot by remember(memKey) { mutableStateOf<AiChatSnapshotDto?>(null) }
+    var verifiedSnapshot by remember(memKey, session.connected) { mutableStateOf<AiChatSnapshotDto?>(null) }
     val activeMemKey by rememberUpdatedState(memKey)
     val isConnected by rememberUpdatedState(session.connected)
     var capabilities by remember(session.hostId, item.id) { mutableStateOf<AgentCapabilitiesDto?>(null) }
@@ -873,14 +873,11 @@ private fun AiChatView(
     var mentionDirCache by remember(session.hostId, item.id) { mutableStateOf<Map<String, List<SftpEntryDto>>>(emptyMap()) }
     var mentionLoadingDir by remember(session.hostId, item.id) { mutableStateOf<String?>(null) }
 
-    var showControlSheet by remember { mutableStateOf(false) }
-    var showContextSheet by remember { mutableStateOf(false) }
-    var showModelSheet by remember { mutableStateOf(false) }
-    var showEffortSheet by remember { mutableStateOf(false) }
-    var showModeSheet by remember { mutableStateOf(false) }
+    var showControlSheet by remember(memKey) { mutableStateOf(false) }
+    var showContextSheet by remember(memKey) { mutableStateOf(false) }
     var submittingApprovalId by remember(item.id) { mutableStateOf<String?>(null) }
     var submittingApprovalDecision by remember(item.id) { mutableStateOf<String?>(null) }
-    var showSlashSheet by remember { mutableStateOf(false) }
+    var showSlashSheet by remember(memKey) { mutableStateOf(false) }
     var showGitDiffSheet by remember { mutableStateOf(false) }
     var showResumeSheet by remember { mutableStateOf(false) }
     var showTurnJumpSheet by remember { mutableStateOf(false) }
@@ -911,25 +908,24 @@ private fun AiChatView(
     val harness = remember(agentName) { AgentHarness.fromAgentKind(agentName) }
     val isAgyAgent = remember(agentName) { ModelCatalogGrouper.isAgyAgent(agentName) }
     val contextInfo = chatSnapshot?.context ?: ChatContextInfoDto(cwd = item.cwd)
-    val liveContext = verifiedSnapshot?.takeIf { isConnected && it.targetId == item.id }?.context ?: ChatContextInfoDto()
-    val pickerContext = remember(liveContext, harness) {
-        if (harness == AgentHarness.CODEX) DaemonUiPolicy.codexPicker(liveContext)
-        else DaemonUiPolicy.picker(liveContext)
-    }
+    val liveContext = verifiedSnapshot?.takeIf {
+        isConnected && !resettingSession && !reloadingPermission && it.targetId == item.id
+    }?.context ?: ChatContextInfoDto()
+    val picker = remember(liveContext, harness) { DaemonUiPolicy.picker(liveContext, harness) }
     val controls = liveContext.supportedControls
+    val negotiatedModeOption = picker.mode
+    val modelPanelLabel = when {
+        picker.modelChoices.isNotEmpty() -> localized.getString(R.string.ai_model)
+        picker.parameters.isNotEmpty() -> localized.getString(R.string.ai_session_parameters)
+        else -> null
+    }
+    var showModelSheet by remember(memKey, liveContext.sessionId, picker.canConfigureModel) { mutableStateOf(false) }
+    var showModeSheet by remember(memKey, liveContext.sessionId, negotiatedModeOption != null) { mutableStateOf(false) }
     var confirmFull by remember(memKey, liveContext.sessionId, isConnected, resettingSession) { mutableStateOf(false) }
     var confirmAcpDangerous by remember(memKey, liveContext.sessionId, isConnected, resettingSession) { mutableStateOf(false) }
     val fullCommand = if (isConnected && !resettingSession) {
         DaemonUiPolicy.fullAccessCommand(item.id, liveContext.sessionId, verifiedSnapshot)
     } else null
-    val canPickModel = pickerContext.modelChoices.isNotEmpty()
-    val negotiatedModeOption = remember(pickerContext.sessionOptions) {
-        pickerContext.sessionOptions.firstOrNull {
-            it.id.equals("mode", ignoreCase = true) || it.category.equals("mode", ignoreCase = true)
-        }
-    }
-    val canPickOptions = pickerContext.sessionOptions.isNotEmpty()
-    val canPickPermissions = if (harness == AgentHarness.CODEX) negotiatedModeOption != null else canPickOptions
     val effectiveCwd = contextInfo.cwd.ifBlank { item.cwd }
     val snapSessionTitle = chatSnapshot?.sessionTitle.orEmpty()
     val effectiveTitle = when {
@@ -1081,6 +1077,12 @@ private fun AiChatView(
             .onSuccess { applyChatSnapshot(it, requestGeneration) }
     }
 
+    suspend fun refreshAfterReload() {
+        resetGeneration += 1L
+        verifiedSnapshot = null
+        pollChat()
+    }
+
     fun reloadAcpPermissionMode(targetMode: String) {
         if (!isConnected || resettingSession || reloadingPermission || activeMemKey != memKey) return
         if (!DaemonUiPolicy.canReloadAcpDangerousMode(item.id, liveContext.sessionId, verifiedSnapshot)) {
@@ -1103,7 +1105,7 @@ private fun AiChatView(
                     if (!enteringYolo) {
                         pendingAcpConfigSave = true
                     }
-                    pollChat()
+                    refreshAfterReload()
                     commandFeedback = localized.getString(
                         if (enteringYolo) R.string.ai_dangerous_mode_enabled
                         else R.string.ai_dangerous_mode_disabled,
@@ -1171,7 +1173,7 @@ private fun AiChatView(
         displayModelOverride: String? = null,
         successFeedbackOverride: String? = null,
     ) {
-        if (!DaemonUiPolicy.permitsControl(rawText, controls)) {
+        if (!picker.permits(rawText)) {
             commandFeedback = localized.getString(R.string.daemon_control_unavailable)
             return
         }
@@ -1180,27 +1182,18 @@ private fun AiChatView(
                 sessionManager.updateChatDraft(session.hostId, item.id, "")
             }
         }
-        val nativeAcpControl = chatSnapshot?.source == "acp_daemon" &&
-            rawText.trimStart().substringBefore(' ') in setOf("/model", "/mode", "/option")
-        when (val action = HarnessCommandAdapter.resolve(if (nativeAcpControl) AgentHarness.ACP else harness, rawText, fromMenuClick = fromMenuClick)) {
+        val nativeAcp = verifiedSnapshot?.source == "acp_daemon"
+        when (val action = HarnessCommandAdapter.resolve(harness, rawText, fromMenuClick, nativeAcp)) {
             is HarnessCommandAction.OpenContextAndUsage -> {
                 clearSubmittedDraft()
                 showContextSheet = true
                 if (action.refreshLive) refreshCapabilities(force = true)
             }
-            HarnessCommandAction.OpenModelPicker -> {
+            HarnessCommandAction.OpenModelPicker, HarnessCommandAction.OpenEffortPicker -> {
                 clearSubmittedDraft()
                 showModelSheet = true
             }
-            HarnessCommandAction.OpenEffortPicker -> {
-                clearSubmittedDraft()
-                showEffortSheet = true
-            }
             HarnessCommandAction.OpenModeAndPermissions -> {
-                if (harness == AgentHarness.CODEX && !canPickPermissions) {
-                    commandFeedback = localized.getString(R.string.daemon_control_unavailable)
-                    return
-                }
                 clearSubmittedDraft()
                 showModeSheet = true
             }
@@ -1351,14 +1344,14 @@ private fun AiChatView(
                     return
                 }
                 clearSubmittedDraft()
-                if (head == "/mode" || head == "/option" || head == "/fast") {
+                if (head == "/mode" || head == "/option" || head == "/fast" || head == "/effort") {
                     val markAcpSave = chatSnapshot?.source == "acp_daemon"
                     if (markAcpSave) pendingAcpConfigSave = true
                     dispatchPrompt(
                         action.commandToSend,
                         showOptimistic = false,
                         pendingFeedback = localized.getString(R.string.ai_updating),
-                        successFeedback = if (harness == AgentHarness.ACP) {
+                        successFeedback = if (nativeAcp) {
                             localized.getString(R.string.acp_settings_updated)
                         } else action.feedbackText,
                         onFailed = {
@@ -1563,8 +1556,8 @@ private fun AiChatView(
         }
     }
 
-    val allSlashCommands = remember(agentName, capabilities, controls) {
-        mergeSlashCommands(agentName, capabilities?.commands.orEmpty()).filter { DaemonUiPolicy.permitsControl(it.command, controls) }
+    val allSlashCommands = remember(agentName, capabilities, picker) {
+        mergeSlashCommands(agentName, capabilities?.commands.orEmpty()).filter { picker.permits(it.command) }
     }
     val inlineSlashMatches = remember(composerText, allSlashCommands) {
         val trimmed = composerText.trimStart()
@@ -1704,7 +1697,7 @@ private fun AiChatView(
     }
 
     val contextPct = resolvedContextPct
-    val nextAccess = pickerContext.sessionOptions.firstOrNull { it.id == "mode" }?.currentValue
+    val nextAccess = negotiatedModeOption?.currentValue
         ?.takeIf { it.isNotBlank() && it != effectivePermissionMode }
     val (permIcon, permLabel, permTint) = if (harness == AgentHarness.CODEX) {
         codexAccessBadge(nextAccess ?: effectivePermissionMode, pending = nextAccess != null)
@@ -1756,7 +1749,7 @@ private fun AiChatView(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = canPickModel || canPickOptions) { showModelSheet = true }
+                        .then(if (picker.canConfigureModel) Modifier.clickable { showModelSheet = true } else Modifier)
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -2579,14 +2572,16 @@ private fun AiChatView(
                             )
                         }
                     }
-                    // Compact Permission Mode pill right in the composer dock
-                    Surface(
+                    // Keep elevated access visible even if the live controls are temporarily unavailable.
+                    if (negotiatedModeOption != null || AcpConfigMemory.isDangerousPermissionMode(effectivePermissionMode) ||
+                        (harness == AgentHarness.CODEX && effectivePermissionMode in setOf("full", "auto", "approve-for-me"))
+                    ) Surface(
                         shape = CircleShape,
                         color = permTint.copy(alpha = if (isDark) 0.18f else 0.12f),
                         modifier = Modifier
                             .height(34.dp)
                             .clip(CircleShape)
-                            .clickable(enabled = canPickPermissions) { showModeSheet = true },
+                            .then(if (negotiatedModeOption != null) Modifier.clickable { showModeSheet = true } else Modifier),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp),
@@ -2710,9 +2705,16 @@ private fun AiChatView(
             reconnecting = isReconnecting,
             cwd = effectiveCwd,
             nativeSessionId = contextInfo.sessionId.ifBlank { item.sessionId },
-            modelSummary = modelSummary,
+            modelSummary = if (picker.modelChoices.isNotEmpty()) modelSummary else {
+                picker.parameters.joinToString(" · ", limit = 2) { option ->
+                    option.choices.firstOrNull { it.value == option.currentValue }?.name.orEmpty()
+                        .ifBlank { option.currentValue }.ifBlank { option.name }.ifBlank { option.id }
+                }
+            },
             permissionMode = effectivePermissionMode,
-            canPickModel = canPickModel, canPickOptions = canPickPermissions, canResume = "history" in controls,
+            modelPanelLabel = modelPanelLabel,
+            canPickPermissions = negotiatedModeOption != null,
+            canResume = "history" in controls,
             contextPercent = contextPct,
             quotaRemainingPercent = headlineQuota?.remainingPercent ?: -1,
             totalActivities = activities.size,
@@ -2748,7 +2750,7 @@ private fun AiChatView(
         ChatContextSheet(
             agentName = agentName,
             source = chatSnapshot?.source ?: "ai",
-            canPickModel = canPickModel,
+            modelPanelLabel = modelPanelLabel,
             contextInfo = contextInfo.copy(model = if (codexModel != null) modelSummary else contextInfo.model, supportedControls = controls),
             quotas = capabilities?.quotas.orEmpty(),
             loadingQuotas = loadingCapabilities,
@@ -2761,7 +2763,7 @@ private fun AiChatView(
         )
     }
 
-    val openModelSheet = showModelSheet || showEffortSheet || (showModeSheet && negotiatedModeOption == null)
+    val openModelSheet = showModelSheet && picker.canConfigureModel
     LaunchedEffect(openModelSheet, session.connected, isAgyAgent) {
         if (openModelSheet && session.connected && isAgyAgent && !loadingCapabilities) {
             val missingMeta = capabilities == null ||
@@ -2784,19 +2786,15 @@ private fun AiChatView(
             isSessionWorking = liveStatus == "working",
             discoveredLive = emptyList(),
             transcriptModels = emptyList(),
-            modelChoices = pickerContext.modelChoices,
-            sessionOptions = pickerContext.sessionOptions,
+            modelChoices = picker.modelChoices,
+            sessionOptions = picker.parameters,
             strictNegotiated = true,
             loadingCapabilities = loadingCapabilities,
             onRefreshCapabilities = {
                 scope.launch { pollChat() }
                 refreshCapabilities(force = true)
             },
-            onDismiss = {
-                showModelSheet = false
-                showEffortSheet = false
-                if (negotiatedModeOption == null) showModeSheet = false
-            },
+            onDismiss = { showModelSheet = false },
             onSelectModelCommand = { cmd, label ->
                 executeHarnessInput(cmd, fromMenuClick = false, displayModelOverride = label)
             },
@@ -2821,7 +2819,7 @@ private fun AiChatView(
                         commandFeedback = localized.getString(R.string.ai_orchestrator_saved_next_turn)
                         return@map
                     }
-                    val allOpts = pickerContext.modelChoices.map { choice ->
+                    val allOpts = picker.modelChoices.map { choice ->
                         ModelOption(
                             id = choice.id,
                             label = choice.label.ifBlank { choice.id },
@@ -2839,7 +2837,7 @@ private fun AiChatView(
                     val isSingleModelPair = planner.id.equals(executor.id, ignoreCase = true)
                     if (isSingleModelPair) {
                         val effortOpt = if (planner.hint.isNotBlank() && !planner.id.equals(planner.commandValue, ignoreCase = true)) {
-                            pickerContext.sessionOptions.firstOrNull {
+                            picker.parameters.firstOrNull {
                                 it.id.equals("thought_level", ignoreCase = true) ||
                                     it.category.equals("thought_level", ignoreCase = true) ||
                                     it.id.equals("reasoning_effort", ignoreCase = true) ||
@@ -2886,11 +2884,12 @@ private fun AiChatView(
                             targetId = item.id,
                             model = targetModelId,
                         )
+                        if (!isConnected || activeMemKey != memKey) return@map
                         if (reloadRes.getOrNull()?.reloaded == true) {
                             pendingAcpConfigSave = true
                             optimisticModelLabel = null
                             optimisticEffort = null
-                            pollChat()
+                            refreshAfterReload()
                             commandFeedback = localized.getString(
                                 R.string.ai_orchestrator_updated,
                                 planner.label,

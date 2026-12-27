@@ -67,27 +67,36 @@ internal object DaemonUiPolicy {
     private fun choiceValue(value: String) =
         value.length in 1..256 && value == value.trim() && value.none { it.isISOControl() || it == '\n' || it == '\r' || it == '\t' }
 
-    fun picker(context: ChatContextInfoDto): ChatContextInfoDto {
+    private val codexModes = setOf("default", "approve-for-me", "full", "read-only", "plan")
+
+    fun picker(context: ChatContextInfoDto, harness: AgentHarness = AgentHarness.GENERIC): SessionControls {
         val controls = context.supportedControls.toSet()
         val models = if ("model" in controls)
             (context.modelChoices + context.availableModels.map { ModelChoiceDto(it, it) })
                 .filter { choiceValue(it.id) && !it.id.startsWith("-") }.distinctBy { it.id } else emptyList()
-        val options = context.sessionOptions.filter {
-            keyId(it.id) && (it.id in controls || ("option" in controls && it.id !in setOf("mode", "model")))
-        }.map { opt -> opt.copy(choices = opt.choices.filter { choiceValue(it.value) }.distinctBy { it.value }) }
-            .filter { it.choices.isNotEmpty() }.distinctBy { it.id }
-        return context.copy(modelChoices = models, sessionOptions = options)
-    }
 
-    private val codexModes = setOf("default", "approve-for-me", "full", "read-only", "plan")
-
-    fun codexPicker(context: ChatContextInfoDto): ChatContextInfoDto {
-        val options = picker(context)
-        return options.copy(sessionOptions = options.sessionOptions.map { option ->
-            if (option.id != "mode") option else option.copy(
-                choices = option.choices.filter { it.value in codexModes },
-            )
-        }.filter { it.choices.isNotEmpty() })
+        // ACP can advertise e.g. permissionPolicy with category=mode. "option" alone
+        // covers ordinary settings only, even when the provider includes a mode row.
+        val codex = harness == AgentHarness.CODEX
+        val options = context.sessionOptions.filter { keyId(it.id) }.groupBy { it.id }.values.mapNotNull { group ->
+            val option = group.singleOrNull() ?: return@mapNotNull null
+            option.copy(choices = option.choices.filter { choiceValue(it.value) }.distinctBy { it.value })
+        }
+        val mode = options.singleOrNull { it.category.ifEmpty { it.id } == "mode" }
+            ?.takeIf { "mode" in controls && !it.id.equals("model", true) && (!codex || it.id == "mode") }
+            ?.let { if (codex) it.copy(choices = it.choices.filter { c -> c.value in codexModes }) else it }
+            ?.takeIf { it.choices.isNotEmpty() }
+        val parameters = options.filter { option ->
+            val reserved = listOf(option.id, option.category).any {
+                it.equals("mode", ignoreCase = true) || it.equals("model", ignoreCase = true)
+            }
+            !reserved && option.choices.isNotEmpty() && when {
+                codex -> option.id in controls && (option.id == "effort" ||
+                    (option.id == "service_tier" && option.choices.any { it.value == "fast" }))
+                else -> "option" in controls
+            }
+        }
+        return SessionControls(harness, controls, models, mode, parameters)
     }
 
     // Full Access must go through fullAccessCommand and thread confirmation.
@@ -101,7 +110,7 @@ internal object DaemonUiPolicy {
             live.context.sessionId != thread || !Regex("[A-Za-z0-9_-]{1,256}").matches(thread) ||
             live.status !in setOf("idle", "done", "error") || live.pendingApproval != null || live.pendingQuestion != null
         ) return null
-        val mode = picker(live.context).sessionOptions.singleOrNull { it.id == "mode" } ?: return null
+        val mode = picker(live.context, AgentHarness.CODEX).mode ?: return null
         return "/mode full $thread".takeIf { mode.choices.any { it.value == "full" } }
     }
 
@@ -119,30 +128,6 @@ internal object DaemonUiPolicy {
         return "reload" in controls && "yolo" in controls
     }
 
-    fun permitsControl(raw: String, controls: List<String>): Boolean {
-        val head = raw.trimStart().takeWhile { !it.isWhitespace() }.lowercase()
-        return when (head) {
-            "/model" -> {
-                val args = raw.trim().split(Regex("\\s+")).drop(1)
-                ("model" in controls || (args.isNotEmpty() && args.all { it.startsWith("--") })) &&
-                    args.all { when {
-                        it.startsWith("--reasoning=") -> "effort" in controls
-                        it.startsWith("--speed=") -> "service_tier" in controls || "fast" in controls
-                        it.startsWith("--") -> false
-                        else -> "model" in controls
-                    } }
-            }
-            "/mode", "/approvals", "/permissions" -> "mode" in controls || "option" in controls
-            "/effort" -> "effort" in controls
-            "/fast" -> "service_tier" in controls || "fast" in controls
-            "/option" -> "option" in controls
-            "/resume", "/history", "/conversations" -> "history" in controls
-            "/compact" -> "compact" in controls
-            "/new", "/clear", "/reset" -> "reset" in controls
-            else -> true // Local presentation and ordinary prompts are not daemon controls.
-        }
-    }
-
     // An approval carries an explicit target; a question is scoped by its enclosing live snapshot.
     fun permitsDecision(targetId: String, snapshot: AiChatSnapshotDto?, requestId: String, decision: String): Boolean {
         if (targetId.isBlank() || requestId.isBlank() || snapshot == null || snapshot.targetId != targetId) return false
@@ -151,5 +136,72 @@ internal object DaemonUiPolicy {
             "answer", "cancel" -> snapshot.pendingQuestion?.requestId == requestId
             else -> false
         }
+    }
+}
+
+/** The menu and typed commands use the same choices from the current, verified session. */
+internal data class SessionControls(
+    private val harness: AgentHarness,
+    private val supported: Set<String>,
+    val modelChoices: List<ModelChoiceDto>,
+    val mode: SessionOptionDto?,
+    val parameters: List<SessionOptionDto>,
+) {
+    val canConfigureModel: Boolean get() = modelChoices.isNotEmpty() || parameters.isNotEmpty()
+
+    fun permits(raw: String): Boolean {
+        val text = raw.trim()
+        if (!text.startsWith('/')) return true
+        val head = text.takeWhile { !it.isWhitespace() }.lowercase()
+        val args = text.drop(head.length).trimStart()
+        return when (head) {
+            "/model" -> when {
+                args.isEmpty() -> modelChoices.isNotEmpty()
+                harness == AgentHarness.CODEX -> permitsCodexModel(args)
+                else -> modelChoices.any { it.id == args }
+            }
+            "/mode" -> when {
+                mode == null -> false
+                args.isEmpty() -> true
+                harness == AgentHarness.CODEX -> {
+                    val value = args.lowercase().replace('_', '-')
+                    mode.choices.any { it.value == value || (value == "plan" && it.value == "read-only") }
+                }
+                else -> mode.choices.any { it.value == args }
+            }
+            "/permissions", "/approvals" -> mode != null
+            "/plan" -> harness != AgentHarness.CURSOR || args.isNotEmpty() || mode != null
+            "/option" -> {
+                val id = args.takeWhile { !it.isWhitespace() }
+                val value = args.drop(id.length).trimStart()
+                "option" in supported && parameters.any { option ->
+                    args.isEmpty() || (option.id == id && option.choices.any { it.value == value })
+                }
+            }
+            "/effort" -> "effort" in supported && parameters.any { option ->
+                (option.id == "effort" || option.category.ifEmpty { option.id } in setOf("thought_level", "reasoning_effort")) &&
+                    (args.isEmpty() || option.choices.any { it.value.equals(args, ignoreCase = harness == AgentHarness.CODEX) })
+            }
+            "/fast" -> if (harness == AgentHarness.CODEX) parameters.any { it.id == "service_tier" }
+                else "fast" in supported && parameters.any { option ->
+                    option.id == "fast" && when (args) {
+                        "" -> true
+                        "on", "true" -> option.choices.any { it.value == "true" }
+                        "off", "false" -> option.choices.any { it.value == "false" }
+                        else -> false
+                    }
+                }
+            "/resume", "/history", "/conversations" -> "history" in supported
+            "/compact" -> "compact" in supported
+            "/new", "/clear", "/reset" -> "reset" in supported
+            else -> true
+        }
+    }
+
+    private fun permitsCodexModel(args: String): Boolean {
+        val change = CodexModelChange.parse(args) ?: return false
+        return (change.model.isEmpty() || "model" in supported) &&
+            (change.effort.isEmpty() || parameters.any { it.id == "effort" && it.choices.any { c -> c.value == change.effort } }) &&
+            (change.speed.isEmpty() || (change.speed in setOf("fast", "standard") && parameters.any { it.id == "service_tier" }))
     }
 }

@@ -11,8 +11,8 @@ class CodexAccessPolicyTest {
         val context = ChatContextInfoDto(
             permissionMode = "approve-for-me", supportedControls = listOf("mode"), sessionOptions = listOf(option),
         )
-        assertEquals(choices.dropLast(1), DaemonUiPolicy.codexPicker(context).sessionOptions.single().choices.map { it.value })
-        assertEquals(choices, DaemonUiPolicy.picker(context).sessionOptions.single().choices.map { it.value })
+        assertEquals(choices.dropLast(1), DaemonUiPolicy.picker(context, AgentHarness.CODEX).mode!!.choices.map { it.value })
+        assertEquals(choices, DaemonUiPolicy.picker(context).mode!!.choices.map { it.value })
         assertTrue(DaemonUiPolicy.canSelectCodexMode("approve-for-me", option))
         assertTrue(DaemonUiPolicy.canSelectCodexMode("plan", option))
         assertFalse(DaemonUiPolicy.canSelectCodexMode("approve-for-me", option.copy(choices = emptyList())))
