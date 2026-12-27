@@ -1,0 +1,46 @@
+package io.github.zhengziyi0117.termkite.data
+
+import io.github.zhengziyi0117.termkite.nativecore.AccountProfileDto
+import io.github.zhengziyi0117.termkite.nativecore.AccountToolDto
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+internal val AccountProfileDto.displayName: String
+    get() = if (label.isBlank() || label == name) name else "$label · $name"
+
+internal fun AccountToolDto.nextName(): String =
+    generateSequence(1) { it + 1 }.map { "account-$it" }.first { id -> profiles.none { it.name == id } }
+
+internal fun AccountToolDto.switchRequest(profile: AccountProfileDto) = buildJsonObject {
+    put("action", "switch")
+    put("tool", tool)
+    put("previous", active)
+    put("name", profile.name)
+    put("label", profile.label)
+}.toString()
+
+internal data class AccountLogin(val tool: String, val name: String, val label: String) {
+    fun importRequest() = buildJsonObject {
+        put("action", "import")
+        put("tool", tool)
+        put("name", name)
+        put("label", label.ifBlank { name })
+    }.toString()
+
+    // This is entered into a fresh login shell. Never interpolate remote labels or arbitrary argv.
+    fun command(): String? {
+        val cli = when (tool) {
+            "agy" -> "antigravity"
+            "claude", "codex" -> tool
+            else -> return null
+        }
+        if (!name.matches(Regex("account-[0-9]{1,5}")) || !validAccountLabel(label)) return null
+        val suffix = if (label.isBlank()) "" else " --label $label"
+        return "aisw add $cli $name --credential-backend system-keyring$suffix"
+    }
+}
+
+internal fun validAccountLabel(label: String) =
+    label.length <= 80 && !label.startsWith("-") && label.all {
+        it.isLetterOrDigit() || it in "._+@-"
+    } && label.toByteArray().size <= 160

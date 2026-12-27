@@ -1,14 +1,7 @@
 //! Explicit inventory of the already-authorized tailnet on ONE selected host.
 //! Do not expose raw status (it contains keys, users and public endpoints), scan networks or log in.
 use serde_json::{json, Value};
-use std::{
-    collections::BTreeMap,
-    io::{self, Read},
-    net::IpAddr,
-    os::unix::io::AsRawFd,
-    process::{Child, Stdio},
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, net::IpAddr, time::Duration};
 
 const MAX: usize = 2 * 1024 * 1024;
 const UNAVAILABLE: &str = "Tailscale status unavailable";
@@ -67,64 +60,17 @@ fn project(raw: &[u8]) -> Result<Value, String> {
     }
     Ok(json!({"peers":unique.into_values().flatten().collect::<Vec<_>>()}))
 }
-struct Guard(Child);
-impl Drop for Guard {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 pub fn discover() -> Result<Value, String> {
     let mut cmd = crate::catalog::tailscale_command()?;
-    let mut child = Guard(
-        cmd.args(["status", "--json"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(|_| UNAVAILABLE)?,
-    );
-    let mut out = child.0.stdout.take().ok_or(UNAVAILABLE)?;
-    let fd = out.as_raw_fd();
-    // SAFETY: stdout is exclusively owned here; preserve flags and stop even on a stalled child.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(UNAVAILABLE.into());
-    }
-    let mut data = Vec::new();
-    let mut buf = [0u8; 8192];
-    let mut eof = false;
-    let until = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < until {
-        if !eof {
-            match out.read(&mut buf) {
-                Ok(0) => eof = true,
-                Ok(n) => {
-                    if data.len() + n > MAX {
-                        return Err(INVALID.into());
-                    }
-                    data.extend_from_slice(&buf[..n]);
-                    continue;
-                }
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) => {}
-                _ => return Err(UNAVAILABLE.into()),
+    let raw = crate::capture::capture(cmd.args(["status", "--json"]), MAX, Duration::from_secs(5))
+        .map_err(|e| {
+            if e == crate::capture::OVERSIZED {
+                INVALID
+            } else {
+                UNAVAILABLE
             }
-        }
-        if eof {
-            if let Some(status) = child.0.try_wait().map_err(|_| UNAVAILABLE)? {
-                if !status.success() {
-                    return Err(UNAVAILABLE.into());
-                }
-                return project(&data);
-            }
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    Err(UNAVAILABLE.into())
+        })?;
+    project(&raw)
 }
 #[cfg(test)]
 mod tests {

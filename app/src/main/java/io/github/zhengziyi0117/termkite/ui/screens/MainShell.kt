@@ -450,6 +450,12 @@ fun MainShell(
                                 onReconnectSession = { deadSession ->
                                     sessionManager.reconnectSession(deadSession.sessionId, silent = false, isAuto = false)
                                 },
+                                onAccountTerminal = { hostId ->
+                                    if (workspaceHostId == hostId && hostTab == HostWorkspaceTab.AI) {
+                                        sessionManager.setActiveAiConversation(null, null)
+                                        hostTab = HostWorkspaceTab.TERMINAL
+                                    }
+                                },
                                 onOpenProjectTerminal = { session, targetId ->
                                     sessionManager.setActiveAiConversation(null, null)
                                     sessionManager.openProjectTerminal(session, targetId) {

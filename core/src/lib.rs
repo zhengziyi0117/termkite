@@ -76,6 +76,24 @@ fn get_string(env: &mut JNIEnv, input: &JString) -> Result<String, String> {
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiAccounts(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    request: JString,
+) -> jstring {
+    let result = get_string(&mut env, &request).and_then(|raw| {
+        let params = serde_json::from_str(&raw).map_err(|_| "Invalid account request")?;
+        runtime().block_on(registry().ai_accounts(session_id as u64, params))
+    });
+    let response = match result {
+        Ok(value) => ok_json(value),
+        Err(_) => err_json("AI account status unavailable"),
+    };
+    to_jstring(&mut env, &response)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeTailscalePeers(
     mut env: JNIEnv,
     _class: JClass,

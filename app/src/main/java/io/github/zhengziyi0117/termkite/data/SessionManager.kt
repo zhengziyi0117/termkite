@@ -1149,6 +1149,29 @@ class SessionManager(private val context: Context) {
             res
         }
 
+    internal suspend fun aiAccounts(session: ActiveSession, request: String?) = withContext(Dispatchers.IO) {
+        RustBridge.aiAccounts(session.sessionId, request ?: """{"action":"list"}""").also {
+            if (request != null) {
+                // All shells for the same SSH login share the CLI default, even if the reply was lost.
+                val ids = _sessions.value.filter { it.hostId == session.hostId && it.address == session.address }
+                    .map { it.sessionId.toString() }.toSet()
+                capabilitiesCache.keys.removeAll { key -> key.substringBefore('|') in ids }
+            }
+        }
+    }
+
+    internal fun openAccountLogin(session: ActiveSession, login: AccountLogin, onOpened: () -> Unit): Boolean {
+        val host = _hosts.value.singleOrNull { it.id == session.hostId && it.addressLine == session.address }
+            ?: return false
+        if (_sessions.value.none { it.sessionId == session.sessionId && it.connected && it.hostId == host.id }) return false
+        val route = resolveJumpRoute(host, _hosts.value, _sessions.value).getOrNull() ?: return false
+        if (route.trustScope != session.hostKeyScope || session.verifiedFingerprint.isBlank() ||
+            _trustedHostKeys.value[route.trustScope]?.fingerprint != session.verifiedFingerprint) return false
+        val command = login.command() ?: return false
+        connect(host, initialCommand = command) { onOpened() }
+        return true
+    }
+
     fun openProjectTerminal(session: ActiveSession, targetId: String? = null, onOpened: () -> Unit) {
         val host = _hosts.value.find { it.id == session.hostId } ?: return
         val targetCwd = targetId?.let { tid ->

@@ -104,6 +104,34 @@ class RustQA(unittest.TestCase):
         self.assertNotIn("error", v, v)
         return v["result"]
 
+    def test_aisw_explicit_profiles_switch_and_verify(self):
+        exe = self.bin / "aisw"
+        exe.write_text("#!" + sys.executable + "\n" + Path(__file__).with_name("fixture_aisw.py").read_text())
+        exe.chmod(0o700)
+        result = self.rpc("aisw", action="list")
+        self.assertNotIn("PRIVATE", json.dumps(result))
+        tool, = result["tools"]
+        self.assertTrue(tool["applied"])
+        self.assertEqual(tool["profiles"][0]["label"], "")
+        switch = dict(action="switch", tool="agy", name="account-2", label="Example", previous="account-1")
+        for changes in (dict(tool="unknown"), dict(name="--all"), dict(name="../bad"), dict(extra=True)):
+            self.assertIn("error", self.request("aisw", **(switch | changes)))
+        for changes in (dict(label="stale"), dict(previous="another"), dict(name="key", label="")):
+            self.assertEqual(self.rpc("aisw", **(switch | changes))["state"], "changed")
+        self.assertFalse((self.base / "writes").exists())
+        result = self.rpc("aisw", **switch)
+        self.assertEqual(result["state"], "ok")
+        self.assertEqual(result["tools"][0]["active"], "account-2")
+        saved = self.rpc("aisw", action="import", tool="agy", name="account-3", label="Third")
+        self.assertEqual(saved["tools"][0]["active"], "account-3")
+        (self.base / "drift").touch()
+        (self.base / "lost").touch()
+        result = self.rpc("aisw", **(switch | dict(previous="account-3")))
+        self.assertEqual(result["state"], "unverified")
+        self.assertNotIn("PRIVATE", json.dumps(result))
+        self.assertFalse(result["tools"][0]["applied"])
+        self.assertEqual((self.base / "writes").read_text().splitlines(), ["use", "add", "use"])
+
     def rows(self):
         return [json.loads(line) for line in self.trace.read_text().splitlines()]
 

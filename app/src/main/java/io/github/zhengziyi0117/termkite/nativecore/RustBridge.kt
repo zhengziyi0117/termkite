@@ -641,6 +641,12 @@ object RustBridge {
     }.getOrNull()
 
     @JvmStatic
+    private external fun nativeAiAccounts(sessionId: Long, request: String): String
+
+    internal fun aiAccounts(sessionId: Long, request: String): Result<AiAccountsDto> =
+        decodeResult(nativeAiAccounts(sessionId, request), "AI account status unavailable")
+
+    @JvmStatic
     private external fun nativeTailscalePeers(sessionId: Long): String
     fun discoverTailscalePeers(sessionId: Long): Result<TailPeersDto> =
         decodeResult(nativeTailscalePeers(sessionId), "Tailscale discovery unavailable")

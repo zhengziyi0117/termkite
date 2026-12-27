@@ -551,6 +551,22 @@ impl SessionRegistry {
         Ok(session)
     }
 
+    pub async fn ai_accounts(
+        &self,
+        session_id: u64,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let session = self.ai_session(session_id)?;
+        daemon::daemon_rpc(
+            &session.handle,
+            &session.daemon_ensured,
+            "daemon/aisw",
+            params,
+            Duration::from_secs(42),
+        )
+        .await
+    }
+
     pub async fn discover_tailscale_peers(
         &self,
         session_id: u64,

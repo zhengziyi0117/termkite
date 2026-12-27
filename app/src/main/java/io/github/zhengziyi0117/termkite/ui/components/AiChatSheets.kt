@@ -821,6 +821,7 @@ private fun ModeActionPill(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatContextSheet(
+    onAccounts: (() -> Unit)?,
     agentName: String,
     source: String,
     contextInfo: ChatContextInfoDto,
@@ -1051,6 +1052,11 @@ fun ChatContextSheet(
                     } else {
                         quotas.forEach { q ->
                             QuotaProgressRow(q)
+                        }
+                    }
+                    if (onAccounts != null) {
+                        TextButton(onClick = { onDismiss(); onAccounts() }) {
+                            Text(localized.getString(R.string.accounts_title))
                         }
                     }
                 }

@@ -581,6 +581,14 @@ impl Hub {
                 }
             }
 
+            "daemon/aisw" => crate::aisw::handle(p, |tool| {
+                let i = self.inner.lock().unwrap();
+                i.draining
+                    || self.stop.load(Ordering::Acquire)
+                    || i.sessions
+                        .values()
+                        .any(|s| crate::aisw::matches_harness(tool, &s.harness) && s.is_busy())
+            }),
             "daemon/discover_tailscale_peers" if p.as_object().is_some_and(|m| m.is_empty()) => {
                 crate::peers::discover()
             }

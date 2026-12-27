@@ -225,6 +225,7 @@ fun AiScreen(
     sessionManager: SessionManager,
     onSelectHostSession: (Long) -> Unit,
     onReconnectSession: (ActiveSession) -> Unit,
+    onAccountTerminal: (String) -> Unit,
     onOpenProjectTerminal: (ActiveSession, targetId: String?) -> Unit,
     onOpenHostFiles: () -> Unit,
     onOpenHosts: () -> Unit,
@@ -250,6 +251,7 @@ fun AiScreen(
     var cachedOpenedItem by remember(currentSession?.hostId) { mutableStateOf<AiItemDto?>(null) }
     var loading by remember { mutableStateOf(false) }
     var hostMenuOpen by remember { mutableStateOf(false) }
+    var showAccounts by remember(currentSession?.sessionId, currentSession?.connected) { mutableStateOf(false) }
     var showDiagnostic by remember(currentSession?.sessionId) { mutableStateOf(false) }
     var showNewChatSheet by remember(currentSession?.sessionId) { mutableStateOf(false) }
     var prefillNewChatCwd by remember(currentSession?.sessionId) { mutableStateOf("") }
@@ -312,6 +314,19 @@ fun AiScreen(
     val currentHostLabel = currentSession.label
     val isCurrentReconnecting = reconnectingHostIds.contains(currentSession.hostId)
 
+    val accountsEnabled = currentSession.connected && currentSession.ai.installed && !isCurrentReconnecting
+    var accountsVersion by remember(currentSession.sessionId) { mutableStateOf(0) }
+    if (showAccounts && accountsEnabled) {
+        key(currentSession.sessionId) {
+            AiAccountsSheet(
+                session = currentSession,
+                manager = sessionManager,
+                onTerminal = { onAccountTerminal(currentSession.hostId) },
+                onChanged = { accountsVersion++ },
+                onDismiss = { showAccounts = false },
+            )
+        }
+    }
     if (openedItem != null) {
         val latestItem = dashboards[currentSession.sessionId]?.items?.find { it.id == openedItem.id } ?: openedItem
         var route by remember(currentSession.sessionId) { mutableStateOf<Pair<AiItemDto, AiItemDto>?>(null) }
@@ -341,6 +356,8 @@ fun AiScreen(
                     sessionManager.setActiveAiConversation(currentSession.sessionId, recipient.id)
                 },
                 onOpenHostFiles = onOpenHostFiles,
+                onAccounts = if (accountsEnabled) ({ showAccounts = true }) else null,
+                accountsVersion = accountsVersion,
                 onOpenProjectTerminal = { onOpenProjectTerminal(currentSession, latestItem.id) },
                 onKillConversation = {
                     scope.launch {
@@ -489,6 +506,11 @@ fun AiScreen(
                         },
                     )
                 }
+                DropdownMenuItem(
+                    text = { Text(localized.getString(R.string.accounts_title)) },
+                    enabled = accountsEnabled,
+                    onClick = { hostMenuOpen = false; showAccounts = true },
+                )
                 DropdownMenuItem(
                     text = { Text(localized.getString(R.string.daemon_diagnostic)) },
                     onClick = { hostMenuOpen = false; showDiagnostic = true },
@@ -836,6 +858,8 @@ private fun AiChatView(
     returnTo: AiItemDto?,
     onHandoff: (AiItemDto, AiItemDto) -> Unit,
     onOpenHostFiles: () -> Unit,
+    onAccounts: (() -> Unit)?,
+    accountsVersion: Int,
     onOpenProjectTerminal: () -> Unit,
     onKillConversation: () -> Unit,
     onStartNewSessionWithMode: (agentId: String, cwd: String, mode: AiPermissionMode) -> Unit,
@@ -2786,8 +2810,15 @@ private fun AiChatView(
         )
     }
 
+    LaunchedEffect(accountsVersion) {
+        if (accountsVersion > 0) {
+            capabilities = null
+            refreshCapabilities(force = true)
+        }
+    }
     if (showContextSheet) {
         ChatContextSheet(
+            onAccounts = onAccounts,
             agentName = agentName,
             source = chatSnapshot?.source ?: "ai",
             modelPanelLabel = modelPanelLabel,

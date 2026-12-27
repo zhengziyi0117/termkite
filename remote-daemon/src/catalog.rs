@@ -478,6 +478,10 @@ pub(crate) fn probe() -> (Vec<&'static str>, Vec<String>, bool) {
     (found, acp, invalid)
 }
 
+pub(crate) fn aisw_command() -> Option<Command> {
+    Catalog::local(true).base_command(&["aisw"])
+}
+
 /// Fixed inventory tool only. ACP configuration cannot supply the binary or args.
 pub(crate) fn tailscale_command() -> Result<Command, String> {
     Catalog::local(true)

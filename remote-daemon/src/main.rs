@@ -1,6 +1,8 @@
 //! Rust host server. Offline detection must never launch providers or open listeners.
 mod activities;
+mod aisw;
 mod api;
+mod capture;
 mod catalog;
 mod claude;
 mod codex;
