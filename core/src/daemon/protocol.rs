@@ -6,8 +6,9 @@ pub use super::live_cache::DaemonLiveCache;
 
 use crate::agent_meta::HistorySessionItem;
 use crate::agents::{
-    AiChatSnapshot, AiDashboard, AiItem, BackgroundActivity, ChatContextInfo, ChatMessage,
-    ChatToolCall, ModelChoice, PendingApproval, PendingQuestion, QueuedPrompt, SessionOption,
+    AiChatSnapshot, AiConsult, AiDashboard, AiItem, BackgroundActivity, ChatContextInfo,
+    ChatMessage, ChatToolCall, ModelChoice, PendingApproval, PendingQuestion, QueuedPrompt,
+    SessionOption,
 };
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -45,6 +46,8 @@ pub struct DaemonItemDto {
     #[serde(default)]
     pub is_agent: bool,
     #[serde(default)]
+    pub sleeping: bool,
+    #[serde(default)]
     pub agent_kind: String,
     #[serde(default)]
     pub status: String,
@@ -78,6 +81,7 @@ impl From<DaemonItemDto> for AiItem {
             total_activities: d.total_activities,
             pid: d.pid,
             is_agent: d.is_agent,
+            sleeping: d.sleeping,
             agent_kind: d.agent_kind,
             status: if d.status.is_empty() {
                 "idle".to_owned()
@@ -359,6 +363,12 @@ pub struct DaemonSnapshotDto {
     #[serde(default)]
     pub target_id: String,
     #[serde(default)]
+    pub sleeping: bool,
+    #[serde(default)]
+    pub can_consult: bool,
+    #[serde(default)]
+    pub consult: Option<AiConsult>,
+    #[serde(default)]
     pub source: String,
     #[serde(default)]
     pub agent_kind: String,
@@ -391,6 +401,9 @@ impl From<DaemonSnapshotDto> for AiChatSnapshot {
         Self {
             target_id: d.target_id,
             cache_revision: 0,
+            sleeping: d.sleeping,
+            can_consult: d.can_consult,
+            consult: d.consult,
             source: d.source,
             agent_kind: d.agent_kind,
             status: if d.status.is_empty() {
@@ -707,6 +720,7 @@ mod tests {
         assert_eq!(snap.context.model, "gemini-4");
         assert_eq!(snap.context.context_percent, -1);
         assert!(snap.pending_question.is_none());
+        assert!(!snap.sleeping && !snap.can_consult && snap.consult.is_none());
 
         let raw_q_snap = r#"{
             "target_id": "agy-1",

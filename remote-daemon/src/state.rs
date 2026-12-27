@@ -13,7 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod consult;
 mod handoff;
+mod sleep;
 
 pub const VERSION: u32 = 1; // Independent preview wire version; never impersonate Python v7.
 type Reply = Result<Value, String>;
@@ -53,6 +55,7 @@ pub struct Hub {
 }
 struct Inner {
     sessions: HashMap<String, Session>,
+    waking: HashMap<String, sleep::Wake>,
     launches: usize,
     subscribers: usize,
     draining: bool,
@@ -128,7 +131,7 @@ impl Inner {
         let mut items: Vec<_> = self
             .sessions
             .values()
-            .filter(|s| s.backend.is_some() && target.is_none_or(|t| s.id == t))
+            .filter(|s| (s.backend.is_some() || s.sleeping) && target.is_none_or(|t| s.id == t))
             .map(|s| s.item())
             .collect();
         items.sort_by_key(|v| std::cmp::Reverse(v["created_ms"].as_u64()));
@@ -171,6 +174,7 @@ impl Hub {
             policy,
             inner: Mutex::new(Inner {
                 sessions: HashMap::new(),
+                waking: HashMap::new(),
                 launches: 0,
                 subscribers: 0,
                 draining: false,
@@ -198,8 +202,12 @@ impl Hub {
     }
     fn apply_event(&self, id: &str, expected_gen: Option<u64>, event: Event) {
         let mut i = self.inner.lock().unwrap();
+        if let Some(wake) = i.waking.get_mut(id) {
+            wake.stage(expected_gen, event);
+            return;
+        }
         let outcome = if let Some(s) = i.sessions.get_mut(id) {
-            if expected_gen.is_some_and(|g| s.backend_gen != g) {
+            if s.sleeping || expected_gen.is_some_and(|g| s.backend_gen != g) {
                 return;
             }
             let update = s.apply(event);
@@ -237,6 +245,7 @@ impl Hub {
             b.tick();
         }
         self.drain_queued();
+        self.sleep_idle_sessions(Instant::now());
         self.evaluate_lifecycle(Instant::now());
     }
     pub fn evaluate_lifecycle(&self, now: Instant) -> bool {
@@ -527,6 +536,7 @@ impl Hub {
                     return Err("provider exited during launch".into());
                 }
                 s.backend = Some(Arc::from(b));
+                s.last_interaction = Instant::now();
                 if s.status == "starting" {
                     s.status = "idle";
                 }
@@ -547,6 +557,7 @@ impl Hub {
         }
         match method {
             "daemon/create_session" => self.create(p),
+            "daemon/send_consult" => self.send_consult(p),
             "daemon/list_history" => {
                 let h = required(p, "harness")?;
                 if p.get("cwd").is_some_and(|v| !v.is_string()) {
@@ -608,6 +619,7 @@ impl Hub {
             "daemon/close_session" => {
                 let id = required(p, "target_id")?;
                 let mut i = self.inner.lock().unwrap();
+                i.stop_consult(id, "cancelled");
                 let Some(s) = i.sessions.remove(id) else {
                     return Ok(json!({"closed":false}));
                 };
@@ -624,7 +636,7 @@ impl Hub {
             | "daemon/send_handoff"
             | "daemon/cancel_turn"
             | "daemon/cancel_queued_prompt"
-            | "daemon/respond_permission" => {
+            | "daemon/respond_permission" => loop {
                 let id = required(p, "target_id")?;
                 let mut i = self.inner.lock().unwrap();
                 let is_handoff = method == "daemon/send_handoff";
@@ -632,9 +644,10 @@ impl Hub {
                     handoff::validate(&i, id, p)?;
                 }
                 let s = i.sessions.get_mut(id).ok_or("unknown target")?;
-                let b = s.backend.clone().ok_or("session not ready")?;
-                match method {
-                    "daemon/reload_session" => self.reload_session(p),
+                if s.backend.is_none() && !s.sleeping {
+                    return Err("session not ready".into());
+                }
+                return match method {
                     "daemon/get_snapshot" => Ok(s.snapshot()),
                     "daemon/cancel_queued_prompt" => {
                         let queued_id = required(p, "queued_id")?;
@@ -655,12 +668,23 @@ impl Hub {
                         if let Some((_, delivered)) = s.seen.iter().find(|(k, _)| k == client) {
                             return match delivered {Some(true)=>Ok(json!({"accepted":true,"deduplicated":true})),_=>Err("previous submission pending or unconfirmed; inspect this session before retrying".into())};
                         }
+                        if s.sleeping {
+                            drop(i);
+                            self.wake_if_sleeping(id)?;
+                            // The lock was released during recovery. Recheck both identities,
+                            // the quote, duplicate submissions and availability before begin.
+                            continue;
+                        }
+                        let b = s.backend.clone().ok_or("session not ready")?;
                         // A replay can be acknowledged during the original turn. A new handoff
                         // must start its own turn under this same lock, never steer or enqueue.
                         if is_handoff && (s.is_busy() || !matches!(s.status, "idle" | "done")) {
                             return Err("handoff target unavailable or busy".into());
                         }
-                        if s.controlling || matches!(s.status, "starting" | "exited") {
+                        if s.consulting()
+                            || s.controlling
+                            || matches!(s.status, "starting" | "exited")
+                        {
                             return Err("session unavailable or busy".into());
                         }
                         if !s.approvals.is_empty() || !s.questions.is_empty() {
@@ -730,6 +754,7 @@ impl Hub {
                                     }
                                     Ok(SteerResult::NotActive | SteerResult::Unsupported) => {
                                         if s.controlling
+                                            || s.consulting()
                                             || matches!(s.status, "starting" | "exited")
                                         {
                                             s.mark_delivered(client, false);
@@ -820,11 +845,13 @@ impl Hub {
                         if s.status != "working" {
                             return Err("no active turn".into());
                         }
+                        let b = s.backend.clone().ok_or("session not ready")?;
                         drop(i);
                         b.cancel()?;
                         Ok(json!({"cancelled":true}))
                     }
                     _ => {
+                        let b = s.backend.clone().ok_or("session not ready")?;
                         let key = required(p, "request_id")?;
                         let decision = required(p, "decision")?;
                         if matches!(decision, "answer" | "cancel") {
@@ -867,8 +894,8 @@ impl Hub {
                             Err(_) => Ok(json!({"delivered":false,"status":"not_delivered"})),
                         }
                     }
-                }
-            }
+                };
+            },
             _ => Err("unsupported method".into()),
         }
     }
@@ -881,6 +908,7 @@ impl Hub {
             let s = i.sessions.get_mut(id).ok_or("unknown target")?;
             if s.backend.is_none()
                 || s.controlling
+                || s.consulting()
                 || !matches!(s.status, "idle" | "done" | "error")
                 || !s.approvals.is_empty()
                 || !s.questions.is_empty()
@@ -1006,6 +1034,7 @@ impl Hub {
             let s = i.sessions.get_mut(id).ok_or("unknown target")?;
             if s.backend.is_none()
                 || s.controlling
+                || s.consulting()
                 || !matches!(s.status, "idle" | "done" | "error")
                 || !s.approvals.is_empty()
                 || !s.questions.is_empty()
@@ -1082,6 +1111,7 @@ impl Hub {
                     s.status = "idle";
                 }
                 s.backend = Some(Arc::from(new_b));
+                s.last_interaction = Instant::now();
                 i.publish_snapshot(id, "session_updated");
                 self.changed.notify_all();
                 Ok(json!({"reloaded": true, "session_id": new_sid}))

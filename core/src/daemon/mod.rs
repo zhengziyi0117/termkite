@@ -3,7 +3,7 @@ mod handoff;
 mod live_cache;
 pub mod probe;
 use deployment::RemoteDaemon;
-pub(crate) use handoff::{send_handoff, HandoffRequest};
+pub(crate) use handoff::{send_consult, send_handoff, ConsultRequest, HandoffRequest};
 pub mod protocol;
 
 use std::sync::Arc;
@@ -651,6 +651,58 @@ mod tests {
             .fresh_snapshot("agy", Duration::from_secs(1))
             .unwrap();
         assert_eq!(snapshot.messages[0].thinking, expected);
+    }
+
+    #[test]
+    fn subscription_preserves_sleep_and_consult_state_across_deltas() {
+        let cache = Mutex::new(DaemonLiveCache::default());
+        let mut attached = false;
+        let mut apply = |frame: Value| {
+            assert!(apply_subscription_line(
+                &cache,
+                &mut attached,
+                &frame.to_string()
+            ));
+        };
+        apply(json!({
+            "type":"attached", "version":1, "latest_seq":0, "reset_required":false,
+            "instance_id":"0123456789abcdef0123456789abcdef",
+            "items":[{"id":"a","sleeping":true},{"id":"b"}]
+        }));
+        let dash = cache.lock().fresh_dashboard(LIVE_CACHE_MAX_AGE).unwrap();
+        assert!(dash.items[0].sleeping);
+        assert!(!dash.items[1].sleeping);
+        apply(json!({
+            "type":"event", "seq":1, "target_id":"a", "kind":"session_update",
+            "snapshot":{"target_id":"a","sleeping":true,"can_consult":true,"consult":null}
+        }));
+        let asleep = peek_chat_snapshot(&cache, "a", 0).unwrap();
+        assert!(asleep.sleeping && asleep.can_consult && asleep.consult.is_none());
+        let consult = json!({"id":"c","peer_id":"b","status":"waiting"});
+        apply(json!({
+            "type":"event","seq":2,"target_id":"a","kind":"session_update",
+            "item":{"id":"a","sleeping":false},
+            "snapshot":{"target_id":"a","sleeping":false,"can_consult":true,
+                        "consult":consult,"messages":[{"id":"m","role":"assistant","text":"x"}]}
+        }));
+        let awake = peek_chat_snapshot(&cache, "a", asleep.cache_revision).unwrap();
+        assert!(
+            !cache
+                .lock()
+                .fresh_dashboard(LIVE_CACHE_MAX_AGE)
+                .unwrap()
+                .items[0]
+                .sleeping
+        );
+        apply(json!({
+            "type":"event","seq":3,"target_id":"a","kind":"text_delta",
+            "delta":{"msg_id":"m","field":"text","chunk":"y","offset":1}
+        }));
+        let snapshot = json!(peek_chat_snapshot(&cache, "a", awake.cache_revision).unwrap());
+        assert_eq!(snapshot["messages"][0]["text"], "xy");
+        assert_eq!(snapshot["consult"], consult);
+        assert_eq!(snapshot["can_consult"], true);
+        assert_eq!(snapshot["sleeping"], false);
     }
 
     #[test]

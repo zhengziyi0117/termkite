@@ -26,7 +26,7 @@ pub(super) fn connected(
         })
         .map_err(|_| "cannot start Codex reader")?;
     let client = Codex(core);
-    let init=client.0.call("initialize",json!({"clientInfo":{"name":"termkite-daemon","title":"TermKite","version":env!("CARGO_PKG_VERSION")},"capabilities":{}}))?;
+    let init=client.0.call("initialize",json!({"clientInfo":{"name":"termkite-daemon","title":"TermKite","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}))?;
     if !init.is_object() {
         return Err("invalid Codex initialization".into());
     }
@@ -101,6 +101,7 @@ pub(super) fn configure(
         core.call("thread/resume", params)?
     } else {
         params["cwd"] = json!(core.cwd);
+        params["dynamicTools"] = super::consult::tools();
         core.call("thread/start", params)?
     };
     let access = access::Access::startup(&v, &mut settings)?;
@@ -139,6 +140,7 @@ pub(super) fn configure(
     s.settings = settings;
     let mut context = s.settings.context();
     context["session_id"] = json!(id);
+    context["can_consult"] = json!(!resumed);
     context["cwd"] = json!(core.cwd);
     for (from, to) in [
         ("model", "model"),

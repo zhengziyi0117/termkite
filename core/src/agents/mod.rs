@@ -172,11 +172,21 @@ pub struct QueuedPrompt {
     pub created_ms: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiConsult {
+    pub id: String,
+    pub peer_id: String,
+    pub status: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AiChatSnapshot {
     pub target_id: String,
     /// Monotonic in the local SSH connection; not supplied by the remote agent.
     pub cache_revision: u64,
+    pub sleeping: bool,
+    pub can_consult: bool,
+    pub consult: Option<AiConsult>,
     pub source: String,
     pub agent_kind: String,
     pub status: String,
@@ -258,6 +268,7 @@ pub struct AiItem {
     pub total_activities: u32,
     pub pid: Option<u32>,
     pub is_agent: bool,
+    pub sleeping: bool,
     pub agent_kind: String,
     pub status: String,
     pub status_message: String,

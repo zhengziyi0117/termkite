@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Visibility
@@ -2566,9 +2567,11 @@ fun AttachmentActionSheet(
     onPickImage: () -> Unit,
     onPickLocalFile: () -> Unit,
     onPickRemoteFile: () -> Unit,
+    onConsult: (() -> Unit)? = null,
 ) {
     val localized = LocalResources.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val count = if (onConsult == null) 3 else 4
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2577,12 +2580,13 @@ fun AttachmentActionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
         ) {
             Text(
-                text = localized.getString(R.string.ai_add_attachment),
+                text = localized.getString(if (onConsult != null) R.string.bot_consult_actions else R.string.ai_add_attachment),
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(bottom = 10.dp),
             )
@@ -2590,7 +2594,7 @@ fun AttachmentActionSheet(
                 icon = Icons.Outlined.PhotoLibrary,
                 title = localized.getString(R.string.ai_image_or_screenshot),
                 subtitle = localized.getString(R.string.ai_upload_to_the_remote_host_for_ai_analysis),
-                shape = groupedItemShape(0, 3),
+                shape = groupedItemShape(0, count),
                 onClick = {
                     onDismiss()
                     onPickImage()
@@ -2600,7 +2604,7 @@ fun AttachmentActionSheet(
                 icon = Icons.Outlined.UploadFile,
                 title = localized.getString(R.string.ai_local_file),
                 subtitle = localized.getString(R.string.ai_upload_logs_documents_or_code),
-                shape = groupedItemShape(1, 3),
+                shape = groupedItemShape(1, count),
                 onClick = {
                     onDismiss()
                     onPickLocalFile()
@@ -2610,12 +2614,24 @@ fun AttachmentActionSheet(
                 icon = Icons.Outlined.FolderOpen,
                 title = localized.getString(R.string.ai_project_files_path),
                 subtitle = localized.getString(R.string.ai_browse_and_attach_a_remote_file),
-                shape = groupedItemShape(2, 3),
+                shape = groupedItemShape(2, count),
                 onClick = {
                     onDismiss()
                     onPickRemoteFile()
                 },
             )
+            if (onConsult != null) {
+                AttachmentOptionRow(
+                    icon = Icons.Outlined.SwapHoriz,
+                    title = localized.getString(R.string.bot_consult_title),
+                    subtitle = localized.getString(R.string.bot_consult_menu_hint),
+                    shape = groupedItemShape(3, count),
+                    onClick = {
+                        onDismiss()
+                        onConsult()
+                    },
+                )
+            }
         }
     }
 }

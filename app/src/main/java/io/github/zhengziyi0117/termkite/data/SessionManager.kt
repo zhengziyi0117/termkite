@@ -22,6 +22,7 @@ import io.github.zhengziyi0117.termkite.nativecore.GitDiffSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.HarnessQueryResultDto
 import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
+import io.github.zhengziyi0117.termkite.nativecore.AiConsultRequest
 import io.github.zhengziyi0117.termkite.nativecore.AiHandoffRequest
 import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
 import io.github.zhengziyi0117.termkite.nativecore.HostKeyVerifyPayloadDto
@@ -984,6 +985,16 @@ class SessionManager(private val context: Context) {
             return@async Result.failure<Unit>(IllegalStateException("Handoff source changed"))
         }
         RustBridge.aiSendHandoff(session.sessionId, request)
+    }
+
+    internal fun sendAiConsult(session: ActiveSession, request: AiConsultRequest) = scope.async {
+        // A consultation starts on the current Codex thread. The peer never becomes the active target.
+        if (!handoffIsCurrent(session, request.targetId)) {
+            return@async Result.failure<Unit>(IllegalStateException("Consultation target changed"))
+        }
+        RustBridge.aiSendConsult(session.sessionId, request).onSuccess {
+            scope.launch { refreshAiDashboard(session.sessionId, force = true) }
+        }
     }
 
     fun setActiveAiConversation(sessionId: Long?, targetId: String?) {

@@ -103,7 +103,7 @@ for line in sys.stdin:
                             ],
                         },
                     )
-            elif txt.startswith("permission"):
+            elif txt.startswith("permission") or (txt.startswith("[TermKite] Codex · ") and txt.endswith("inspect fixture")):
                 update("agent_thought_chunk", "visible test summary")
                 opts = [
                     {"optionId": "once", "kind": "allow_once", "name": "Once"},
@@ -156,6 +156,7 @@ for line in sys.stdin:
         elif method == "experimentalFeature/list":
             ans(i, {"data": [{"name": "guardian_approval", "enabled": False}]})
         elif method == "thread/start":
+            tools = [tool["name"] for tool in p.get("dynamicTools", [])]
             ans(
                 i,
                 {
@@ -186,6 +187,16 @@ for line in sys.stdin:
                     "delta": "native",
                 },
             )
+            if p["input"][0]["text"] == "consult fixture":
+                assert "termkite_consult" in tools
+                granted = len(p["input"]) == 2
+                note([kind, "grant", granted, granted and "fixture-role" in p["input"][1]["text"]])
+                params = dict(threadId=tid, turnId=turn, callId="call-fixture",
+                              tool="termkite_consult", arguments={"task": "inspect fixture"})
+                request(70, "item/tool/call", dict(params, turnId="other"))
+                request(71, "item/tool/call", params)
+                request(72, "item/tool/call", dict(params, callId="second"))
+                continue
             params = {
                 "threadId": tid,
                 "turnId": turn,
@@ -198,6 +209,15 @@ for line in sys.stdin:
             if any(v.get("text") == "extra grant fixture" for v in p.get("input", [])):
                 params["additionalPermissions"] = {"futureFixtureScope": True}
             request(99, "item/commandExecution/requestApproval", params)
+        elif not method and i in (70, 71, 72):
+            result = m["result"]
+            note([kind, "tool", i, result["success"]])
+            if i == 71:
+                notify("item/agentMessage/delta", {
+                    "threadId": tid, "turnId": turn, "itemId": "ci-item",
+                    "delta": result["contentItems"][0]["text"],
+                })
+                notify("turn/completed", {"threadId": tid, "turn": {"id": turn, "status": "completed"}})
         elif not method and i == 99:
             d = m.get("result", {}).get("decision")
             note([kind, "response", d])

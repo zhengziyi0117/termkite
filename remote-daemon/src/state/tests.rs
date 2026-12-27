@@ -1,6 +1,7 @@
 use super::*;
 use crate::api::Backend;
 
+mod consult;
 mod handoff;
 
 struct Dummy;

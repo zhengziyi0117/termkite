@@ -50,6 +50,8 @@ pub enum Event {
     },
     ActivityTool(ActivityToolEvent),
     ActivitySystemMessage(String),
+    FinalAnswer(String),
+    Interrupted,
     Finished,
     Failed,
     Closed,

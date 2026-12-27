@@ -608,6 +608,21 @@ impl SessionRegistry {
         .await
     }
 
+    pub async fn ai_send_consult(
+        &self,
+        session_id: u64,
+        request: daemon::ConsultRequest,
+    ) -> Result<(), String> {
+        let session = self.ai_session(session_id)?;
+        daemon::send_consult(
+            &session.handle,
+            &session.daemon_ensured,
+            &session.daemon_live,
+            request,
+        )
+        .await
+    }
+
     pub async fn ai_cancel_turn(&self, session_id: u64, target_id: &str) -> Result<(), String> {
         let session = self.ai_session(session_id)?;
         daemon::cancel_turn(

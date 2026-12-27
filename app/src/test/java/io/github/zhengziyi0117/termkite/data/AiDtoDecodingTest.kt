@@ -19,6 +19,32 @@ class AiDtoDecodingTest {
     }
 
     @Test
+    fun decodesSleepingAndConsultationWithoutEnablingOlderHosts() {
+        val wire = Json { ignoreUnknownKeys = true }
+        val dashboard = wire.decodeFromString<AiDashboardDto>(
+            """{"items":[{"id":"a","sleeping":true},{"id":"b"}]}"""
+        )
+        assertTrue(dashboard.items[0].sleeping)
+        assertFalse(dashboard.items[1].sleeping)
+        val snapshot = wire.decodeFromString<AiChatSnapshotDto>(
+            """{"target_id":"a","sleeping":true,"can_consult":true,
+                "consult":{"id":"c","peer_id":"b","status":"waiting","extra":1}}"""
+        )
+        assertTrue(snapshot.sleeping)
+        assertTrue(snapshot.canConsult)
+        val consult = requireNotNull(snapshot.consult)
+        assertEquals("c", consult.id)
+        assertEquals("b", consult.peerId)
+        assertEquals("waiting", consult.status)
+        for (raw in listOf("{}", """{"consult":null}""")) {
+            val legacy = wire.decodeFromString<AiChatSnapshotDto>(raw)
+            assertFalse(legacy.sleeping)
+            assertFalse(legacy.canConsult)
+            assertEquals(null, legacy.consult)
+        }
+    }
+
+    @Test
     fun decodesSessionTitleAndSummaryAcrossDashboardAndChatSnapshot() {
         val dashJson = """
             {

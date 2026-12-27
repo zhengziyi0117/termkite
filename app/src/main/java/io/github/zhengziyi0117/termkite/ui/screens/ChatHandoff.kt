@@ -9,22 +9,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import io.github.zhengziyi0117.termkite.data.ActiveSession
+import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.data.BotHandoff
 import io.github.zhengziyi0117.termkite.data.SessionManager
+import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
 import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
-import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
+import io.github.zhengziyi0117.termkite.ui.components.BotAction
 import io.github.zhengziyi0117.termkite.ui.components.BotHandoffSheet
 import io.github.zhengziyi0117.termkite.ui.components.resolveAgentBrand
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-/** Reopen the picker on each share. The server rechecks both identities and the exact quote at send. */
+internal fun canStartConsult(source: AiItemDto?, snapshot: AiChatSnapshotDto?): Boolean =
+    source != null && snapshot?.canConsult == true && !snapshot.sleeping &&
+        source.agentKind == AgentHarness.CODEX.id && BotHandoff.isReady(source) &&
+        snapshot.pendingApproval == null && snapshot.pendingQuestion == null &&
+        snapshot.queuedPrompts.isEmpty() && snapshot.activities.none { it.status == "running" }
+
+/** Both actions use a freshly checked peer on this connection, outside either chat's drafts and queue. */
 @Composable
 internal fun ChatHandoff(
     manager: SessionManager,
     session: ActiveSession,
     source: AiItemDto,
-    message: ChatMessageDto,
-    preferred: AiItemDto?,
+    action: BotAction,
+    consultReady: Boolean,
     onSent: (AiItemDto) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -46,22 +55,37 @@ internal fun ChatHandoff(
     BotHandoffSheet(
         hostLabel = session.label,
         sourceLabel = sourceLabel,
-        quote = message.text,
+        action = action,
         targets = targets,
-        preferred = preferred,
+        consultReady = consultReady,
         loadingFailed = loadingFailed,
         sending = sending,
         uncertain = uncertain,
         onRetry = { refresh++ },
-        onSend = send@{ target, instruction ->
+        onSend = send@{ target, role, instruction ->
             if (sending || uncertain || !manager.handoffIsCurrent(session, source.id)) return@send
             val recipient = targets?.singleOrNull { BotHandoff.sameSession(it, target) } ?: return@send
-            val request = BotHandoff.request(source, recipient, message, sourceLabel, instruction) ?: return@send
+            val delivery = when (action) {
+                is BotAction.Share -> {
+                    val request = BotHandoff.request(source, recipient, action.message, sourceLabel, instruction) ?: return@send
+                    manager.sendHandoff(session, request)
+                }
+                BotAction.Consult -> {
+                    if (!consultReady) return@send
+                    val request = BotHandoff.consult(source, recipient, role, instruction) ?: return@send
+                    manager.sendAiConsult(session, request)
+                }
+            }
             sending = true
             scope.launch {
-                val result = manager.sendHandoff(session, request).await()
+                val confirmed = try {
+                    delivery.await().isSuccess
+                } catch (_: Exception) {
+                    ensureActive()
+                    false
+                }
                 sending = false
-                if (result.isSuccess && manager.handoffIsCurrent(session, source.id)) {
+                if (confirmed && manager.handoffIsCurrent(session, source.id)) {
                     onSent(recipient)
                 } else {
                     uncertain = true

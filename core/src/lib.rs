@@ -321,6 +321,25 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiSendConsult(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    request: JString,
+) -> jstring {
+    let result = get_string(&mut env, &request)
+        .and_then(|raw| {
+            serde_json::from_str(&raw).map_err(|_| "Invalid consultation request".to_owned())
+        })
+        .and_then(|req| runtime().block_on(registry().ai_send_consult(session_id as u64, req)));
+    let json = match result {
+        Ok(()) => ok_json(true),
+        Err(e) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeAiCancelTurn(
     mut env: JNIEnv,
     _class: JClass,

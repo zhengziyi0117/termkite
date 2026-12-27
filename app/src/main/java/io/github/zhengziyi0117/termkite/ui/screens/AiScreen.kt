@@ -150,6 +150,8 @@ import io.github.zhengziyi0117.termkite.ui.components.ActiveBackgroundActivitySt
 import io.github.zhengziyi0117.termkite.ui.components.AgentBrandAvatar
 import io.github.zhengziyi0117.termkite.ui.components.AttachmentActionSheet
 import io.github.zhengziyi0117.termkite.ui.components.BackgroundActivitySheet
+import io.github.zhengziyi0117.termkite.ui.components.BotAction
+import io.github.zhengziyi0117.termkite.ui.components.BotSessionStatus
 import io.github.zhengziyi0117.termkite.ui.components.ChatAttachmentPendingStrip
 import io.github.zhengziyi0117.termkite.ui.components.ChatContextSheet
 import io.github.zhengziyi0117.termkite.ui.components.ChatControlSheet
@@ -758,11 +760,13 @@ private fun ConversationRowItem(
 
                 val baseSubline = LocalResources.current.localizeDaemonStatus(item.statusMessage).ifBlank { shortPath(item.cwd) }
                 val shortSid = SessionIdFormatter.shorten(item.sessionId)
-                val subline = when {
-                    baseSubline.isNotBlank() && shortSid.isNotEmpty() -> "$baseSubline · $shortSid"
-                    shortSid.isNotEmpty() -> shortSid
-                    else -> baseSubline
-                }
+                val subline = listOfNotNull(
+                    if (BuildConfig.VERSION_NAME.endsWith("-preview") && item.sleeping) {
+                        LocalResources.current.getString(R.string.bot_sleeping)
+                    } else null,
+                    baseSubline.takeIf { it.isNotBlank() },
+                    shortSid.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
                 if (subline.isNotBlank()) {
                     Text(
                         text = subline,
@@ -929,26 +933,14 @@ private fun AiChatView(
     val liveContext = verifiedSnapshot?.takeIf {
         isConnected && !resettingSession && !reloadingPermission && it.targetId == item.id
     }?.context ?: ChatContextInfoDto()
-    val handoffSource = if (BuildConfig.VERSION_NAME.endsWith("-preview") && liveContext.sessionId.isNotBlank()) {
+    val preview = BuildConfig.VERSION_NAME.endsWith("-preview")
+    val sleeping = preview && (verifiedSnapshot?.sleeping ?: (item.sleeping || chatSnapshot?.sleeping == true))
+    val consult = if (preview) verifiedSnapshot?.consult else null
+    val handoffSource = if (preview && liveContext.sessionId.isNotBlank()) {
         BotHandoff.source(item, verifiedSnapshot)
     } else null
-    var shareReply by remember(memKey, liveContext.sessionId) { mutableStateOf<ChatMessageDto?>(null) }
-    if (handoffSource != null) {
-        shareReply?.let { reply ->
-            ChatHandoff(
-                manager = sessionManager,
-                session = session,
-                source = handoffSource,
-                message = reply,
-                preferred = returnTo,
-                onSent = { target ->
-                    shareReply = null
-                    onHandoff(handoffSource, target)
-                },
-                onDismiss = { shareReply = null },
-            )
-        }
-    }
+    val consultReady = !sending && !compactingActive && !changingCodexModel && canStartConsult(handoffSource, verifiedSnapshot)
+    var botAction by remember(memKey, liveContext.sessionId) { mutableStateOf<BotAction?>(null) }
     val picker = remember(liveContext, harness) { DaemonUiPolicy.picker(liveContext, harness) }
     val controls = liveContext.supportedControls
     val negotiatedModeOption = picker.mode
@@ -1580,8 +1572,8 @@ private fun AiChatView(
         }
     }
 
-    LaunchedEffect(session.sessionId, session.connected, item.id, agentName, effectiveCwd) {
-        if (!session.connected) return@LaunchedEffect
+    LaunchedEffect(session.sessionId, session.connected, item.id, agentName, effectiveCwd, sleeping) {
+        if (!session.connected || sleeping) return@LaunchedEffect
         if (capabilities == null) {
             loadingCapabilities = true
             sessionManager.discoverAiAgentCapabilities(
@@ -1901,6 +1893,8 @@ private fun AiChatView(
             }
         }
 
+        BotSessionStatus(sleeping, effectiveSummary, consult, onOpenDetails = { showControlSheet = true })
+
         // Subagents & Background Tasks Strip (live while running, summary once finished)
         AnimatedVisibility(visible = activities.isNotEmpty()) {
             ActiveBackgroundActivityStrip(
@@ -2002,7 +1996,7 @@ private fun AiChatView(
                                     onInspectTool = { tool -> selectedToolDetail = tool },
                                     returning = returnTo != null,
                                     onShare = if (handoffSource != null && BotHandoff.canQuote(msg)) {
-                                        { shareReply = msg }
+                                        { botAction = BotAction.Share(msg, returnTo) }
                                     } else null,
                                 )
                             }
@@ -2563,7 +2557,9 @@ private fun AiChatView(
                 ) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Add,
-                        contentDescription = localized.getString(R.string.ai_images_and_files),
+                        contentDescription = localized.getString(
+                            if (consultReady) R.string.bot_consult_actions else R.string.ai_images_and_files,
+                        ),
                         containerColor = cs.surfaceContainerHighest,
                         contentColor = cs.onSurface,
                         size = 34.dp,
@@ -2741,6 +2737,8 @@ private fun AiChatView(
             agentName = agentName,
             sessionTitle = effectiveTitle.ifBlank { shortPath(effectiveCwd).ifBlank { localized.getString(R.string.ai_chats) } },
             sessionSummary = effectiveSummary,
+            sleeping = sleeping,
+            consult = consult,
             hostLabel = session.label,
             hostAddress = session.address,
             connected = session.connected,
@@ -3117,7 +3115,28 @@ private fun AiChatView(
             onPickImage = { imagePickerLauncher.launch("image/*") },
             onPickLocalFile = { localFileLauncher.launch(arrayOf("*/*")) },
             onPickRemoteFile = { showRemoteFileSheet = true },
+            onConsult = if (consultReady) ({ botAction = BotAction.Consult }) else null,
         )
+    }
+
+    if (handoffSource != null) {
+        botAction?.let { action ->
+            ChatHandoff(
+                manager = sessionManager,
+                session = session,
+                source = handoffSource,
+                action = action,
+                consultReady = consultReady,
+                onSent = { target ->
+                    botAction = null
+                    when (action) {
+                        is BotAction.Share -> onHandoff(handoffSource, target)
+                        BotAction.Consult -> scope.launch { pollChat() }
+                    }
+                },
+                onDismiss = { botAction = null },
+            )
+        }
     }
 
     if (showRemoteFileSheet) {

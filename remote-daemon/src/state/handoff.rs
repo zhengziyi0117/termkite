@@ -2,8 +2,8 @@
 use super::{required, Inner, Session};
 use serde_json::Value;
 
-fn matches_session(s: &Session, native_id: &str, agent: &str, cwd: &str) -> bool {
-    s.backend.is_some()
+pub(super) fn matches_session(s: &Session, native_id: &str, agent: &str, cwd: &str) -> bool {
+    (s.backend.is_some() || s.sleeping)
         && !native_id.trim().is_empty()
         && s.session_id() == native_id
         && s.harness == agent

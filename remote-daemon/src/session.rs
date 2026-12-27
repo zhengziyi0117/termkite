@@ -2,7 +2,7 @@
 use crate::activities::{track_tool_event, ActivityTracker};
 use crate::api::{Backend, Event};
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::Arc};
+use std::{collections::VecDeque, sync::Arc, time::Instant};
 
 const ROW_TEXT_BYTES: usize = 16_384;
 const MAX_SESSION_MESSAGES: usize = 512;
@@ -44,7 +44,11 @@ pub enum Update {
 
 pub struct Session {
     pub backend: Option<Arc<dyn Backend>>,
+    pub consult: Option<crate::state::consult::Consult>,
+    pub incoming: Option<crate::state::consult::Incoming>,
     pub backend_gen: u64,
+    pub sleeping: bool,
+    pub last_interaction: Instant,
     pub id: String,
     pub created: u64,
     pub cwd: String,
@@ -148,7 +152,11 @@ impl Session {
         let default_title = title.clone();
         Self {
             backend: None,
+            consult: None,
+            incoming: None,
             backend_gen: 0,
+            sleeping: false,
+            last_interaction: Instant::now(),
             id,
             created: now_ms(),
             cwd: cwd.clone(),
@@ -235,6 +243,7 @@ impl Session {
         }
     }
     pub fn mark_delivered(&mut self, client: &str, ok: bool) {
+        self.last_interaction = Instant::now();
         if !client.is_empty() {
             if let Some(entry) = self.seen.iter_mut().find(|(k, _)| k == client) {
                 entry.1 = Some(ok);
@@ -269,6 +278,7 @@ impl Session {
     }
     pub fn remove_queued_prompt(&mut self, queued_id: &str) -> Option<QueuedPrompt> {
         let pos = self.queued_prompts.iter().position(|q| q.id == queued_id)?;
+        self.last_interaction = Instant::now();
         self.queued_prompts.remove(pos)
     }
     fn queued_prompts_value(&self) -> Value {
@@ -288,6 +298,9 @@ impl Session {
         }
     }
     pub fn begin(&mut self, text: &str, client: &str) {
+        self.consult = None;
+        self.incoming = None;
+        self.last_interaction = Instant::now();
         self.remember(client);
         self.maybe_derive_title(text);
         self.plan_id = None;
@@ -304,6 +317,7 @@ impl Session {
             return false;
         }
         matches!(self.status, "starting" | "working")
+            || self.consulting()
             || self.controlling
             || !self.approvals.is_empty()
             || !self.questions.is_empty()
@@ -356,10 +370,21 @@ impl Session {
     pub fn is_empty_messages(&self) -> bool {
         self.messages.is_empty()
     }
+    fn summary(&self) -> &str {
+        ["recap", "summary"]
+            .into_iter()
+            .find_map(|key| {
+                self.context[key]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or("")
+    }
     pub fn item(&self) -> Value {
         let (running_activities, total_activities) = self.activities.counts();
         json!({"id":self.id,"name":self.harness,"agent_kind":self.harness,"title":self.title,"cwd":self.cwd,
-         "session_id":self.context["session_id"].as_str().unwrap_or(""),
+         "session_id":self.context["session_id"].as_str().unwrap_or(""),"sleeping":self.sleeping,"summary":self.summary(),
          "running_activities":running_activities,"total_activities":total_activities,
          "is_agent":true,"created_ms":self.created,"workspace":"TermKite","status":self.effective_status()})
     }
@@ -370,16 +395,40 @@ impl Session {
             "waiting"
         }
     }
+    // A locally derived title contains part of the user's first message.
+    pub fn peer_name(&self) -> &str {
+        if self.title_source == TitleSource::DerivedPrompt {
+            &self.harness
+        } else {
+            &self.title
+        }
+    }
+    pub fn can_consult(&self) -> bool {
+        self.harness == "codex" && self.context["can_consult"] == true
+    }
     pub fn snapshot(&self) -> Value {
         let source = match self.harness.as_str() {
             "codex" => "codex_app_server",
             "claude" => "claude_stream_json",
             _ => "acp_daemon",
         };
-        json!({"target_id":self.id,"source":source,"agent_kind":self.harness,"status":self.effective_status(),"session_title":self.title,
-         "messages":self.messages,"omitted_messages":self.omitted_messages,"pending_approval":self.approvals.front(),"pending_question":self.questions.front(),"context":self.context,"activities":self.activities.snapshot_values(),"queued_prompts":self.queued_prompts_value()})
+        json!({"target_id":self.id,"source":source,"agent_kind":self.harness,"status":self.effective_status(),"session_title":self.title,"session_summary":self.summary(),
+         "can_consult":self.can_consult(),"consult":self.consult.as_ref().map(|c|c.view()),
+         "sleeping":self.sleeping,"messages":self.messages,"omitted_messages":self.omitted_messages,"pending_approval":self.approvals.front(),"pending_question":self.questions.front(),"context":self.context,"activities":self.activities.snapshot_values(),"queued_prompts":self.queued_prompts_value()})
     }
     pub fn apply(&mut self, event: Event) -> Update {
+        self.observe_consult(&event);
+        // Polled metadata, list reads and subscriptions do not renew a process lease.
+        if matches!(
+            event,
+            Event::Finished
+                | Event::Interrupted
+                | Event::Failed
+                | Event::Resolved(_)
+                | Event::Reset
+        ) {
+            self.last_interaction = Instant::now();
+        }
         match event {
             Event::Question(v) => {
                 if v["request_id"].is_string()
@@ -579,11 +628,13 @@ impl Session {
                 ) {
                     return Update::Noop;
                 }
+                self.last_interaction = Instant::now();
             }
             Event::ActivitySystemMessage(raw) => {
                 if !self.activities.apply_system_message(&raw) {
                     return Update::Noop;
                 }
+                self.last_interaction = Instant::now();
             }
             Event::Approval(v) => {
                 if v["request_id"].as_str().is_some_and(|s| !s.is_empty())
@@ -602,7 +653,8 @@ impl Session {
                 self.approvals.retain(|a| a["request_id"] != id);
                 self.questions.retain(|q| q["request_id"] != id);
             }
-            Event::Finished => {
+            Event::FinalAnswer(_) => return Update::Noop,
+            Event::Finished | Event::Interrupted => {
                 self.status = "done";
                 self.approvals.clear();
                 self.published_msg_id = None;

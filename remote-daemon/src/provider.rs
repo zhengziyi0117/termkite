@@ -82,6 +82,16 @@ fn text_value(v: &Value, max: usize) -> Option<&str> {
     v.as_str()
         .filter(|s| !s.trim().is_empty() && s.len() <= max)
 }
+// Optional ACP session_info_update extensions. Never infer a recap from chat text.
+pub(crate) fn session_summary_update(info: &Value) -> Option<Event> {
+    let mut ctx = serde_json::Map::new();
+    for key in ["recap", "summary"] {
+        if let Some(text) = info[key].as_str() {
+            ctx.insert(key.into(), json!(clip_utf8_bytes(text.trim(), 2048)));
+        }
+    }
+    (!ctx.is_empty()).then_some(Event::Context(Value::Object(ctx)))
+}
 fn detail(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
@@ -230,6 +240,9 @@ impl Inner {
                             }
                         }
                         Some("session_info_update") => {
+                            if let Some(update) = session_summary_update(u) {
+                                self.emit(update);
+                            }
                             if let Some(t) = text_value(&u["title"], 512) {
                                 self.emit(Event::Title(t.into()));
                             }
@@ -299,16 +312,16 @@ impl Inner {
             return Ok(());
         }
         st.turn = None;
-        st.cancelling = None;
+        let interrupted = st.cancelling.take().is_some();
         self.clear_pending(&mut st)?;
         match result.ok().as_ref().and_then(|v| v["stopReason"].as_str()) {
-            Some("end_turn") => {
+            Some("end_turn") if !interrupted => {
                 self.offer_question(&mut st);
                 self.emit(Event::Finished);
             }
-            Some("cancelled") => {
+            Some("cancelled" | "end_turn") => {
                 self.clear_question(&mut st);
-                self.emit(Event::Finished);
+                self.emit(Event::Interrupted);
             }
             _ => {
                 self.clear_question(&mut st);

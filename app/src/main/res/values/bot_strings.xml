@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bot_sleeping">Sleeping</string>
+    <string name="bot_consult_actions">Attachments and collaboration</string>
+    <string name="bot_consult_title">Collaborate this turn</string>
+    <string name="bot_consult_menu_hint">Let Codex ask one other session for help.</string>
+    <string name="bot_consult_hint">Choose one session on this host. Codex can ask it for help during this turn only.</string>
+    <string name="bot_consult_permission">For this turn only, Codex may send one request to this session. A complete reply returns automatically. Handle approvals in that session. TermKite does not attach chat history or files.</string>
+    <string name="bot_consult_role">Peer role (optional)</string>
+    <string name="bot_consult_role_invalid">Use one line of plain text, up to 256 UTF-8 bytes.</string>
+    <string name="bot_consult_task">Task for this Codex session</string>
+    <string name="bot_consult_task_invalid">Enter a task up to 16,384 UTF-8 bytes. Slash commands are unavailable here.</string>
+    <string name="bot_consult_send">Authorize and send to Codex</string>
+    <string name="bot_consult_busy">Codex is unavailable for collaboration right now. Check the current session.</string>
+    <string name="bot_consult_uncertain">Delivery is unconfirmed. Check the current Codex conversation before sending again.</string>
+    <string name="bot_consult_ids">Peer %1$s · Request %2$s</string>
+    <string name="bot_consult_available">Collaboration authorized for this turn</string>
+    <string name="bot_consult_working">Working with the other session</string>
+    <string name="bot_consult_approval">Awaiting approval in the other session</string>
+    <string name="bot_consult_question">Awaiting an answer in the other session</string>
+    <string name="bot_consult_completed">Reply returned to Codex</string>
+    <string name="bot_consult_failed">Collaboration failed · No reply returned</string>
+    <string name="bot_consult_cancelled">Collaboration cancelled · No reply returned</string>
+    <string name="bot_consult_incomplete">Incomplete reply · Nothing returned</string>
+    <string name="bot_consult_timeout">Collaboration timed out · No reply returned</string>
+    <string name="bot_consult_unused">Codex did not use collaboration this turn</string>
+    <string name="bot_consult_unknown">Check collaboration status</string>
+</resources>

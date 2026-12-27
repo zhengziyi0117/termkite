@@ -48,27 +48,35 @@ import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.BotHandoff
 import io.github.zhengziyi0117.termkite.data.SessionIdFormatter
 import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
+import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
+
+internal sealed interface BotAction {
+    data class Share(val message: ChatMessageDto, val preferred: AiItemDto?) : BotAction
+    data object Consult : BotAction
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BotHandoffSheet(
     hostLabel: String,
     sourceLabel: String,
-    quote: String,
+    action: BotAction,
     targets: List<AiItemDto>?,
-    preferred: AiItemDto?,
+    consultReady: Boolean,
     loadingFailed: Boolean,
     sending: Boolean,
     uncertain: Boolean,
     onRetry: () -> Unit,
-    onSend: (target: AiItemDto, instruction: String) -> Unit,
+    onSend: (target: AiItemDto, role: String, instruction: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheet = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
-    var selection by remember(hostLabel, sourceLabel, quote, preferred) { mutableStateOf(preferred) }
+    val share = action as? BotAction.Share
+    val preferred = share?.preferred
+    var selection by remember(action) { mutableStateOf(preferred) }
     // A return link is only a hint. Resolve it against this connection's live candidates.
     val target = selection?.let { selected ->
         targets?.singleOrNull { BotHandoff.sameSession(it, selected) }?.takeIf(BotHandoff::isReady)
@@ -90,6 +98,7 @@ internal fun BotHandoffSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             HandoffHeader(
+                title = stringResource(if (share != null) R.string.ai_handoff_title else R.string.bot_consult_title),
                 hostLabel = hostLabel,
                 enabled = !sending,
                 onBack = if (confirming) ({ selection = null }) else null,
@@ -101,7 +110,10 @@ internal fun BotHandoffSheet(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     selection?.let { HandoffTarget(it) }
-                    Text(stringResource(R.string.ai_handoff_uncertain), color = MaterialTheme.colorScheme.error)
+                    Text(
+                        stringResource(if (share != null) R.string.ai_handoff_uncertain else R.string.bot_consult_uncertain),
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
                 sending && target == null -> ExpressiveLoadingIndicator(Modifier.align(Alignment.CenterHorizontally))
                 loadingFailed -> {
@@ -109,18 +121,27 @@ internal fun BotHandoffSheet(
                     TextButton(onClick = onRetry, enabled = !sending) { Text(stringResource(R.string.home_retry)) }
                 }
                 targets == null -> ExpressiveLoadingIndicator(Modifier.align(Alignment.CenterHorizontally))
-                target == null -> HandoffTargets(targets, onSelect = { selection = it })
-                else -> key(target.id, target.sessionId, target.agentKind, target.cwd, sourceLabel, quote) {
-                    HandoffConfirmation(
+                target == null -> HandoffTargets(
+                    targets,
+                    hint = stringResource(if (share != null) R.string.ai_handoff_share_hint else R.string.bot_consult_hint),
+                    onSelect = { selection = it },
+                )
+                else -> key(target.id, target.sessionId, target.agentKind, target.cwd, action) {
+                    if (share != null) HandoffConfirmation(
                         target = target,
                         sourceLabel = sourceLabel,
-                        quote = quote,
+                        quote = share.message.text,
                         returning = preferred != null && BotHandoff.sameSession(target, preferred),
                         sending = sending,
                         onSend = { instruction ->
                             selection = target
-                            onSend(target, instruction)
+                            onSend(target, "", instruction)
                         },
+                    ) else ConsultConfirmation(
+                        target = target,
+                        ready = consultReady,
+                        sending = sending,
+                        onSend = { role, text -> onSend(target, role, text) },
                     )
                 }
             }
@@ -129,7 +150,13 @@ internal fun BotHandoffSheet(
 }
 
 @Composable
-private fun HandoffHeader(hostLabel: String, enabled: Boolean, onBack: (() -> Unit)?, onDismiss: () -> Unit) {
+private fun HandoffHeader(
+    title: String,
+    hostLabel: String,
+    enabled: Boolean,
+    onBack: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = ExpressiveTokens.TopBarHeight),
         verticalAlignment = Alignment.CenterVertically,
@@ -145,7 +172,7 @@ private fun HandoffHeader(hostLabel: String, enabled: Boolean, onBack: (() -> Un
             )
         }
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.ai_handoff_title), style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium)
             Text(
                 hostLabel,
                 style = MaterialTheme.typography.bodySmall,
@@ -165,13 +192,13 @@ private fun HandoffHeader(hostLabel: String, enabled: Boolean, onBack: (() -> Un
 }
 
 @Composable
-private fun HandoffTargets(targets: List<AiItemDto>, onSelect: (AiItemDto) -> Unit) {
+private fun HandoffTargets(targets: List<AiItemDto>, hint: String, onSelect: (AiItemDto) -> Unit) {
     Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
     ) {
         Text(
-            stringResource(if (targets.isEmpty()) R.string.ai_handoff_empty else R.string.ai_handoff_share_hint),
+            if (targets.isEmpty()) stringResource(R.string.ai_handoff_empty) else hint,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 10.dp),
@@ -191,7 +218,7 @@ private fun HandoffTargets(targets: List<AiItemDto>, onSelect: (AiItemDto) -> Un
 }
 
 @Composable
-private fun HandoffTarget(item: AiItemDto, modifier: Modifier = Modifier, ready: Boolean? = null) {
+internal fun HandoffTarget(item: AiItemDto, modifier: Modifier = Modifier, ready: Boolean? = null) {
     val brand = resolveAgentBrand(item.agentKind)
     val shortId = SessionIdFormatter.shorten(item.sessionId)
     val cs = MaterialTheme.colorScheme
@@ -211,7 +238,8 @@ private fun HandoffTarget(item: AiItemDto, modifier: Modifier = Modifier, ready:
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                listOf(brand.displayName, shortId).filter { it.isNotBlank() }.joinToString(" · "),
+                listOfNotNull(brand.displayName, shortId.takeIf { it.isNotBlank() },
+                    if (item.sleeping) stringResource(R.string.bot_sleeping) else null).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant,
             )

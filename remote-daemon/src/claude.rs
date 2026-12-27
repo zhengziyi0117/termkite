@@ -440,7 +440,12 @@ impl Inner {
                     }
                 }
                 s.turn = Turn::default();
-                self.sink.emit(if ok || interrupted {
+                self.sink.emit(if interrupted {
+                    Event::Interrupted
+                } else if ok {
+                    if let Some(text) = ev["result"].as_str() {
+                        self.sink.emit(Event::FinalAnswer(text.into()));
+                    }
                     Event::Finished
                 } else {
                     Event::Failed

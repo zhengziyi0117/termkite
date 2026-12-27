@@ -1,12 +1,13 @@
 package io.github.zhengziyi0117.termkite.data
 
 import io.github.zhengziyi0117.termkite.nativecore.AiChatSnapshotDto
+import io.github.zhengziyi0117.termkite.nativecore.AiConsultRequest
 import io.github.zhengziyi0117.termkite.nativecore.AiHandoffRequest
 import io.github.zhengziyi0117.termkite.nativecore.AiItemDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatMessageDto
 import java.util.UUID
 
-/** One user-selected reply, tied to the native session that produced it. */
+/** Binds handoffs and consultations to the selected native sessions on one host. */
 internal object BotHandoff {
     fun canQuote(message: ChatMessageDto): Boolean =
         message.role == "assistant" && message.id.isNotBlank() && message.text.isNotBlank() && !message.textTruncated
@@ -23,19 +24,23 @@ internal object BotHandoff {
             snapshot.context.cwd != item.cwd || snapshot.status == "starting" || snapshot.status == "exited"
         ) return null
         // The dashboard can still show the pre-reset session while the chat is open.
-        return item.copy(sessionId = snapshot.context.sessionId).takeIf(::identified)
+        return item.copy(
+            sessionId = snapshot.context.sessionId,
+            status = snapshot.status,
+            sleeping = snapshot.sleeping,
+        ).takeIf(::identified)
     }
 
     fun isReady(item: AiItemDto): Boolean = identified(item) && item.runningActivities == 0 &&
         (item.status == "idle" || item.status == "done")
 
+    private fun distinctSessions(a: AiItemDto, b: AiItemDto): Boolean =
+        a.id != b.id && (a.agentKind != b.agentKind || a.sessionId != b.sessionId)
+
     fun targets(items: List<AiItemDto>, from: AiItemDto): List<AiItemDto>? {
         val current = items.singleOrNull { it.id == from.id } ?: return null
         if (!sameSession(current, from)) return null
-        return items.filter {
-            it.isAgent && it.id != from.id &&
-                (it.agentKind != from.agentKind || it.sessionId != from.sessionId)
-        }.sortedByDescending(::isReady)
+        return items.filter { it.isAgent && distinctSessions(from, it) }.sortedByDescending(::isReady)
     }
 
     fun prompt(sourceLabel: String, instruction: String, quote: String): String {
@@ -45,6 +50,23 @@ internal object BotHandoff {
 
     fun fits(text: String): Boolean = text.encodeToByteArray().size <= 16_384
 
+    fun validConsultRole(role: String): Boolean =
+        role.encodeToByteArray().size <= 256 && role.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }
+
+    fun validConsultText(text: String): Boolean =
+        text.isNotBlank() && fits(text) && !text.trimStart().startsWith('/')
+
+    fun consult(from: AiItemDto, to: AiItemDto, role: String, text: String): AiConsultRequest? {
+        if (from.agentKind != AgentHarness.CODEX.id || !isReady(from) || !isReady(to) ||
+            !distinctSessions(from, to) || !validConsultRole(role) || !validConsultText(text)
+        ) return null
+        return AiConsultRequest(
+            targetId = from.id, targetSessionId = from.sessionId, targetAgent = from.agentKind, targetCwd = from.cwd,
+            peerId = to.id, peerSessionId = to.sessionId, peerAgent = to.agentKind, peerCwd = to.cwd,
+            role = role, text = text, clientMsgId = "consult-${UUID.randomUUID()}",
+        )
+    }
+
     fun request(
         from: AiItemDto,
         to: AiItemDto,
@@ -53,7 +75,7 @@ internal object BotHandoff {
         instruction: String,
     ): AiHandoffRequest? {
         if (!identified(from) || !isReady(to) || !canQuote(message) || instruction.isBlank() ||
-            from.id == to.id || (from.agentKind == to.agentKind && from.sessionId == to.sessionId)
+            !distinctSessions(from, to)
         ) return null
         val text = prompt(sourceLabel, instruction, message.text)
         if (!fits(text)) return null

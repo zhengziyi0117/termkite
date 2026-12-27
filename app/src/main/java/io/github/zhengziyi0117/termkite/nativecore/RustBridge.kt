@@ -65,6 +65,21 @@ data class AiHandoffRequest(
 )
 
 @Serializable
+data class AiConsultRequest(
+    @SerialName("target_id") val targetId: String,
+    @SerialName("target_session_id") val targetSessionId: String,
+    @SerialName("target_agent") val targetAgent: String,
+    @SerialName("target_cwd") val targetCwd: String,
+    @SerialName("peer_id") val peerId: String,
+    @SerialName("peer_session_id") val peerSessionId: String,
+    @SerialName("peer_agent") val peerAgent: String,
+    @SerialName("peer_cwd") val peerCwd: String,
+    @SerialName("role") val role: String,
+    @SerialName("text") val text: String,
+    @SerialName("client_msg_id") val clientMsgId: String,
+)
+
+@Serializable
 data class AiProbeDto(
     @SerialName("host_platform") val hostPlatform: String = "",
     @SerialName("installed_harnesses") val installedHarnesses: List<String> = emptyList(),
@@ -93,6 +108,7 @@ data class AiItemDto(
     val progress: Int? = null,
     @SerialName("exit_code") val exitCode: Int? = null,
     @SerialName("created_ms") val createdMs: Long = 0L,
+    val sleeping: Boolean = false,
 )
 
 @Serializable
@@ -343,6 +359,13 @@ data class ReloadSessionResultDto(
 )
 
 @Serializable
+data class AiConsultDto(
+    val id: String,
+    @SerialName("peer_id") val peerId: String,
+    val status: String,
+)
+
+@Serializable
 data class AiChatSnapshotDto(
     @SerialName("target_id") val targetId: String = "",
     @SerialName("cache_revision") val cacheRevision: Long = 0L,
@@ -359,6 +382,9 @@ data class AiChatSnapshotDto(
     val activities: List<BackgroundActivityDto> = emptyList(),
     @SerialName("queued_prompts") val queuedPrompts: List<QueuedPromptDto> = emptyList(),
     @SerialName("omitted_messages") val omittedMessages: ULong = 0uL,
+    val sleeping: Boolean = false,
+    @SerialName("can_consult") val canConsult: Boolean = false,
+    val consult: AiConsultDto? = null,
 )
 
 @Serializable
@@ -491,6 +517,9 @@ object RustBridge {
 
     @JvmStatic
     private external fun nativeAiSendHandoff(sessionId: Long, request: String): String
+
+    @JvmStatic
+    private external fun nativeAiSendConsult(sessionId: Long, request: String): String
 
     @JvmStatic
     private external fun nativeAiCancelTurn(sessionId: Long, targetId: String): String
@@ -643,6 +672,10 @@ object RustBridge {
     fun aiSendHandoff(sessionId: Long, request: AiHandoffRequest): Result<Unit> =
         decodeResult<Boolean>(nativeAiSendHandoff(sessionId, json.encodeToString(request)), "Failed to send handoff")
             .mapCatching { check(it) { "Handoff was not confirmed" } }
+
+    fun aiSendConsult(sessionId: Long, request: AiConsultRequest): Result<Unit> =
+        decodeResult<Boolean>(nativeAiSendConsult(sessionId, json.encodeToString(request)), "Failed to send consultation")
+            .mapCatching { check(it) { "Consultation was not confirmed" } }
 
     fun aiCancelTurn(sessionId: Long, targetId: String): Result<Unit> =
         decodeResult<Boolean>(nativeAiCancelTurn(sessionId, targetId), "Failed to cancel turn").map { }

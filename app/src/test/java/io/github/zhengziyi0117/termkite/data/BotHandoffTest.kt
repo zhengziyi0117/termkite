@@ -54,6 +54,51 @@ class BotHandoffTest {
             "target_cwd","target_session_id","message_id","client_msg_id","quote","text"), Json.parseToJsonElement(json).jsonObject.keys)
     }
 
+    @Test fun consultationBelongsToCodexAndPreservesTheUnmodifiedInstruction() {
+        val text = " 字\r\n🪁  "
+        val request = requireNotNull(BotHandoff.consult(a, b.copy(sleeping = true), "", text))
+        val wire = Json.parseToJsonElement(Json.encodeToString(request)).jsonObject
+        val expected = Json.parseToJsonElement(
+            """{
+                "target_id":"a", "target_session_id":"s1", "target_agent":"codex", "target_cwd":"/one",
+                "peer_id":"b", "peer_session_id":"s2", "peer_agent":"agy", "peer_cwd":"/two",
+                "role":"", "text":" 字\r\n🪁  "
+            }"""
+        ).jsonObject
+        assertEquals(expected, wire - "client_msg_id")
+        assertTrue("client_msg_id" in wire && request.clientMsgId.isNotBlank())
+        assertNotEquals(request.clientMsgId, BotHandoff.consult(a, b, "", text)?.clientMsgId)
+        val snapshot = AiChatSnapshotDto(targetId = a.id, agentKind = a.agentKind, status = "done", sleeping = true,
+            context = ChatContextInfoDto(sessionId = a.sessionId, cwd = a.cwd))
+        val source = requireNotNull(BotHandoff.source(a.copy(status = "working"), snapshot))
+        assertTrue(source.sleeping)
+        assertNotNull(BotHandoff.consult(source, b, "review", text))
+        assertNotNull(BotHandoff.consult(a, b.copy(agentKind = "codex"), "review", text))
+    }
+
+    @Test fun consultationRequiresSeparateIdentifiedIdleSessionsAndCodexInitiator() {
+        for (bad in listOf(a.copy(status = "waiting"), a.copy(agentKind = "agy"), a.copy(sessionId = ""),
+            a.copy(runningActivities = 1), a.copy(status = "working"))) {
+            assertNull(BotHandoff.consult(bad, b, "", "x"))
+        }
+        for (bad in listOf(a, a.copy(id = "alias"), b.copy(status = "working"), b.copy(isAgent = false),
+            b.copy(runningActivities = 1), b.copy(cwd = ""), b.copy(sessionId = ""))) {
+            assertNull(BotHandoff.consult(a, bad, "", "x"))
+        }
+    }
+
+    @Test fun consultationValidatesUtf8LengthsSingleLineRoleAndSlashCommands() {
+        val maxRole = "界".repeat(85) + "a"
+        val maxText = "界".repeat(5_461) + "a"
+        assertNotNull(BotHandoff.consult(a, b, maxRole, maxText))
+        for (role in listOf(maxRole + "b", "a\nb", "a\rb", "\t", "a\u2028b", "a\u2029b")) {
+            assertNull(BotHandoff.consult(a, b, role, "x"))
+        }
+        for (text in listOf(maxText + "b", "  ", "/reset", "\n  /new")) {
+            assertNull(BotHandoff.consult(a, b, "", text))
+        }
+    }
+
     @Test fun invalidOrOversizeRepliesCannotBeSilentlyTrimmed() {
         for (bad in listOf(reply.copy(id = ""), reply.copy(role = "user"), reply.copy(textTruncated = true),
             reply.copy(text = " "), reply.copy(text = "界".repeat(5_462)))) {

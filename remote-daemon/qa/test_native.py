@@ -252,6 +252,46 @@ class RustQA(unittest.TestCase):
         self.assertNotIn("session/new", methods)
         self.assertFalse(any(r[0] == "agy" for r in rows))
 
+    def test_one_turn_consult_returns_only_to_authorized_codex(self):
+        other = self.base / "peer project"
+        other.mkdir()
+        codex = self.create("codex")
+        agy = self.rpc("create_session", harness="agy", cwd=str(other))["id"]
+        self.assertTrue(self.rpc("get_snapshot", target_id=codex)["can_consult"])
+        self.prompt(codex, "consult fixture", "ordinary")
+        self.until(codex, lambda s: s["status"] == "done")
+        self.assertIn(["codex", "grant", False, False], self.rows())
+        self.assertFalse(any(r[:2] == ["agy", "prompt"] for r in self.rows()))
+        params = dict(
+            target_id=codex, target_session_id="thread-fixture", target_agent="codex",
+            target_cwd=str(self.cwd.resolve()), peer_id=agy, peer_session_id="session-fixture",
+            peer_agent="agy", peer_cwd=str(other.resolve()), role="fixture-role",
+            client_msg_id="test-grant", text="consult fixture",
+        )
+        self.assertIn("error", self.request("send_consult", **dict(params, peer_cwd="/different")))
+        self.assertTrue(self.rpc("send_consult", **params)["accepted"])
+        waiting = self.until(codex, lambda s: s["consult"]["status"] == "approval")
+        self.assertIsNone(waiting["pending_approval"])
+        self.assertEqual(waiting["consult"]["peer_id"], agy)
+        self.assertTrue(self.rpc("send_consult", **params)["deduplicated"])
+        peer = self.rpc("get_snapshot", target_id=agy)
+        self.assertIn(waiting["consult"]["id"], peer["messages"][0]["text"])
+        key = peer["pending_approval"]["request_id"]
+        self.assertTrue(self.approve(agy, key, "allow")["result"]["delivered"])
+        done = self.until(codex, lambda s: s["status"] == "done")
+        self.assertEqual(done["consult"]["status"], "completed")
+        self.assertEqual(done["consult"]["id"], waiting["consult"]["id"])
+        self.assertIn("choice:once", done["messages"][-1]["text"])
+        rows = self.rows()
+        self.assertIn(["codex", "grant", True, True], rows)
+        self.assertEqual([r for r in rows if r[:2] == ["codex", "tool"] and r[3]],
+                         [["codex", "tool", 71, True]])
+        self.assertEqual(len([r for r in rows if r[:2] == ["agy", "prompt"]]), 1)
+        self.prompt(codex, "consult fixture", "next")
+        after = self.until(codex, lambda s: s["status"] == "done")
+        self.assertIsNone(after["consult"])
+        self.assertEqual(len([r for r in self.rows() if r[:2] == ["agy", "prompt"]]), 1)
+
     def test_cross_project_handoff_and_target_approval(self):
         other = self.base / "other project"
         other.mkdir()

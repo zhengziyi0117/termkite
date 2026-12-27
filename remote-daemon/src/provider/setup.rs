@@ -257,6 +257,12 @@ pub fn reload(
             .ok_or("invalid ACP session ID")?
             .to_owned(),
     };
+    // A strict resume must not apply options to an unexpected session or directory.
+    if !allow_fresh_fallback
+        && (sid != session_id || meta.get("cwd").is_some_and(|v| v.as_str() != cwd.to_str()))
+    {
+        return Err("ACP resume identity mismatch".into());
+    }
     {
         let mut st = acp.0.state.lock().unwrap();
         if st.closed {
@@ -419,6 +425,9 @@ pub(super) fn replay(st: &mut State, sink: &Sink, generation: u64, u: &Value) {
         return;
     }
     if u["sessionUpdate"].as_str() == Some("session_info_update") {
+        if let Some(update) = session_summary_update(u) {
+            sink.emit_gen(generation, update);
+        }
         if let Some(t) = text_value(&u["title"], 512) {
             st.replayed_title = Some(t.to_owned());
         }

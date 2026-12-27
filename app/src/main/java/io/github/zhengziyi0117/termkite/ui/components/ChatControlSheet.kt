@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.AnnotatedString
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.SessionIdFormatter
+import io.github.zhengziyi0117.termkite.nativecore.AiConsultDto
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,6 +62,8 @@ fun ChatControlSheet(
     agentName: String,
     sessionTitle: String,
     sessionSummary: String = "",
+    sleeping: Boolean = false,
+    consult: AiConsultDto? = null,
     hostLabel: String,
     hostAddress: String,
     connected: Boolean,
@@ -147,13 +150,32 @@ fun ChatControlSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                     val cleanSummary = sessionSummary.trim()
+                    if (sleeping) {
+                        Text(
+                            localized.getString(R.string.bot_sleeping),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.primary,
+                        )
+                    }
                     if (cleanSummary.isNotEmpty() && cleanSummary != displayTitle) {
                         Text(
                             text = cleanSummary,
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
-                            maxLines = 2,
+                            maxLines = if (sleeping) Int.MAX_VALUE else 2,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (consult != null) {
+                        Text(
+                            text = localized.getString(consultStatusLabel(consult.status)),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.primary,
+                        )
+                        Text(
+                            text = localized.getString(R.string.bot_consult_ids, consult.peerId, consult.id),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
                         )
                     }
                     if (cwd.isNotBlank()) {
