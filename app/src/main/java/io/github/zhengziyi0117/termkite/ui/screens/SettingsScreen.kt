@@ -1,16 +1,13 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,74 +15,79 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.BrightnessAuto
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.FormatSize
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.ScreenLockPortrait
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.AppThemeMode
 import io.github.zhengziyi0117.termkite.data.AppUpdateStatus
-import io.github.zhengziyi0117.termkite.data.CursorStyle
-import io.github.zhengziyi0117.termkite.ui.components.loadTerminalTypeface
-import io.github.zhengziyi0117.termkite.service.SshForegroundService
+import io.github.zhengziyi0117.termkite.data.installedBuildLabel
+import io.github.zhengziyi0117.termkite.ui.components.AgentBrandGlyph
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSectionHeader
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSegmentedGroup
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
+import io.github.zhengziyi0117.termkite.ui.components.ListLeadingIcon
 import io.github.zhengziyi0117.termkite.ui.components.SegmentedOption
-import io.github.zhengziyi0117.termkite.ui.components.TerminalShortcutEditorSheet
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
-import io.github.zhengziyi0117.termkite.ui.theme.TerminalTheme
+import io.github.zhengziyi0117.termkite.ui.components.resolveAgentBrand
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
-import java.util.Locale
+
+internal enum class SettingsPage(@StringRes val title: Int, val icon: ImageVector) {
+    APPEARANCE(R.string.home_appearance, Icons.Outlined.Palette),
+    AI(R.string.home_ai_chats, Icons.Outlined.AutoAwesome),
+    TERMINAL(R.string.home_terminal, Icons.Outlined.Terminal),
+    SYSTEM(R.string.home_system_live_notifications, Icons.Outlined.Notifications),
+    UPDATES(R.string.home_app_updates, Icons.Outlined.SystemUpdate),
+}
+
+internal val settingsGroups = listOf(
+    listOf(SettingsPage.APPEARANCE, SettingsPage.AI, SettingsPage.TERMINAL),
+    listOf(SettingsPage.SYSTEM, SettingsPage.UPDATES),
+)
 
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
+    page: SettingsPage?,
+    onNavigate: (SettingsPage?) -> Unit,
     preferences: AppPreferences,
     updateStatus: AppUpdateStatus,
     onUpdatePreferences: ((AppPreferences) -> AppPreferences) -> Unit,
@@ -96,394 +98,210 @@ fun SettingsScreen(
     onCancelUpdateDownload: () -> Unit,
     onInstallUpdate: (String) -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    val hasDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    var fontImporting by remember { mutableStateOf(false) }
-    var fontImportResult by remember { mutableStateOf<Result<String>?>(null) }
-    var showShortcutEditor by remember { mutableStateOf(false) }
-
-    val fontPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            fontImporting = true
-            fontImportResult = null
-            onImportCustomFont(uri) { result ->
-                fontImporting = false
-                fontImportResult = result
-            }
-        }
-    }
-
-    val selectedTerminalTheme = remember(preferences.terminalThemeId) {
-        TerminalThemes.byId(preferences.terminalThemeId)
-    }
-
-    val previewFontFamily = remember(preferences.terminalFontFamily, preferences.customFontPath) {
-        FontFamily(loadTerminalTypeface(context, preferences.terminalFontFamily, preferences.customFontPath))
-    }
-
+    val overviewState = rememberLazyListState()
+    BackHandler(enabled = page != null) { onNavigate(null) }
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(cs.background),
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ExpressiveTopBar(title = stringResource(R.string.home_settings))
-
-        LazyColumn(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = 720.dp)
-                .fillMaxSize(),
-            contentPadding = PaddingValues(
-                horizontal = ExpressiveTokens.ScreenPadding,
-                vertical = 4.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
-        ) {
-            // 1. Appearance (compact M3E grouped section)
-            item(key = "sec_appearance") {
-                ExpressiveSectionHeader(stringResource(R.string.home_appearance))
-            }
-            item(key = "theme_mode") {
-                ExpressiveGroupedRow(shape = groupedItemShape(0, if (hasDynamicColor) 3 else 2)) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        ExpressiveSegmentedGroup(
-                            options = listOf(
-                                SegmentedOption(AppThemeMode.SYSTEM, stringResource(R.string.home_auto), Icons.Rounded.BrightnessAuto),
-                                SegmentedOption(AppThemeMode.DARK, stringResource(R.string.home_dark), Icons.Rounded.DarkMode),
-                                SegmentedOption(AppThemeMode.LIGHT, stringResource(R.string.home_light), Icons.Rounded.LightMode),
-                            ),
-                            selected = preferences.themeMode,
-                            onSelect = { mode -> onUpdatePreferences { it.copy(themeMode = mode) } },
-                        )
-                    }
-                }
-            }
-            if (hasDynamicColor) {
-                item(key = "dynamic_color") {
-                    CompactSwitchRow(
-                        icon = Icons.Rounded.Palette,
-                        title = stringResource(R.string.home_dynamic_color),
-                        checked = preferences.dynamicColor,
-                        shape = groupedItemShape(1, 3),
-                        onCheckedChange = { enabled ->
-                            onUpdatePreferences { it.copy(dynamicColor = enabled) }
-                        },
+        ExpressiveTopBar(
+            title = stringResource(page?.title ?: R.string.home_settings),
+            leading = if (page == null) null else {
+                {
+                    ExpressiveIconButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.ai_back),
+                        size = 48.dp,
+                        iconSize = 24.dp,
+                        onClick = { onNavigate(null) },
                     )
                 }
-            }
-
-            item(key = "app_language") {
-                AppLanguageSetting(shape = groupedItemShape(if (hasDynamicColor) 2 else 1, if (hasDynamicColor) 3 else 2))
-            }
-
-            // 2. AI Defaults (compact segmented controls)
-            item(key = "sec_ai") {
-                Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-                ExpressiveSectionHeader(stringResource(R.string.home_ai_chats))
-            }
-            item(key = "ai_agent_mode") {
-                ExpressiveGroupedRow(shape = groupedItemShape(0, 1)) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        ExpressiveSegmentedGroup(
-                            options = listOf(
-                                SegmentedOption("agy", "Agy", drawableRes = R.drawable.ic_agent_agy_color, preserveDrawableColor = true),
-                                SegmentedOption("claude", "Claude", drawableRes = R.drawable.ic_agent_claude),
-                                SegmentedOption("codex", "Codex", drawableRes = R.drawable.ic_agent_codex),
-                                SegmentedOption("cursor", "Cursor", drawableRes = R.drawable.ic_agent_cursor),
-                            ),
-                            selected = preferences.defaultAiAgent,
-                            onSelect = { id -> onUpdatePreferences { it.copy(defaultAiAgent = id) } },
-                        )
-                        Text(
-                            text = stringResource(R.string.daemon_settings_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            // 3. Terminal (compact live preview + palette + typography in one clean group)
-            item(key = "sec_terminal") {
-                Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-                ExpressiveSectionHeader(stringResource(R.string.home_terminal))
-            }
-            item(key = "term_preview_and_palette") {
-                ExpressiveGroupedRow(shape = groupedItemShape(0, 4)) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        // Compare cursor, CJK width, ambiguous glyphs and TUI alignment in the selected face.
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(selectedTerminalTheme.background))
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            val promptText = buildAnnotatedString {
-                                withStyle(SpanStyle(color = Color(selectedTerminalTheme.ansi[2]), fontWeight = FontWeight.Bold)) {
-                                    append("dev@kite")
-                                }
-                                withStyle(SpanStyle(color = Color(selectedTerminalTheme.foreground))) {
-                                    append(":")
-                                }
-                                withStyle(SpanStyle(color = Color(selectedTerminalTheme.ansi[4]), fontWeight = FontWeight.Bold)) {
-                                    append("~/app")
-                                }
-                                withStyle(SpanStyle(color = Color(selectedTerminalTheme.foreground))) {
-                                    append("$ ")
-                                }
-                                withStyle(SpanStyle(color = Color(selectedTerminalTheme.cursor))) {
-                                    append(
-                                        when (preferences.cursorStyle) {
-                                            CursorStyle.BAR -> "│"
-                                            CursorStyle.BLOCK -> "█"
-                                            CursorStyle.UNDERLINE -> "_"
-                                        },
-                                    )
-                                }
-                                withStyle(SpanStyle(color = Color(selectedTerminalTheme.foreground))) {
-                                    append("\n│中文│ 0O Il1\n│ABCD│ 012345")
-                                }
-                            }
-                            Text(
-                                text = promptText,
-                                fontFamily = previewFontFamily,
-                                fontSize = preferences.terminalFontSizeSp.sp,
-                                softWrap = false,
-                            )
-                        }
-
-                        // Compact color swatch strip
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(TerminalThemes.all, key = { it.id }) { theme ->
-                                CompactThemeChip(
-                                    theme = theme,
-                                    selected = preferences.terminalThemeId == theme.id,
-                                    onClick = { onUpdatePreferences { it.copy(terminalThemeId = theme.id) } },
+            },
+        )
+        Crossfade(
+            targetState = page,
+            modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
+            animationSpec = tween(160),
+            label = "settings_page",
+        ) { current ->
+            when (current) {
+                null -> SettingsList(overviewState) {
+                    settingsGroups.forEachIndexed { groupIndex, group ->
+                        if (groupIndex > 0) item { Spacer(Modifier.height(ExpressiveTokens.SectionSpacing)) }
+                        group.forEachIndexed { index, destination ->
+                            item(key = destination.name) {
+                                SettingsLinkRow(
+                                    icon = destination.icon,
+                                    title = stringResource(destination.title),
+                                    subtitle = settingsSummary(destination, preferences, updateStatus),
+                                    shape = groupedItemShape(index, group.size),
+                                    onClick = { onNavigate(destination) },
                                 )
                             }
                         }
                     }
                 }
-            }
-            item(key = "term_font_cursor") {
-                ExpressiveGroupedRow(shape = groupedItemShape(1, 4)) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        TerminalFontSetting(
-                            prefs = preferences,
-                            importing = fontImporting,
-                            importResult = fontImportResult,
-                            onSelect = { family ->
-                                fontImportResult = null
-                                onUpdatePreferences { it.copy(terminalFontFamily = family) }
-                            },
-                            // Some document providers mark valid fonts as application/octet-stream.
-                            onImport = { fontPicker.launch(arrayOf("*/*")) },
-                        )
-                        // Cursor style
-                        ExpressiveSegmentedGroup(
-                            options = listOf(
-                                SegmentedOption(CursorStyle.BAR, stringResource(R.string.home_cursor_bar)),
-                                SegmentedOption(CursorStyle.BLOCK, stringResource(R.string.home_cursor_block)),
-                                SegmentedOption(CursorStyle.UNDERLINE, stringResource(R.string.home_cursor_underline)),
-                            ),
-                            selected = preferences.cursorStyle,
-                            onSelect = { style -> onUpdatePreferences { it.copy(cursorStyle = style) } },
-                            height = 34.dp,
-                        )
-                    }
-                }
-            }
-            item(key = "term_sliders") {
-                ExpressiveGroupedRow(shape = groupedItemShape(2, 4)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.FormatSize, contentDescription = stringResource(R.string.home_font_size), tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        Slider(
-                            value = preferences.terminalFontSizeSp,
-                            onValueChange = { v -> onUpdatePreferences { it.copy(terminalFontSizeSp = v) } },
-                            valueRange = 8.5f..24f,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = String.format(Locale.US, "%.0f", preferences.terminalFontSizeSp),
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = cs.primary,
-                            modifier = Modifier.width(30.dp),
-                        )
-                    }
-                }
-            }
-            item(key = "term_shortcuts") {
-                ExpressiveGroupedRow(
-                    shape = groupedItemShape(3, 4),
-                    onClick = { showShortcutEditor = true },
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.home_terminal_shortcuts),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = cs.onSurface,
-                            )
-                            Text(
-                                text = pluralStringResource(
-                                    R.plurals.home_shortcut_key_count,
-                                    preferences.terminalPrimaryKeys.size,
-                                    preferences.terminalPrimaryKeys.size,
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
-                            )
+                SettingsPage.APPEARANCE -> SettingsList { appearanceItems(preferences, onUpdatePreferences) }
+                SettingsPage.AI -> SettingsList {
+                    item {
+                        DefaultAgentSetting(preferences.defaultAiAgent) { agent ->
+                            onUpdatePreferences { it.copy(defaultAiAgent = agent) }
                         }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
                     }
                 }
-            }
-
-            // 4. System & Background Keep-Alive
-            item(key = "sec_system") {
-                Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-                ExpressiveSectionHeader(stringResource(R.string.home_system_live_notifications))
-            }
-            item(key = "keep_screen_on") {
-                CompactSwitchRow(
-                    icon = Icons.Rounded.ScreenLockPortrait,
-                    title = stringResource(R.string.home_keep_screen_on),
-                    checked = preferences.keepScreenOn,
-                    shape = groupedItemShape(0, 2),
-                    onCheckedChange = { enabled ->
-                        onUpdatePreferences { it.copy(keepScreenOn = enabled) }
-                    },
-                )
-            }
-            item(key = "live_notify") {
-                val diag = remember(context) { SshForegroundService.inspectCapabilities(context) }
-                ExpressiveGroupedRow(
-                    shape = groupedItemShape(1, 2),
-                    onClick = {
-                        onUpdatePreferences { it.copy(liveNotificationEnabled = !it.liveNotificationEnabled) }
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.home_live_notifications),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = cs.onSurface,
-                            )
-                            Text(
-                                text = diag.summaryLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
-                            )
-                        }
-                        ExpressiveIconButton(
-                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = stringResource(R.string.home_open_notification_settings),
-                            containerColor = cs.surfaceContainerHigh,
-                            contentColor = cs.primary,
-                            size = 34.dp,
-                            iconSize = 17.dp,
-                            onClick = {
-                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                }
-                                runCatching { context.startActivity(intent) }
-                            },
-                        )
-                        Switch(
-                            checked = preferences.liveNotificationEnabled,
-                            onCheckedChange = { enabled ->
-                                onUpdatePreferences { it.copy(liveNotificationEnabled = enabled) }
-                            },
-                        )
-                    }
-                }
-            }
-
-            if (preferences.liveNotificationEnabled && android.os.Build.VERSION.SDK_INT>=31) {
-                item {
-                    androidx.compose.material3.ListItem(
-                        headlineContent = { Text(stringResource(R.string.tk_quick_title)) },
-                        supportingContent = { Text(stringResource(R.string.tk_quick_summary)) },
-                        trailingContent = {
-                            Switch(checked=preferences.quickNotificationApproval,onCheckedChange={ enabled ->
-                                onUpdatePreferences { it.copy(quickNotificationApproval=enabled) }
-                            })
-                        },
+                SettingsPage.TERMINAL -> TerminalSettings(preferences, onUpdatePreferences, onImportCustomFont)
+                SettingsPage.SYSTEM -> SettingsList { notificationSettingsItems(preferences, onUpdatePreferences) }
+                SettingsPage.UPDATES -> SettingsList {
+                    updateSettingsItems(
+                        preferences, updateStatus, onPreviewUpdates,
+                        { enabled -> onUpdatePreferences { it.copy(autoCheckUpdates = enabled) } },
+                        onCheckUpdates, onOpenUpdateSheet, onCancelUpdateDownload, onInstallUpdate,
                     )
                 }
             }
+        }
+    }
+}
 
-            updateSettingsItems(
-                preferences, updateStatus, onPreviewUpdates,
-                { enabled -> onUpdatePreferences { it.copy(autoCheckUpdates = enabled) } },
-                onCheckUpdates, onOpenUpdateSheet, onCancelUpdateDownload, onInstallUpdate,
-            )
+@Composable
+internal fun SettingsList(
+    state: LazyListState = rememberLazyListState(),
+    content: LazyListScope.() -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = state,
+        contentPadding = PaddingValues(
+            start = ExpressiveTokens.ScreenPadding, end = ExpressiveTokens.ScreenPadding,
+            top = 4.dp, bottom = 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
+        content = content,
+    )
+}
 
-            item { Spacer(Modifier.height(16.dp)) }
+@Composable
+private fun settingsSummary(page: SettingsPage, prefs: AppPreferences, status: AppUpdateStatus): String =
+    when (page) {
+        SettingsPage.APPEARANCE -> {
+            val mode = when (prefs.themeMode) {
+                AppThemeMode.SYSTEM -> R.string.home_auto
+                AppThemeMode.DARK -> R.string.home_dark
+                AppThemeMode.LIGHT -> R.string.home_light
+            }
+            stringResource(R.string.home_appearance_summary, stringResource(mode), appLanguageLabel())
+        }
+        SettingsPage.AI -> stringResource(R.string.home_default_agent_summary, resolveAgentBrand(prefs.defaultAiAgent).displayName)
+        SettingsPage.TERMINAL -> stringResource(
+            R.string.home_terminal_summary,
+            TerminalThemes.byId(prefs.terminalThemeId).name, terminalSizeLabel(prefs.terminalFontSizeSp),
+        )
+        SettingsPage.SYSTEM -> stringResource(
+            if (prefs.liveNotificationEnabled) R.string.home_live_enabled else R.string.home_live_disabled,
+        )
+        SettingsPage.UPDATES -> when (status) {
+            AppUpdateStatus.Idle, is AppUpdateStatus.UpToDate -> installedBuildLabel()
+            else -> updateStatusText(status)
         }
     }
 
-    if (showShortcutEditor) {
-        TerminalShortcutEditorSheet(
-            keys = preferences.terminalPrimaryKeys,
-            onSaveKeys = { next ->
-                onUpdatePreferences {
-                    it.copy(terminalPrimaryKeys = next)
+@Composable
+internal fun SettingsLinkRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    shape: Shape,
+    external: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    ExpressiveGroupedRow(shape = shape, onClick = onClick) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            ListLeadingIcon(icon)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = if (external) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                if (external) Icons.AutoMirrored.Rounded.OpenInNew else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun LazyListScope.appearanceItems(
+    preferences: AppPreferences,
+    onUpdatePreferences: ((AppPreferences) -> AppPreferences) -> Unit,
+) {
+    val dynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val count = if (dynamic) 3 else 2
+    item(key = "theme_mode") {
+        ExpressiveGroupedRow(shape = groupedItemShape(0, count)) {
+            ExpressiveSegmentedGroup(
+                options = listOf(
+                    SegmentedOption(AppThemeMode.SYSTEM, stringResource(R.string.home_auto), Icons.Outlined.BrightnessAuto),
+                    SegmentedOption(AppThemeMode.DARK, stringResource(R.string.home_dark), Icons.Outlined.DarkMode),
+                    SegmentedOption(AppThemeMode.LIGHT, stringResource(R.string.home_light), Icons.Outlined.LightMode),
+                ),
+                selected = preferences.themeMode,
+                onSelect = { mode -> onUpdatePreferences { it.copy(themeMode = mode) } },
+                modifier = Modifier.padding(12.dp),
+                height = 48.dp,
+            )
+        }
+    }
+    if (dynamic) {
+        item(key = "dynamic_color") {
+            CompactSwitchRow(
+                icon = Icons.Outlined.Wallpaper,
+                title = stringResource(R.string.home_dynamic_color),
+                checked = preferences.dynamicColor,
+                shape = groupedItemShape(1, count),
+                onCheckedChange = { enabled -> onUpdatePreferences { it.copy(dynamicColor = enabled) } },
+            )
+        }
+    }
+    item(key = "app_language") { AppLanguageSetting(shape = groupedItemShape(count - 1, count)) }
+}
+
+@Composable
+private fun DefaultAgentSetting(current: String, onSelect: (String) -> Unit) {
+    val agents = listOf("agy", "claude", "codex", "cursor")
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+        ExpressiveSectionHeader(stringResource(R.string.home_default_agent))
+        agents.forEachIndexed { index, agent ->
+            val selected = agent == current
+            ExpressiveGroupedRow(shape = groupedItemShape(index, agents.size)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(agent) })
+                        .heightIn(min = 56.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    AgentBrandGlyph(agent, size = 24.dp, modifier = Modifier.clearAndSetSemantics { })
+                    Text(resolveAgentBrand(agent).displayName, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    RadioButton(selected = selected, onClick = null)
                 }
-            },
-            onDismiss = { showShortcutEditor = false },
+            }
+        }
+        Text(
+            text = stringResource(R.string.daemon_settings_hint),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -499,87 +317,22 @@ internal fun CompactSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    ExpressiveGroupedRow(
-        shape = shape,
-        onClick = if (enabled) ({ onCheckedChange(!checked) }) else null,
-    ) {
+    ExpressiveGroupedRow(shape = shape) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth()
+                .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+                .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
+            ListLeadingIcon(icon)
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurface,
-                )
+                Text(title, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface)
                 if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant,
-                    )
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
-            Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
-        }
-    }
-}
-
-@Composable
-private fun CompactThemeChip(
-    theme: TerminalTheme,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val shape = CircleShape
-    Row(
-        modifier = Modifier
-            .clip(shape)
-            .background(Color(theme.background))
-            .then(
-                if (selected) Modifier.border(2.dp, cs.primary, shape)
-                else Modifier,
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            listOf(theme.ansi[1], theme.ansi[2], theme.ansi[4]).forEach { c ->
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(Color(c)),
-                )
-            }
-        }
-        Text(
-            text = theme.name,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(theme.foreground),
-            maxLines = 1,
-        )
-        if (selected) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                tint = Color(theme.cursor),
-                modifier = Modifier.size(13.dp),
-            )
+            Switch(checked = checked, onCheckedChange = null, enabled = enabled)
         }
     }
 }

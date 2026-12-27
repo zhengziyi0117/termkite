@@ -40,6 +40,7 @@ internal fun workspaceWindowLayout(widthDp: Int, heightDp: Int): WorkspaceWindow
 internal data class WorkspaceDestination(
     val label: String,
     val icon: ImageVector,
+    val selectedIcon: ImageVector,
     val selected: Boolean,
     val onClick: () -> Unit,
     val badgeCount: Int = 0,
@@ -61,9 +62,9 @@ internal fun AdaptiveWorkspaceScaffold(
                 containerColor = colors.surfaceContainerLow,
             ) {
                 val itemColors = NavigationRailItemDefaults.colors(
-                    selectedIconColor = colors.onSecondaryContainer,
+                    selectedIconColor = colors.onPrimaryContainer,
                     selectedTextColor = colors.onSurface,
-                    indicatorColor = colors.secondaryContainer,
+                    indicatorColor = colors.primaryContainer,
                     unselectedIconColor = colors.onSurfaceVariant,
                     unselectedTextColor = colors.onSurfaceVariant,
                 )
@@ -90,9 +91,9 @@ internal fun AdaptiveWorkspaceScaffold(
                         tonalElevation = 0.dp,
                     ) {
                         val itemColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = colors.onSecondaryContainer,
+                            selectedIconColor = colors.onPrimaryContainer,
                             selectedTextColor = colors.onSurface,
-                            indicatorColor = colors.secondaryContainer,
+                            indicatorColor = colors.primaryContainer,
                             unselectedIconColor = colors.onSurfaceVariant,
                             unselectedTextColor = colors.onSurfaceVariant,
                         )
@@ -124,7 +125,7 @@ private fun DestinationIcon(item: WorkspaceDestination) {
             }
         },
     ) {
-        Icon(item.icon, contentDescription = null)
+        Icon(if (item.selected) item.selectedIcon else item.icon, contentDescription = null)
     }
 }
 

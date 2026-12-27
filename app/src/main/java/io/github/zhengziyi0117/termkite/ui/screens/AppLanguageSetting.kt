@@ -11,13 +11,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -36,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.zhengziyi0117.termkite.R
+import io.github.zhengziyi0117.termkite.ui.components.ListLeadingIcon
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 
 private enum class AppLanguage(val tag: String, @StringRes val labelRes: Int) {
@@ -43,6 +42,14 @@ private enum class AppLanguage(val tag: String, @StringRes val labelRes: Int) {
     ENGLISH("en", R.string.shell_language_english),
     CHINESE("zh-CN", R.string.shell_language_chinese),
 }
+
+@Composable
+internal fun appLanguageLabel(): String =
+    if (LocalResources.current.configuration.locales[0]?.language == "zh") {
+        stringResource(R.string.shell_language_chinese)
+    } else {
+        stringResource(R.string.shell_language_english)
+    }
 
 @Composable
 internal fun AppLanguageSetting(shape: Shape) {
@@ -119,12 +126,7 @@ private fun LanguageSettingRow(shape: Shape, summary: String, onClick: (() -> Un
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Language,
-                contentDescription = null,
-                tint = colors.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
+            ListLeadingIcon(Icons.Outlined.Language)
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.shell_language), style = MaterialTheme.typography.bodyMedium)
                 Text(

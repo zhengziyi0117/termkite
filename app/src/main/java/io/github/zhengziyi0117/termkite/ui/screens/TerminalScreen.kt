@@ -29,27 +29,27 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.TextDecrease
 import androidx.compose.material.icons.rounded.TextIncrease
-import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -92,6 +92,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zhengziyi0117.termkite.R
+import io.github.zhengziyi0117.termkite.ui.components.ListLeadingIcon
+import io.github.zhengziyi0117.termkite.ui.components.remoteFileIcon
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.SessionManager
@@ -157,10 +159,10 @@ fun TerminalScreen(
             contentAlignment = Alignment.Center,
         ) {
             ExpressiveEmptyState(
-                icon = Icons.Rounded.Terminal,
+                icon = Icons.Outlined.Terminal,
                 title = stringResource(R.string.workspace_no_active_terminal),
                 actionLabel = stringResource(R.string.workspace_choose_host),
-                actionIcon = Icons.Rounded.Dns,
+                actionIcon = Icons.Outlined.Dns,
                 onAction = onOpenHosts,
             )
         }
@@ -372,10 +374,8 @@ fun TerminalScreen(
 
                 if (activeSession.ai.installed) {
                     ExpressiveIconButton(
-                        icon = Icons.Rounded.AutoAwesome,
+                        icon = Icons.Outlined.AutoAwesome,
                         contentDescription = stringResource(R.string.workspace_ai_chat),
-                        containerColor = cs.tertiaryContainer,
-                        contentColor = cs.onTertiaryContainer,
                         size = 36.dp,
                         iconSize = 18.dp,
                         onClick = onOpenAi,
@@ -385,8 +385,8 @@ fun TerminalScreen(
                 ExpressiveIconButton(
                     icon = Icons.Rounded.Add,
                     contentDescription = stringResource(R.string.workspace_new_terminal),
-                    containerColor = cs.surfaceContainerHigh,
-                    contentColor = cs.onSurfaceVariant,
+                    containerColor = cs.primaryContainer,
+                    contentColor = cs.onPrimaryContainer,
                     size = 36.dp,
                     iconSize = 18.dp,
                     onClick = onNewTabOnCurrentHost,
@@ -395,8 +395,6 @@ fun TerminalScreen(
                 ExpressiveIconButton(
                     icon = Icons.Rounded.MoreVert,
                     contentDescription = stringResource(R.string.workspace_terminal_tools),
-                    containerColor = cs.surfaceContainerHigh,
-                    contentColor = cs.onSurfaceVariant,
                     size = 36.dp,
                     iconSize = 18.dp,
                     onClick = {
@@ -655,7 +653,7 @@ fun TerminalScreen(
         }
         AlertDialog(
             onDismissRequest = { pendingMultiLinePaste = null },
-            icon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null) },
+            icon = { Icon(Icons.Outlined.ContentPaste, contentDescription = null) },
             title = { Text(stringResource(R.string.workspace_paste_multiline_question)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -702,7 +700,7 @@ fun TerminalScreen(
     closingSession?.let { target ->
         AlertDialog(
             onDismissRequest = { closingSession = null },
-            icon = { Icon(Icons.Rounded.Terminal, contentDescription = null, tint = cs.error) },
+            icon = { Icon(Icons.Outlined.Terminal, contentDescription = null, tint = cs.error) },
             title = { Text(stringResource(R.string.workspace_close_terminal_question)) },
             text = {
                 Text(
@@ -846,30 +844,30 @@ private fun TerminalToolsSheet(
 
     val resources = LocalResources.current
     val actions = buildList {
-        if (session.connected && onOpenForwards != null) add(QuickAction(Icons.Rounded.Dns, resources.getString(R.string.route_forwards), resources.getString(R.string.route_forwards_hint), onOpenForwards))
-        add(QuickAction(Icons.Rounded.Tune, resources.getString(R.string.workspace_customize_shortcut_bar), resources.getString(R.string.workspace_customize_shortcut_hint), onOpenShortcutEditor))
-        add(QuickAction(Icons.Rounded.SelectAll, resources.getString(R.string.workspace_selection_mode), resources.getString(R.string.workspace_selection_mode_hint), onToggleSelection))
+        if (session.connected && onOpenForwards != null) add(QuickAction(Icons.AutoMirrored.Outlined.AltRoute, resources.getString(R.string.route_forwards), resources.getString(R.string.route_forwards_hint), onOpenForwards))
+        add(QuickAction(Icons.Outlined.Tune, resources.getString(R.string.workspace_customize_shortcut_bar), resources.getString(R.string.workspace_customize_shortcut_hint), onOpenShortcutEditor))
+        add(QuickAction(Icons.Outlined.SelectAll, resources.getString(R.string.workspace_selection_mode), resources.getString(R.string.workspace_selection_mode_hint), onToggleSelection))
         add(
             QuickAction(
-                Icons.Rounded.Keyboard,
+                Icons.Outlined.Keyboard,
                 if (composeActive) resources.getString(R.string.workspace_disable_compose) else resources.getString(R.string.workspace_enable_compose),
                 if (composeActive) resources.getString(R.string.workspace_compose_on_hint) else resources.getString(R.string.workspace_compose_off_hint),
                 onToggleComposeMode,
             ),
         )
-        add(QuickAction(Icons.Rounded.ContentPaste, resources.getString(R.string.workspace_safe_paste), resources.getString(R.string.workspace_safe_paste_hint), onPaste))
-        add(QuickAction(Icons.Rounded.CleaningServices, resources.getString(R.string.workspace_clear_screen), resources.getString(R.string.workspace_clear_screen_hint), onClearScreen))
+        add(QuickAction(Icons.Outlined.ContentPaste, resources.getString(R.string.workspace_safe_paste), resources.getString(R.string.workspace_safe_paste_hint), onPaste))
+        add(QuickAction(Icons.Outlined.CleaningServices, resources.getString(R.string.workspace_clear_screen), resources.getString(R.string.workspace_clear_screen_hint), onClearScreen))
         if (!lastCommandOutput.isNullOrBlank()) {
             add(
                 QuickAction(
-                    Icons.Rounded.ContentCopy,
+                    Icons.Outlined.ContentCopy,
                     resources.getString(R.string.workspace_copy_last_output),
                     resources.getString(R.string.workspace_last_output_hint, lastCommandOutput.length),
                 ) { onCopyLastCommandOutput(lastCommandOutput) },
             )
         }
         add(QuickAction(Icons.Rounded.Add, resources.getString(R.string.workspace_new_terminal), session.address, onNewTabOnCurrentHost))
-        add(QuickAction(Icons.Rounded.Dns, resources.getString(R.string.workspace_switch_host), resources.getString(R.string.workspace_back_to_host_list), onOpenHosts))
+        add(QuickAction(Icons.Outlined.Dns, resources.getString(R.string.workspace_switch_host), resources.getString(R.string.workspace_back_to_host_list), onOpenHosts))
     }
 
     ModalBottomSheet(
@@ -957,12 +955,7 @@ private fun TerminalToolsSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Image,
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        ListLeadingIcon(Icons.Outlined.Image)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = stringResource(R.string.workspace_inline_image_protocols),
@@ -998,12 +991,7 @@ private fun TerminalToolsSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.TouchApp,
-                            contentDescription = null,
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        ListLeadingIcon(Icons.Outlined.TouchApp)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = stringResource(R.string.workspace_mouse_reporting),
@@ -1041,12 +1029,7 @@ private fun TerminalToolsSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = null,
-                            tint = cs.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        ListLeadingIcon(item.icon)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = item.title,
@@ -1087,15 +1070,9 @@ private fun TerminalToolsSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(
-                                imageVector = if (target.kind == TerminalTargetKind.URL) {
-                                    Icons.Rounded.Link
-                                } else {
-                                    Icons.Rounded.Description
-                                },
-                                contentDescription = null,
-                                tint = cs.primary,
-                                modifier = Modifier.size(20.dp),
+                            ListLeadingIcon(
+                                if (target.kind == TerminalTargetKind.URL) Icons.Outlined.Link
+                                else remoteFileIcon(target.fileLink?.path ?: target.rawTarget, isDirectory = false),
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -1113,7 +1090,7 @@ private fun TerminalToolsSheet(
                                 )
                             }
                             ExpressiveIconButton(
-                                icon = Icons.Rounded.ContentCopy,
+                                icon = Icons.Outlined.ContentCopy,
                                 contentDescription = stringResource(R.string.workspace_copy_target),
                                 size = 36.dp,
                                 iconSize = 17.dp,

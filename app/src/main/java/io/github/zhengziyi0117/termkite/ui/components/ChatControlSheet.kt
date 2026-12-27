@@ -1,10 +1,8 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
 import android.widget.Toast
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,23 +16,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.DataUsage
+import androidx.compose.material.icons.outlined.Difference
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.PendingActions
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -61,13 +54,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.AnnotatedString
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.SessionIdFormatter
-import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
-/**
- * Clean, well-organized M3E bottom sheet replacing the cluttered top-right DropdownMenu
- * inside an AI chat conversation. All rows align strictly on the unified
- * 14dp horizontal padding + 36dp circular badge + 12dp gap grid.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatControlSheet(
@@ -106,7 +93,6 @@ fun ChatControlSheet(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val cs = MaterialTheme.colorScheme
-    val isDark = cs.background.luminance() < 0.5f
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val (permIcon, permLabel, permTint) = if (agentName.equals("codex", ignoreCase = true)) {
@@ -144,9 +130,8 @@ fun ChatControlSheet(
             ) {
                 AgentBrandAvatar(
                     agentKind = agentName,
-                    size = 36.dp,
+                    size = 30.dp,
                     isAgent = true,
-                    isDark = isDark,
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -229,8 +214,7 @@ fun ChatControlSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (canPickModel) QuickStatusTile(
-                    icon = Icons.Rounded.Tune,
-                    iconTint = cs.primary,
+                    icon = Icons.Outlined.Tune,
                     label = localized.getString(R.string.ai_model),
                     value = modelSummary.ifBlank { localized.getString(R.string.ai_default) },
                     onClick = {
@@ -251,8 +235,7 @@ fun ChatControlSheet(
                     modifier = Modifier.weight(1f),
                 )
                 QuickStatusTile(
-                    icon = Icons.Rounded.DataUsage,
-                    iconTint = SemanticColors.Emerald,
+                    icon = Icons.Outlined.DataUsage,
                     label = localized.getString(R.string.ai_quota),
                     value = usageSummary,
                     onClick = {
@@ -275,9 +258,7 @@ fun ChatControlSheet(
                 val toolCount = 2 + (if (showActivitiesRow) 1 else 0) + (if (canResume) 1 else 0)
                 var idx = 0
                 ControlSheetRow(
-                    icon = Icons.Rounded.Code,
-                    badgeBg = cs.primaryContainer,
-                    badgeTint = cs.onPrimaryContainer,
+                    icon = Icons.Outlined.Code,
                     title = localized.getString(R.string.ai_commands_and_skills_790fec),
                     subtitle = localized.getString(R.string.ai_browse_slash_commands_and_skills),
                     shape = groupedItemShape(idx++, toolCount),
@@ -288,15 +269,7 @@ fun ChatControlSheet(
                 )
                 if (showActivitiesRow) {
                     ControlSheetRow(
-                        icon = Icons.Rounded.Hub,
-                        badgeBg = if (runningActivities > 0) {
-                            cs.tertiaryContainer
-                        } else if (isDark) {
-                            SemanticColors.IndigoDarkBg
-                        } else {
-                            SemanticColors.IndigoLightBg
-                        },
-                        badgeTint = if (runningActivities > 0) cs.onTertiaryContainer else SemanticColors.Indigo,
+                        icon = Icons.Outlined.PendingActions,
                         title = localized.getString(R.string.ai_subagents_background_tasks),
                         subtitle = if (runningActivities > 0) {
                             localized.getString(R.string.ai_running_total_77af22, runningActivities, totalActivities)
@@ -311,9 +284,7 @@ fun ChatControlSheet(
                     )
                 }
                 ControlSheetRow(
-                    icon = Icons.Rounded.Description,
-                    badgeBg = if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg,
-                    badgeTint = SemanticColors.Amber,
+                    icon = Icons.Outlined.Difference,
                     title = localized.getString(R.string.ai_workspace_changes_diff),
                     subtitle = localized.getString(R.string.ai_view_git_changes_in_the_current_folder),
                     shape = groupedItemShape(idx++, toolCount),
@@ -323,9 +294,7 @@ fun ChatControlSheet(
                     },
                 )
                 if (canResume) ControlSheetRow(
-                    icon = Icons.Rounded.History,
-                    badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
-                    badgeTint = SemanticColors.Indigo,
+                    icon = Icons.Outlined.History,
                     title = localized.getString(R.string.ai_resume_a_previous_session),
                     subtitle = localized.getString(R.string.ai_switch_to_or_resume_an_earlier_chat_in_this_project),
                     shape = groupedItemShape(idx, toolCount),
@@ -345,17 +314,8 @@ fun ChatControlSheet(
                     modifier = Modifier.padding(start = 14.dp, bottom = 4.dp),
                 )
                 ControlSheetRow(
-                    icon = if (connected) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                    badgeBg = when {
-                        reconnecting -> if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg
-                        connected -> if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg
-                        else -> cs.errorContainer
-                    },
-                    badgeTint = when {
-                        reconnecting -> SemanticColors.Amber
-                        connected -> SemanticColors.Emerald
-                        else -> cs.onErrorContainer
-                    },
+                    icon = if (connected) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
+                    iconTint = if (!connected && !reconnecting) cs.error else cs.onSurfaceVariant,
                     title = hostLabel.ifBlank { localized.getString(R.string.ai_ssh_host) },
                     subtitle = when {
                         reconnecting -> localized.getString(R.string.ai_reconnecting_e8d087, hostAddress)
@@ -369,9 +329,7 @@ fun ChatControlSheet(
                     },
                 )
                 ControlSheetRow(
-                    icon = Icons.Rounded.FolderOpen,
-                    badgeBg = cs.secondaryContainer,
-                    badgeTint = cs.onSecondaryContainer,
+                    icon = Icons.Outlined.FolderOpen,
                     title = localized.getString(R.string.ai_browse_host_files),
                     subtitle = localized.getString(R.string.ai_open_sftp_files_on_this_host),
                     shape = groupedItemShape(1, 3),
@@ -381,9 +339,7 @@ fun ChatControlSheet(
                     },
                 )
                 ControlSheetRow(
-                    icon = Icons.Rounded.Terminal,
-                    badgeBg = if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg,
-                    badgeTint = SemanticColors.Violet,
+                    icon = Icons.Outlined.Terminal,
                     title = localized.getString(R.string.ai_open_project_terminal),
                     subtitle = localized.getString(R.string.ai_open_a_new_ssh_terminal_in_the_project_folder),
                     shape = groupedItemShape(2, 3),
@@ -399,8 +355,7 @@ fun ChatControlSheet(
             // Danger action
             ControlSheetRow(
                 icon = Icons.Rounded.DeleteOutline,
-                badgeBg = cs.errorContainer,
-                badgeTint = cs.onErrorContainer,
+                iconTint = cs.error,
                 title = localized.getString(R.string.ai_end_chat),
                 titleColor = cs.error,
                 subtitle = localized.getString(R.string.ai_stop_the_current_ai_session_process),
@@ -418,7 +373,7 @@ fun ChatControlSheet(
 @Composable
 private fun QuickStatusTile(
     icon: ImageVector,
-    iconTint: Color,
+    iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     label: String,
     value: String,
     onClick: () -> Unit,
@@ -468,8 +423,7 @@ private fun QuickStatusTile(
 @Composable
 private fun ControlSheetRow(
     icon: ImageVector,
-    badgeBg: Color,
-    badgeTint: Color,
+    iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     title: String,
     subtitle: String,
     shape: Shape,
@@ -490,20 +444,7 @@ private fun ControlSheetRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(badgeBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = badgeTint,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            ListLeadingIcon(icon, iconTint)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,

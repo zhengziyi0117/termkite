@@ -30,37 +30,32 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.SubdirectoryArrowLeft
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.DataObject
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SubdirectoryArrowLeft
-import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -92,12 +87,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -126,11 +121,13 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveLoadingIndicator
 import io.github.zhengziyi0117.termkite.ui.components.ExpressivePullToRefreshBox
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
+import io.github.zhengziyi0117.termkite.ui.components.ListLeadingIcon
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
 import io.github.zhengziyi0117.termkite.ui.components.ShimmerListSkeleton
 import io.github.zhengziyi0117.termkite.ui.components.SoraCodeViewerEditor
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.rememberSoraEditorController
+import io.github.zhengziyi0117.termkite.ui.components.remoteFileIcon
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.launch
@@ -161,7 +158,6 @@ fun SftpScreen(
 ) {
     val resources = LocalResources.current
     val cs = MaterialTheme.colorScheme
-    val isDark = cs.background.luminance() < 0.5f
     val scope = rememberCoroutineScope()
 
     val sessionsByHost = remember(sessions) {
@@ -319,7 +315,7 @@ fun SftpScreen(
                 title = currentSession?.label ?: stringResource(R.string.workspace_files),
                 leading = {
                     ExpressiveIconButton(
-                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = stringResource(R.string.workspace_back_hosts),
                         size = 36.dp,
                         onClick = onOpenHosts,
@@ -359,7 +355,7 @@ fun SftpScreen(
                             },
                         )
                         ExpressiveIconButton(
-                            icon = if (showHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            icon = if (showHidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                             contentDescription = stringResource(R.string.workspace_hidden_files),
                             containerColor = if (showHidden) cs.secondaryContainer else Color.Transparent,
                             contentColor = if (showHidden) cs.onSecondaryContainer else cs.onSurfaceVariant,
@@ -367,7 +363,7 @@ fun SftpScreen(
                         )
                         Box {
                             ExpressiveIconButton(
-                                icon = Icons.AutoMirrored.Rounded.Sort,
+                                icon = Icons.AutoMirrored.Outlined.Sort,
                                 contentDescription = stringResource(R.string.workspace_sort),
                                 onClick = { sortMenuOpen = true },
                             )
@@ -392,12 +388,12 @@ fun SftpScreen(
                             }
                         }
                         ExpressiveIconButton(
-                            icon = Icons.Rounded.CreateNewFolder,
+                            icon = Icons.Outlined.CreateNewFolder,
                             contentDescription = stringResource(R.string.workspace_new_directory),
                             onClick = { showMkdirDialog = true },
                         )
                         ExpressiveIconButton(
-                            icon = Icons.Rounded.UploadFile,
+                            icon = Icons.Outlined.Upload,
                             contentDescription = stringResource(R.string.workspace_upload),
                             containerColor = cs.primaryContainer,
                             contentColor = cs.onPrimaryContainer,
@@ -455,10 +451,10 @@ fun SftpScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 ExpressiveEmptyState(
-                    icon = Icons.Rounded.FolderOpen,
+                    icon = Icons.Outlined.FolderOpen,
                     title = stringResource(R.string.workspace_no_connected_host),
                     actionLabel = stringResource(R.string.workspace_choose_host),
-                    actionIcon = Icons.Rounded.Dns,
+                    actionIcon = Icons.Outlined.Dns,
                     onAction = onOpenHosts,
                 )
             }
@@ -478,10 +474,9 @@ fun SftpScreen(
             )
         }
 
-        // Borderless slim pill breadcrumb bar (40dp)
         Surface(
             shape = CircleShape,
-            color = cs.surfaceContainer,
+            color = cs.surfaceContainerHigh,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = ExpressiveTokens.ScreenPadding, vertical = 4.dp),
@@ -489,12 +484,11 @@ fun SftpScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
-                    .padding(horizontal = 6.dp),
+                    .height(48.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { loadDirectory("~") }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Home, contentDescription = stringResource(R.string.workspace_home_directory), tint = cs.primary, modifier = Modifier.size(17.dp))
+                IconButton(onClick = { loadDirectory("~") }) {
+                    Icon(Icons.Outlined.Home, contentDescription = stringResource(R.string.workspace_home_directory), tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
                 Row(
                     modifier = Modifier
@@ -517,11 +511,11 @@ fun SftpScreen(
                         BreadcrumbChip(text = seg) { loadDirectory(targetPath) }
                     }
                 }
-                IconButton(onClick = { loadDirectory(currentPath) }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = { loadDirectory(currentPath) }) {
                     if (loading) {
                         CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.workspace_refresh), tint = cs.onSurfaceVariant, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.workspace_refresh), tint = cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -589,7 +583,7 @@ fun SftpScreen(
                 .fillMaxWidth(),
         ) {
             if (loading && entries.isEmpty()) {
-                ShimmerListSkeleton(rowCount = 8, showAvatar = true)
+                ShimmerListSkeleton(rowCount = 8, iconSize = 24.dp)
             } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -611,26 +605,15 @@ fun SftpScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                                .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(cs.surfaceContainerHigh),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.Rounded.SubdirectoryArrowLeft,
-                                    contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            }
+                            ListLeadingIcon(Icons.Outlined.SubdirectoryArrowLeft)
+                            val parentLabel = stringResource(R.string.ai_parent_folder)
                             Text(
                                 "..",
+                                modifier = Modifier.clearAndSetSemantics { contentDescription = parentLabel },
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.SemiBold,
                                 color = cs.onSurface,
@@ -643,7 +626,7 @@ fun SftpScreen(
             if (visibleEntries.isEmpty() && !loading) {
                 item(key = "empty_dir") {
                     ExpressiveEmptyState(
-                        icon = Icons.Rounded.FolderOpen,
+                        icon = Icons.Outlined.FolderOpen,
                         title = if (searchQuery.isNotBlank()) stringResource(R.string.workspace_no_matching_files) else stringResource(R.string.workspace_empty_directory),
                     )
                 }
@@ -652,7 +635,6 @@ fun SftpScreen(
                     val groupIdx = idx + if (hasParent) 1 else 0
                     SftpEntryRow(
                         entry = entry,
-                        isDark = isDark,
                         shape = groupedItemShape(groupIdx, totalRows),
                         selecting=selected.isNotEmpty() && !pendingBusy, selected=entry.path in selected, canSelect=!pendingBusy,
                         onSelect={toggle(entry)},
@@ -813,9 +795,11 @@ private fun BreadcrumbChip(text: String, onClick: () -> Unit) {
 @Composable
 private fun SftpEntryRow(
     entry: SftpEntryDto,
-    isDark: Boolean,
     shape: Shape,
-    selecting:Boolean, selected:Boolean, canSelect:Boolean, onSelect:()->Unit,
+    selecting: Boolean,
+    selected: Boolean,
+    canSelect: Boolean,
+    onSelect: () -> Unit,
     onOpen: () -> Unit,
     onDownload: () -> Unit,
     onRename: () -> Unit,
@@ -823,7 +807,6 @@ private fun SftpEntryRow(
 ) {
     val cs = MaterialTheme.colorScheme
     var menuOpen by remember { mutableStateOf(false) }
-    val (icon, tint, bg) = fileIconStyle(entry, isDark)
 
     ExpressiveGroupedRow(
         shape = shape,
@@ -832,22 +815,21 @@ private fun SftpEntryRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 9.dp, bottom = 9.dp),
+                .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if(selecting) Checkbox(checked=selected,onCheckedChange={onSelect()})
-            else Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(bg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                if (selecting) {
+                    Checkbox(checked = selected, onCheckedChange = { onSelect() })
+                } else {
+                    ListLeadingIcon(remoteFileIcon(entry.name, entry.isDir))
+                }
             }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Column(
+                modifier = Modifier.weight(1f).padding(vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
                 Text(
                     text = entry.name + if (entry.isSymlink) " →" else "",
                     style = MaterialTheme.typography.titleSmall,
@@ -873,21 +855,29 @@ private fun SftpEntryRow(
             Box {
                 IconButton(
                     onClick = { menuOpen = true },
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         Icons.Rounded.MoreVert,
                         contentDescription = stringResource(R.string.workspace_more),
                         tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text={Text(stringResource(R.string.batch_select))},enabled=canSelect,onClick={menuOpen=false;onSelect()})
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.batch_select)) },
+                        leadingIcon = { Icon(Icons.Outlined.CheckBox, contentDescription = null) },
+                        enabled = canSelect,
+                        onClick = {
+                            menuOpen = false
+                            onSelect()
+                        },
+                    )
                     if (!entry.isDir) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.workspace_download)) },
-                            leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                            leadingIcon = { ListLeadingIcon(Icons.Outlined.Download) },
                             onClick = {
                                 menuOpen = false
                                 onDownload()
@@ -896,7 +886,7 @@ private fun SftpEntryRow(
                     }
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.workspace_rename)) },
-                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                        leadingIcon = { ListLeadingIcon(Icons.Outlined.Edit) },
                         onClick = {
                             menuOpen = false
                             onRename()
@@ -904,7 +894,7 @@ private fun SftpEntryRow(
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.workspace_delete), color = cs.error) },
-                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = cs.error) },
+                        leadingIcon = { ListLeadingIcon(Icons.Outlined.Delete, tint = cs.error) },
                         onClick = {
                             menuOpen = false
                             onDelete()
@@ -1035,7 +1025,7 @@ private fun SftpFileViewerSheet(
                 if (content != null && !content.isBinary) {
                     if (isMarkdownExt && !editMode) {
                         ExpressiveIconButton(
-                            icon = if (markdownPreview) Icons.Rounded.Code else Icons.Rounded.Visibility,
+                            icon = if (markdownPreview) Icons.Rounded.Code else Icons.Outlined.Visibility,
                             contentDescription = if (markdownPreview) stringResource(R.string.workspace_view_source) else stringResource(R.string.workspace_markdown_preview),
                             containerColor = if (markdownPreview) cs.secondaryContainer else Color.Transparent,
                             contentColor = if (markdownPreview) cs.onSecondaryContainer else cs.onSurfaceVariant,
@@ -1102,7 +1092,7 @@ private fun SftpFileViewerSheet(
                         )
                     } else {
                         ExpressiveIconButton(
-                            icon = Icons.Rounded.Edit,
+                            icon = Icons.Outlined.Edit,
                             contentDescription = stringResource(R.string.workspace_edit),
                             size = 34.dp,
                             iconSize = 18.dp,
@@ -1130,7 +1120,7 @@ private fun SftpFileViewerSheet(
                     )
                 }
                 ExpressiveIconButton(
-                    icon = Icons.Rounded.Download,
+                    icon = Icons.Outlined.Download,
                     contentDescription = stringResource(R.string.workspace_download),
                     size = 34.dp,
                     iconSize = 18.dp,
@@ -1205,10 +1195,10 @@ private fun SftpFileViewerSheet(
                 }
                 fileContent?.isBinary == true -> {
                     ExpressiveEmptyState(
-                        icon = Icons.AutoMirrored.Rounded.InsertDriveFile,
+                        icon = remoteFileIcon(entry.name, entry.isDir),
                         title = stringResource(R.string.workspace_binary_file, formatFileSize(entry.size)),
                         actionLabel = stringResource(R.string.workspace_download_local),
-                        actionIcon = Icons.Rounded.Download,
+                        actionIcon = Icons.Outlined.Download,
                         onAction = onDownload,
                     )
                 }
@@ -1263,49 +1253,6 @@ private fun SftpFileViewerSheet(
                 }
             }
         }
-    }
-}
-
-private fun fileIconStyle(entry: SftpEntryDto, isDark: Boolean): Triple<ImageVector, Color, Color> {
-    if (entry.isDir) {
-        return Triple(
-            Icons.Rounded.Folder,
-            SemanticColors.Amber,
-            if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg,
-        )
-    }
-    val ext = entry.name.substringAfterLast('.', "").lowercase()
-    return when (ext) {
-        "kt", "rs", "ts", "tsx", "js", "py", "go", "java", "c", "cpp", "h", "sh", "zsh", "bash" -> Triple(
-            Icons.Rounded.Code,
-            SemanticColors.Indigo,
-            if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
-        )
-        "json", "yaml", "yml", "toml", "xml", "ini", "env", "conf", "cfg" -> Triple(
-            Icons.Rounded.DataObject,
-            SemanticColors.Violet,
-            if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg,
-        )
-        "md", "txt", "log", "csv" -> Triple(
-            Icons.Rounded.Description,
-            SemanticColors.Emerald,
-            if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
-        )
-        "png", "jpg", "jpeg", "webp", "gif", "svg" -> Triple(
-            Icons.Rounded.Image,
-            SemanticColors.Coral,
-            if (isDark) SemanticColors.CoralDarkBg else SemanticColors.CoralLightBg,
-        )
-        "zip", "tar", "gz", "xz", "bz2", "7z", "apk" -> Triple(
-            Icons.Rounded.Archive,
-            SemanticColors.Amber,
-            if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg,
-        )
-        else -> Triple(
-            Icons.AutoMirrored.Rounded.InsertDriveFile,
-            Color(0xFF8C96B0),
-            if (isDark) Color(0xFF1F2434) else Color(0xFFECEFF6),
-        )
     }
 }
 

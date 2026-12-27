@@ -20,9 +20,9 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,7 +40,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.zhengziyi0117.termkite.R
@@ -78,7 +77,6 @@ fun HostsScreen(
     onSaveHostOrder: (List<String>?) -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
-    val isDark = cs.background.luminance() < 0.5f
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var tailscaleQuickOpen by rememberSaveable { mutableStateOf(false) }
@@ -217,7 +215,7 @@ fun HostsScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 ExpressiveEmptyState(
-                    icon = Icons.Rounded.Dns,
+                    icon = Icons.Outlined.Dns,
                     title = if (searchQuery.isNotBlank()) stringResource(R.string.home_no_host_match) else stringResource(R.string.home_first_host),
                     actionLabel = if (searchQuery.isBlank()) stringResource(R.string.home_new_host) else null,
                     actionIcon = Icons.Rounded.Add,
@@ -249,7 +247,6 @@ fun HostsScreen(
                             liveSession = firstLive,
                             aiItemCount = aiCount,
                             connecting = connectingHostIds.contains(host.id),
-                            isDark = isDark,
                             shape = hostRowShape(idx, onlineHosts.size, columnCount),
                             onPrimaryTap = {
                                 if (firstLive != null) {
@@ -286,7 +283,6 @@ fun HostsScreen(
                             liveSession = null,
                             aiItemCount = 0,
                             connecting = connectingHostIds.contains(host.id),
-                            isDark = isDark,
                             shape = hostRowShape(idx, offlineHosts.size, columnCount),
                             onPrimaryTap = { onConnectHost(host) },
                             onOpenAi = {},

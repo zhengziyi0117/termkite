@@ -114,11 +114,7 @@ fun AcpQuestionCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                SheetLeadingIconBadge(
-                    icon = Icons.AutoMirrored.Rounded.HelpOutline,
-                    containerColor = cs.primaryContainer,
-                    contentColor = cs.onPrimaryContainer,
-                )
+                ListLeadingIcon(Icons.AutoMirrored.Rounded.HelpOutline, cs.primary)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

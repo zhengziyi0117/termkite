@@ -3,10 +3,11 @@ package io.github.zhengziyi0117.termkite.ui.components
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,12 +19,12 @@ import androidx.compose.ui.res.stringResource
 import io.github.zhengziyi0117.termkite.R
 
 internal enum class CodexAccess(val title: Int, val detail: Int, val icon: ImageVector) {
-    ReadOnly(R.string.codex_read_only, R.string.codex_read_detail, Icons.Rounded.Lock),
-    Workspace(R.string.codex_workspace, R.string.codex_workspace_detail, Icons.Rounded.Security),
-    ApproveForMe(R.string.codex_review, R.string.codex_review_detail, Icons.Rounded.AutoAwesome),
+    ReadOnly(R.string.codex_read_only, R.string.codex_read_detail, Icons.Outlined.Lock),
+    Workspace(R.string.codex_workspace, R.string.codex_workspace_detail, Icons.Outlined.Security),
+    ApproveForMe(R.string.codex_review, R.string.codex_review_detail, Icons.Outlined.AutoAwesome),
     // A connected older daemon may still report workspace-write + never.
-    LegacyAuto(R.string.codex_auto, R.string.codex_auto_detail, Icons.Rounded.Lock),
-    Full(R.string.codex_full, R.string.codex_full_detail, Icons.Rounded.Bolt);
+    LegacyAuto(R.string.codex_auto, R.string.codex_auto_detail, Icons.Outlined.Block),
+    Full(R.string.codex_full, R.string.codex_full_detail, Icons.Outlined.Bolt);
 
     companion object {
         fun from(value: String) = when (value) {

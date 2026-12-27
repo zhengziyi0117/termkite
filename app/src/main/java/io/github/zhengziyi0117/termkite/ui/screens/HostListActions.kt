@@ -6,13 +6,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -30,10 +31,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import io.github.zhengziyi0117.termkite.R
+import io.github.zhengziyi0117.termkite.ui.components.ListLeadingIcon
 
 @Composable
 internal fun HostListActions(
@@ -71,26 +74,28 @@ internal fun HostListActions(
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.order_title)) },
-                leadingIcon = { Icon(Icons.Rounded.Sort, null) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Sort, null) },
                 enabled = orderEnabled,
                 onClick = { menuOpen = false; onOrder() },
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.home_tailscale_connect)) },
-                leadingIcon = { Icon(Icons.Rounded.Hub, null) },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_tailscale), null, tint = cs.onSurfaceVariant) },
                 onClick = { menuOpen = false; onTailscale() },
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.host_import_config)) },
+                leadingIcon = { ListLeadingIcon(Icons.Outlined.UploadFile) },
                 onClick = { menuOpen = false; onImport(HostImportKind.SSH_CONFIG) },
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.host_discover_peers)) },
+                leadingIcon = { ListLeadingIcon(Icons.Outlined.Radar) },
                 onClick = { menuOpen = false; onImport(HostImportKind.TAILNET) },
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.home_keychain)) },
-                leadingIcon = { Icon(Icons.Rounded.Key, null) },
+                leadingIcon = { ListLeadingIcon(Icons.Outlined.Key) },
                 onClick = { menuOpen = false; onKeychain() },
             )
         }

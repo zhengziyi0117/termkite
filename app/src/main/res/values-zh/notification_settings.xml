@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notification_checking">正在检查通知权限…</string>
+    <string name="notification_disabled">未开启通知权限</string>
+    <string name="notification_hyperos_ready">澎湃超级岛与焦点通知已就绪</string>
+    <string name="notification_hyperos_enable">请在澎湃系统中开启焦点通知权限</string>
+    <string name="notification_live_ready">Android 实况通知已就绪</string>
+    <string name="notification_live_enable">请在 Android 设置中开启实况更新权限</string>
+    <string name="notification_standard">%1$s · 使用标准通知，厂商专属展示未验证</string>
+    <string name="notification_open_failed">无法打开系统通知设置</string>
+</resources>

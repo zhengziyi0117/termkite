@@ -7,13 +7,12 @@ import android.graphics.Paint
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,13 +35,10 @@ data class AgentBrandMeta(
     val shortTag: String,
     @DrawableRes val monoDrawableRes: Int?,
     @DrawableRes val colorDrawableRes: Int? = null,
-    val brandLight: Color,
     val brandDark: Color,
-    val containerLight: Color,
     val containerDark: Color,
     val accentHex: String,
 ) {
-    val hasMultiColor: Boolean get() = colorDrawableRes != null
     val hasDistinctBrandIcon: Boolean get() = monoDrawableRes != null || colorDrawableRes != null
 }
 
@@ -57,9 +53,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             shortTag = "Agy",
             monoDrawableRes = R.drawable.ic_agent_agy,
             colorDrawableRes = R.drawable.ic_agent_agy_color,
-            brandLight = Color(0xFF1A73E8),
             brandDark = Color(0xFF8AB4F8),
-            containerLight = Color(0xFFE8F0FE),
             containerDark = Color(0xFF172840),
             accentHex = "#3186FF",
         )
@@ -68,9 +62,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             displayName = "Claude",
             shortTag = "Claude",
             monoDrawableRes = R.drawable.ic_agent_claude,
-            brandLight = Color(0xFFC85D3B),
             brandDark = Color(0xFFF09A7B),
-            containerLight = Color(0xFFFBEAE4),
             containerDark = Color(0xFF3A221A),
             accentHex = "#D97757",
         )
@@ -79,9 +71,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             displayName = "Codex",
             shortTag = "Codex",
             monoDrawableRes = R.drawable.ic_agent_codex,
-            brandLight = Color(0xFF0E8A6B),
             brandDark = Color(0xFF34D399),
-            containerLight = Color(0xFFE3F7F1),
             containerDark = Color(0xFF14322A),
             accentHex = "#10A37F",
         )
@@ -91,9 +81,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             shortTag = "Gemini",
             monoDrawableRes = R.drawable.ic_agent_gemini,
             colorDrawableRes = R.drawable.ic_agent_gemini_color,
-            brandLight = Color(0xFF3186FF),
             brandDark = Color(0xFF93C5FD),
-            containerLight = Color(0xFFEAF2FF),
             containerDark = Color(0xFF182847),
             accentHex = "#4E7BF5",
         )
@@ -102,9 +90,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             displayName = "Cursor",
             shortTag = "Cursor",
             monoDrawableRes = R.drawable.ic_agent_cursor,
-            brandLight = Color(0xFF0F766E),
             brandDark = Color(0xFF5EEAD4),
-            containerLight = Color(0xFFE6F7F5),
             containerDark = Color(0xFF132E2B),
             accentHex = "#14B8A6",
         )
@@ -113,9 +99,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             displayName = "DeepSeek",
             shortTag = "DeepSeek",
             monoDrawableRes = R.drawable.ic_agent_deepseek,
-            brandLight = Color(0xFF4D6BFE),
             brandDark = Color(0xFF8CA4FF),
-            containerLight = Color(0xFFEBEEFF),
             containerDark = Color(0xFF1C2447),
             accentHex = "#4D6BFE",
         )
@@ -124,9 +108,7 @@ fun resolveAgentBrand(rawKind: String?): AgentBrandMeta {
             displayName = rawKind?.trim()?.ifBlank { "AI" } ?: "AI",
             shortTag = rawKind?.trim()?.take(8)?.ifBlank { "AI" } ?: "AI",
             monoDrawableRes = null,
-            brandLight = Color(0xFF4F46E5),
             brandDark = Color(0xFFA5B4FC),
-            containerLight = Color(0xFFEEF0FF),
             containerDark = Color(0xFF232248),
             accentHex = "#6366F1",
         )
@@ -156,32 +138,21 @@ fun AgentBrandGlyph(
     agentKind: String?,
     modifier: Modifier = Modifier,
     size: Dp = 18.dp,
-    preferColor: Boolean = true,
-    tintOverride: Color? = null,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
-    val isDark = isSystemInDarkTheme()
     val meta = resolveAgentBrand(agentKind)
-    val cs = MaterialTheme.colorScheme
-
-    if (preferColor && tintOverride == null && meta.colorDrawableRes != null) {
-        Icon(
-            painter = painterResource(meta.colorDrawableRes),
-            contentDescription = meta.displayName,
-            tint = Color.Unspecified,
-            modifier = modifier.size(size),
-        )
-    } else if (meta.monoDrawableRes != null) {
+    if (meta.monoDrawableRes != null) {
         Icon(
             painter = painterResource(meta.monoDrawableRes),
             contentDescription = meta.displayName,
-            tint = tintOverride ?: if (isDark) meta.brandDark else meta.brandLight,
+            tint = tint,
             modifier = modifier.size(size),
         )
     } else {
         Icon(
-            imageVector = Icons.Rounded.AutoAwesome,
+            imageVector = Icons.Outlined.AutoAwesome,
             contentDescription = meta.displayName,
-            tint = tintOverride ?: cs.primary,
+            tint = tint,
             modifier = modifier.size(size),
         )
     }
@@ -193,54 +164,34 @@ fun AgentBrandAvatar(
     size: Dp = 40.dp,
     isAgent: Boolean = true,
     status: String = "idle",
-    isDark: Boolean = isSystemInDarkTheme(),
     connectionDotColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
-    val meta = resolveAgentBrand(agentKind)
-    val isWaiting = status == "waiting"
-    val isWorking = status == "working"
-
-    val bgColor = when {
-        isWaiting -> if (isDark) SemanticColors.AmberDarkBg else SemanticColors.AmberLightBg
-        isAgent -> if (isDark) meta.containerDark else meta.containerLight
-        else -> cs.surfaceContainerHigh
-    }
-    val glyphSize = size * 0.52f
-
+    val glyphSize = size * 0.72f
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(bgColor),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (isAgent) {
-                AgentBrandGlyph(
-                    agentKind = agentKind,
-                    size = glyphSize,
-                    preferColor = !isWaiting,
-                    tintOverride = if (isWaiting) SemanticColors.Amber else null,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Layers,
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(glyphSize),
-                )
-            }
+        if (isAgent) {
+            AgentBrandGlyph(
+                agentKind = agentKind,
+                size = glyphSize,
+                tint = if (status == "waiting") SemanticColors.Amber else cs.onSurface,
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.Layers,
+                contentDescription = null,
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(glyphSize),
+            )
         }
-        if (isWorking) {
+        if (status == "working") {
             CircularProgressIndicator(
                 modifier = Modifier.size(size),
                 strokeWidth = 2.dp,
-                color = if (isDark) meta.brandDark else meta.brandLight,
+                color = cs.primary,
             )
         }
         if (connectionDotColor != null) {

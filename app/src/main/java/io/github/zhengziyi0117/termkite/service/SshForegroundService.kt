@@ -50,17 +50,7 @@ data class IslandDiagnostics(
     val isXiaomiRom: Boolean,
     val hyperFocusAllowed: Boolean,
     val android16PromotedAllowed: Boolean,
-) {
-    val summaryLabel: String
-        get() = when {
-            !notificationsEnabled -> "未开启通知权限"
-            isXiaomiRom && hyperFocusAllowed -> "澎湃超级岛 / 焦点通知已就绪"
-            isXiaomiRom -> "澎湃设备 · 请开启焦点通知权限"
-            Build.VERSION.SDK_INT >= 36 && android16PromotedAllowed -> "Android 16 实况通知已就绪"
-            Build.VERSION.SDK_INT >= 36 -> "Android 16 · 请开启实况更新权限"
-            else -> "$romFamily · 使用标准通知，厂商专属展示未验证"
-        }
-}
+)
 
 class SshForegroundService : Service() {
 

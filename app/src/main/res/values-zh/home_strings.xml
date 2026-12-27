@@ -4,6 +4,12 @@
     <string name="home_ai_chats">AI 对话</string>
     <string name="home_app_updates">应用更新</string>
     <string name="home_appearance">外观</string>
+    <string name="home_appearance_summary">%1$s主题 · %2$s</string>
+    <string name="home_default_agent">新对话的默认助手</string>
+    <string name="home_default_agent_summary">默认助手 · %1$s</string>
+    <string name="home_terminal_summary">%1$s · %2$s sp · 快捷键</string>
+    <string name="home_live_enabled">后台保活已开启</string>
+    <string name="home_live_disabled">后台保活已关闭</string>
     <string name="home_auto">自动</string>
     <string name="home_auto_check_updates">启动时自动检查更新</string>
     <string name="home_background_download">后台下载</string>

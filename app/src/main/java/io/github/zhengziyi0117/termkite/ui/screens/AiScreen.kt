@@ -36,37 +36,29 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.PendingActions
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -95,7 +87,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -196,7 +187,10 @@ import io.github.zhengziyi0117.termkite.ui.components.ToolCallDetailSheet
 import io.github.zhengziyi0117.termkite.ui.components.TurnQuickJumpSheet
 import io.github.zhengziyi0117.termkite.ui.components.UserMessageAttachmentParser
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
-import io.github.zhengziyi0117.termkite.ui.components.isDelegatedActivityTool
+import io.github.zhengziyi0117.termkite.ui.components.ListLeadingIcon
+import io.github.zhengziyi0117.termkite.ui.components.delegatedActivityKind
+import io.github.zhengziyi0117.termkite.ui.components.remoteFileIcon
+import io.github.zhengziyi0117.termkite.ui.components.toolIcon
 import io.github.zhengziyi0117.termkite.ui.components.looksLikeFilePath
 import io.github.zhengziyi0117.termkite.ui.components.mergeSlashCommands
 import io.github.zhengziyi0117.termkite.ui.components.effectiveContextPercent
@@ -299,10 +293,10 @@ fun AiScreen(
             contentAlignment = Alignment.Center,
         ) {
             ExpressiveEmptyState(
-                icon = Icons.Rounded.AutoAwesome,
+                icon = Icons.Outlined.AutoAwesome,
                 title = localized.getString(R.string.ai_connect_to_a_host_to_start_an_ai_chat),
                 actionLabel = localized.getString(R.string.ai_select_host),
-                actionIcon = Icons.Rounded.Dns,
+                actionIcon = Icons.Outlined.Dns,
                 onAction = onOpenHosts,
             )
         }
@@ -557,14 +551,14 @@ fun AiScreen(
                 .fillMaxWidth(),
         ) {
             if (loading && allItems.isEmpty()) {
-                ShimmerListSkeleton(rowCount = 6, showAvatar = true)
+                ShimmerListSkeleton(rowCount = 6)
             } else if (allItems.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
                     ExpressiveEmptyState(
-                        icon = Icons.Rounded.AutoAwesome,
+                        icon = Icons.Outlined.AutoAwesome,
                         title = localized.getString(R.string.ai_start_your_first_ai_chat),
                         actionLabel = localized.getString(R.string.ai_start_chat),
                         actionIcon = Icons.Rounded.Add,
@@ -677,7 +671,6 @@ private fun ConversationRowItem(
                 size = 40.dp,
                 isAgent = item.isAgent,
                 status = item.status,
-                isDark = isDark,
             )
 
             Column(
@@ -708,7 +701,7 @@ private fun ConversationRowItem(
                     if (item.runningActivities > 0) {
                         Surface(
                             shape = CircleShape,
-                            color = cs.tertiaryContainer,
+                            color = cs.primaryContainer,
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -716,9 +709,9 @@ private fun ConversationRowItem(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Hub,
+                                    imageVector = Icons.Outlined.PendingActions,
                                     contentDescription = null,
-                                    tint = cs.onTertiaryContainer,
+                                    tint = cs.onPrimaryContainer,
                                     modifier = Modifier.size(11.dp),
                                 )
                                 Text(
@@ -728,7 +721,7 @@ private fun ConversationRowItem(
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = cs.onTertiaryContainer,
+                                    color = cs.onPrimaryContainer,
                                     maxLines = 1,
                                 )
                             }
@@ -773,7 +766,7 @@ private fun ConversationRowItem(
                     Text(
                         text = brand.shortTag,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isDark) brand.brandDark else brand.brandLight,
+                        color = cs.onSurfaceVariant,
                     )
                 }
             }
@@ -1754,7 +1747,6 @@ private fun AiChatView(
                     size = 30.dp,
                     isAgent = true,
                     status = liveStatus,
-                    isDark = isDark,
                     connectionDotColor = avatarDotColor,
                     modifier = Modifier.padding(start = 2.dp),
                 )
@@ -1921,7 +1913,6 @@ private fun AiChatView(
                                     size = 56.dp,
                                     isAgent = true,
                                     status = liveStatus,
-                                    isDark = isDark,
                                 )
                                 Text(
                                     text = when {
@@ -2358,10 +2349,10 @@ private fun AiChatView(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                imageVector = if (entry.isDir) Icons.Rounded.Folder else Icons.Rounded.Description,
+                                imageVector = remoteFileIcon(entry.name, entry.isDir),
                                 contentDescription = null,
-                                tint = if (entry.isDir) cs.primary else cs.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp),
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
                             )
                             Text(
                                 text = if (entry.isDir) "${entry.name}/" else entry.name,
@@ -2393,7 +2384,7 @@ private fun AiChatView(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.FolderOpen,
+                                imageVector = Icons.Outlined.FolderOpen,
                                 contentDescription = null,
                                 tint = cs.onSecondaryContainer,
                                 modifier = Modifier.size(14.dp),
@@ -3222,20 +3213,7 @@ private fun UserChatBubble(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(cs.secondaryContainer),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Description,
-                                    contentDescription = null,
-                                    tint = cs.onSecondaryContainer,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
+                            ListLeadingIcon(remoteFileIcon(displayName, isDirectory = false))
                             Column(modifier = Modifier.weight(1f, fill = false)) {
                                 Text(
                                     text = displayName,
@@ -3330,7 +3308,7 @@ private fun RemoteChatImageThumb(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                    ListLeadingIcon(Icons.Outlined.PhotoLibrary)
                     Text(
                         text = UserMessageAttachmentParser.displayFileName(remotePath),
                         fontSize = 10.sp,
@@ -3558,7 +3536,7 @@ private fun AssistantChatTurn(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
-                            Icons.Rounded.Psychology,
+                            Icons.Outlined.Psychology,
                             contentDescription = null,
                             tint = cs.tertiary,
                             modifier = Modifier.size(15.dp),
@@ -3744,24 +3722,19 @@ private fun ToolCallsTimeline(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Build,
-                    contentDescription = null,
-                    tint = cs.primary,
-                    modifier = Modifier.size(14.dp),
-                )
                 Text(
                     text = localized.getString(R.string.ai_steps_executed, tools.size),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = cs.onSurface,
                 )
                 Text(
-                    text = distinctNames,
+                    text = if (expanded) "" else distinctNames,
                     style = MaterialTheme.typography.labelSmall,
                     color = cs.onSurfaceVariant,
                     maxLines = 1,
@@ -3804,16 +3777,14 @@ private fun SingleToolRow(
     val hasFile = remember(tool.summary, baseCwd) { looksLikeFilePath(tool.summary) }
     val isError = tool.status.equals("error", ignoreCase = true)
     val isRunning = tool.status.equals("running", ignoreCase = true)
-    val isDelegatedActivity = remember(tool.name) { isDelegatedActivityTool(tool.name) }
-    val (icon, tint) = toolVisualMeta(tool.name, hasFile, cs.primary, cs.onSurfaceVariant)
+    val isDelegatedActivity = remember(tool.name) { delegatedActivityKind(tool.name) != null }
+    val icon = remember(tool.name, hasFile) { toolIcon(tool.name, hasFile) }
 
     Surface(
         shape = shape,
         color = when {
             isError -> cs.errorContainer.copy(alpha = 0.45f)
-            isRunning && isDelegatedActivity -> cs.tertiaryContainer.copy(alpha = 0.55f)
             isRunning -> cs.secondaryContainer.copy(alpha = 0.55f)
-            isDelegatedActivity -> cs.surfaceContainerHigh
             else -> cs.surfaceContainer
         },
         modifier = Modifier
@@ -3822,42 +3793,49 @@ private fun SingleToolRow(
             .clickable { onInspectTool(tool) },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (isRunning) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 1.8.dp,
-                    color = cs.primary,
-                )
-            } else {
-                Icon(
-                    imageVector = if (isError) Icons.Rounded.ErrorOutline else icon,
-                    contentDescription = null,
-                    tint = if (isError) cs.error else tint,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            Text(
-                text = tool.name,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isError) cs.error else cs.onSurface,
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isError) cs.error else cs.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
             )
-            if (tool.summary.isNotBlank()) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
-                    text = tool.summary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    color = if (hasFile) cs.primary else cs.onSurfaceVariant,
+                    text = tool.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isError) cs.error else cs.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
-            } else {
-                Spacer(Modifier.weight(1f))
+                if (tool.summary.isNotBlank()) {
+                    Text(
+                        text = tool.summary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = if (hasFile) cs.primary else cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (isRunning) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = cs.primary)
+            } else if (isError && !isDelegatedActivity) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = localized.getString(R.string.ai_failed),
+                    tint = cs.error,
+                    modifier = Modifier.size(16.dp),
+                )
             }
             if (isDelegatedActivity) {
                 val stText = when {
@@ -3867,7 +3845,7 @@ private fun SingleToolRow(
                 }
                 val stColor = when {
                     isError -> cs.error
-                    isRunning -> cs.tertiary
+                    isRunning -> cs.onSecondaryContainer
                     else -> cs.onSurfaceVariant
                 }
                 Text(
@@ -3884,32 +3862,6 @@ private fun SingleToolRow(
                 modifier = Modifier.size(15.dp),
             )
         }
-    }
-}
-
-private fun toolVisualMeta(
-    name: String,
-    hasFileLink: Boolean,
-    primary: Color,
-    muted: Color,
-): Pair<ImageVector, Color> {
-    val n = name.lowercase()
-    return when {
-        n.contains("subagent") || n == "agent" || n == "task" || n.contains("swarm") || n.contains("spawn_agent") ->
-            Icons.Rounded.Hub to SemanticColors.Violet
-        n.contains("schedule") || n.contains("manage_task") || n.contains("workflow") || n.contains("taskoutput") ->
-            Icons.Rounded.Schedule to SemanticColors.Indigo
-        n.contains("bash") || n.contains("shell") || n.contains("command") || n.contains("exec") || n.contains("term") ->
-            Icons.Rounded.Terminal to SemanticColors.Indigo
-        n.contains("edit") || n.contains("write") || n.contains("patch") || n.contains("replace") ->
-            Icons.Rounded.Edit to SemanticColors.Emerald
-        n.contains("search") || n.contains("grep") || n.contains("glob") || n.contains("find") ->
-            Icons.Rounded.Search to SemanticColors.Amber
-        n.contains("web") || n.contains("http") || n.contains("browser") || n.contains("fetch") ->
-            Icons.Rounded.Language to SemanticColors.Violet
-        hasFileLink || n.contains("read") || n.contains("file") || n.contains("view") ->
-            Icons.Rounded.Description to primary
-        else -> Icons.Rounded.Build to muted
     }
 }
 

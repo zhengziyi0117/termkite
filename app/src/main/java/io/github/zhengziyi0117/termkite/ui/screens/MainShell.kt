@@ -18,10 +18,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
@@ -92,6 +97,7 @@ fun MainShell(
 
     val context = LocalContext.current
     var rootTab by rememberSaveable { mutableStateOf(RootTab.HOSTS) }
+    var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     var workspaceHostId by rememberSaveable { mutableStateOf<String?>(null) }
     var hostTab by rememberSaveable { mutableStateOf(HostWorkspaceTab.AI) }
     var editingHost by remember { mutableStateOf<HostProfile?>(null) }
@@ -239,38 +245,46 @@ fun MainShell(
         listOf(
             WorkspaceDestination(
                 label = stringResource(R.string.home_hosts),
-                icon = Icons.Rounded.Dns,
+                icon = Icons.Outlined.Dns,
+                selectedIcon = Icons.Rounded.Dns,
                 selected = rootTab == RootTab.HOSTS,
                 badgeCount = onlineHostsCount,
                 onClick = { rootTab = RootTab.HOSTS },
             ),
             WorkspaceDestination(
                 label = stringResource(R.string.home_settings),
-                icon = Icons.Rounded.Settings,
+                icon = Icons.Outlined.Settings,
+                selectedIcon = Icons.Rounded.Settings,
                 selected = rootTab == RootTab.SETTINGS,
                 badgeDot = updateStatus is AppUpdateStatus.UpdateAvailable ||
                     updateStatus is AppUpdateStatus.ReadyToInstall,
-                onClick = { rootTab = RootTab.SETTINGS },
+                onClick = {
+                    settingsPage = null
+                    rootTab = RootTab.SETTINGS
+                },
             ),
         )
     } else {
         listOf(
             WorkspaceDestination(
                 label = stringResource(R.string.shell_ai),
-                icon = Icons.Rounded.AutoAwesome,
+                icon = Icons.Outlined.AutoAwesome,
+                selectedIcon = Icons.Rounded.AutoAwesome,
                 selected = hostTab == HostWorkspaceTab.AI,
                 badgeCount = workspaceAiBadge,
                 onClick = { hostTab = HostWorkspaceTab.AI },
             ),
             WorkspaceDestination(
                 label = stringResource(R.string.home_files),
-                icon = Icons.Rounded.FolderOpen,
+                icon = Icons.Outlined.FolderOpen,
+                selectedIcon = Icons.Rounded.Folder,
                 selected = hostTab == HostWorkspaceTab.FILES,
                 onClick = { hostTab = HostWorkspaceTab.FILES },
             ),
             WorkspaceDestination(
                 label = stringResource(R.string.home_terminal),
-                icon = Icons.Rounded.Terminal,
+                icon = Icons.Outlined.Terminal,
+                selectedIcon = Icons.Rounded.Terminal,
                 selected = hostTab == HostWorkspaceTab.TERMINAL,
                 badgeCount = workspaceTerminalBadge,
                 onClick = { hostTab = HostWorkspaceTab.TERMINAL },
@@ -404,6 +418,8 @@ fun MainShell(
                             )
 
                             RootTab.SETTINGS -> SettingsScreen(
+                                page = settingsPage,
+                                onNavigate = { settingsPage = it },
                                 preferences = preferences,
                                 updateStatus = updateStatus,
                                 onUpdatePreferences = sessionManager::updatePreferences,

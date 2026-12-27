@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notification_checking">Checking notification permissions…</string>
+    <string name="notification_disabled">Notifications are off</string>
+    <string name="notification_hyperos_ready">HyperOS focus notifications are ready</string>
+    <string name="notification_hyperos_enable">Enable focus notifications in HyperOS</string>
+    <string name="notification_live_ready">Android Live Updates are ready</string>
+    <string name="notification_live_enable">Enable Live Updates in Android settings</string>
+    <string name="notification_standard">%1$s · Standard notifications. Device-specific features have not been verified.</string>
+    <string name="notification_open_failed">Could not open notification settings</string>
+</resources>

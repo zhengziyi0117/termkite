@@ -4,14 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Science
-import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,8 +25,6 @@ import io.github.zhengziyi0117.termkite.data.AppUpdateStatus
 import io.github.zhengziyi0117.termkite.data.formatUpdateBytes
 import io.github.zhengziyi0117.termkite.data.installedBuildLabel
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
-import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSectionHeader
-import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveWavyProgress
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import java.text.DateFormat
@@ -46,13 +42,9 @@ internal fun LazyListScope.updateSettingsItems(
     install: (String) -> Unit,
 ) {
     val busy = status is AppUpdateStatus.Checking || status is AppUpdateStatus.Downloading || status is AppUpdateStatus.Verifying
-    item(key = "sec_update") {
-        Spacer(Modifier.height(ExpressiveTokens.SectionSpacing))
-        ExpressiveSectionHeader(stringResource(R.string.home_app_updates))
-    }
     item(key = "preview_updates") {
         CompactSwitchRow(
-            icon = Icons.Rounded.Science,
+            icon = Icons.Outlined.Science,
             title = stringResource(R.string.update_preview_channel),
             subtitle = stringResource(if (prefs.previewUpdates) R.string.update_preview_on else R.string.update_preview_off),
             checked = prefs.previewUpdates, enabled = !busy, shape = groupedItemShape(0, 3), onCheckedChange = changeChannel,
@@ -60,7 +52,7 @@ internal fun LazyListScope.updateSettingsItems(
     }
     item(key = "auto_check_updates") {
         CompactSwitchRow(
-            icon = Icons.Rounded.SystemUpdate,
+            icon = Icons.Outlined.Update,
             title = stringResource(R.string.home_auto_check_updates),
             subtitle = stringResource(R.string.update_auto_hint),
             checked = prefs.autoCheckUpdates, shape = groupedItemShape(1, 3), onCheckedChange = changeAutoCheck,
@@ -101,7 +93,7 @@ internal fun LazyListScope.updateSettingsItems(
 }
 
 @Composable
-private fun updateStatusText(status: AppUpdateStatus): String = when (status) {
+internal fun updateStatusText(status: AppUpdateStatus): String = when (status) {
     AppUpdateStatus.Idle -> ""
     is AppUpdateStatus.Checking -> stringResource(R.string.home_checking_updates)
     is AppUpdateStatus.UpToDate -> stringResource(R.string.update_none_newer)

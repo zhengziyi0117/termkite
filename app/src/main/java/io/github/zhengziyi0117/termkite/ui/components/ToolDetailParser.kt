@@ -268,9 +268,8 @@ fun parseCommandOutput(rawOutput: String): ToolOutputPresentation.Terminal {
     )
 }
 
-fun classifyToolPresentation(tool: ChatToolCallDto): ToolPresentation {
-    val lowerName = tool.name.trim().lowercase()
-    val category = when {
+internal fun toolCategory(lowerName: String): ToolCategory =
+    when {
         lowerName.contains("command") || lowerName.contains("bash") || lowerName.contains("shell") || lowerName.contains("exec") ->
             ToolCategory.COMMAND
         lowerName.contains("edit") || lowerName.contains("replace") || lowerName.contains("patch") ->
@@ -284,6 +283,8 @@ fun classifyToolPresentation(tool: ChatToolCallDto): ToolPresentation {
         else -> ToolCategory.GENERIC
     }
 
+fun classifyToolPresentation(tool: ChatToolCallDto): ToolPresentation {
+    val category = toolCategory(tool.name.trim().lowercase())
     val args = parseStructuredToolArgs(tool.inputDetail)
     fun arg(vararg keys: String): String? =
         args.firstOrNull { (k, _) -> keys.any { it.equals(k, ignoreCase = true) } }?.second

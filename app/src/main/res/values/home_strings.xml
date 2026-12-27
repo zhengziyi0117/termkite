@@ -4,6 +4,12 @@
     <string name="home_ai_chats">AI chats</string>
     <string name="home_app_updates">App updates</string>
     <string name="home_appearance">Appearance</string>
+    <string name="home_appearance_summary">%1$s theme · %2$s</string>
+    <string name="home_default_agent">Default agent for new chats</string>
+    <string name="home_default_agent_summary">Default agent · %1$s</string>
+    <string name="home_terminal_summary">%1$s · %2$s sp · Shortcuts</string>
+    <string name="home_live_enabled">Background connections on</string>
+    <string name="home_live_disabled">Background connections off</string>
     <string name="home_auto">Auto</string>
     <string name="home_auto_check_updates">Check for updates on launch</string>
     <string name="home_background_download">Download in background</string>
@@ -92,7 +98,7 @@
     <string name="home_skip_version">Skip this version</string>
     <string name="home_ssh_key">SSH key</string>
     <string name="home_ssh_password">SSH password</string>
-    <string name="home_system_live_notifications">System and live notifications</string>
+    <string name="home_system_live_notifications">System &amp; notifications</string>
     <string name="home_system_monospace">System mono</string>
     <string name="home_tailscale_address">MagicDNS or 100.x IP</string>
     <string name="home_tailscale_connect">Connect via Tailscale</string>

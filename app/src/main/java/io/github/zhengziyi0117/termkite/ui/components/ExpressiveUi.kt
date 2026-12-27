@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -193,6 +194,15 @@ fun ExpressiveSectionHeader(
     }
 }
 
+/** Decorative symbol for a row whose text already names the item. */
+@Composable
+internal fun ListLeadingIcon(
+    icon: ImageVector,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+}
+
 /**
  * M3E borderless grouped row surface with spring-morphed press state.
  */
@@ -262,7 +272,7 @@ fun ExpressiveIconButton(
             .clickable(
                 enabled = enabled,
                 interactionSource = interaction,
-                indication = null,
+                indication = LocalIndication.current,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
@@ -288,7 +298,6 @@ data class SegmentedOption<T>(
     val label: String,
     val icon: ImageVector? = null,
     @DrawableRes val drawableRes: Int? = null,
-    val preserveDrawableColor: Boolean = false,
 )
 
 @Composable
@@ -368,7 +377,7 @@ fun <T> ExpressiveSegmentedGroup(
                         Icon(
                             painter = painterResource(opt.drawableRes),
                             contentDescription = opt.label,
-                            tint = if (opt.preserveDrawableColor) Color.Unspecified else fg,
+                            tint = fg,
                             modifier = Modifier.size(15.dp),
                         )
                     } else if (opt.icon != null) {
@@ -562,7 +571,7 @@ fun ExpressivePullToRefreshBox(
 @Composable
 fun ShimmerListSkeleton(
     rowCount: Int = 6,
-    showAvatar: Boolean = true,
+    iconSize: Dp = 40.dp,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -586,14 +595,12 @@ fun ShimmerListSkeleton(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (showAvatar) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(cs.surfaceContainerHighest),
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(iconSize)
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainerHighest),
+                    )
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(7.dp),

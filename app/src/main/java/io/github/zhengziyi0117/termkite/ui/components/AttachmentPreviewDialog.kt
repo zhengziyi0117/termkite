@@ -25,11 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -210,10 +208,10 @@ private fun PendingImageTile(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.PhotoLibrary,
+                    imageVector = Icons.Outlined.PhotoLibrary,
                     contentDescription = null,
-                    tint = cs.primary,
-                    modifier = Modifier.size(26.dp),
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
                 )
             }
         }
@@ -286,20 +284,7 @@ private fun PendingFileCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(if (attachment.isRemoteRef) cs.tertiaryContainer else cs.secondaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (attachment.isRemoteRef) Icons.Rounded.Code else Icons.Rounded.Description,
-                        contentDescription = null,
-                        tint = if (attachment.isRemoteRef) cs.onTertiaryContainer else cs.onSecondaryContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                ListLeadingIcon(remoteFileIcon(attachment.displayName, isDirectory = false))
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),

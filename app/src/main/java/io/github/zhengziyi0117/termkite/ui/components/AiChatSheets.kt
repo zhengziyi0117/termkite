@@ -31,38 +31,36 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.outlined.AlternateEmail
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.QuestionAnswer
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -165,26 +163,26 @@ fun isYoloPermissionMode(rawMode: String): Boolean =
 fun permissionModeDisplay(rawMode: String): Triple<String, String, Color> =
     when (normalizePermissionModeKey(rawMode)) {
         "yolo" -> Triple(stringResource(R.string.ai_dangerous_mode_short), stringResource(R.string.ai_allow_all_tools_and_commands), MaterialTheme.colorScheme.error)
-        "auto" -> Triple(stringResource(R.string.ai_auto_approvals), stringResource(R.string.ai_approve_routine_edits_and_safe_commands_automatically), SemanticColors.Emerald)
-        "plan" -> Triple(stringResource(R.string.ai_plan_mode), stringResource(R.string.ai_make_a_plan_without_editing_files), SemanticColors.Indigo)
-        "ask" -> Triple(stringResource(R.string.ai_ask_mode), stringResource(R.string.ai_answers_only_no_file_changes_or_commands), SemanticColors.Emerald)
-        "agent" -> Triple("Agent", stringResource(R.string.ai_can_edit_files_and_run_commands), SemanticColors.Indigo)
-        "accept-edits" -> Triple(stringResource(R.string.ai_edit_files_automatically), stringResource(R.string.ai_approve_changes_to_workspace_files_automatically), SemanticColors.Violet)
+        "auto" -> Triple(stringResource(R.string.ai_auto_approvals), stringResource(R.string.ai_approve_routine_edits_and_safe_commands_automatically), MaterialTheme.colorScheme.primary)
+        "plan" -> Triple(stringResource(R.string.ai_plan_mode), stringResource(R.string.ai_make_a_plan_without_editing_files), MaterialTheme.colorScheme.primary)
+        "ask" -> Triple(stringResource(R.string.ai_ask_mode), stringResource(R.string.ai_answers_only_no_file_changes_or_commands), MaterialTheme.colorScheme.primary)
+        "agent" -> Triple("Agent", stringResource(R.string.ai_can_edit_files_and_run_commands), MaterialTheme.colorScheme.primary)
+        "accept-edits" -> Triple(stringResource(R.string.ai_edit_files_automatically), stringResource(R.string.ai_approve_changes_to_workspace_files_automatically), MaterialTheme.colorScheme.primary)
         "custom" -> Triple(rawMode.trim(), "", MaterialTheme.colorScheme.primary)
-        else -> Triple(stringResource(R.string.ai_standard_approvals), stringResource(R.string.ai_ask_before_each_action), SemanticColors.Indigo)
+        else -> Triple(stringResource(R.string.ai_standard_approvals), stringResource(R.string.ai_ask_before_each_action), MaterialTheme.colorScheme.primary)
     }
 
 @Composable
 fun permissionModeShortBadge(rawMode: String): Triple<ImageVector, String, Color> =
     when (normalizePermissionModeKey(rawMode)) {
-        "yolo" -> Triple(Icons.Rounded.Bolt, "YOLO", MaterialTheme.colorScheme.error)
-        "plan" -> Triple(Icons.Rounded.Map, stringResource(R.string.ai_plan), SemanticColors.Indigo)
-        "ask" -> Triple(Icons.Rounded.QuestionAnswer, stringResource(R.string.ai_ask), SemanticColors.Emerald)
-        "agent" -> Triple(Icons.Rounded.Terminal, "Agent", SemanticColors.Indigo)
-        "auto" -> Triple(Icons.Rounded.AutoAwesome, stringResource(R.string.ai_auto), SemanticColors.Emerald)
-        "accept-edits" -> Triple(Icons.Rounded.Edit, stringResource(R.string.ai_edit_files_automatically), SemanticColors.Violet)
+        "yolo" -> Triple(Icons.Outlined.Bolt, "YOLO", MaterialTheme.colorScheme.error)
+        "plan" -> Triple(Icons.Outlined.Map, stringResource(R.string.ai_plan), MaterialTheme.colorScheme.primary)
+        "ask" -> Triple(Icons.Outlined.QuestionAnswer, stringResource(R.string.ai_ask), MaterialTheme.colorScheme.primary)
+        "agent" -> Triple(Icons.Outlined.Terminal, "Agent", MaterialTheme.colorScheme.primary)
+        "auto" -> Triple(Icons.Outlined.AutoAwesome, stringResource(R.string.ai_auto), MaterialTheme.colorScheme.primary)
+        "accept-edits" -> Triple(Icons.Outlined.Edit, stringResource(R.string.ai_edit_files_automatically), MaterialTheme.colorScheme.primary)
         "custom" -> Triple(Icons.Rounded.Tune, rawMode.trim(), MaterialTheme.colorScheme.primary)
-        else -> Triple(Icons.Rounded.Security, stringResource(R.string.ai_default), SemanticColors.Indigo)
+        else -> Triple(Icons.Outlined.Security, stringResource(R.string.ai_default), MaterialTheme.colorScheme.primary)
     }
 
 fun mergeSlashCommands(
@@ -363,84 +361,67 @@ fun ModeControlSheet(
     data class ModeChoiceRow(
         val id: String,
         val icon: ImageVector,
-        val badgeBg: Color,
-        val badgeTint: Color,
         val title: String,
         val subtitle: String,
+        val dangerous: Boolean = false,
     )
 
     fun buildNegotiatedRow(value: String, displayName: String): ModeChoiceRow {
         if (codex) CodexAccess.from(value)?.let { mode ->
-            val full = mode == CodexAccess.Full
-            return ModeChoiceRow(value, mode.icon,
-                if (full) cs.errorContainer else cs.primaryContainer,
-                if (full) cs.onErrorContainer else cs.onPrimaryContainer,
-                localized.getString(mode.title), localized.getString(mode.detail))
+            return ModeChoiceRow(
+                value, mode.icon, localized.getString(mode.title), localized.getString(mode.detail),
+                dangerous = mode == CodexAccess.Full,
+            )
         }
         val key = normalizePermissionModeKey(value)
         val fallbackTitle = displayName.trim().ifBlank { value }
         return when (key) {
             "agent" -> ModeChoiceRow(
                 id = value,
-                icon = Icons.Rounded.Terminal,
-                badgeBg = cs.primaryContainer,
-                badgeTint = cs.onPrimaryContainer,
+                icon = Icons.Outlined.Terminal,
                 title = if (displayName.isNotBlank() && !displayName.equals(value, ignoreCase = true)) displayName else "Agent",
                 subtitle = localized.getString(R.string.ai_can_edit_files_and_run_commands),
             )
             "plan" -> ModeChoiceRow(
                 id = value,
-                icon = Icons.Rounded.Map,
-                badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
-                badgeTint = SemanticColors.Indigo,
+                icon = Icons.Outlined.Map,
                 title = localized.getString(R.string.ai_plan_mode),
                 subtitle = localized.getString(R.string.ai_plan_first_then_act),
             )
             "ask" -> ModeChoiceRow(
                 id = value,
-                icon = Icons.Rounded.QuestionAnswer,
-                badgeBg = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
-                badgeTint = SemanticColors.Emerald,
+                icon = Icons.Outlined.QuestionAnswer,
                 title = localized.getString(R.string.ai_ask),
                 subtitle = localized.getString(R.string.ai_answers_only_no_file_changes_or_commands),
             )
             "accept-edits" -> ModeChoiceRow(
                 id = value,
-                icon = Icons.Rounded.Edit,
-                badgeBg = if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg,
-                badgeTint = SemanticColors.Violet,
+                icon = Icons.Outlined.Edit,
                 title = localized.getString(R.string.ai_edit_files_automatically),
                 subtitle = localized.getString(R.string.ai_approve_changes_to_workspace_files_automatically),
             )
             "auto" -> ModeChoiceRow(
                 id = value,
-                icon = Icons.Rounded.AutoAwesome,
-                badgeBg = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
-                badgeTint = SemanticColors.Emerald,
+                icon = Icons.Outlined.AutoAwesome,
                 title = localized.getString(R.string.ai_auto_approvals),
                 subtitle = localized.getString(R.string.ai_approve_edits_and_safe_commands_automatically),
             )
             "yolo" -> ModeChoiceRow(
                 id = value,
-                icon = Icons.Rounded.Bolt,
-                badgeBg = cs.errorContainer,
-                badgeTint = cs.onErrorContainer,
+                icon = Icons.Outlined.Bolt,
+                dangerous = true,
                 title = localized.getString(R.string.ai_dangerous_mode_short),
                 subtitle = localized.getString(R.string.ai_skip_all_approval_prompts),
             )
             "default" -> ModeChoiceRow(
                 id = value,
-                icon = Icons.Rounded.Security,
-                badgeBg = cs.primaryContainer,
-                badgeTint = cs.onPrimaryContainer,
+                icon = Icons.Outlined.Security,
                 title = localized.getString(R.string.ai_standard_approvals),
                 subtitle = localized.getString(R.string.ai_ask_before_each_action),
             )
             else -> ModeChoiceRow(
                 id = value,
                 icon = Icons.Rounded.Tune,
-                badgeBg = cs.surfaceContainerHighest,
-                badgeTint = cs.onSurfaceVariant,
                 title = fallbackTitle,
                 subtitle = if (!fallbackTitle.equals(value, ignoreCase = true)) value else "",
             )
@@ -459,7 +440,6 @@ fun ModeControlSheet(
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Pixel-aligned header matching the exact 14dp + 36dp + 12dp grid of every card row below
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -467,11 +447,7 @@ fun ModeControlSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SheetLeadingIconBadge(
-                    icon = badgeIcon,
-                    containerColor = accent.copy(alpha = 0.16f),
-                    contentColor = accent,
-                )
+                ListLeadingIcon(badgeIcon, accent)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = badge,
@@ -513,10 +489,13 @@ fun ModeControlSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                SheetLeadingIconBadge(
-                                    icon = choice.icon,
-                                    containerColor = choice.badgeBg,
-                                    contentColor = choice.badgeTint,
+                                ListLeadingIcon(
+                                    choice.icon,
+                                    when {
+                                        choice.dangerous -> cs.error
+                                        active -> cs.onPrimaryContainer
+                                        else -> cs.onSurfaceVariant
+                                    },
                                 )
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
@@ -566,25 +545,19 @@ fun ModeControlSheet(
                 val choices = listOf(
                     ModeChoiceRow(
                         id = "agent",
-                        icon = Icons.Rounded.Terminal,
-                        badgeBg = cs.primaryContainer,
-                        badgeTint = cs.onPrimaryContainer,
+                        icon = Icons.Outlined.Terminal,
                         title = "Agent",
                         subtitle = localized.getString(R.string.ai_can_edit_files_and_run_commands),
                     ),
                     ModeChoiceRow(
                         id = "plan",
-                        icon = Icons.Rounded.Map,
-                        badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
-                        badgeTint = SemanticColors.Indigo,
+                        icon = Icons.Outlined.Map,
                         title = localized.getString(R.string.ai_plan),
                         subtitle = localized.getString(R.string.ai_make_a_plan_without_editing_files),
                     ),
                     ModeChoiceRow(
                         id = "ask",
-                        icon = Icons.Rounded.QuestionAnswer,
-                        badgeBg = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
-                        badgeTint = SemanticColors.Emerald,
+                        icon = Icons.Outlined.QuestionAnswer,
                         title = localized.getString(R.string.ai_ask),
                         subtitle = localized.getString(R.string.ai_answers_only_no_file_changes_or_commands),
                     ),
@@ -607,11 +580,7 @@ fun ModeControlSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                SheetLeadingIconBadge(
-                                    icon = choice.icon,
-                                    containerColor = choice.badgeBg,
-                                    contentColor = choice.badgeTint,
-                                )
+                                ListLeadingIcon(choice.icon, if (active) cs.onPrimaryContainer else cs.onSurfaceVariant)
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         text = choice.title,
@@ -643,9 +612,7 @@ fun ModeControlSheet(
                     add(
                         ModeChoiceRow(
                             id = "default",
-                            icon = Icons.Rounded.Security,
-                            badgeBg = cs.primaryContainer,
-                            badgeTint = cs.onPrimaryContainer,
+                            icon = Icons.Outlined.Security,
                             title = localized.getString(R.string.ai_standard_approvals),
                             subtitle = localized.getString(R.string.ai_ask_before_each_action),
                         ),
@@ -654,9 +621,7 @@ fun ModeControlSheet(
                         add(
                             ModeChoiceRow(
                                 id = "accept-edits",
-                                icon = Icons.Rounded.Edit,
-                                badgeBg = if (isDark) SemanticColors.VioletDarkBg else SemanticColors.VioletLightBg,
-                                badgeTint = SemanticColors.Violet,
+                                icon = Icons.Outlined.Edit,
                                 title = localized.getString(R.string.ai_edit_files_automatically),
                                 subtitle = localized.getString(R.string.ai_approve_changes_to_workspace_files_automatically),
                             ),
@@ -665,9 +630,7 @@ fun ModeControlSheet(
                     add(
                         ModeChoiceRow(
                             id = "auto",
-                            icon = Icons.Rounded.AutoAwesome,
-                            badgeBg = if (isDark) SemanticColors.EmeraldDarkBg else SemanticColors.EmeraldLightBg,
-                            badgeTint = SemanticColors.Emerald,
+                            icon = Icons.Outlined.AutoAwesome,
                             title = localized.getString(R.string.ai_auto_approvals),
                             subtitle = localized.getString(R.string.ai_approve_edits_and_safe_commands_automatically),
                         ),
@@ -675,9 +638,7 @@ fun ModeControlSheet(
                     add(
                         ModeChoiceRow(
                             id = "plan",
-                            icon = Icons.Rounded.Map,
-                            badgeBg = if (isDark) SemanticColors.IndigoDarkBg else SemanticColors.IndigoLightBg,
-                            badgeTint = SemanticColors.Indigo,
+                            icon = Icons.Outlined.Map,
                             title = localized.getString(R.string.ai_plan_mode),
                             subtitle = localized.getString(R.string.ai_plan_first_then_act),
                         ),
@@ -701,11 +662,7 @@ fun ModeControlSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                SheetLeadingIconBadge(
-                                    icon = choice.icon,
-                                    containerColor = choice.badgeBg,
-                                    contentColor = choice.badgeTint,
-                                )
+                                ListLeadingIcon(choice.icon, if (active) cs.onPrimaryContainer else cs.onSurfaceVariant)
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         text = choice.title,
@@ -741,8 +698,7 @@ fun ModeControlSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ModeActionPill(
-                        icon = Icons.Rounded.Map,
-                        iconTint = SemanticColors.Indigo,
+                        icon = Icons.Outlined.Map,
                         label = "/plan",
                         onClick = {
                             onDismiss()
@@ -751,8 +707,7 @@ fun ModeControlSheet(
                         modifier = Modifier.weight(1f),
                     )
                     ModeActionPill(
-                        icon = Icons.Rounded.Bolt,
-                        iconTint = SemanticColors.Amber,
+                        icon = Icons.Outlined.Bolt,
                         label = "/boost",
                         onClick = {
                             onDismiss()
@@ -761,8 +716,7 @@ fun ModeControlSheet(
                         modifier = Modifier.weight(1f),
                     )
                     ModeActionPill(
-                        icon = Icons.Rounded.Flag,
-                        iconTint = SemanticColors.Emerald,
+                        icon = Icons.Outlined.Flag,
                         label = "/goal",
                         onClick = {
                             onDismiss()
@@ -773,7 +727,6 @@ fun ModeControlSheet(
                 }
             }
             if (onStartNewSessionWithMode != null) {
-                // Borderless compact alternate-mode launch row (aligned to exact 14dp + 36dp + 12dp grid)
                 val targetMode = if (isYoloNow) AiPermissionMode.DEFAULT else AiPermissionMode.YOLO
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -787,16 +740,9 @@ fun ModeControlSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        SheetLeadingIconBadge(
-                            icon = if (isYoloNow) Icons.Rounded.Security else Icons.Rounded.Bolt,
-                            containerColor = if (isYoloNow) {
-                                cs.primaryContainer
-                            } else if (isDark) {
-                                SemanticColors.CoralDarkBg
-                            } else {
-                                SemanticColors.CoralLightBg
-                            },
-                            contentColor = if (isYoloNow) cs.onPrimaryContainer else SemanticColors.Coral,
+                        ListLeadingIcon(
+                            if (isYoloNow) Icons.Outlined.Security else Icons.Outlined.Bolt,
+                            if (isYoloNow) cs.onSurfaceVariant else cs.error,
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
@@ -833,34 +779,11 @@ fun ModeControlSheet(
 }
 
 @Composable
-internal fun SheetLeadingIconBadge(
-    icon: ImageVector,
-    containerColor: Color,
-    contentColor: Color,
-) {
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .clip(CircleShape)
-            .background(containerColor),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(19.dp),
-        )
-    }
-}
-
-@Composable
 private fun ModeActionPill(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    iconTint: Color = MaterialTheme.colorScheme.onSecondaryContainer,
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
@@ -879,7 +802,7 @@ private fun ModeActionPill(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = iconTint,
+                tint = cs.onSecondaryContainer,
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(5.dp))
@@ -1679,20 +1602,7 @@ fun ModelPickerSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(SemanticColors.Amber.copy(alpha = 0.16f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Bolt,
-                                        contentDescription = null,
-                                        tint = SemanticColors.Amber,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
+                                ListLeadingIcon(Icons.Outlined.Speed)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = localized.getString(R.string.ai_fast_mode),
@@ -1748,20 +1658,7 @@ fun ModelPickerSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(SemanticColors.Amber.copy(alpha = 0.16f)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Bolt,
-                                            contentDescription = null,
-                                            tint = SemanticColors.Amber,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
+                                    ListLeadingIcon(Icons.Outlined.Speed)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = opt.name.ifBlank { localized.getString(R.string.ai_fast_mode) },
@@ -2081,8 +1978,7 @@ fun ModelPickerSheet(
                                     AgentBrandGlyph(
                                         agentKind = family.brandKey,
                                         size = 20.dp,
-                                        preferColor = !isSelected,
-                                        tintOverride = if (isSelected) cs.onPrimaryContainer else null,
+                                        tint = if (isSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
@@ -2102,14 +1998,14 @@ fun ModelPickerSheet(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(CircleShape)
-                                                    .background(SemanticColors.Amber.copy(alpha = 0.16f))
+                                                    .background(cs.surfaceContainerHigh)
                                                     .padding(horizontal = 6.dp, vertical = 1.dp),
                                             ) {
                                                 Text(
                                                     text = "Fast",
                                                     fontSize = 9.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = SemanticColors.Amber,
+                                                    color = cs.onSurfaceVariant,
                                                 )
                                             }
                                         }
@@ -2476,8 +2372,7 @@ private fun OrchestratorRoleSelectorBlock(
                         AgentBrandGlyph(
                             agentKind = fam.brandKey,
                             size = 15.dp,
-                            preferColor = !famSelected,
-                            tintOverride = if (famSelected) cs.onPrimaryContainer else null,
+                            tint = if (famSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
                         )
                         Text(
                             text = fam.displayName,
@@ -2586,27 +2481,11 @@ fun SlashCommandSheet(
                 verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
             ) {
                 itemsIndexed(filtered, key = { _, s -> s.command }) { idx, spec ->
-                    val badgeBg = when (spec.mode) {
-                        CommandExecutionMode.NATIVE_PANEL -> cs.primaryContainer
-                        CommandExecutionMode.SILENT_CONTROL -> cs.secondaryContainer
-                        CommandExecutionMode.PROMPT_TEMPLATE, CommandExecutionMode.AI_PROMPT -> cs.tertiaryContainer
-                    }
-                    val badgeFg = when (spec.mode) {
-                        CommandExecutionMode.NATIVE_PANEL -> cs.onPrimaryContainer
-                        CommandExecutionMode.SILENT_CONTROL -> cs.onSecondaryContainer
-                        CommandExecutionMode.PROMPT_TEMPLATE, CommandExecutionMode.AI_PROMPT -> cs.onTertiaryContainer
-                    }
                     val actionIcon = when (spec.mode) {
                         CommandExecutionMode.NATIVE_PANEL -> Icons.Rounded.Tune
-                        CommandExecutionMode.SILENT_CONTROL -> Icons.Rounded.Bolt
-                        CommandExecutionMode.PROMPT_TEMPLATE -> Icons.Rounded.Edit
-                        CommandExecutionMode.AI_PROMPT -> Icons.Rounded.AutoAwesome
-                    }
-                    val actionTint = when (spec.mode) {
-                        CommandExecutionMode.NATIVE_PANEL -> cs.primary
-                        CommandExecutionMode.SILENT_CONTROL -> SemanticColors.Emerald
-                        CommandExecutionMode.PROMPT_TEMPLATE -> cs.onSurfaceVariant
-                        CommandExecutionMode.AI_PROMPT -> SemanticColors.Indigo
+                        CommandExecutionMode.SILENT_CONTROL -> Icons.Outlined.Bolt
+                        CommandExecutionMode.PROMPT_TEMPLATE -> Icons.Outlined.Edit
+                        CommandExecutionMode.AI_PROMPT -> Icons.Outlined.AutoAwesome
                     }
 
                     ExpressiveGroupedRow(
@@ -2626,7 +2505,7 @@ fun SlashCommandSheet(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(badgeBg)
+                                    .background(cs.surfaceContainerHigh)
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                             ) {
                                 Text(
@@ -2634,7 +2513,7 @@ fun SlashCommandSheet(
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp,
-                                    color = badgeFg,
+                                    color = cs.onSurface,
                                     maxLines = 1,
                                 )
                             }
@@ -2671,7 +2550,7 @@ fun SlashCommandSheet(
                             Icon(
                                 imageVector = actionIcon,
                                 contentDescription = null,
-                                tint = actionTint,
+                                tint = cs.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp),
                             )
                         }
@@ -2691,7 +2570,6 @@ fun AttachmentActionSheet(
     onPickRemoteFile: () -> Unit,
 ) {
     val localized = LocalResources.current
-    val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -2711,9 +2589,7 @@ fun AttachmentActionSheet(
                 modifier = Modifier.padding(bottom = 10.dp),
             )
             AttachmentOptionRow(
-                icon = Icons.Rounded.PhotoLibrary,
-                iconBg = cs.primaryContainer,
-                iconTint = cs.onPrimaryContainer,
+                icon = Icons.Outlined.PhotoLibrary,
                 title = localized.getString(R.string.ai_image_or_screenshot),
                 subtitle = localized.getString(R.string.ai_upload_to_the_remote_host_for_ai_analysis),
                 shape = groupedItemShape(0, 3),
@@ -2723,9 +2599,7 @@ fun AttachmentActionSheet(
                 },
             )
             AttachmentOptionRow(
-                icon = Icons.Rounded.UploadFile,
-                iconBg = cs.secondaryContainer,
-                iconTint = cs.onSecondaryContainer,
+                icon = Icons.Outlined.UploadFile,
                 title = localized.getString(R.string.ai_local_file),
                 subtitle = localized.getString(R.string.ai_upload_logs_documents_or_code),
                 shape = groupedItemShape(1, 3),
@@ -2735,9 +2609,7 @@ fun AttachmentActionSheet(
                 },
             )
             AttachmentOptionRow(
-                icon = Icons.Rounded.Code,
-                iconBg = cs.tertiaryContainer,
-                iconTint = cs.onTertiaryContainer,
+                icon = Icons.Outlined.FolderOpen,
                 title = localized.getString(R.string.ai_project_files_path),
                 subtitle = localized.getString(R.string.ai_browse_and_attach_a_remote_file),
                 shape = groupedItemShape(2, 3),
@@ -2753,8 +2625,6 @@ fun AttachmentActionSheet(
 @Composable
 private fun AttachmentOptionRow(
     icon: ImageVector,
-    iconBg: Color,
-    iconTint: Color,
     title: String,
     subtitle: String,
     shape: RoundedCornerShape,
@@ -2769,15 +2639,7 @@ private fun AttachmentOptionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(iconBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
-            }
+            ListLeadingIcon(icon)
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
@@ -2932,24 +2794,11 @@ fun RemoteDirectoryPickerSheet(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(cs.primaryContainer),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.FolderOpen,
-                                            contentDescription = null,
-                                            tint = cs.onPrimaryContainer,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
+                                    ListLeadingIcon(remoteFileIcon(dir.name, isDirectory = true))
                                     Text(
                                         text = dir.name,
                                         style = MaterialTheme.typography.bodyMedium,
@@ -3029,7 +2878,7 @@ fun RemoteFilePickerSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(localized.getString(R.string.ai_attach_project_file), style = MaterialTheme.typography.titleMedium)
+                    Text(localized.getString(R.string.ai_attach_project_file), style = MaterialTheme.typography.titleLarge)
                     Text(
                         text = currentPath,
                         fontFamily = FontFamily.Monospace,
@@ -3105,16 +2954,11 @@ fun RemoteFilePickerSheet(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = if (entry.isDir) Icons.Rounded.Folder else Icons.Rounded.Description,
-                                        contentDescription = null,
-                                        tint = if (entry.isDir) SemanticColors.Amber else cs.primary,
-                                        modifier = Modifier.size(19.dp),
-                                    )
+                                    ListLeadingIcon(remoteFileIcon(entry.name, entry.isDir))
                                     Text(
                                         text = entry.name,
                                         style = MaterialTheme.typography.bodyMedium,
@@ -3272,7 +3116,7 @@ fun ChatRemoteFileViewerSheet(
                 if (!isImageExt && !isBinary && loadedContent != null) {
                     if (isMarkdownExt && !editMode) {
                         ExpressiveIconButton(
-                            icon = if (markdownPreview) Icons.Rounded.Code else Icons.Rounded.Visibility,
+                            icon = if (markdownPreview) Icons.Rounded.Code else Icons.Outlined.Visibility,
                             contentDescription = if (markdownPreview) localized.getString(R.string.ai_view_source) else localized.getString(R.string.ai_markdown_preview),
                             containerColor = if (markdownPreview) cs.secondaryContainer else Color.Transparent,
                             contentColor = if (markdownPreview) cs.onSecondaryContainer else cs.onSurfaceVariant,
@@ -3321,7 +3165,7 @@ fun ChatRemoteFileViewerSheet(
 
                 if (onAttachToChat != null) {
                     ExpressiveIconButton(
-                        icon = Icons.Rounded.Code,
+                        icon = Icons.Outlined.AlternateEmail,
                         contentDescription = localized.getString(R.string.ai_attach_with),
                         size = 34.dp,
                         iconSize = 18.dp,
@@ -3373,7 +3217,7 @@ fun ChatRemoteFileViewerSheet(
                             )
                         } else {
                             ExpressiveIconButton(
-                                icon = Icons.Rounded.Edit,
+                                icon = Icons.Outlined.Edit,
                                 contentDescription = localized.getString(R.string.ai_edit),
                                 size = 34.dp,
                                 iconSize = 18.dp,
@@ -3576,14 +3420,7 @@ fun ToolCallDetailSheet(
     }
 
     val isError = tool.status.equals("error", ignoreCase = true)
-    val headerIcon = when (presentation.category) {
-        ToolCategory.COMMAND -> Icons.Rounded.Terminal
-        ToolCategory.EDIT -> Icons.Rounded.Edit
-        ToolCategory.WRITE -> Icons.Rounded.Edit
-        ToolCategory.READ -> Icons.Rounded.Description
-        ToolCategory.SEARCH -> Icons.Rounded.Search
-        ToolCategory.GENERIC -> Icons.Rounded.Build
-    }
+    val headerIcon = remember(tool.name, tool.summary) { toolIcon(tool.name, looksLikeFilePath(tool.summary)) }
     val fileBaseName = presentation.filePath?.substringAfterLast('/')
 
     ModalBottomSheet(
@@ -3604,20 +3441,7 @@ fun ToolCallDetailSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (isError) cs.errorContainer else cs.secondaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = headerIcon,
-                        contentDescription = null,
-                        tint = if (isError) cs.onErrorContainer else cs.onSecondaryContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                ListLeadingIcon(headerIcon, if (isError) cs.error else cs.onSurfaceVariant)
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
