@@ -1,12 +1,12 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
-import io.github.zhengziyi0117.termkite.nativecore.AiLaunchRequest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,38 +16,34 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.ManageHistory
-import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,32 +51,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.R
-import io.github.zhengziyi0117.termkite.ui.components.ListLeadingIcon
 import io.github.zhengziyi0117.termkite.data.AcpConfigMemory
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.data.AiPermissionMode
-import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.DaemonUiPolicy
 import io.github.zhengziyi0117.termkite.data.SessionManager
+import io.github.zhengziyi0117.termkite.nativecore.AiLaunchRequest
+import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
+import io.github.zhengziyi0117.termkite.nativecore.HistorySessionDto
 import io.github.zhengziyi0117.termkite.ui.components.AgentBrandGlyph
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
+import io.github.zhengziyi0117.termkite.ui.components.ListLeadingIcon
 import io.github.zhengziyi0117.termkite.ui.components.RemoteDirectoryPickerSheet
 import io.github.zhengziyi0117.termkite.ui.components.ResumeHistorySheet
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.permissionModeDisplay
 import io.github.zhengziyi0117.termkite.ui.components.resolveAgentBrand
-import androidx.compose.ui.platform.LocalResources
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,9 +96,11 @@ internal fun NewAiChatSheet(
     onStart: (AiLaunchRequest) -> Unit,
 ) {
     val localized = LocalResources.current
-    val clipboard = LocalClipboardManager.current
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
     val available = remember(probe) { DaemonUiPolicy.launchable(probe) }
     val (providers, nativeAgents) = available.partition(AgentHarness::isAcpProvider)
     var selectedAgent by remember(sessionId, available, initialAgent) {
@@ -109,7 +109,6 @@ internal fun NewAiChatSheet(
     val canLaunch = selectedAgent in available
     val supportsContinue = DaemonUiPolicy.supportsContinueLast(selectedAgent)
     val supportsDangerous = AcpConfigMemory.supportsDangerousMode(selectedAgent)
-    val isAcp = AcpConfigMemory.isAcpHarness(selectedAgent)
     val savedAcpConfig = remember(preferences.acpSavedConfigs, hostId, selectedAgent) {
         AcpConfigMemory.get(preferences.acpSavedConfigs, hostId, selectedAgent)
     }
@@ -118,17 +117,21 @@ internal fun NewAiChatSheet(
         mutableStateOf(initialPermissionMode == AiPermissionMode.YOLO && supportsDangerous)
     }
     var cwd by remember(sessionId) { mutableStateOf(initialCwd) }
-    var continueLast by remember(sessionId) { mutableStateOf(false) }
-    var resumeSessionId by remember(sessionId) { mutableStateOf("") }
-    var showManualIdField by remember(sessionId) { mutableStateOf(false) }
-    var showHistoryPicker by remember { mutableStateOf(false) }
-    var showDirPicker by remember { mutableStateOf(false) }
-    var submitting by remember { mutableStateOf(false) }
+    var showHistoryPicker by remember(sessionId, hostId, selectedAgent, cwd) { mutableStateOf(false) }
+    var showDirPicker by remember(sessionId, hostId) { mutableStateOf(false) }
+    var submitting by remember(sessionId, hostId) { mutableStateOf(false) }
 
-    LaunchedEffect(selectedAgent) {
-        if (!DaemonUiPolicy.supportsContinueLast(selectedAgent) && continueLast) {
-            continueLast = false
-        }
+    fun start(history: HistorySessionDto? = null, continueLast: Boolean = false) {
+        if (submitting || !canLaunch || history?.id?.isBlank() == true) return
+        submitting = true
+        val request = DaemonUiPolicy.launchRequest(
+            harness = selectedAgent,
+            cwd = history?.cwd?.takeIf { it.isNotBlank() } ?: cwd,
+            permissionMode = if (supportsDangerous && dangerousMode) "yolo" else "default",
+            continueLast = continueLast,
+            resumeSessionId = history?.id.orEmpty(),
+        )
+        onStart(if (useInheritedConfig) AcpConfigMemory.applyToLaunchRequest(request, savedAcpConfig) else request)
     }
 
     ModalBottomSheet(
@@ -140,84 +143,61 @@ internal fun NewAiChatSheet(
                 .fillMaxWidth()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = ExpressiveTokens.ScreenPadding)
+                .padding(bottom = ExpressiveTokens.ScreenPadding),
+            verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.SectionSpacing),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(localized.getString(R.string.ai_new_chat), style = MaterialTheme.typography.titleLarge)
-                Button(
-                    enabled = !submitting && canLaunch,
-                    shape = CircleShape,
-                    onClick = {
-                        if (submitting) return@Button
-                        submitting = true
-                        val base = DaemonUiPolicy.launchRequest(
-                            harness = selectedAgent,
-                            cwd = cwd,
-                            permissionMode = if (supportsDangerous && dangerousMode) "yolo" else "default",
-                            continueLast = continueLast,
-                            resumeSessionId = resumeSessionId,
-                        )
-                        val finalRequest = if (useInheritedConfig) {
-                            AcpConfigMemory.applyToLaunchRequest(base, savedAcpConfig)
-                        } else {
-                            base
-                        }
-                        onStart(finalRequest)
-                    },
-                ) {
-                    Text(
-                        localized.getString(
-                            if (continueLast || resumeSessionId.isNotBlank()) R.string.ai_resume else R.string.ai_start,
-                        ),
-                    )
+                Text(
+                    localized.getString(R.string.ai_new_chat),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Button(enabled = !submitting && canLaunch, onClick = { start() }) {
+                    Text(localized.getString(R.string.ai_start))
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                nativeAgents.forEach { id ->
-                    val selected = selectedAgent == id
-                    val bg = if (selected) cs.primaryContainer else cs.surfaceContainerHigh
-                    val fg = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
-                    Surface(
-                        shape = CircleShape,
-                        color = bg,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                selectedAgent = id
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            if (nativeAgents.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    nativeAgents.forEach { id ->
+                        val selected = selectedAgent == id
+                        val bg = if (selected) cs.primaryContainer else cs.surfaceContainerHigh
+                        val fg = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant
+                        Surface(
+                            shape = CircleShape,
+                            color = bg,
+                            modifier = Modifier.clip(CircleShape).selectable(
+                                selected = selected,
+                                role = Role.RadioButton,
+                                onClick = { selectedAgent = id },
+                            ),
                         ) {
-                            AgentBrandGlyph(
-                                agentKind = id,
-                                size = 16.dp,
-                                containerColor = bg,
-                                fallbackTint = fg,
-                                modifier = Modifier.clearAndSetSemantics { },
-                            )
-                            Text(
-                                text = resolveAgentBrand(id).shortTag,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = fg,
-                                maxLines = 1,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                AgentBrandGlyph(
+                                    agentKind = id, size = 18.dp, containerColor = bg, fallbackTint = fg,
+                                    modifier = Modifier.clearAndSetSemantics { },
+                                )
+                                Text(
+                                    text = resolveAgentBrand(id).shortTag,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = fg,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
@@ -234,352 +214,108 @@ internal fun NewAiChatSheet(
                 Text(localized.getString(R.string.daemon_no_agents), style = MaterialTheme.typography.bodySmall)
             }
 
-            // SFTP Directory Picker Row (1-tap remote folder browser, aligned to 14dp + 36dp + 12dp grid)
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = cs.surfaceContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable { showDirPicker = true },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    ListLeadingIcon(Icons.Outlined.FolderOpen)
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val optionCount = when {
+                !canLaunch -> 1
+                supportsDangerous -> 3
+                else -> 2
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
+                ExpressiveGroupedRow(shape = groupedItemShape(0, optionCount)) {
+                    Column {
+                        SetupOption(
+                            icon = Icons.Outlined.FolderOpen,
+                            title = localized.getString(R.string.ai_project_folder),
+                            subtitle = cwd.trim().ifBlank { localized.getString(R.string.ai_default_home_folder) },
+                            modifier = Modifier.clickable { showDirPicker = true },
+                        ) {
+                            if (cwd.isNotBlank()) {
+                                ExpressiveIconButton(
+                                    icon = Icons.Rounded.Close,
+                                    contentDescription = localized.getString(R.string.ai_use_default_folder),
+                                    onClick = { cwd = "" },
+                                    iconSize = 18.dp,
+                                )
+                            }
+                            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp))
+                        }
+                        if (recentCwds.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                                    .padding(start = 50.dp, end = 14.dp, bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                recentCwds.forEach { recent ->
+                                    CompactPillChip(
+                                        label = shortPath(recent),
+                                        selected = cwd.trim() == recent,
+                                        onClick = { cwd = recent },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (canLaunch) {
+                    ExpressiveGroupedRow(shape = groupedItemShape(1, optionCount), onClick = { showHistoryPicker = true }) {
+                        SetupOption(
+                            icon = Icons.Outlined.ManageHistory,
+                            title = localized.getString(R.string.ai_pick_from_history),
+                            subtitle = localized.getString(R.string.ai_pick_from_history_subtitle),
+                        ) {
+                            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp))
+                        }
+                    }
+                }
+                if (canLaunch && supportsDangerous) {
+                    ExpressiveGroupedRow(
+                        shape = groupedItemShape(2, optionCount),
+                        containerColor = if (dangerousMode) cs.errorContainer.copy(alpha = 0.22f) else cs.surfaceContainer,
+                    ) {
+                        SetupOption(
+                            icon = Icons.Outlined.Bolt,
+                            title = localized.getString(R.string.ai_dangerous_mode_title),
+                            subtitle = localized.getString(
+                                if (selectedAgent.equals("cursor", ignoreCase = true)) R.string.ai_dangerous_mode_subtitle_cursor
+                                else R.string.ai_dangerous_mode_subtitle_agy,
+                            ),
+                            warning = dangerousMode,
+                            subtitleLines = Int.MAX_VALUE,
+                            modifier = Modifier.toggleable(dangerousMode, role = Role.Switch) { dangerousMode = it },
+                        ) {
+                            Switch(checked = dangerousMode, onCheckedChange = null)
+                        }
+                    }
+                }
+            }
+
+            if (canLaunch && AcpConfigMemory.isAcpHarness(selectedAgent) && savedAcpConfig != null && useInheritedConfig) {
+                val modeLabel = savedAcpConfig.permissionMode.takeIf(String::isNotBlank)?.let {
+                    permissionModeDisplay(it).first
+                }.orEmpty()
+                val summary = AcpConfigMemory.summaryParts(savedAcpConfig) { raw ->
+                    if (raw == savedAcpConfig.permissionMode && modeLabel.isNotBlank()) modeLabel else raw
+                }
+                if (dangerousMode || summary.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ListLeadingIcon(Icons.Rounded.Tune)
                         Text(
-                            text = localized.getString(R.string.ai_project_folder),
-                            style = MaterialTheme.typography.labelMedium,
+                            text = if (dangerousMode) localized.getString(R.string.ai_inherits_last_model_for_yolo)
+                            else localized.getString(R.string.ai_inherits_last_config, summary.joinToString(" · ")),
+                            style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant,
-                        )
-                        Text(
-                            text = cwd.trim().ifBlank { localized.getString(R.string.ai_default_home_folder) },
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            color = cs.onSurface,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                    }
-                    if (cwd.isNotBlank()) {
-                        IconButton(
-                            onClick = { cwd = "" },
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = localized.getString(R.string.ai_use_default_folder),
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = localized.getString(R.string.ai_choose_folder),
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-
-            if (recentCwds.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    recentCwds.forEach { recent ->
-                        CompactPillChip(
-                            label = shortPath(recent),
-                            selected = cwd.trim() == recent,
-                            onClick = { cwd = recent },
-                        )
-                    }
-                }
-            }
-
-
-            if (canLaunch) {
-                if (isAcp && savedAcpConfig != null && useInheritedConfig && !continueLast && resumeSessionId.isBlank()) {
-                    val modeLabel = savedAcpConfig.permissionMode.takeIf { it.isNotBlank() }?.let {
-                        permissionModeDisplay(it).first
-                    }.orEmpty()
-                    val summaryParts = AcpConfigMemory.summaryParts(savedAcpConfig) { raw ->
-                        if (raw == savedAcpConfig.permissionMode && modeLabel.isNotBlank()) modeLabel else raw
-                    }
-                    val bannerText = when {
-                        supportsDangerous && dangerousMode -> localized.getString(R.string.ai_inherits_last_model_for_yolo)
-                        summaryParts.isNotEmpty() -> localized.getString(R.string.ai_inherits_last_config, summaryParts.joinToString(" · "))
-                        else -> ""
-                    }
-                    if (bannerText.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = cs.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = null,
-                                    tint = cs.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = bannerText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    onClick = {
-                                        sessionManager.clearAcpConfig(hostId, selectedAgent)
-                                        useInheritedConfig = false
-                                    },
-                                ) {
-                                    Text(localized.getString(R.string.ai_reset_inherited_config))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (supportsDangerous) {
-                    val subtitleRes = if (selectedAgent.equals("cursor", ignoreCase = true)) {
-                        R.string.ai_dangerous_mode_subtitle_cursor
-                    } else {
-                        R.string.ai_dangerous_mode_subtitle_agy
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (dangerousMode) cs.errorContainer.copy(alpha = 0.22f) else cs.surfaceContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable { dangerousMode = !dangerousMode },
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            ListLeadingIcon(Icons.Outlined.Bolt, if (dangerousMode) cs.error else cs.onSurfaceVariant)
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = localized.getString(R.string.ai_dangerous_mode_title),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (dangerousMode) cs.error else cs.onSurface,
-                                )
-                                Text(
-                                    text = localized.getString(subtitleRes),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Switch(
-                                checked = dangerousMode,
-                                onCheckedChange = { dangerousMode = it },
-                            )
-                        }
-                    }
-                }
-
-                val totalRows = (if (supportsContinue) 1 else 0) + 2
-                var rowIdx = 0
-                Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
-                    if (supportsContinue) {
-                        ExpressiveGroupedRow(
-                            shape = groupedItemShape(rowIdx++, totalRows),
-                            containerColor = cs.surfaceContainer,
-                            onClick = {
-                                val next = !continueLast
-                                continueLast = next
-                                if (next) {
-                                    resumeSessionId = ""
-                                    showManualIdField = false
-                                }
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                ListLeadingIcon(Icons.Outlined.History)
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = localized.getString(R.string.ai_resume_previous_session),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = cs.onSurface,
-                                    )
-                                    Text(
-                                        text = localized.getString(R.string.ai_continue_previous_subtitle),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Switch(
-                                    checked = continueLast,
-                                    onCheckedChange = { checked ->
-                                        continueLast = checked
-                                        if (checked) {
-                                            resumeSessionId = ""
-                                            showManualIdField = false
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    ExpressiveGroupedRow(
-                        shape = groupedItemShape(rowIdx++, totalRows),
-                        containerColor = cs.surfaceContainer,
-                        onClick = { showHistoryPicker = true },
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            ListLeadingIcon(Icons.Outlined.ManageHistory)
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = localized.getString(R.string.ai_pick_from_history),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = cs.onSurface,
-                                )
-                                Text(
-                                    text = localized.getString(R.string.ai_pick_from_history_subtitle),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-
-                    val manualExpanded = showManualIdField || resumeSessionId.isNotBlank()
-                    ExpressiveGroupedRow(
-                        shape = groupedItemShape(rowIdx, totalRows),
-                        containerColor = cs.surfaceContainer,
-                        onClick = {
-                            if (resumeSessionId.isBlank()) {
-                                showManualIdField = !showManualIdField
-                            }
-                        },
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                ListLeadingIcon(Icons.Outlined.Tag)
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = localized.getString(R.string.ai_resume_by_session_id),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = cs.onSurface,
-                                    )
-                                    Text(
-                                        text = localized.getString(R.string.ai_resume_by_session_id_subtitle),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = if (manualExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = null,
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            if (manualExpanded) {
-                                OutlinedTextField(
-                                    value = resumeSessionId,
-                                    onValueChange = { next ->
-                                        resumeSessionId = next
-                                        if (next.isNotBlank()) continueLast = false
-                                    },
-                                    placeholder = {
-                                        Text(localized.getString(R.string.ai_resume_by_session_id_placeholder))
-                                    },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    shape = RoundedCornerShape(14.dp),
-                                    trailingIcon = {
-                                        if (resumeSessionId.isNotBlank()) {
-                                            IconButton(onClick = { resumeSessionId = "" }) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = localized.getString(R.string.ai_clear_input),
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                        } else {
-                                            TextButton(
-                                                onClick = {
-                                                    val pasted = clipboard.getText()?.text?.trim().orEmpty()
-                                                    if (pasted.isNotEmpty()) {
-                                                        resumeSessionId = pasted
-                                                        continueLast = false
-                                                    }
-                                                },
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.ContentPaste,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(15.dp),
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(localized.getString(R.string.ai_paste))
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+                        TextButton(onClick = {
+                            sessionManager.clearAcpConfig(hostId, selectedAgent)
+                            useInheritedConfig = false
+                        }) {
+                            Text(localized.getString(R.string.ai_reset_inherited_config))
                         }
                     }
                 }
@@ -587,27 +323,15 @@ internal fun NewAiChatSheet(
         }
     }
 
-    if (showHistoryPicker) {
+    if (showHistoryPicker && canLaunch) {
         ResumeHistorySheet(
             sessionId = sessionId,
             agentName = selectedAgent,
             currentCwd = cwd.trim().ifBlank { "~" },
             sessionManager = sessionManager,
             onDismiss = { showHistoryPicker = false },
-            onResumeSession = { historyItem ->
-                showHistoryPicker = false
-                if (!submitting) {
-                    submitting = true
-                    onStart(
-                        DaemonUiPolicy.launchRequest(
-                            harness = selectedAgent,
-                            cwd = historyItem.cwd.ifBlank { cwd },
-                            permissionMode = if (supportsDangerous && dangerousMode) "yolo" else "default",
-                            resumeSessionId = historyItem.id,
-                        ),
-                    )
-                }
-            },
+            onContinueLast = if (supportsContinue) ({ start(continueLast = true) }) else null,
+            onResumeSession = { start(history = it) },
         )
     }
 
@@ -619,6 +343,37 @@ internal fun NewAiChatSheet(
             onDismiss = { showDirPicker = false },
             onSelectDirectory = { selectedPath -> cwd = selectedPath },
         )
+    }
+}
+
+@Composable
+private fun SetupOption(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    warning: Boolean = false,
+    subtitleLines: Int = 1,
+    trailing: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ListLeadingIcon(icon, if (warning) colors.error else colors.onSurfaceVariant)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                color = if (warning) colors.error else colors.onSurface,
+            )
+            Text(
+                subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                maxLines = subtitleLines, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, content = { trailing() })
     }
 }
 

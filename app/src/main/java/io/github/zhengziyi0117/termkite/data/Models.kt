@@ -2,6 +2,7 @@ package io.github.zhengziyi0117.termkite.data
 
 import io.github.zhengziyi0117.termkite.nativecore.AiProbeDto
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.util.UUID
 
 @Serializable
@@ -116,7 +117,16 @@ data class AppPreferences(
     val hostOrderIds: List<String>? = null,
     /** Per-(hostId::harness) last confirmed ACP model, ordinary permission mode, and options. */
     val acpSavedConfigs: Map<String, AcpSavedConfig> = emptyMap(),
-)
+    private val savedTerminalShortcuts: TerminalShortcutLayout? = null,
+) {
+    @Transient
+    val terminalShortcutLayout = savedTerminalShortcuts?.takeIf { it.isUsable() }
+        ?: TerminalShortcutLayout.fromLegacy(terminalPrimaryKeys)
+
+    // Older versions only understand the flat key list.
+    fun withShortcutLayout(layout: TerminalShortcutLayout) =
+        copy(savedTerminalShortcuts = layout, terminalPrimaryKeys = layout.pinned.keys)
+}
 
 data class ActiveSession(
     val sessionId: Long,

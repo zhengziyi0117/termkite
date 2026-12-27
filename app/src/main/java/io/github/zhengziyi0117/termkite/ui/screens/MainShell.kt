@@ -292,10 +292,11 @@ fun MainShell(
         )
     }
 
+    var shortcutPanelOpen by remember(workspaceHostId, hostTab) { mutableStateOf(false) }
     AdaptiveWorkspaceScaffold(
         layout = layout,
         destinations = navigationItems,
-        hideCompactNavigation = inAiChat,
+        hideCompactNavigation = inAiChat || shortcutPanelOpen,
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -507,7 +508,8 @@ fun MainShell(
                                     }
                                 },
                                 onOpenHosts = ::exitHostWorkspace,
-                                onOpenAi = { hostTab = HostWorkspaceTab.AI },
+                                shortcutPanelOpen = shortcutPanelOpen,
+                                onShortcutPanelChange = { shortcutPanelOpen = it },
                                 onUpdateFontSize = { nextSize ->
                                     sessionManager.updatePreferences { it.copy(terminalFontSizeSp = nextSize) }
                                 },

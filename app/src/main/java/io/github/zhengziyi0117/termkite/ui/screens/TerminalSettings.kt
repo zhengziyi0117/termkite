@@ -217,13 +217,14 @@ internal fun TerminalSettings(
             }
         }
         item(key = "term_shortcuts") {
+            val keyCount = preferences.terminalShortcutLayout.rows.sumOf { it.keys.size }
             SettingsLinkRow(
                 icon = Icons.Outlined.Keyboard,
                 title = stringResource(R.string.home_terminal_shortcuts),
                 subtitle = pluralStringResource(
                     R.plurals.home_shortcut_key_count,
-                    preferences.terminalPrimaryKeys.size,
-                    preferences.terminalPrimaryKeys.size,
+                    keyCount,
+                    keyCount,
                 ),
                 shape = groupedItemShape(3, 4),
                 onClick = { showShortcutEditor = true },
@@ -233,12 +234,8 @@ internal fun TerminalSettings(
 
     if (showShortcutEditor) {
         TerminalShortcutEditorSheet(
-            keys = preferences.terminalPrimaryKeys,
-            onSaveKeys = { next ->
-                onUpdatePreferences {
-                    it.copy(terminalPrimaryKeys = next)
-                }
-            },
+            layout = preferences.terminalShortcutLayout,
+            onSave = { layout -> onUpdatePreferences { it.withShortcutLayout(layout) } },
             onDismiss = { showShortcutEditor = false },
         )
     }

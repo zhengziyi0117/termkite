@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="workspace_add_shortcut">Add custom key</string>
-    <string name="workspace_add_presets">Add from presets</string>
-    <string name="workspace_ai_chat">AI chat</string>
+    <string name="workspace_add_presets">Add preset</string>
     <string name="workspace_back_hosts">Back to hosts</string>
     <string name="workspace_back_to_host_list">Return to the host list</string>
     <string name="workspace_binary_file">Binary file (%1$s)</string>
@@ -34,9 +33,8 @@
     <string name="workspace_create">Create</string>
     <string name="workspace_created">Created %1$s</string>
     <string name="workspace_ctrl_example">Ctrl character (e.g. c, d, b, or [)</string>
-    <string name="workspace_current_keys">Current keys</string>
     <string name="workspace_customize_shortcut_bar">Customize key bar</string>
-    <string name="workspace_customize_shortcut_hint">Reorder keys and add commands or symbols</string>
+    <string name="workspace_customize_shortcut_hint">Edit rows, shortcuts and key sequences</string>
     <string name="workspace_decrease_font_size">Decrease font size</string>
     <string name="workspace_delete">Delete</string>
     <string name="workspace_delete_question">Delete %1$s?</string>
@@ -122,7 +120,7 @@
     <string name="workspace_send_text_example">Text or command (e.g. git status)</string>
     <string name="workspace_send_then_enter">Press Enter after sending</string>
     <string name="workspace_shortcut_ctrl">Ctrl+key</string>
-    <string name="workspace_shortcut_editor_hint">Use the arrows below to reorder keys. In the terminal, swipe the bar sideways if not all keys fit.</string>
+    <string name="workspace_shortcut_editor_hint">Drag to reorder rows. Pin one to the bar. Tap Done to save.</string>
     <string name="workspace_shortcut_editor_title">Customize terminal keys</string>
     <string name="workspace_shortcut_special">Special key</string>
     <string name="workspace_shortcut_text">Text/command</string>

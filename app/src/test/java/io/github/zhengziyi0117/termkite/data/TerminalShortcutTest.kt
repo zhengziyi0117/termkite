@@ -27,6 +27,65 @@ class TerminalShortcutTest {
     }
 
     @Test
+    fun defaultLayoutHasSixVisibleSlotsAndAllFourBuiltInRows() {
+        val oldDefault = json.encodeToString(TerminalShortcutDefaults.defaultPrimaryKeys)
+        val prefs = json.decodeFromString<AppPreferences>("""{"terminalPrimaryKeys":$oldDefault}""")
+        val layout = prefs.terminalShortcutLayout
+        assertEquals(AppPreferences().terminalShortcutLayout, layout)
+        assertEquals(listOf(6, 6, 6, 6), layout.rows.map { it.keys.size })
+        assertEquals(listOf("esc", "ctrl", "left", "down", "up", "right"), layout.pinned.keys.map { it.id })
+        assertTrue(layout.pinned.keys.drop(2).all { it.repeatable })
+        assertEquals(listOf("tab", "alt", "home", "end", "pgu", "pgd"), layout.rows[1].keys.map { it.id })
+        val ctrlB = layout.rows[2].keys[2]
+        assertEquals(TerminalKeyKind.CTRL_CHAR, ctrlB.kind)
+        assertEquals("b", ctrlB.value)
+        assertEquals((1..6).map { "F$it" }, layout.rows.last().keys.map { it.value })
+    }
+
+    @Test
+    fun legacyFlatBarSplitsInOrderWithoutLosingDuplicatesOrCommands() {
+        val keys = List(13) { i -> TerminalKeySpec("same", "K$i", TerminalKeyKind.TEXT, "echo $i", sendEnter = true) }
+        val encoded = json.encodeToString(keys)
+        val layout = json.decodeFromString<AppPreferences>("""{"terminalPrimaryKeys":$encoded}""").terminalShortcutLayout
+        assertEquals(listOf(6, 6, 1), layout.rows.map { it.keys.size })
+        assertEquals(keys.take(6), layout.pinned.keys)
+        assertEquals(keys, layout.rows.flatMap { it.keys })
+        val empty = json.decodeFromString<AppPreferences>("""{"terminalPrimaryKeys":[]}""").terminalShortcutLayout
+        assertTrue(empty.pinned.keys.isEmpty())
+        assertEquals(empty, empty.remove(empty.pinnedId))
+    }
+
+    @Test
+    fun unusableRowsFallBackToTheLegacyBarWithoutResettingOtherSettings() {
+        val row = """{"id":"duplicate","keys":[]}"""
+        for (rows in listOf("[]", "[$row,$row]")) {
+            val prefs = json.decodeFromString<AppPreferences>(
+                """{"terminalFontSizeSp":16,"terminalPrimaryKeys":[],"savedTerminalShortcuts":{"rows":$rows,"pinnedId":"x"}}""",
+            )
+            assertEquals(16f, prefs.terminalFontSizeSp)
+            assertTrue(prefs.terminalShortcutLayout.pinned.keys.isEmpty())
+        }
+    }
+
+    @Test
+    fun pinSurvivesReorderAndSaveAndFallsBackWhenDeleted() {
+        val base = TerminalShortcutLayout.default
+        val row = base.rows[2]
+        val moved = base.copy(pinnedId = row.id).move(row.id, -1)
+        assertEquals(row, moved.rows[1])
+        assertEquals(row, moved.pinned)
+        assertEquals(moved, moved.updateKeys(row.id, row.keys + row.keys.first()))
+        val edited = moved.updateKeys(row.id, row.keys.reversed())
+        val prefs = AppPreferences().withShortcutLayout(edited)
+        val decoded = json.decodeFromString<AppPreferences>(json.encodeToString(prefs))
+        assertEquals(edited, decoded.terminalShortcutLayout)
+        assertEquals(row.keys.reversed(), decoded.terminalShortcutLayout.pinned.keys)
+        assertEquals(row.keys.reversed(), decoded.terminalPrimaryKeys)
+        assertEquals(row.id, edited.remove(base.pinned.id).pinnedId)
+        assertEquals(base.pinned, edited.remove(row.id).pinned)
+    }
+
+    @Test
     fun roundTripsCustomTerminalShortcuts() {
         val custom = AppPreferences(
             terminalMouseReporting = false,

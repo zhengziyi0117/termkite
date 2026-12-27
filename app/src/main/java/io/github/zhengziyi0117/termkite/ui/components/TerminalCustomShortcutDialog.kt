@@ -1,7 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.components
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -209,11 +208,10 @@ internal fun CustomShortcutDialog(
                     }
 
                     CustomKeyEditorKind.SPECIAL -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             TerminalShortcutDefaults.specialVTermOptions.forEach { (code, optLabel) ->
                                 val selected = specialKey == code

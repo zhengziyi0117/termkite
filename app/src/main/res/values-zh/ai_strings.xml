@@ -265,7 +265,7 @@
     <string name="ai_search_folders">"搜索文件夹…"</string>
     <string name="ai_search_models">"搜索模型…"</string>
     <string name="ai_search_questions_and_replies">"搜索提问或回复内容…"</string>
-    <string name="ai_search_titles_or_folders">"搜索标题或目录…"</string>
+    <string name="ai_search_session_or_id">"搜索标题、目录或会话 ID"</string>
     <string name="ai_select_host">"选择主机"</string>
     <string name="ai_select_multiple">"可多选"</string>
     <string name="ai_select_one">"单选"</string>
@@ -318,7 +318,6 @@
     <string name="ai_switching_model">"正在切换模型…"</string>
     <string name="ai_tap_to_preview">"点击预览"</string>
     <string name="ai_tap_to_preview_file">"点击预览文件"</string>
-    <string name="ai_tap_to_resume_in_a_new_tab">"点击将在新标签页继续对话"</string>
     <string name="ai_the_chat_will_sync_once_the_first_turn_is_ready">"请稍候，首轮消息就绪后将自动同步"</string>
     <string name="ai_the_session_list_is_saved_and_will_sync_after_reconnecti">"已保留会话列表，恢复连接后自动同步"</string>
     <string name="ai_thinking">"思考中…"</string>
@@ -366,12 +365,10 @@
     <string name="ai_zoom_full_screen">"全屏缩放"</string>
     <string name="ai_session_id_copied">"已复制会话 ID"</string>
     <string name="ai_copy_session_id">"复制会话 ID"</string>
-    <string name="ai_continue_previous_subtitle">"自动续接当前目录最近的会话"</string>
-    <string name="ai_pick_from_history">"从历史会话选择"</string>
-    <string name="ai_pick_from_history_subtitle">"浏览并恢复该目录的过往对话"</string>
-    <string name="ai_resume_by_session_id">"按 Session ID 续接"</string>
-    <string name="ai_resume_by_session_id_subtitle">"粘贴原生会话或线程 ID"</string>
-    <string name="ai_resume_by_session_id_placeholder">"输入或粘贴 Session ID"</string>
+    <string name="ai_pick_from_history">"选择会话"</string>
+    <string name="ai_pick_from_history_subtitle">"搜索历史或输入 Session ID"</string>
+    <string name="ai_resume_by_session_id">"按 ID 续接"</string>
+    <string name="ai_no_matching_sessions">"未找到匹配的会话"</string>
     <string name="ai_paste">"粘贴"</string>
     <string name="ai_clear_input">"清空"</string>
     <string name="ai_message_while_working">"AI 运行中，可继续输入并排队发送…"</string>

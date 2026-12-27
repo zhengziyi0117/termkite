@@ -18,28 +18,28 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.KeyboardHide
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,19 +50,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,6 +76,7 @@ import io.github.zhengziyi0117.termkite.data.TerminalKeyKind
 import io.github.zhengziyi0117.termkite.data.TerminalKeySpec
 import io.github.zhengziyi0117.termkite.data.TerminalModifierState
 import io.github.zhengziyi0117.termkite.data.TerminalShortcutDefaults
+import io.github.zhengziyi0117.termkite.data.TerminalShortcutLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -88,7 +92,10 @@ fun ExtraKeysBar(
     imeVisible: Boolean,
     selectionActive: Boolean,
     composeActive: Boolean,
-    primaryKeys: List<TerminalKeySpec>,
+    layout: TerminalShortcutLayout,
+    panelHeight: Dp?,
+    onTogglePanel: () -> Unit,
+    onPin: (String) -> Unit,
     onToggleKeyboard: () -> Unit,
     onPaste: () -> Unit,
     onToggleSelection: () -> Unit,
@@ -104,7 +111,6 @@ fun ExtraKeysBar(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-
 
     fun syncComposeShortcutMode() {
         composeController?.syncImeShortcutInputMode(modifierState.toImeShortcutInputMode())
@@ -127,15 +133,8 @@ fun ExtraKeysBar(
     }
 
     @Composable
-    fun RenderDynamicKey(spec: TerminalKeySpec, keyModifier: Modifier) {
+    fun RenderDynamicKey(spec: TerminalKeySpec, keyModifier: Modifier, inPanel: Boolean = false) {
         val label = localizedTerminalKeyLabel(spec)
-        val labelLen = label.length
-        val fontSize = when {
-            labelLen >= 4 -> 10.sp
-            labelLen == 3 -> 10.5.sp
-            label in setOf("←", "↓", "↑", "→", "⇧") -> 12.sp
-            else -> 11.sp
-        }
         val desc = localizedTerminalKeyDescription(spec)
         when (spec.kind) {
             TerminalKeyKind.MODIFIER -> {
@@ -144,7 +143,6 @@ fun ExtraKeysBar(
                         label = label,
                         state = modifierState.ctrlState,
                         contentDesc = desc,
-                        fontSize = fontSize,
                         modifier = keyModifier,
                         onTap = {
                             modifierState.tapCtrl()
@@ -159,7 +157,6 @@ fun ExtraKeysBar(
                         label = label,
                         state = modifierState.altState,
                         contentDesc = desc,
-                        fontSize = fontSize,
                         modifier = keyModifier,
                         onTap = {
                             modifierState.tapAlt()
@@ -174,7 +171,6 @@ fun ExtraKeysBar(
                         label = label,
                         state = modifierState.shiftState,
                         contentDesc = desc,
-                        fontSize = fontSize,
                         modifier = keyModifier,
                         onTap = {
                             modifierState.tapShift()
@@ -203,15 +199,14 @@ fun ExtraKeysBar(
                     RepeatableKeyCap(
                         label = label,
                         contentDesc = desc,
-                        fontSize = fontSize,
                         modifier = keyModifier,
+                        deferTap = inPanel,
                         onTrigger = trigger,
                     )
                 } else {
                     ActionKeyCap(
                         label = label,
                         contentDesc = desc,
-                        fontSize = fontSize,
                         modifier = keyModifier,
                         onClick = trigger,
                     )
@@ -222,7 +217,6 @@ fun ExtraKeysBar(
                 ActionKeyCap(
                     label = label,
                     contentDesc = desc,
-                    fontSize = fontSize,
                     modifier = keyModifier,
                     onClick = {
                         val ch = spec.value.trim().lowercase().firstOrNull() ?: 'c'
@@ -237,28 +231,24 @@ fun ExtraKeysBar(
                         label = label,
                         contentDesc = if (composeActive) stringResource(R.string.workspace_disable_compose_overlay) else desc,
                         active = composeActive,
-                        fontSize = fontSize,
                         modifier = keyModifier,
                         onClick = { composeController?.toggleComposeMode() },
                     )
                     "SELECTION" -> ActionKeyCap(
                         label = label,
                         contentDesc = desc,
-                        fontSize = fontSize,
                         modifier = keyModifier,
                         onClick = onToggleSelection,
                     )
                     "PASTE" -> ActionKeyCap(
                         label = label,
                         contentDesc = desc,
-                        fontSize = fontSize,
                         modifier = keyModifier,
                         onClick = onPaste,
                     )
                     else -> ActionKeyCap(
                         label = label,
                         contentDesc = desc,
-                        fontSize = fontSize,
                         modifier = keyModifier,
                         onClick = {},
                     )
@@ -268,7 +258,6 @@ fun ExtraKeysBar(
             TerminalKeyKind.SEQUENCE -> ActionKeyCap(
                 label = label,
                 contentDesc = desc,
-                fontSize = fontSize,
                 modifier = keyModifier,
                 onClick = {
                     // The same emulator and its session-bound input queue handle every stroke.
@@ -293,7 +282,6 @@ fun ExtraKeysBar(
                 ActionKeyCap(
                     label = label,
                     contentDesc = desc,
-                    fontSize = fontSize,
                     modifier = keyModifier,
                     onClick = {
                         if (!spec.sendEnter && spec.value.length == 1) {
@@ -318,152 +306,115 @@ fun ExtraKeysBar(
         color = cs.surfaceContainerLow,
         tonalElevation = 0.dp,
     ) {
-        AnimatedContent(
-            targetState = selectionActive,
-            transitionSpec = {
-                fadeIn(ExpressiveTokens.effectsSpring()) togetherWith fadeOut(ExpressiveTokens.effectsSpring())
-            },
-            label = "extra_keys_mode",
-        ) { inSelection ->
-            if (inSelection) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SelectionActionCap(
-                        label = stringResource(R.string.workspace_copy),
-                        icon = Icons.Rounded.ContentCopy,
-                        highlighted = true,
-                        contentDesc = stringResource(R.string.workspace_copy_selection),
-                        modifier = Modifier.weight(1.15f),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onCopySelection()
-                        },
-                    )
-                    SelectionActionCap(
-                        label = stringResource(R.string.workspace_selection_granularity),
-                        icon = null,
-                        highlighted = false,
-                        contentDesc = stringResource(R.string.workspace_selection_granularity_desc),
-                        modifier = Modifier.weight(1.15f),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleSelectionMode()
-                        },
-                    )
-                    SelectionActionCap(
-                        label = stringResource(R.string.workspace_select_all),
-                        icon = Icons.Rounded.SelectAll,
-                        highlighted = false,
-                        contentDesc = stringResource(R.string.workspace_select_current_screen),
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectAllVisible()
-                        },
-                    )
-                    SelectionActionCap(
-                        label = stringResource(R.string.workspace_open),
-                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                        highlighted = false,
-                        contentDesc = stringResource(R.string.workspace_open_selection),
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenSelectedTarget()
-                        },
-                    )
-                    SelectionActionCap(
-                        label = stringResource(R.string.workspace_cancel),
-                        icon = Icons.Rounded.Close,
-                        highlighted = false,
-                        contentDesc = stringResource(R.string.workspace_cancel_selection),
-                        modifier = Modifier.weight(0.95f),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onClearSelection()
-                        },
-                    )
-                }
-            } else {
-                val customizeDesc = stringResource(R.string.workspace_customize_shortcut_bar)
-                val keyboardDesc = if (imeVisible) {
-                    stringResource(R.string.workspace_hide_keyboard)
-                } else {
-                    stringResource(R.string.workspace_show_keyboard)
-                }
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val fits = primaryKeys.isNotEmpty() && maxWidth >= 8.dp + (48.dp + 3.dp) * (primaryKeys.size + 1)
+        Column {
+            AnimatedContent(
+                targetState = selectionActive,
+                transitionSpec = {
+                    fadeIn(ExpressiveTokens.effectsSpring()) togetherWith fadeOut(ExpressiveTokens.effectsSpring())
+                },
+                label = "extra_keys_mode",
+            ) { inSelection ->
+                if (inSelection) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SelectionActionCap(
+                            label = stringResource(R.string.workspace_copy),
+                            icon = Icons.Rounded.ContentCopy,
+                            highlighted = true,
+                            contentDesc = stringResource(R.string.workspace_copy_selection),
+                            modifier = Modifier.weight(1.15f),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCopySelection()
+                            },
+                        )
+                        SelectionActionCap(
+                            label = stringResource(R.string.workspace_selection_granularity),
+                            icon = null,
+                            highlighted = false,
+                            contentDesc = stringResource(R.string.workspace_selection_granularity_desc),
+                            modifier = Modifier.weight(1.15f),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleSelectionMode()
+                            },
+                        )
+                        SelectionActionCap(
+                            label = stringResource(R.string.workspace_select_all),
+                            icon = Icons.Rounded.SelectAll,
+                            highlighted = false,
+                            contentDesc = stringResource(R.string.workspace_select_current_screen),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectAllVisible()
+                            },
+                        )
+                        SelectionActionCap(
+                            label = stringResource(R.string.workspace_open),
+                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                            highlighted = false,
+                            contentDesc = stringResource(R.string.workspace_open_selection),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenSelectedTarget()
+                            },
+                        )
+                        SelectionActionCap(
+                            label = stringResource(R.string.workspace_cancel),
+                            icon = Icons.Rounded.Close,
+                            highlighted = false,
+                            contentDesc = stringResource(R.string.workspace_cancel_selection),
+                            modifier = Modifier.weight(0.95f),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onClearSelection()
+                            },
+                        )
+                    }
+                } else {
+                    val customize = stringResource(R.string.workspace_customize_shortcut_bar)
+                    val keyboardActive = imeVisible && panelHeight == null
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        when {
-                            primaryKeys.isEmpty() -> Spacer(Modifier.weight(1f))
-                            fits -> primaryKeys.forEach { spec ->
-                                RenderDynamicKey(
-                                    spec = spec,
-                                    keyModifier = Modifier.weight(keyCapWeight(spec)),
-                                )
-                            }
-                            else -> LazyRow(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                itemsIndexed(
-                                    primaryKeys,
-                                    key = { idx, item -> "k_${item.id}_$idx" },
-                                ) { _, spec ->
-                                    RenderDynamicKey(
-                                        spec = spec,
-                                        keyModifier = Modifier.defaultMinSize(minWidth = 48.dp),
-                                    )
-                                }
-                            }
-                        }
+                        ShortcutSlots(layout.pinned) { spec, slot -> RenderDynamicKey(spec, slot) }
+                        VerticalDivider(Modifier.height(24.dp))
                         IconKeyCap(
-                            icon = if (imeVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
-                            contentDesc = keyboardDesc,
-                            active = imeVisible,
-                            modifier = Modifier.width(48.dp),
-                            onLongClickLabel = customizeDesc,
+                            icon = Icons.Rounded.Keyboard,
+                            contentDesc = stringResource(if (keyboardActive) R.string.workspace_hide_keyboard else R.string.workspace_show_keyboard),
+                            active = keyboardActive,
+                            modifier = Modifier.weight(1f),
+                            onLongClickLabel = customize,
                             onLongClick = onOpenShortcutEditor,
                             onClick = onToggleKeyboard,
+                        )
+                        IconKeyCap(
+                            icon = Icons.Rounded.GridView,
+                            contentDesc = stringResource(if (panelHeight == null) R.string.shortcut_show else R.string.shortcut_hide),
+                            active = panelHeight != null,
+                            modifier = Modifier.weight(1f),
+                            onLongClickLabel = customize,
+                            onLongClick = onOpenShortcutEditor,
+                            onClick = onTogglePanel,
                         )
                     }
                 }
             }
+            if (panelHeight != null && !selectionActive) {
+                TerminalShortcutPanel(layout, panelHeight, onPin, onOpenShortcutEditor) { spec, slot ->
+                    RenderDynamicKey(spec, slot, inPanel = true)
+                }
+            }
         }
-    }
-}
-
-private fun keyCapWeight(spec: TerminalKeySpec): Float = when (spec.kind) {
-    TerminalKeyKind.MODIFIER -> when (spec.value.uppercase()) {
-        "CTRL" -> 1.2f
-        "ALT" -> 1.0f
-        else -> 0.95f
-    }
-    TerminalKeyKind.VTERM_KEY -> when (spec.value.uppercase()) {
-        "ESCAPE", "TAB" -> 1.0f
-        "HOME", "END", "PAGEUP", "PAGEDOWN", "SHIFT_TAB" -> 1.05f
-        "LEFT", "DOWN", "UP", "RIGHT" -> 0.9f
-        else -> 0.95f
-    }
-    TerminalKeyKind.SEQUENCE -> 1.15f
-    TerminalKeyKind.CTRL_CHAR -> 0.95f
-    TerminalKeyKind.ACTION -> 0.9f
-    TerminalKeyKind.TEXT -> when {
-        spec.label.length == 1 -> 0.85f
-        spec.label.length >= 3 -> 1.15f
-        else -> 0.95f
     }
 }
 
@@ -539,9 +490,6 @@ private fun ActionKeyCap(
     contentDesc: String,
     modifier: Modifier = Modifier,
     active: Boolean = false,
-    fontSize: TextUnit = 11.sp,
-    horizontalPadding: Dp = 4.dp,
-    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -577,7 +525,7 @@ private fun ActionKeyCap(
                 contentDescription = contentDesc
                 selected = active
             }
-            .combinedClickable(
+            .clickable(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
@@ -585,28 +533,11 @@ private fun ActionKeyCap(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onClick()
                 },
-                onLongClick = if (onLongClick != null) {
-                    {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongClick()
-                    }
-                } else {
-                    null
-                },
             )
-            .padding(horizontal = horizontalPadding),
+            .padding(horizontal = 1.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            fontSize = fontSize,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.SemiBold,
-            color = fg,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-        )
+        ShortcutCaption(label, fg)
     }
 }
 
@@ -690,7 +621,6 @@ private fun ModifierKeyCap(
     state: ModifierKeyState,
     contentDesc: String,
     modifier: Modifier = Modifier,
-    fontSize: TextUnit = 11.sp,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
@@ -742,19 +672,10 @@ private fun ModifierKeyCap(
                     onLongPress()
                 },
             )
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 1.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = if (isLocked) "$label•" else label,
-            fontSize = fontSize,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-            color = fg,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-        )
+        ShortcutCaption(if (isLocked) "$label•" else label, fg, bold = isActive)
     }
 }
 
@@ -763,7 +684,7 @@ private fun RepeatableKeyCap(
     label: String,
     contentDesc: String,
     modifier: Modifier = Modifier,
-    fontSize: TextUnit = 12.sp,
+    deferTap: Boolean,
     onTrigger: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -785,8 +706,16 @@ private fun RepeatableKeyCap(
             .height(40.dp)
             .clip(RoundedCornerShape(corner))
             .background(bg)
-            .semantics { contentDescription = contentDesc }
+            .semantics {
+                contentDescription = contentDesc
+                role = Role.Button
+                onClick {
+                    onTrigger()
+                    true
+                }
+            }
             .repeatablePress(
+                deferTap = deferTap,
                 onPressChanged = { isDown ->
                     if (isDown && !pressed) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -795,19 +724,10 @@ private fun RepeatableKeyCap(
                 },
                 onTrigger = onTrigger,
             )
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 1.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            fontSize = fontSize,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.SemiBold,
-            color = cs.onSurface,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-        )
+        ShortcutCaption(label, cs.onSurface)
     }
 }
 
@@ -816,25 +736,29 @@ private fun Modifier.repeatablePress(
     initialDelayMs: Long = 380L,
     repeatIntervalMs: Long = 65L,
     onPressChanged: (Boolean) -> Unit,
+    deferTap: Boolean,
     onTrigger: () -> Unit,
 ): Modifier {
     val currentTrigger by rememberUpdatedState(onTrigger)
     val currentPressChanged by rememberUpdatedState(onPressChanged)
     val scope = rememberCoroutineScope()
-    return this.pointerInput(initialDelayMs, repeatIntervalMs) {
+    return this.pointerInput(initialDelayMs, repeatIntervalMs, deferTap) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false)
             currentPressChanged(true)
-            currentTrigger()
+            // A vertical scroll in the panel must not send a key on finger-down.
+            var triggered = !deferTap
+            if (triggered) currentTrigger()
             val repeatJob = scope.launch {
                 delay(initialDelayMs)
                 while (isActive) {
+                    triggered = true
                     currentTrigger()
                     delay(repeatIntervalMs)
                 }
             }
             try {
-                waitForUpOrCancellation()
+                if (waitForUpOrCancellation() != null && !triggered) currentTrigger()
             } finally {
                 repeatJob.cancel()
                 currentPressChanged(false)
@@ -843,10 +767,52 @@ private fun Modifier.repeatablePress(
     }
 }
 
-// Stored shortcut labels and key values are unchanged; only built-in actions get a localized caption.
+@Composable
+internal fun ShortcutCaption(label: String, color: Color, bold: Boolean = false) {
+    val maxSize = when (label) {
+        "←", "↓", "↑", "→", "⇧" -> 18.sp
+        else -> 12.sp
+    }
+    @Composable
+    fun Caption(text: String) {
+        Text(
+            text = text,
+            autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = maxSize),
+            fontFamily = FontFamily.Monospace,
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    if (label.startsWith("Ctrl+") && label.length == 6) {
+        BoxWithConstraints {
+            // Keep the identifying letter visible even on a narrow or large-font keyboard.
+            val fullWidth = with(LocalDensity.current) { 10.sp.toDp() * 3.7f }
+            Caption(if (maxWidth < fullWidth) "^" + label.last() else label)
+        }
+    } else {
+        Caption(label)
+    }
+}
+
+// Preserve custom captions and the serialized key values.
 @Composable
 internal fun localizedTerminalKeyLabel(spec: TerminalKeySpec): String {
-    if (spec.kind != TerminalKeyKind.ACTION) return spec.label
+    if (spec.kind == TerminalKeyKind.CTRL_CHAR && spec.label == "^" + spec.value.uppercase()) {
+        return "Ctrl+" + spec.value.uppercase()
+    }
+    if (spec.kind == TerminalKeyKind.TEXT || spec.kind == TerminalKeyKind.SEQUENCE) return spec.label
+    if (spec.kind != TerminalKeyKind.ACTION) return when (spec.label) {
+        "ESC" -> "Esc"
+        "TAB" -> "Tab"
+        "CTRL" -> "Ctrl"
+        "ALT" -> "Alt"
+        "PgU" -> "PgUp"
+        "PgD" -> "PgDn"
+        else -> spec.label
+    }
     return when (spec.value.uppercase()) {
         "COMPOSE" -> stringResource(R.string.workspace_key_compose)
         "SELECTION" -> stringResource(R.string.workspace_key_select)

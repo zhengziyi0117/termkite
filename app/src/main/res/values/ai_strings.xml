@@ -253,7 +253,7 @@
     <string name="ai_restore_draft">"Restore draft"</string>
     <string name="ai_resume">"Resume"</string>
     <string name="ai_resume_a_previous_session">"Resume a previous session"</string>
-    <string name="ai_resume_previous_session">"Resume previous session"</string>
+    <string name="ai_resume_previous_session">"Resume latest"</string>
     <string name="ai_running">"Running"</string>
     <string name="ai_running_c219ea">"Running %1$s"</string>
     <string name="ai_running_total">"%1$s running · %2$s total"</string>
@@ -265,7 +265,7 @@
     <string name="ai_search_folders">"Search folders…"</string>
     <string name="ai_search_models">"Search models…"</string>
     <string name="ai_search_questions_and_replies">"Search questions and replies…"</string>
-    <string name="ai_search_titles_or_folders">"Search titles or folders…"</string>
+    <string name="ai_search_session_or_id">"Search title, folder or ID"</string>
     <string name="ai_select_host">"Select host"</string>
     <string name="ai_select_multiple">"Select multiple"</string>
     <string name="ai_select_one">"Select one"</string>
@@ -318,7 +318,6 @@
     <string name="ai_switching_model">"Switching model…"</string>
     <string name="ai_tap_to_preview">"Tap to preview"</string>
     <string name="ai_tap_to_preview_file">"Tap to preview file"</string>
-    <string name="ai_tap_to_resume_in_a_new_tab">"Tap to resume in a new tab"</string>
     <string name="ai_the_chat_will_sync_once_the_first_turn_is_ready">"The chat will sync once the first turn is ready"</string>
     <string name="ai_the_session_list_is_saved_and_will_sync_after_reconnecti">"The session list is saved and will sync after reconnection"</string>
     <string name="ai_thinking">"Thinking…"</string>
@@ -366,12 +365,10 @@
     <string name="ai_zoom_full_screen">"Zoom full screen"</string>
     <string name="ai_session_id_copied">"Session ID copied"</string>
     <string name="ai_copy_session_id">"Copy session ID"</string>
-    <string name="ai_continue_previous_subtitle">"Resume the latest session in this folder"</string>
-    <string name="ai_pick_from_history">"Pick from session history"</string>
-    <string name="ai_pick_from_history_subtitle">"Browse and resume earlier chats in this folder"</string>
-    <string name="ai_resume_by_session_id">"Resume by session ID"</string>
-    <string name="ai_resume_by_session_id_subtitle">"Paste a native session or thread ID"</string>
-    <string name="ai_resume_by_session_id_placeholder">"Enter or paste session ID"</string>
+    <string name="ai_pick_from_history">"Choose session"</string>
+    <string name="ai_pick_from_history_subtitle">"Search history or enter a session ID"</string>
+    <string name="ai_resume_by_session_id">"Resume by ID"</string>
+    <string name="ai_no_matching_sessions">"No matching sessions"</string>
     <string name="ai_paste">"Paste"</string>
     <string name="ai_clear_input">"Clear"</string>
     <string name="ai_message_while_working">"AI is working — type to send or queue…"</string>

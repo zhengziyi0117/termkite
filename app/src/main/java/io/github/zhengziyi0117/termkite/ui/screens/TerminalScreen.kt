@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,7 +33,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentPaste
@@ -68,6 +68,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -115,6 +116,7 @@ import io.github.zhengziyi0117.termkite.ui.components.TermlibTerminalSurface
 import io.github.zhengziyi0117.termkite.ui.components.TerminalShortcutEditorSheet
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.loadTerminalTypeface
+import io.github.zhengziyi0117.termkite.ui.components.terminalPanelHeight
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 import io.github.zhengziyi0117.termkite.ui.theme.TerminalThemes
 import kotlinx.coroutines.launch
@@ -137,7 +139,8 @@ fun TerminalScreen(
     onReconnectSession: (ActiveSession) -> Unit,
     onNewTabOnCurrentHost: () -> Unit,
     onOpenHosts: () -> Unit,
-    onOpenAi: () -> Unit,
+    shortcutPanelOpen: Boolean,
+    onShortcutPanelChange: (Boolean) -> Unit,
     onUpdateFontSize: (Float) -> Unit,
 ) {
     val resources = LocalResources.current
@@ -317,6 +320,11 @@ fun TerminalScreen(
 
     val selectionActive = selectionController?.isSelectionActive == true
     val composeActive = composeController?.isComposeModeActive == true
+    BackHandler(enabled = shortcutPanelOpen) { onShortcutPanelChange(false) }
+    LaunchedEffect(selectionActive) {
+        if (selectionActive) onShortcutPanelChange(false)
+    }
+    val panelHeight = terminalPanelHeight(shortcutPanelOpen, wantSoftKeyboard, onShortcutPanelChange)
     val resizeSuspended = showToolsSheet ||
         showShortcutEditor ||
         pendingMultiLinePaste != null ||
@@ -327,7 +335,7 @@ fun TerminalScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(terminalTheme.background))
-            .imePadding(),
+            .then(if (shortcutPanelOpen) Modifier else Modifier.imePadding()),
     ) {
         // Compact M3E Top Bar (52dp height)
         Surface(
@@ -370,16 +378,6 @@ fun TerminalScreen(
                             },
                         )
                     }
-                }
-
-                if (activeSession.ai.installed) {
-                    ExpressiveIconButton(
-                        icon = Icons.Outlined.AutoAwesome,
-                        contentDescription = stringResource(R.string.workspace_ai_chat),
-                        size = 36.dp,
-                        iconSize = 18.dp,
-                        onClick = onOpenAi,
-                    )
                 }
 
                 ExpressiveIconButton(
@@ -482,9 +480,7 @@ fun TerminalScreen(
                 },
                 onImeVisibilityChanged = { visible ->
                     imeVisible = visible
-                    if (!visible) {
-                        wantSoftKeyboard = false
-                    }
+                    wantSoftKeyboard = visible
                 },
                 onSelectionControllerAvailable = { selectionController = it },
                 onComposeControllerAvailable = { composeController = it },
@@ -505,57 +501,68 @@ fun TerminalScreen(
             )
         }
 
-        ExtraKeysBar(
-            emulator = emulator,
-            modifierState = modifierState,
-            composeController = composeController,
-            imeVisible = imeVisible,
-            selectionActive = selectionActive,
-            composeActive = composeActive,
-            primaryKeys = preferences.terminalPrimaryKeys,
-            onToggleKeyboard = {
-                if (imeVisible) {
+        // Dispose held keys before a new terminal can receive their repeats.
+        key(activeSession.sessionId) {
+            ExtraKeysBar(
+                emulator = emulator,
+                modifierState = modifierState,
+                composeController = composeController,
+                imeVisible = imeVisible,
+                selectionActive = selectionActive,
+                composeActive = composeActive,
+                layout = preferences.terminalShortcutLayout,
+                panelHeight = panelHeight,
+                onPin = { id ->
+                    sessionManager.updatePreferences { it.withShortcutLayout(it.terminalShortcutLayout.copy(pinnedId = id)) }
+                },
+                onTogglePanel = {
                     wantSoftKeyboard = false
-                } else {
-                    focusRequester.requestFocus()
-                    wantSoftKeyboard = true
-                }
-            },
-            onPaste = ::triggerSafePaste,
-            onToggleSelection = { selectionController?.toggleSelection() },
-            onCopySelection = {
-                val copied = runCatching { selectionController?.copySelection().orEmpty() }.getOrDefault("")
-                if (copied.isNotEmpty()) {
-                    showNotice(
-                        resources.getQuantityString(
-                            R.plurals.workspace_copied_characters,
-                            copied.length,
-                            copied.length,
-                        ),
-                    )
-                }
-            },
-            onToggleSelectionMode = { selectionController?.toggleSelectionMode() },
-            onSelectAllVisible = { selectionController?.selectAllVisible() },
-            onOpenSelectedTarget = {
-                val copied = runCatching { selectionController?.copySelection().orEmpty() }.getOrDefault("")
-                if (copied.isNotBlank()) {
-                    val target = TerminalPathExtractor.classifyTarget(copied)
-                        ?: TerminalPathExtractor.extractTargets(copied).firstOrNull()
-                    if (target != null) {
-                        openTarget(target)
+                    onShortcutPanelChange(!shortcutPanelOpen)
+                },
+                onToggleKeyboard = {
+                    if (!shortcutPanelOpen && imeVisible) {
+                        wantSoftKeyboard = false
                     } else {
-                        showNotice(resources.getString(R.string.workspace_copied_no_links))
+                        focusRequester.requestFocus()
+                        wantSoftKeyboard = true
                     }
-                }
-            },
-            onClearSelection = { selectionController?.clearSelection() },
-            onSendRawBytes = { bytes ->
-                sessionManager.sendTerminalRawInput(activeSession.sessionId, bytes)
-            },
-            onOpenShortcutEditor = { showShortcutEditor = true },
-            onBeforeDirectKeySent = { clearDirectImeComposing?.invoke() },
-        )
+                },
+                onPaste = ::triggerSafePaste,
+                onToggleSelection = { selectionController?.toggleSelection() },
+                onCopySelection = {
+                    val copied = runCatching { selectionController?.copySelection().orEmpty() }.getOrDefault("")
+                    if (copied.isNotEmpty()) {
+                        showNotice(
+                            resources.getQuantityString(
+                                R.plurals.workspace_copied_characters,
+                                copied.length,
+                                copied.length,
+                            ),
+                        )
+                    }
+                },
+                onToggleSelectionMode = { selectionController?.toggleSelectionMode() },
+                onSelectAllVisible = { selectionController?.selectAllVisible() },
+                onOpenSelectedTarget = {
+                    val copied = runCatching { selectionController?.copySelection().orEmpty() }.getOrDefault("")
+                    if (copied.isNotBlank()) {
+                        val target = TerminalPathExtractor.classifyTarget(copied)
+                            ?: TerminalPathExtractor.extractTargets(copied).firstOrNull()
+                        if (target != null) {
+                            openTarget(target)
+                        } else {
+                            showNotice(resources.getString(R.string.workspace_copied_no_links))
+                        }
+                    }
+                },
+                onClearSelection = { selectionController?.clearSelection() },
+                onSendRawBytes = { bytes ->
+                    sessionManager.sendTerminalRawInput(activeSession.sessionId, bytes)
+                },
+                onOpenShortcutEditor = { showShortcutEditor = true },
+                onBeforeDirectKeySent = { clearDirectImeComposing?.invoke() },
+            )
+        }
     }
 
     if (showForwards && activeSession.connected && activeSessionId == activeSession.sessionId) {
@@ -635,12 +642,8 @@ fun TerminalScreen(
 
     if (showShortcutEditor) {
         TerminalShortcutEditorSheet(
-            keys = preferences.terminalPrimaryKeys,
-            onSaveKeys = { next ->
-                sessionManager.updatePreferences {
-                    it.copy(terminalPrimaryKeys = next)
-                }
-            },
+            layout = preferences.terminalShortcutLayout,
+            onSave = { layout -> sessionManager.updatePreferences { it.withShortcutLayout(layout) } },
             onDismiss = { showShortcutEditor = false },
         )
     }
