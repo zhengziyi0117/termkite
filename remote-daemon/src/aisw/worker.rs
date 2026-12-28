@@ -8,7 +8,6 @@ use aisw_core::{
     config::{AuthMethod, Config, ConfigStore},
     error::AiswError,
     output,
-    profile::ProfileStore,
     runtime::{self, OutputMode},
     types::Tool as Client,
 };
@@ -167,36 +166,16 @@ fn check_login(tool: Client, user: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn verify_agy(home: &Path, name: &str) -> Result<bool, &'static str> {
-    let config = ConfigStore::new(home).load().map_err(|_| INVALID)?;
-    let tool = Client::Antigravity;
-    let meta = config.profiles_for(tool).get(name).ok_or(INVALID)?;
-    Ok(config.active_for(tool) == Some(name)
-        && meta.auth_method == AuthMethod::OAuth
-        && antigravity::live_state_matches(
-            &ProfileStore::new(home),
-            name,
-            meta.auth_method,
-            meta.credential_backend,
-            &runtime::user_home().ok_or(INVALID)?,
-        )
-        .unwrap_or(false))
-}
-
 pub(crate) fn run_worker(args: &[String]) -> Result<(), &'static str> {
     let home = home()?;
-    if matches!(args, [op, ..] if op == "use" || op == "status" || op == "verify-agy") {
+    if matches!(args, [op, ..] if op == "use" || op == "status" || op == "status-agy") {
         vault::install(&home, &runtime::user_home().ok_or(INVALID)?, None);
     }
     runtime::configure(true, false, OutputMode::Json);
     output::configure(true, false);
     match args {
         [op] if op == "list" => list(&home),
-        [op, name] if op == "verify-agy" && valid_name(name) => {
-            serde_json::to_writer(io::stdout().lock(), &verify_agy(&home, name)?)
-                .map_err(|_| INVALID)
-        }
-        [op] if op == "status" => {
+        [op] if op == "status" || op == "status-agy" => {
             runtime::set_command("status");
             commands::status::run(
                 StatusArgs {

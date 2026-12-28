@@ -477,6 +477,10 @@ pub(crate) fn probe() -> (Vec<&'static str>, Vec<String>, bool) {
     (found, acp, invalid)
 }
 
+pub(crate) fn account_executable(name: &str) -> Option<PathBuf> {
+    Catalog::local(true).installed(name).map(|(exe, _)| exe)
+}
+
 /// Put the validated installation first when the account library resolves the native login CLI.
 pub(crate) fn account_path(name: &str) -> Option<std::ffi::OsString> {
     let catalog = Catalog::local(true);

@@ -65,16 +65,36 @@ fn valid_label(s: &str) -> bool {
         })
 }
 
+// aisw probes every tool on PATH when it verifies a switch. Only expose the
+// trusted Agy binary, and only when its unified-login marker needs a version.
+fn agy_probe(args: &[&str]) -> Result<Option<tempfile::TempDir>, &'static str> {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    if !matches!(args, ["use" | "import", "agy", ..] | ["status-agy"])
+        || !aisw_core::runtime::user_home()
+            .is_some_and(|home| home.join(".gemini/antigravity-unified-session").is_file())
+    {
+        return Ok(None);
+    }
+    let exe = crate::catalog::account_executable("agy").ok_or(INVALID)?;
+    let dir = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .map_err(|_| INVALID)?;
+    symlink(exe, dir.path().join("agy")).map_err(|_| INVALID)?;
+    Ok(Some(dir))
+}
+
 fn run<T: DeserializeOwned>(args: &[&str], seconds: u64) -> Result<T, &'static str> {
     let mut cmd = Command::new(env::current_exe().map_err(|_| INVALID)?);
     cmd.arg("--account-worker").args(args);
+    let probe = agy_probe(args)?;
     if args != ["list"] {
-        // Only an explicit Agy action may resolve its unified login via agy --version.
-        if matches!(args, ["use" | "import", "agy", ..] | ["verify-agy", _]) {
-            cmd.env("PATH", crate::catalog::account_path("agy").ok_or(INVALID)?);
-        } else {
-            cmd.env("PATH", "/dev/null");
-        }
+        cmd.env(
+            "PATH",
+            probe
+                .as_ref()
+                .map_or(std::path::Path::new("/dev/null"), |p| p.path()),
+        );
     }
     let bytes = capture(&mut cmd, 256 * 1024, Duration::from_secs(seconds))?;
     serde_json::from_slice(&bytes).map_err(|_| INVALID)
@@ -84,16 +104,9 @@ fn read(verify_agy: bool) -> Result<Vec<Tool>, &'static str> {
     let mut tools: Vec<Tool> = run(&["list"], 4)?;
     if tools.iter().any(|t| !t.active.is_empty()) {
         // A locked account must not make the rest of the inventory disappear.
-        if let Ok(rows) = run::<Vec<Value>>(&["status"], 10) {
+        let op = if verify_agy { "status-agy" } else { "status" };
+        if let Ok(rows) = run::<Vec<Value>>(&[op], 12) {
             apply_status(&mut tools, &rows)?;
-        }
-    }
-    if verify_agy {
-        if let Some(t) = tools
-            .iter_mut()
-            .find(|t| t.tool == "agy" && !t.active.is_empty() && !t.applied)
-        {
-            t.applied = run(&["verify-agy", &t.active], 5).unwrap_or(false);
         }
     }
     Ok(tools)
