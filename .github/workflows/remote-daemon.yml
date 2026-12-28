@@ -35,6 +35,10 @@ jobs:
             sudo apt-get install -y --no-install-recommends musl-tools
           fi
           export "CC_${TARGET//-/_}=musl-gcc"
+          # Rust's static musl runtime does not supply GCC's out-of-line atomic helpers.
+          if [ "$TARGET" = aarch64-unknown-linux-musl ]; then
+            export CFLAGS_aarch64_unknown_linux_musl=-mno-outline-atomics
+          fi
           cargo fmt --check
           cargo test --locked --target "$TARGET"
           cargo build --locked --release --target "$TARGET"
