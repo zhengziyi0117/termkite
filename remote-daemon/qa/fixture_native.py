@@ -40,6 +40,9 @@ def update(kind, text):
 
 
 note([kind, "spawn", sys.argv[1:]])
+if kind == "agy" and sys.argv[1:] == ["--version"]:
+    print("agy 1.5.30")
+    sys.exit(0)
 sid = "session-fixture"
 turn = None
 queued = {}

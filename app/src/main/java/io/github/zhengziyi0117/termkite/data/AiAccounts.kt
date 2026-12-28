@@ -11,6 +11,14 @@ internal val AccountProfileDto.displayName: String
 internal fun AccountToolDto.nextName(): String =
     generateSequence(1) { it + 1 }.map { "account-$it" }.first { id -> profiles.none { it.name == id } }
 
+internal val AccountToolDto.supportsLogin: Boolean
+    get() = available && tool in setOf("agy", "claude", "codex")
+
+internal val AccountToolDto.canSaveCurrent: Boolean
+    get() = supportsLogin && !applied
+
+internal fun AccountToolDto.newLogin(label: String = "") = AccountLogin(tool, nextName(), label)
+
 internal fun AccountToolDto.switchRequest(profile: AccountProfileDto) = buildJsonObject {
     put("action", "switch")
     put("tool", tool)

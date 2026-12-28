@@ -25,6 +25,26 @@ class AiAccountsTest {
         assertEquals("account-3", req.getValue("name").jsonPrimitive.content)
     }
 
+    @Test fun quickSaveImportsTheNextFreeAccountOnSupportedToolsOnly() {
+        val source = Json.decodeFromString<AiAccountsDto>(
+            """{"state":"ok","tools":[{"tool":"codex","active":"","available":true,"applied":false,
+                "profiles":[{"name":"account-1","label":"Example","oauth":true}]}]}"""
+        ).tools.single()
+        for (id in listOf("codex", "agy", "claude")) {
+            val tool = source.copy(tool = id)
+            assertTrue(tool.canSaveCurrent)
+            val req = Json.parseToJsonElement(tool.newLogin().importRequest()).jsonObject
+            assertEquals("import", req.getValue("action").jsonPrimitive.content)
+            assertEquals(id, req.getValue("tool").jsonPrimitive.content)
+            assertEquals("account-2", req.getValue("name").jsonPrimitive.content)
+            assertEquals("account-2", req.getValue("label").jsonPrimitive.content)
+            assertFalse(tool.copy(applied = true).canSaveCurrent)
+            assertFalse(tool.copy(available = false).canSaveCurrent)
+        }
+        assertFalse(source.copy(tool = "gemini").canSaveCurrent)
+        assertFalse(source.copy(tool = "unknown").supportsLogin)
+    }
+
     @Test fun terminalLoginOnlyUsesKnownToolsAndSafeArguments() {
         val login = AccountLogin("agy", "account-2", "示例+2@example.org")
         assertEquals(listOf("login", "agy", "account-2", "示例+2@example.org"), login.arguments())

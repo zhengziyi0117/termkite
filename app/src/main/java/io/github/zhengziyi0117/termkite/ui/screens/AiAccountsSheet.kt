@@ -14,10 +14,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,13 +42,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.AccountLogin
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.displayName
-import io.github.zhengziyi0117.termkite.data.nextName
+import io.github.zhengziyi0117.termkite.data.canSaveCurrent
+import io.github.zhengziyi0117.termkite.data.newLogin
+import io.github.zhengziyi0117.termkite.data.supportsLogin
 import io.github.zhengziyi0117.termkite.data.switchRequest
 import io.github.zhengziyi0117.termkite.data.validAccountLabel
 import io.github.zhengziyi0117.termkite.nativecore.AccountProfileDto
@@ -58,6 +63,8 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
 import io.github.zhengziyi0117.termkite.ui.components.resolveAgentBrand
 import kotlinx.coroutines.launch
+
+private data class AddAccount(val tool: AccountToolDto, val saveCurrent: Boolean)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,7 +78,7 @@ internal fun AiAccountsSheet(
     val scope = rememberCoroutineScope()
     var data by remember { mutableStateOf<AiAccountsDto?>(null) }
     var writing by remember { mutableStateOf(false) }
-    var adding by remember { mutableStateOf<AccountToolDto?>(null) }
+    var adding by remember { mutableStateOf<AddAccount?>(null) }
     var target by remember { mutableStateOf<Pair<AccountToolDto, AccountProfileDto>?>(null) }
 
     suspend fun load(request: String? = null) {
@@ -121,16 +128,18 @@ internal fun AiAccountsSheet(
             } else {
                 AccountList(
                     result,
+                    onSave = { submit(it.newLogin().importRequest()) },
                     onAdd = { adding = it },
                     onSwitch = { tool, profile -> target = tool to profile },
                 )
             }
         }
     }
-    adding?.let { tool ->
-        AddAccountDialog(tool, onDismiss = { adding = null }, onImport = { submit(it.importRequest()) }) { login ->
+    adding?.let { action ->
+        AddAccountDialog(action, onDismiss = { adding = null }) { login ->
             adding = null
-            if (manager.openAccountTerminal(session, login, onTerminal)) onDismiss()
+            if (action.saveCurrent) submit(login.importRequest())
+            else if (manager.openAccountTerminal(session, login, onTerminal)) onDismiss()
             else data = AiAccountsDto("changed")
         }
     }
@@ -150,26 +159,43 @@ internal fun AiAccountsSheet(
 @Composable
 private fun AccountList(
     data: AiAccountsDto,
-    onAdd: (AccountToolDto) -> Unit,
+    onSave: (AccountToolDto) -> Unit,
+    onAdd: (AddAccount) -> Unit,
     onSwitch: (AccountToolDto, AccountProfileDto) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val message = when (data.state) {
         "busy" -> R.string.accounts_busy
         "changed" -> R.string.accounts_changed
+        "saved" -> R.string.accounts_saved
+        "already_saved" -> R.string.accounts_already_saved
+        "no_login" -> R.string.accounts_no_login
+        "unsupported_login" -> R.string.accounts_unsupported_login
+        "unreadable" -> R.string.accounts_unreadable
+        "storage_unavailable" -> R.string.accounts_storage_unavailable
+        "locked" -> R.string.accounts_locked
+        "partial" -> R.string.accounts_partial
+        "save_failed" -> R.string.accounts_save_failed
+        "switch_failed" -> R.string.accounts_switch_failed
+        "unsupported_switch" -> R.string.accounts_unsupported_switch
         "unverified" -> R.string.accounts_unverified
-        "ok" -> if (data.tools.isEmpty()) R.string.accounts_empty else R.string.accounts_hint
+        "ok" -> if (data.tools.isEmpty()) R.string.accounts_empty else null
         else -> R.string.accounts_failed
     }
+    val needsRefresh = data.state in setOf("unverified", "partial", "changed")
     LazyColumn(
         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
     ) {
-        item {
+        if (message != null) item {
             SelectionContainer {
                 Text(
                     stringResource(message),
-                    color = if (data.state == "ok") colors.onSurfaceVariant else colors.error,
+                    color = when (data.state) {
+                        "saved", "already_saved" -> colors.primary
+                        "ok", "no_login" -> colors.onSurfaceVariant
+                        else -> colors.error
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -182,13 +208,35 @@ private fun AccountList(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     AgentBrandGlyph(tool.tool, size = 24.dp, modifier = Modifier.clearAndSetSemantics { })
-                    Text(resolveAgentBrand(tool.tool).displayName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        resolveAgentBrand(tool.tool).displayName, Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                     if (!tool.available) Text(stringResource(R.string.accounts_no_cli))
-                    else if (tool.tool in setOf("agy", "claude", "codex")) {
-                        TextButton(onClick = { onAdd(tool) }) { Text(stringResource(R.string.accounts_add)) }
+                    else if (tool.supportsLogin) {
+                        TextButton(enabled = !needsRefresh, onClick = { onAdd(AddAccount(tool, saveCurrent = false)) }) {
+                            Text(stringResource(R.string.accounts_add))
+                        }
                     }
                 }
-                if (tool.profiles.isEmpty()) {
+                if (tool.canSaveCurrent) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        FilledTonalButton(
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            enabled = !needsRefresh,
+                            onClick = { onSave(tool) },
+                        ) {
+                            Text(stringResource(R.string.accounts_import))
+                        }
+                        IconButton(enabled = !needsRefresh, onClick = { onAdd(AddAccount(tool, saveCurrent = true)) }) {
+                            Icon(Icons.Rounded.Edit, stringResource(R.string.accounts_save_named))
+                        }
+                    }
+                } else if (tool.profiles.isEmpty()) {
                     Text(stringResource(R.string.accounts_no_profiles), color = colors.onSurfaceVariant)
                 }
             }
@@ -216,7 +264,7 @@ private fun AccountList(
                             Icon(Icons.Rounded.Check, null)
                             Text(stringResource(R.string.accounts_current), style = MaterialTheme.typography.labelLarge)
                         } else if (tool.available && profile.oauth) {
-                            TextButton(onClick = { onSwitch(tool, profile) }) { Text(stringResource(R.string.accounts_switch)) }
+                            TextButton(enabled = !needsRefresh, onClick = { onSwitch(tool, profile) }) { Text(stringResource(R.string.accounts_switch)) }
                         }
                     }
                 }
@@ -227,20 +275,22 @@ private fun AccountList(
 
 @Composable
 private fun AddAccountDialog(
-    tool: AccountToolDto,
+    action: AddAccount,
     onDismiss: () -> Unit,
-    onImport: (AccountLogin) -> Unit,
-    onLogin: (AccountLogin) -> Unit,
+    onConfirm: (AccountLogin) -> Unit,
 ) {
     var label by remember { mutableStateOf("") }
-    val login = AccountLogin(tool.tool, tool.nextName(), label)
+    val login = action.tool.newLogin(label)
+    val name = resolveAgentBrand(action.tool.tool).displayName
+    val title = if (action.saveCurrent) R.string.accounts_save_title else R.string.accounts_add_title
+    val confirm = if (action.saveCurrent) R.string.accounts_import else R.string.accounts_login
     val valid = validAccountLabel(label)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.accounts_add_title, resolveAgentBrand(tool.tool).displayName)) },
+        title = { Text(stringResource(title, name)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.accounts_add_hint))
+                if (!action.saveCurrent) Text(stringResource(R.string.accounts_add_hint))
                 OutlinedTextField(
                     value = label, onValueChange = { label = it }, singleLine = true,
                     label = { Text(stringResource(R.string.accounts_label)) },
@@ -248,11 +298,10 @@ private fun AddAccountDialog(
                     isError = !valid,
                     supportingText = if (valid) null else ({ Text(stringResource(R.string.accounts_label_error)) }),
                 )
-                TextButton(enabled = valid, onClick = { onImport(login) }) { Text(stringResource(R.string.accounts_import)) }
             }
         },
         confirmButton = {
-            Button(enabled = valid, onClick = { onLogin(login) }) { Text(stringResource(R.string.accounts_login)) }
+            Button(enabled = valid, onClick = { onConfirm(login) }) { Text(stringResource(confirm)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.workspace_cancel)) } },
     )

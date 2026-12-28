@@ -60,11 +60,11 @@ printf '%s' '{"fixture":"second"}' > "$CODEX_HOME/auth.json"
     };
     // A broken keyring must never cause a fallback to a plaintext profile.
     fs::write(&keyring, "").unwrap();
-    assert_eq!(import(), "unverified");
+    assert_eq!(import(), "save_failed");
     let profiles = home.join(".aisw/profiles/codex");
     assert!(!profiles.join("account-1/auth.json").exists());
     fs::remove_file(&keyring).unwrap();
-    assert_eq!(import(), "ok");
+    assert_eq!(import(), "saved");
     assert_eq!(import(), "changed");
     let login = daemon()
         .args([

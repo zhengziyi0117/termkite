@@ -1,4 +1,5 @@
 //! Only display metadata crosses SSH. The host account library owns all credentials.
+mod vault;
 mod worker;
 pub(crate) use worker::{run_worker, terminal};
 
@@ -68,11 +69,34 @@ fn run<T: DeserializeOwned>(args: &[&str], seconds: u64) -> Result<T, &'static s
     let mut cmd = Command::new(env::current_exe().map_err(|_| INVALID)?);
     cmd.arg("--account-worker").args(args);
     if args != ["list"] {
-        // Status otherwise runs every installed provider with --version, even on a refresh.
-        cmd.env("PATH", "/dev/null");
+        // Only an explicit Agy action may resolve its unified login via agy --version.
+        if matches!(args, ["use" | "import", "agy", ..] | ["verify-agy", _]) {
+            cmd.env("PATH", crate::catalog::account_path("agy").ok_or(INVALID)?);
+        } else {
+            cmd.env("PATH", "/dev/null");
+        }
     }
     let bytes = capture(&mut cmd, 256 * 1024, Duration::from_secs(seconds))?;
     serde_json::from_slice(&bytes).map_err(|_| INVALID)
+}
+
+fn read(verify_agy: bool) -> Result<Vec<Tool>, &'static str> {
+    let mut tools: Vec<Tool> = run(&["list"], 4)?;
+    if tools.iter().any(|t| !t.active.is_empty()) {
+        // A locked account must not make the rest of the inventory disappear.
+        if let Ok(rows) = run::<Vec<Value>>(&["status"], 10) {
+            apply_status(&mut tools, &rows)?;
+        }
+    }
+    if verify_agy {
+        if let Some(t) = tools
+            .iter_mut()
+            .find(|t| t.tool == "agy" && !t.active.is_empty() && !t.applied)
+        {
+            t.applied = run(&["verify-agy", &t.active], 5).unwrap_or(false);
+        }
+    }
+    Ok(tools)
 }
 
 fn apply_status(tools: &mut [Tool], rows: &[Value]) -> Result<(), &'static str> {
@@ -94,14 +118,6 @@ fn apply_status(tools: &mut [Tool], rows: &[Value]) -> Result<(), &'static str> 
     Ok(())
 }
 
-fn read() -> Result<Vec<Tool>, &'static str> {
-    let mut tools: Vec<Tool> = run(&["list"], 4)?;
-    if tools.iter().any(|t| !t.active.is_empty()) {
-        apply_status(&mut tools, &run::<Vec<Value>>(&["status"], 12)?)?;
-    }
-    Ok(tools)
-}
-
 fn acknowledged(v: &Value, tool: &str, name: &str, switch: bool) -> bool {
     if v["ok"] != true {
         return false;
@@ -116,7 +132,7 @@ fn acknowledged(v: &Value, tool: &str, name: &str, switch: bool) -> bool {
             && result["tool"] == tool
             && result["profile"] == name
             && result["credential_backend"] == "system_keyring"
-            && result["active"] == true
+            && result["source"] == "from_live"
     }
 }
 
@@ -126,7 +142,7 @@ pub fn handle(params: &Value, busy: impl FnOnce(&str) -> bool) -> Result<Value, 
         return Ok(json!({"state":"busy"}));
     };
     let (tool, name, label, previous) = match req {
-        Request::List {} => return Ok(json!({"state":"ok", "tools":read()?})),
+        Request::List {} => return Ok(json!({"state":"ok", "tools":read(false)?})),
         Request::Switch {
             tool,
             name,
@@ -150,7 +166,7 @@ pub fn handle(params: &Value, busy: impl FnOnce(&str) -> bool) -> Result<Value, 
     let target = group.profiles.iter().find(|p| p.name == name);
     let confirmed = match &previous {
         Some(old) => group.active == *old && target.is_some_and(|p| p.oauth && p.label == label),
-        None => target.is_none(),
+        None => target.is_none() && group.profiles.len() < 128,
     };
     if !confirmed {
         return Ok(json!({"state":"changed"}));
@@ -158,18 +174,63 @@ pub fn handle(params: &Value, busy: impl FnOnce(&str) -> bool) -> Result<Value, 
     if busy(&tool) {
         return Ok(json!({"state":"busy"}));
     }
-    let reply = if previous.is_some() {
+    let switching = previous.is_some();
+    let reply = if switching {
         run::<Value>(&["use", &tool, &name], 15)
     } else {
-        run::<Value>(&["import", &tool, &name, &label], 10)
+        run::<Value>(&["import", &tool, &name, &label], 13)
     };
     // Always re-read on a lost acknowledgement, never repeat a write.
-    let tools = read()?;
-    let verified = reply.is_ok_and(|v| acknowledged(&v, &tool, &name, previous.is_some()))
-        && tools
-            .iter()
-            .any(|t| t.tool == tool && t.active == name && t.applied);
-    Ok(json!({"state":if verified {"ok"} else {"unverified"}, "tools":tools}))
+    let tools = read(tool == "agy")?;
+    let group = tools.iter().find(|t| t.tool == tool);
+    let state = outcome(reply.as_ref().ok(), group, &name, &label, switching);
+    Ok(json!({"state":state, "tools":tools}))
+}
+
+fn outcome<'a>(
+    reply: Option<&'a Value>,
+    group: Option<&Tool>,
+    name: &str,
+    label: &str,
+    switching: bool,
+) -> &'a str {
+    let (Some(v), Some(t)) = (reply, group) else {
+        return "unverified";
+    };
+    let recorded = t
+        .profiles
+        .iter()
+        .any(|p| p.name == name && p.label == label && p.oauth);
+    if !switching && recorded && acknowledged(v, &t.tool, name, false) {
+        return "saved";
+    }
+    if switching
+        && recorded
+        && t.active == name
+        && t.applied
+        && acknowledged(v, &t.tool, name, true)
+    {
+        return "ok";
+    }
+    if !switching && recorded {
+        return "partial";
+    }
+    match v["failure"].as_str() {
+        Some(
+            code @ ("busy"
+            | "changed"
+            | "already_saved"
+            | "no_login"
+            | "unsupported_login"
+            | "unreadable"
+            | "storage_unavailable"
+            | "locked"
+            | "save_failed"
+            | "switch_failed"
+            | "unsupported_switch"),
+        ) => code,
+        _ => "unverified",
+    }
 }
 
 #[cfg(test)]
@@ -199,8 +260,52 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_account_does_not_require_a_verified_default_but_switching_does() {
+        let mut group = Tool {
+            tool: "codex".into(),
+            available: true,
+            active: "other".into(),
+            applied: false,
+            profiles: vec![Profile {
+                name: "a".into(),
+                label: "Sample".into(),
+                oauth: true,
+            }],
+        };
+        let add = json!({"ok":true,"command":"add","result":{"tool":"codex","profile":"a","source":"from_live","credential_backend":"system_keyring"}});
+        assert_eq!(
+            outcome(Some(&add), Some(&group), "a", "Sample", false),
+            "saved"
+        );
+        assert_eq!(
+            outcome(Some(&add), Some(&group), "a", "old", false),
+            "unverified"
+        );
+        assert_eq!(
+            outcome(None, Some(&group), "a", "Sample", false),
+            "unverified"
+        );
+        let reply = json!({"ok":true,"command":"use","result":{"active":{"codex":"a"},"live_match":{"codex":true}}});
+        group.active = "a".into();
+        assert_eq!(
+            outcome(Some(&reply), Some(&group), "a", "Sample", true),
+            "unverified"
+        );
+        group.applied = true;
+        assert_eq!(
+            outcome(Some(&reply), Some(&group), "a", "Sample", true),
+            "ok"
+        );
+        let unknown = json!({"failure":"untrusted diagnostic"});
+        assert_eq!(
+            outcome(Some(&unknown), Some(&group), "b", "", false),
+            "unverified"
+        );
+    }
+
+    #[test]
     fn requires_matching_acknowledgement_and_secure_storage() {
-        let mut add = json!({"ok":true,"command":"add","result":{"tool":"agy","profile":"a","credential_backend":"system_keyring","active":true}});
+        let mut add = json!({"ok":true,"command":"add","result":{"tool":"agy","profile":"a","credential_backend":"system_keyring","source":"from_live","active":true}});
         assert!(acknowledged(&add, "agy", "a", false));
         assert!(!acknowledged(&add, "agy", "other", false));
         add["result"]["credential_backend"] = json!("file");

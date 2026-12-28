@@ -125,6 +125,94 @@ class RustQA(unittest.TestCase):
         self.assertFalse((self.base / ".aisw").exists())
         self.assertEqual(self.rows(), [])
 
+    def test_headless_accounts_survive_restart_and_switch_without_a_desktop(self):
+        store = Path(self.env["AISW_HOME"])
+        keys = self.base / ".local/share/termkite/keys"
+        live = {
+            "codex": self.base / ".codex/auth.json",
+            "claude": self.base / ".claude/.credentials.json",
+            "agy": self.base / ".gemini/antigravity-cli/antigravity-oauth-token",
+        }
+
+        def call(tool, action, number, expected, **extra):
+            result = self.rpc("aisw", action=action, tool=tool, name=f"account-{number}",
+                              label=f"Example-{number}", **extra)
+            self.assertNotIn("ONLY_ON_HOST", json.dumps(result))
+            self.assertEqual(result["state"], expected, tool)
+            return next(t for t in result["tools"] if t["tool"] == tool)
+
+        for tool in live:
+            call(tool, "import", 1, "no_login")
+        self.assertFalse(keys.exists())
+        self.assertFalse(store.exists())
+        for tool, path in live.items():
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            for n in (1, 2):
+                # Only structured identity metadata. No token or live account.
+                path.write_text(json.dumps(dict(fixture=f"ONLY_ON_HOST-{n}",
+                                                account=dict(email=f"sample-{n}@example.invalid"))))
+                path.chmod(0o600)
+                saved = call(tool, "import", n, "saved")
+                self.assertTrue(saved["applied"], tool)
+                self.assertEqual(len(saved["profiles"]), n)
+            duplicate = call(tool, "import", 3, "already_saved")
+            self.assertEqual(len(duplicate["profiles"]), 2)
+        self.stop()
+        self.launch()
+        for tool, path in live.items():
+            switched = call(tool, "switch", 1, "ok", previous="account-2")
+            self.assertTrue(switched["applied"], tool)
+            self.assertEqual(json.loads(path.read_text())["fixture"], "ONLY_ON_HOST-1")
+        self.assertEqual(self.rows(), [])
+        vault = store / "termkite-v1"
+        key = keys / "aisw-v1.key"
+        self.assertEqual(stat.S_IMODE(key.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(keys.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(vault.stat().st_mode), 0o700)
+        self.assertGreaterEqual(len(list(vault.iterdir())), 9)  # Six profiles and switch backups.
+        for file in store.rglob("*"):
+            if file.is_file():
+                self.assertNotIn(b"ONLY_ON_HOST", file.read_bytes())
+                if file.parent == vault:
+                    self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+        before = live["codex"].read_bytes()
+        key.chmod(0o644)
+        call("codex", "switch", 2, "locked", previous="account-1")
+        key.unlink()
+        call("codex", "switch", 2, "locked", previous="account-1")
+        self.assertFalse(key.exists())
+        self.assertEqual(live["codex"].read_bytes(), before)
+
+    def test_account_import_handles_unsupported_and_invalid_logins(self):
+        req = dict(action="import", tool="codex", name="account-1", label="First")
+        config = self.base / ".codex/config.toml"
+        live = config.with_name("auth.json")
+        live.write_text("{")
+        self.assertEqual(self.rpc("aisw", **req)["state"], "unreadable")
+        config.write_text('cli_auth_credentials_store = "keyring"')
+        self.assertEqual(self.rpc("aisw", **req)["state"], "unsupported_login")
+        self.assertEqual(live.read_text(), "{")
+        self.assertFalse(Path(self.env["AISW_HOME"]).exists())
+        self.assertEqual(self.rows(), [])
+
+    def test_unified_agy_import_only_invokes_its_trusted_version_check(self):
+        path = self.base / ".gemini/antigravity-cli/antigravity-oauth-token-unified"
+        path.parent.mkdir(mode=0o700, parents=True)
+        (path.parent.parent / "antigravity-unified-session").touch()
+        path.write_text('{"fixture":"ONLY_ON_HOST"}')
+        path.chmod(0o600)
+        self.assertEqual(self.rpc("aisw", action="list")["state"], "ok")
+        self.assertEqual(self.rows(), [])
+        result = self.rpc("aisw", action="import", tool="agy", name="account-1", label="One")
+        self.assertNotIn("ONLY_ON_HOST", json.dumps(result))
+        self.assertEqual(result["state"], "saved")
+        self.assertTrue(next(t for t in result["tools"] if t["tool"] == "agy")["applied"])
+        calls = self.rows()
+        self.assertTrue(calls)
+        self.assertTrue(all(row == ["agy", "spawn", ["--version"]] for row in calls))
+        self.assertEqual(self.rpc("aisw", action="list")["state"], "ok")
+        self.assertEqual(self.rows(), calls)
+
     def test_accounts_use_existing_profiles_and_verify_live_state(self):
         # The real library switches isolated, inert JSON markers. No login, tokens or keyring.
         os.link(self.bin / "agy", self.bin / "gemini")
