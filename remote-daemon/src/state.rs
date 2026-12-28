@@ -138,6 +138,42 @@ impl Inner {
         items
     }
 }
+fn uploaded_images(
+    p: &Value,
+    text: &str,
+    harness: &str,
+    handoff: bool,
+) -> Result<Vec<String>, String> {
+    let Some(raw) = p.get("images") else {
+        return Ok(vec![]);
+    };
+    let paths = raw
+        .as_array()
+        .filter(|a| a.len() <= 8)
+        .ok_or("Invalid image input")?;
+    paths
+        .iter()
+        .map(|v| {
+            let path = v.as_str().ok_or("Invalid image path")?;
+            let name = path
+                .strip_prefix("/tmp/termkite-uploads/img_")
+                .ok_or("Unrecognized upload path")?;
+            if harness != "codex"
+                || handoff
+                || name.is_empty()
+                || name.len() > 255
+                || name.contains('/')
+                || name.chars().any(char::is_control)
+                || !text
+                    .lines()
+                    .any(|l| l.strip_prefix("[图片] ") == Some(path))
+            {
+                return Err("Image does not match this prompt".into());
+            }
+            Ok(path.to_owned())
+        })
+        .collect()
+}
 fn required<'a>(p: &'a Value, key: &str) -> Result<&'a str, String> {
     p[key]
         .as_str()
@@ -317,7 +353,11 @@ impl Hub {
                 self.changed.notify_all();
                 (id, b, q)
             };
-            if next.1.prompt(&next.2.text).is_err() {
+            if next
+                .1
+                .prompt_with_images(&next.2.text, &next.2.images)
+                .is_err()
+            {
                 self.receive(&next.0, Event::Failed);
             }
         }
@@ -670,6 +710,7 @@ impl Hub {
                     "daemon/send_prompt" | "daemon/send_handoff" => {
                         let text = required(p, "text")?;
                         let client = p["client_msg_id"].as_str().unwrap_or("");
+                        let images = uploaded_images(p, text, &s.harness, is_handoff)?;
                         if text.trim().is_empty() || text.len() > 16_384 || client.len() > 256 {
                             return Err("invalid prompt size".into());
                         }
@@ -716,9 +757,13 @@ impl Hub {
                                 | "/option"
                                 | "/fast"
                                 | "/tier"
-                        );
+                        ) || (s.harness == "codex"
+                            && matches!(cmd, "/compact" | "/plan"));
+                        if is_control && !images.is_empty() {
+                            return Err("Controls cannot carry images".into());
+                        }
                         if is_control {
-                            if !matches!(s.status, "idle" | "done" | "error") {
+                            if !matches!(s.status, "idle" | "done" | "interrupted" | "error") {
                                 return Err("session unavailable or busy".into());
                             }
                             let is_yolo_acp_reset = matches!(cmd, "/new" | "/clear" | "/reset")
@@ -744,7 +789,10 @@ impl Hub {
                             );
                         }
                         if s.status == "working" {
-                            if s.queued_prompts.is_empty() && b.supports_steer() {
+                            if s.queued_prompts.is_empty()
+                                && images.is_empty()
+                                && b.supports_steer()
+                            {
                                 s.remember(client);
                                 drop(i);
                                 let steer_res = b.steer(text);
@@ -775,14 +823,16 @@ impl Hub {
                                                     .into(),
                                             );
                                         }
-                                        if matches!(s.status, "idle" | "done" | "error")
-                                            && s.queued_prompts.is_empty()
+                                        if matches!(
+                                            s.status,
+                                            "idle" | "done" | "interrupted" | "error"
+                                        ) && s.queued_prompts.is_empty()
                                         {
                                             s.begin(text, "");
                                             i.publish_snapshot(id, "turn_started");
                                             self.changed.notify_all();
                                             drop(i);
-                                            let sent = b.prompt(text);
+                                            let sent = b.prompt_with_images(text, &images);
                                             {
                                                 let mut inner = self.inner.lock().unwrap();
                                                 if let Some(s) = inner.sessions.get_mut(id) {
@@ -795,7 +845,7 @@ impl Hub {
                                             }
                                             return Ok(json!({"accepted":true}));
                                         }
-                                        let q = match s.enqueue_prompt(text) {
+                                        let q = match s.enqueue_input(text, images) {
                                             Ok(q) => q,
                                             Err(e) => {
                                                 s.mark_delivered(client, false);
@@ -819,7 +869,7 @@ impl Hub {
                                     }
                                 }
                             }
-                            let q = s.enqueue_prompt(text)?;
+                            let q = s.enqueue_input(text, images)?;
                             s.remember(client);
                             s.mark_delivered(client, true);
                             let qlen = s.queued_prompts.len();
@@ -836,7 +886,7 @@ impl Hub {
                         i.publish_snapshot(id, "turn_started");
                         self.changed.notify_all();
                         drop(i);
-                        let sent = b.prompt(text);
+                        let sent = b.prompt_with_images(text, &images);
                         {
                             let mut inner = self.inner.lock().unwrap();
                             if let Some(s) = inner.sessions.get_mut(id) {

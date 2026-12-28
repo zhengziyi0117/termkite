@@ -28,6 +28,12 @@ pub trait Backend: Send + Sync {
         Ok(SteerResult::Unsupported)
     }
     fn prompt(&self, text: &str) -> Result<(), String>;
+    fn prompt_with_images(&self, text: &str, images: &[String]) -> Result<(), String> {
+        if !images.is_empty() {
+            return Err("Unsupported image input".into());
+        }
+        self.prompt(text)
+    }
     fn cancel(&self) -> Result<(), String>;
     fn respond(&self, request_id: &str, allow: bool) -> Result<(), String>;
     fn close(&self);
@@ -50,8 +56,17 @@ pub enum Event {
     },
     ActivityTool(ActivityToolEvent),
     ActivitySystemMessage(String),
-    FinalAnswer(String),
+    NativeText {
+        id: String,
+        text: String,
+        complete: bool,
+        commentary: bool,
+    },
+    CompactStarted,
+    Compacted,
     Interrupted,
+    TurnError(&'static str),
+    FinalAnswer(String),
     Finished,
     Failed,
     Closed,

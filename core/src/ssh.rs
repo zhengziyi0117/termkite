@@ -597,6 +597,7 @@ impl SessionRegistry {
         session_id: u64,
         target_id: &str,
         text: &str,
+        images: &[String],
     ) -> Result<(), String> {
         let session = self.ai_session(session_id)?;
         daemon::send_input(
@@ -605,6 +606,7 @@ impl SessionRegistry {
             &session.daemon_live,
             target_id,
             text,
+            images,
         )
         .await
     }

@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::{collections::VecDeque, sync::Arc, time::Instant};
 
 const ROW_TEXT_BYTES: usize = 16_384;
+const COMPACTING: &str = "正在压缩上下文…";
 const MAX_SESSION_MESSAGES: usize = 512;
 const MESSAGE_FRAME_BUDGET: usize = 3 * 1024 * 1024;
 const MAX_TITLE_CHARS: usize = 96;
@@ -16,6 +17,7 @@ pub const MAX_QUEUED_BYTES: usize = 128 * 1024;
 pub struct QueuedPrompt {
     pub id: String,
     pub text: String,
+    pub images: Vec<String>,
     pub created_ms: u64,
 }
 
@@ -56,6 +58,8 @@ pub struct Session {
     pub title: String,
     default_title: String,
     title_source: TitleSource,
+    status_message: &'static str,
+    native_item: Option<(String, String)>,
     pub status: &'static str,
     pub questions: VecDeque<Value>,
     pub approvals: VecDeque<Value>,
@@ -165,6 +169,8 @@ impl Session {
             default_title,
             title_source,
             status: "starting",
+            status_message: "",
+            native_item: None,
             approvals: VecDeque::new(),
             questions: VecDeque::new(),
             seen: VecDeque::new(),
@@ -254,13 +260,22 @@ impl Session {
         self.maybe_derive_title(text);
         self.plan_id = None;
         self.published_msg_id = None;
+        self.native_item = None;
         self.role("user", text);
         if self.status == "working" {
             self.role("assistant", "");
         }
         self.enforce_frame_budget();
     }
+    #[cfg(test)]
     pub fn enqueue_prompt(&mut self, text: &str) -> Result<QueuedPrompt, String> {
+        self.enqueue_input(text, vec![])
+    }
+    pub fn enqueue_input(
+        &mut self,
+        text: &str,
+        images: Vec<String>,
+    ) -> Result<QueuedPrompt, String> {
         let total_bytes: usize = self.queued_prompts.iter().map(|q| q.text.len()).sum();
         if self.queued_prompts.len() >= MAX_QUEUED_PROMPTS
             || total_bytes.saturating_add(text.len()) > MAX_QUEUED_BYTES
@@ -270,6 +285,7 @@ impl Session {
         self.next_queued += 1;
         let q = QueuedPrompt {
             id: format!("q:{}:{}", self.id, self.next_queued),
+            images,
             text: text.to_owned(),
             created_ms: now_ms(),
         };
@@ -307,6 +323,8 @@ impl Session {
         self.published_msg_id = None;
         self.role("user", text);
         self.role("assistant", "");
+        self.status_message = "";
+        self.native_item = None;
         self.status = "working";
     }
     pub fn running_activities(&self) -> usize {
@@ -335,6 +353,7 @@ impl Session {
         self.messages.iter().any(|row| {
             row["id"] == id
                 && row["role"] == "assistant"
+                && row["handoff_blocked"] != true
                 && row["text_truncated"] != true
                 && row["text"] == quote
         })
@@ -386,7 +405,7 @@ impl Session {
         json!({"id":self.id,"name":self.harness,"agent_kind":self.harness,"title":self.title,"cwd":self.cwd,
          "session_id":self.context["session_id"].as_str().unwrap_or(""),"sleeping":self.sleeping,"summary":self.summary(),
          "running_activities":running_activities,"total_activities":total_activities,
-         "is_agent":true,"created_ms":self.created,"workspace":"TermKite","status":self.effective_status()})
+         "is_agent":true,"status_message":self.status_message,"created_ms":self.created,"workspace":"TermKite","status":self.effective_status()})
     }
     fn effective_status(&self) -> &str {
         if self.approvals.is_empty() && self.questions.is_empty() {
@@ -412,7 +431,7 @@ impl Session {
             "claude" => "claude_stream_json",
             _ => "acp_daemon",
         };
-        json!({"target_id":self.id,"source":source,"agent_kind":self.harness,"status":self.effective_status(),"session_title":self.title,"session_summary":self.summary(),
+        json!({"target_id":self.id,"source":source,"agent_kind":self.harness,"status":self.effective_status(),"status_message":self.status_message,"session_title":self.title,"session_summary":self.summary(),
          "can_consult":self.can_consult(),"consult":self.consult.as_ref().map(|c|c.view()),
          "sleeping":self.sleeping,"messages":self.messages,"omitted_messages":self.omitted_messages,"pending_approval":self.approvals.front(),"pending_question":self.questions.front(),"context":self.context,"activities":self.activities.snapshot_values(),"queued_prompts":self.queued_prompts_value()})
     }
@@ -468,6 +487,8 @@ impl Session {
                 self.title_source = TitleSource::Protocol;
             }
             Event::Reset => {
+                self.status_message = "";
+                self.native_item = None;
                 self.questions.clear();
                 self.activities.clear();
                 self.queued_prompts.clear();
@@ -517,6 +538,9 @@ impl Session {
                 self.published_msg_id = None;
                 self.role(role, "");
                 let row = self.messages.back_mut().unwrap();
+                if v["handoff_blocked"] == true {
+                    row["handoff_blocked"] = json!(true);
+                }
                 for k in ["text", "thinking"] {
                     if let Some(s) = v[k].as_str() {
                         let mut s = s.to_string();
@@ -654,7 +678,53 @@ impl Session {
                 self.questions.retain(|q| q["request_id"] != id);
             }
             Event::FinalAnswer(_) => return Update::Noop,
-            Event::Finished | Event::Interrupted => {
+            Event::NativeText {
+                id,
+                text,
+                complete,
+                commentary,
+            } => {
+                if let Some(delta) = self.native_text(id, &text, complete, commentary) {
+                    return Update::Delta(delta);
+                }
+            }
+            Event::CompactStarted => {
+                self.status = "working";
+                self.status_message = COMPACTING;
+                self.published_msg_id = None;
+            }
+            Event::Compacted => {
+                self.status_message = "";
+                self.role("system", "Context compacted");
+                let row = self.messages.back_mut().unwrap();
+                row["id"] = json!(format!("a-compact-{}", self.next_message));
+            }
+            Event::Interrupted | Event::TurnError(_) => {
+                let was_compacting = self.status_message == COMPACTING;
+                (self.status, self.status_message) = match event {
+                    Event::TurnError(reason) => ("error", reason),
+                    _ => ("interrupted", "任务已中断"),
+                };
+                if self.status_message != "Codex compaction unconfirmed" && !was_compacting {
+                    for row in self
+                        .messages
+                        .iter_mut()
+                        .rev()
+                        .take_while(|v| v["role"] == "assistant")
+                    {
+                        row["handoff_blocked"] = json!(true);
+                    }
+                }
+                self.questions.clear();
+                self.approvals.clear();
+                self.published_msg_id = None;
+                self.native_item = None;
+                return Update::Snapshot("session_updated");
+            }
+            Event::Finished => {
+                self.status_message = "";
+                self.native_item = None;
+                // ACP questions may outlive end_turn. Codex resolves its own callbacks.
                 self.status = "done";
                 self.approvals.clear();
                 self.published_msg_id = None;
@@ -664,6 +734,7 @@ impl Session {
                 self.questions.clear();
                 self.queued_prompts.clear();
                 self.status = "exited";
+                self.status_message = "";
                 self.approvals.clear();
                 self.published_msg_id = None;
                 return Update::Snapshot("session_updated");
@@ -671,6 +742,7 @@ impl Session {
             Event::Failed => {
                 self.questions.clear();
                 self.status = "error";
+                self.status_message = "";
                 self.approvals.clear();
                 self.published_msg_id = None;
                 return Update::Snapshot("session_updated");
@@ -678,6 +750,66 @@ impl Session {
         }
         self.enforce_frame_budget();
         Update::Snapshot("session_updated")
+    }
+    // A Codex item can span multiple bounded transcript rows. Reconcile only
+    // its own text at completion, leaving tools and previous messages intact.
+    fn native_text(
+        &mut self,
+        id: String,
+        text: &str,
+        complete: bool,
+        commentary: bool,
+    ) -> Option<TextDelta> {
+        let current = self
+            .native_item
+            .as_ref()
+            .filter(|(key, _)| *key == id)
+            .and_then(|(_, first)| self.messages.iter().position(|r| r["id"] == *first));
+        if current.is_none() {
+            if self.messages.back().is_none_or(|r| {
+                r["role"] != "assistant"
+                    || r["text"] != ""
+                    || r["tools"].as_array().is_some_and(|v| !v.is_empty())
+            }) {
+                self.role("assistant", "");
+            }
+            self.native_item = Some((id, self.messages.back()?["id"].as_str()?.into()));
+            self.published_msg_id = None;
+        }
+        if !complete {
+            let before = self.messages.len().saturating_sub(1);
+            let delta = self.append_delta_if_eligible("text", text);
+            for row in self.messages.iter_mut().skip(before) {
+                row["handoff_blocked"] = json!(true);
+            }
+            return delta;
+        }
+        let first = current.unwrap_or(self.messages.len() - 1);
+        self.native_item = None;
+        self.published_msg_id = None;
+        let mut remaining = text;
+        let plan_id = self.plan_id.as_deref();
+        for row in self
+            .messages
+            .iter_mut()
+            .skip(first)
+            .take_while(|r| r["role"] == "assistant" && r["id"].as_str() != plan_id)
+        {
+            let mut end = remaining.len().min(ROW_TEXT_BYTES);
+            while !remaining.is_char_boundary(end) {
+                end -= 1;
+            }
+            row["text"] = json!(&remaining[..end]);
+            row["handoff_blocked"] = json!(commentary || text.len() > ROW_TEXT_BYTES);
+            remaining = &remaining[end..];
+        }
+        if !remaining.is_empty() {
+            self.append("text", remaining);
+            for row in self.messages.iter_mut().skip(first) {
+                row["handoff_blocked"] = json!(true);
+            }
+        }
+        None
     }
     fn append_delta_if_eligible(&mut self, key: &'static str, delta: &str) -> Option<TextDelta> {
         let trunc_key = if key == "text" {

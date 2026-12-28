@@ -1037,6 +1037,7 @@ class SessionManager(private val context: Context) {
         trackOptimistic: Boolean = true,
         onAccepted: suspend () -> Unit = {},
         onUntrackedFailure: ((String) -> Unit)? = null,
+        images: List<String> = emptyList(),
     ) {
         conversationStore.dispatchPromptOnce(
             scope = scope,
@@ -1045,7 +1046,8 @@ class SessionManager(private val context: Context) {
             targetId = targetId,
             text = text,
             trackOptimistic = trackOptimistic,
-            sendAction = { sid, tid, body -> RustBridge.aiSendInput(sid, tid, body) },
+            images = images,
+            sendAction = { sid, tid, body -> RustBridge.aiSendInput(sid, tid, body, images) },
             onAccepted = {
                 delay(550)
                 runCatching { refreshAiDashboard(sessionId, force = true) }
@@ -1093,7 +1095,7 @@ class SessionManager(private val context: Context) {
         val memKey = ConversationKeys.memoryKey(sessionId, targetId)
         val targetMsg = outgoingMessages.value[memKey].orEmpty().find { it.id == msgId } ?: return
         conversationStore.dismissOutgoing(sessionId, targetId, msgId)
-        sendAiPromptReliable(sessionId, hostId, targetId, targetMsg.text, trackOptimistic = true)
+        sendAiPromptReliable(sessionId, hostId, targetId, targetMsg.text, trackOptimistic = true, images = targetMsg.images)
     }
 
     fun restoreOutgoingToDraft(sessionId: Long, hostId: String, targetId: String, msgId: String) {

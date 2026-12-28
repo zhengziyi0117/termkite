@@ -25,6 +25,7 @@ pub struct ChatMessage {
     pub thinking: String,
     pub tools: Vec<ChatToolCall>,
     pub text_truncated: bool,
+    pub handoff_blocked: bool,
     pub thinking_truncated: bool,
     pub tools_truncated: bool,
     #[serde(default)]

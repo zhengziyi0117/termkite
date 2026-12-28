@@ -10,7 +10,8 @@ import java.util.UUID
 /** Binds handoffs and consultations to the selected native sessions on one host. */
 internal object BotHandoff {
     fun canQuote(message: ChatMessageDto): Boolean =
-        message.role == "assistant" && message.id.isNotBlank() && message.text.isNotBlank() && !message.textTruncated
+        message.role == "assistant" && message.id.isNotBlank() && message.text.isNotBlank() &&
+            !message.textTruncated && !message.handoffBlocked
 
     private fun identified(item: AiItemDto) = item.isAgent && item.id.isNotBlank() &&
         item.sessionId.isNotBlank() && item.agentKind.isNotBlank() && item.cwd.isNotBlank()

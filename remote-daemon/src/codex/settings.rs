@@ -228,7 +228,20 @@ pub(super) fn view(s: &super::State) -> Value {
         Some(&s.settings.mode),
         modes.into_iter().map(String::from),
     )];
-    let mut controls = vec!["model", "mode", "history", "reset"];
+    let mut controls = vec![
+        "model",
+        "mode",
+        "history",
+        "reset",
+        "compact",
+        "local_image",
+    ];
+    if s.plan_available {
+        controls.push("plan");
+        if s.plan == Some(true) {
+            controls.push("plan_active");
+        }
+    }
     if let Some(model) = s
         .catalog
         .iter()

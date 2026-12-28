@@ -303,18 +303,27 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
     session_id: jlong,
     target_id: JString,
     text: JString,
+    images: JString,
 ) -> jstring {
     let json = match (
         get_string(&mut env, &target_id),
         get_string(&mut env, &text),
+        get_string(&mut env, &images).and_then(|v| {
+            serde_json::from_str::<Vec<String>>(&v).map_err(|_| "Invalid image list".to_owned())
+        }),
     ) {
-        (Ok(id), Ok(body)) => {
-            match runtime().block_on(registry().ai_send_input(session_id as u64, &id, &body)) {
+        (Ok(id), Ok(body), Ok(paths)) => {
+            match runtime().block_on(registry().ai_send_input(
+                session_id as u64,
+                &id,
+                &body,
+                &paths,
+            )) {
                 Ok(()) => ok_json(true),
                 Err(e) => err_json(e),
             }
         }
-        (Err(e), _) | (_, Err(e)) => err_json(e),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => err_json(e),
     };
     to_jstring(&mut env, &json)
 }

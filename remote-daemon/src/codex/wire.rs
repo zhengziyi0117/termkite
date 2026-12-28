@@ -34,7 +34,10 @@ pub(super) fn review<'a>(method: &str, p: &'a Value) -> (&'static str, Option<&'
     let text = if cmd {
         p["command"].as_str()
     } else {
-        p["reason"].as_str()
+        p["reason"]
+            .as_str()
+            .filter(|v| !v.trim().is_empty())
+            .or(Some("Apply the proposed file change once"))
     };
     let item_ok = p["itemId"].as_str().is_some_and(|s| !s.is_empty());
     let printable = text.filter(|s| !s.trim().is_empty() && s.len() <= 8192 && !s.contains('\0'));
@@ -85,6 +88,8 @@ pub(super) fn tool(method: &str, item: &Value) -> Option<(Value, Option<Activity
         }
     } else if method == "item/started" {
         "running"
+    } else if item["status"] == "declined" {
+        "declined"
     } else if item["status"] == "failed" || item["exitCode"].as_i64().is_some_and(|v| v != 0) {
         "error"
     } else {
@@ -92,6 +97,7 @@ pub(super) fn tool(method: &str, item: &Value) -> Option<(Value, Option<Activity
     };
     let summary = item["command"]
         .as_str()
+        .or_else(|| item.pointer("/changes/0/path").and_then(Value::as_str))
         .or_else(|| item["query"].as_str())
         .or_else(|| item["prompt"].as_str())
         .or_else(|| item["agentPath"].as_str())

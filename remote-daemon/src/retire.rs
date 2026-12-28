@@ -213,15 +213,15 @@ fn retire_in(current_root: &Path, bin_dir: &Path) -> io::Result<Value> {
     Ok(summary.into_json())
 }
 
+// Test subprocesses must not inherit the temporary working directory or a
+// runtime lock while a cleanup test is between fchdir and restoration.
+#[cfg(test)]
+pub(crate) static CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        os::unix::fs::{DirBuilderExt, PermissionsExt},
-        sync::Mutex,
-    };
-
-    static CWD_LOCK: Mutex<()> = Mutex::new(());
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
     fn make_base() -> PathBuf {
         let mut id = [0u8; 8];

@@ -18,8 +18,11 @@ class CodexRoutes(unittest.TestCase):
         bin=root/"bin";bin.mkdir(mode=0o700); script=bin/"codex"
         src=Path(__file__).resolve().parents[1]/"src/codex/history_fixture.py"
         script.write_text("#!"+sys.executable+"\n"+src.read_text()); script.chmod(0o700)
+        from fixture_codex_socket import serve_codex
+        env={"PATH":str(bin),"HOME":str(root)}
+        self.server=serve_codex(self, env, self.cwd)
         self.proc=subprocess.Popen([os.environ["TERMKITE_QA_BIN"],"--stdio"],stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,text=True,env={"PATH":str(bin),"HOME":str(root)})
+            stdout=subprocess.PIPE,text=True,env=env)
         self.addCleanup(self.stop)
 
     def stop(self):
@@ -38,6 +41,18 @@ class CodexRoutes(unittest.TestCase):
 
     def ok(self,method,**p):
         v=self.rpc(method,**p); self.assertIn("result",v,v); return v["result"]
+
+    def test_missing_daemon_never_falls_back_to_another_transport(self):
+        path = Path(self.server.server_address)
+        path.unlink()
+        root = path.parents[2]
+        cli = root / "bin/codex"
+        cli.write_text("#!" + sys.executable + "\nimport os,sys\n"
+                       "with open(os.environ['HOME']+'/calls','a') as f: print(' '.join(sys.argv[1:]),file=f)\n"
+                       "sys.exit(2)\n")
+        reply = self.rpc("list_history", harness="codex", cwd=self.cwd)
+        self.assertIn("Codex Daemon", reply["error"]["message"])
+        self.assertEqual((root / "calls").read_text().splitlines(), ["app-server daemon start"])
 
     def test_list_and_explicit_foreign_resume(self):
         cfg={"harness":"codex","cwd":self.cwd}

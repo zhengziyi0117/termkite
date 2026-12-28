@@ -164,6 +164,8 @@ pub struct DaemonMessageDto {
     #[serde(default)]
     pub text_truncated: bool,
     #[serde(default)]
+    pub handoff_blocked: bool,
+    #[serde(default)]
     pub thinking_truncated: bool,
     #[serde(default)]
     pub tools_truncated: bool,
@@ -192,6 +194,7 @@ impl From<DaemonMessageDto> for ChatMessage {
             thinking: d.thinking,
             tools: d.tools.into_iter().map(ChatToolCall::from).collect(),
             text_truncated: d.text_truncated,
+            handoff_blocked: d.handoff_blocked,
             thinking_truncated: d.thinking_truncated,
             tools_truncated: d.tools_truncated,
             input_tokens: d.input_tokens,

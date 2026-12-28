@@ -184,6 +184,12 @@ pub(super) fn messages(v: &Value) -> Vec<Value> {
             {
                 message["text_truncated"] = json!(true);
             }
+            if role == "assistant"
+                && (item["phase"] == "commentary"
+                    || matches!(turn["status"].as_str(), Some("interrupted" | "failed")))
+            {
+                message["handoff_blocked"] = json!(true);
+            }
             out.push_back(message);
         }
     }

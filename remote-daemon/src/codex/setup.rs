@@ -1,16 +1,27 @@
 //! Native setup, scoped reattachment and metadata-only history connections.
 use super::*;
-fn native_command() -> Result<std::process::Command, String> {
-    let mut cmd = crate::catalog::native_command("codex")?;
-    cmd.args(["app-server", "--stdio"]);
-    Ok(cmd)
-}
+#[cfg(test)]
 pub(super) fn connected(
     cmd: std::process::Command,
     cwd: &Path,
     sink: Sink,
 ) -> Result<Codex, String> {
-    let (pipe, stdout) = Pipe::spawn(cmd, cwd)?;
+    let (pipe, out) = Pipe::spawn(cmd, cwd)?;
+    attach(daemon::Link::Fixture(pipe), cwd, sink, move |core| {
+        receive_object(out, |msg| core.receive(msg).is_ok())
+    })
+}
+fn connect_daemon(cwd: &Path, sink: Sink) -> Result<Codex, String> {
+    attach(daemon::Link::connect()?, cwd, sink, |core| {
+        core.pipe.read(|msg| core.receive(msg).is_ok())
+    })
+}
+fn attach(
+    pipe: daemon::Link,
+    cwd: &Path,
+    sink: Sink,
+    read: impl FnOnce(&Core) + Send + 'static,
+) -> Result<Codex, String> {
     let core = Arc::new(Core {
         sink,
         cwd: cwd.to_string_lossy().into_owned(),
@@ -21,7 +32,7 @@ pub(super) fn connected(
     thread::Builder::new()
         .name("termkite-codex".into())
         .spawn(move || {
-            receive_object(stdout, |msg| r.receive(msg).is_ok());
+            read(&r);
             r.stop();
         })
         .map_err(|_| "cannot start Codex reader")?;
@@ -40,7 +51,7 @@ pub fn history(cwd: &Path) -> Result<Value, String> {
         hub: std::sync::Weak::new(),
         target: String::new(),
     };
-    let c = connected(native_command()?, cwd, sink)?;
+    let c = connect_daemon(cwd, sink)?;
     history::list(&c.0)
 }
 
@@ -61,7 +72,7 @@ pub fn launch_configured(
         return Err("not the native Codex harness".into());
     }
     let settings = Settings::new(model, mode)?;
-    let c = connected(native_command()?, cwd, sink)?;
+    let c = connect_daemon(cwd, sink)?;
     configure(&c, settings, resume, continue_last)?;
     refresh_access(&c.0);
     let peer = Arc::clone(&c.0);
@@ -76,6 +87,18 @@ pub fn launch_configured(
             if !s.closed {
                 s.catalog = models;
                 peer.sink.emit(Event::Context(settings::view(&s)));
+            }
+            drop(s);
+            if let Ok(v) = peer.call("collaborationMode/list", json!({})) {
+                let mut s = peer.st.lock().unwrap();
+                if !s.closed
+                    && v["data"]
+                        .as_array()
+                        .is_some_and(|modes| modes.iter().any(|m| m["mode"] == "plan"))
+                {
+                    s.plan_available = true;
+                    peer.sink.emit(Event::Context(settings::view(&s)));
+                }
             }
         });
     Ok(Box::new(c))
@@ -132,12 +155,20 @@ pub(super) fn configure(
         return Err("Codex closed during startup".into());
     }
     if !s.thread.is_empty() {
+        // The WebSocket outlives a reset. Drop the old subscription only
+        // after the replacement has passed identity and permission checks.
+        core.send(
+            json!({"id":next(),"method":"thread/unsubscribe","params":{"threadId":s.thread}}),
+        )?;
         core.sink.emit(Event::Reset);
     }
     s.access = access;
     s.thread = id.into();
     s.reservation = Some(reserve);
     s.settings = settings;
+    s.plan = None;
+    s.compact_threshold = None;
+    s.turn_usage = None;
     let mut context = s.settings.context();
     context["session_id"] = json!(id);
     context["can_consult"] = json!(!resumed);

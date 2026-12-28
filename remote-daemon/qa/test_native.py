@@ -37,6 +37,8 @@ class RustQA(unittest.TestCase):
                 + Path(__file__).with_name("fixture_native.py").read_text()
             )
             file.chmod(0o700)
+        from fixture_codex_socket import serve_codex
+        serve_codex(self, self.env, self.cwd)
         self.launch()
 
     def launch(self):
@@ -260,6 +262,61 @@ class RustQA(unittest.TestCase):
                 [52, {"outcome": "selected", "optionId": "yes"}],
             ],
         )
+
+    def test_codex_final_status_plan_and_compaction(self):
+        tid = self.create("codex")
+        self.until(tid, lambda s: "plan" in s["context"]["supported_controls"])
+        self.prompt(tid, "/plan on", "plan")
+        self.prompt(tid, "/compact 80", "limit")
+        self.prompt(tid, "stream", "prompt")
+        s = self.until(tid, lambda v: v["status"] == "done" and any(
+            m["id"].startswith("a-compact-") for m in v["messages"]))
+        self.assertEqual([m["text"] for m in s["messages"] if m["role"] == "assistant" and m["text"]],
+                         ["progress", "final plan", "final answer"])
+        tools = {t["name"]:t for m in s["messages"] for t in m.get("tools", [])}
+        self.assertEqual(tools["Bash"]["status"], "declined")
+        self.assertEqual(tools["Diff"]["output_detail"], "-old\n+new")
+        self.assertEqual(self.rows().count(["codex","method","thread/compact/start"]), 1)
+        self.prompt(tid, "/compact off", "off")
+        self.prompt(tid, "/compact", "manual")
+        self.until(tid, lambda s: s["status"]=="done" and sum(
+            m["id"].startswith("a-compact-") for m in s["messages"]) == 2)
+        self.prompt(tid, "failed", "fail")
+        err = self.until(tid, lambda s: s["status"]=="error")
+        self.assertIn("context full", err["status_message"])
+        self.assertNotIn("DO_NOT_ECHO", str(err))
+
+    def test_codex_shared_daemon_close_only_detaches_one_connection(self):
+        first = self.create("codex")
+        other = self.base / "project-two"
+        other.mkdir()
+        second = self.rpc("create_session",harness="codex",cwd=str(other))["id"]
+        self.prompt(first,"plain","a")
+        self.prompt(second,"plain","b")
+        a = self.until(first,lambda s:s["pending_approval"])["pending_approval"]
+        b = self.until(second,lambda s:s["pending_approval"])["pending_approval"]
+        self.assertNotEqual(a["session_id"], b["session_id"])
+        self.not_delivered(self.approve(second,a["request_id"],"allow"))
+        self.rpc("close_session",target_id=first)
+        self.assertTrue(self.approve(second,b["request_id"],"deny")["result"]["delivered"])
+        self.until(second,lambda s:s["status"]=="done")
+
+    def test_codex_interrupted_turn_preserves_queue(self):
+        tid = self.create("codex")
+        self.prompt(tid, "pause", "first")
+        self.until(tid, lambda s: any(m["text"]=="native" for m in s["messages"]))
+        self.assertTrue(self.prompt(tid, "queued", "second")["queued"])
+        self.rpc("cancel_turn", target_id=tid)
+        self.until(tid, lambda s: s["status"]=="interrupted")
+        self.assertEqual(len(self.rpc("get_snapshot",target_id=tid)["queued_prompts"]), 1)
+        self.assertEqual(self.rows().count(["codex","method","turn/start"]), 1)
+
+    def test_codex_file_without_reason_can_be_reviewed(self):
+        tid = self.create("codex")
+        self.prompt(tid, "file approval", "file")
+        req = self.until(tid, lambda s: s["pending_approval"])["pending_approval"]
+        self.assertEqual(req["tool_name"],"Edit")
+        self.assertTrue(self.approve(tid,req["request_id"],"deny")["result"]["delivered"])
 
     def test_native_codex_only(self):
         tid = self.create("codex")

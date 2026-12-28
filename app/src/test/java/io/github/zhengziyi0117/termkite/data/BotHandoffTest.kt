@@ -19,6 +19,10 @@ class BotHandoffTest {
         tools = listOf(ChatToolCallDto(outputDetail = "private-output")),
     )
 
+    @Test fun unfinishedOrCommentaryMessagesAreNotShareable() {
+        assertFalse(BotHandoff.canQuote(reply.copy(handoffBlocked = true)))
+    }
+
     @Test fun shareUsesCurrentNativeIdentityNotOldDashboard() {
         val live = AiChatSnapshotDto(targetId = a.id, agentKind = a.agentKind,
             context = ChatContextInfoDto(sessionId = a.sessionId, cwd = a.cwd))

@@ -3,6 +3,30 @@ use crate::api::Backend;
 
 mod consult;
 mod handoff;
+#[test]
+fn native_images_require_explicit_metadata_and_the_matching_prompt() {
+    let path = "/tmp/termkite-uploads/img_123_fixture.png";
+    let text = format!("[图片] {path}");
+    let req = json!({"images":[path]});
+    assert_eq!(
+        uploaded_images(&req, &text, "codex", false).unwrap(),
+        [path]
+    );
+    assert!(uploaded_images(&json!({}), &text, "codex", false)
+        .unwrap()
+        .is_empty());
+    assert!(uploaded_images(&req, &text, "codex", true).is_err());
+    assert!(uploaded_images(&req, &text, "claude", false).is_err());
+    assert!(uploaded_images(&req, "plain", "codex", false).is_err());
+    let traversal = "/tmp/termkite-uploads/img_x/../hidden";
+    assert!(uploaded_images(
+        &json!({"images":[traversal]}),
+        &format!("[图片] {traversal}"),
+        "codex",
+        false
+    )
+    .is_err());
+}
 
 struct Dummy;
 impl Backend for Dummy {

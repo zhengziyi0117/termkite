@@ -144,6 +144,7 @@ data class ChatMessageDto(
     @SerialName("text_truncated") val textTruncated: Boolean = false,
     @SerialName("thinking_truncated") val thinkingTruncated: Boolean = false,
     @SerialName("tools_truncated") val toolsTruncated: Boolean = false,
+    @SerialName("handoff_blocked") val handoffBlocked: Boolean = false,
 ) {
     val hasTruncatedContent: Boolean get() = textTruncated || thinkingTruncated || toolsTruncated
 }
@@ -513,7 +514,7 @@ object RustBridge {
     private external fun nativeAiDashboard(sessionId: Long): String
 
     @JvmStatic
-    private external fun nativeAiSendInput(sessionId: Long, targetId: String, text: String): String
+    private external fun nativeAiSendInput(sessionId: Long, targetId: String, text: String, images: String): String
 
     @JvmStatic
     private external fun nativeAiSendHandoff(sessionId: Long, request: String): String
@@ -672,8 +673,8 @@ object RustBridge {
     fun aiDashboard(sessionId: Long): Result<AiDashboardDto> =
         decodeResult(nativeAiDashboard(sessionId), "Failed to capture Ai data")
 
-    fun aiSendInput(sessionId: Long, targetId: String, text: String): Result<Unit> =
-        decodeResult<Boolean>(nativeAiSendInput(sessionId, targetId, text), "Failed to send input").map { }
+    fun aiSendInput(sessionId: Long, targetId: String, text: String, images: List<String> = emptyList()): Result<Unit> =
+        decodeResult<Boolean>(nativeAiSendInput(sessionId, targetId, text, json.encodeToString(images)), "Failed to send input").map { }
 
     fun aiSendHandoff(sessionId: Long, request: AiHandoffRequest): Result<Unit> =
         decodeResult<Boolean>(nativeAiSendHandoff(sessionId, json.encodeToString(request)), "Failed to send handoff")

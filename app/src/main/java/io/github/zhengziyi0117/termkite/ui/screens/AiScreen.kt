@@ -584,6 +584,7 @@ private fun ConversationRowItem(
         "waiting" -> SemanticColors.Amber
         "working" -> SemanticColors.Emerald
         "done" -> SemanticColors.Indigo
+        "interrupted" -> cs.onSurfaceVariant
         else -> null
     }
 
@@ -1095,6 +1096,7 @@ private fun AiChatView(
         pendingFeedback: String? = null,
         successFeedback: String? = null,
         onFailed: () -> Unit = {},
+        images: List<String> = emptyList(),
     ) {
         val clean = promptText.trim()
         if (clean.isEmpty()) return
@@ -1105,6 +1107,7 @@ private fun AiChatView(
             targetId = item.id,
             text = clean,
             trackOptimistic = showOptimistic,
+            images = images,
             onAccepted = {
                 if (successFeedback != null) commandFeedback = successFeedback
                 pollChat()
@@ -1315,6 +1318,16 @@ private fun AiChatView(
                     )
                     return
                 }
+                if (harness == AgentHarness.CODEX && (head == "/plan" || (head == "/compact" && action.commandToSend.contains(' ')))) {
+                    val value = action.commandToSend.substringAfter(' ')
+                    val feedback = when {
+                        head == "/plan" -> localized.getString(if (value == "off") R.string.codex_plan_off else R.string.codex_plan_on)
+                        value == "off" -> localized.getString(R.string.codex_compact_off)
+                        else -> localized.getString(R.string.codex_compact_threshold, value)
+                    }
+                    dispatchPrompt(action.commandToSend, false, localized.getString(R.string.ai_updating), feedback)
+                    return
+                }
                 val isCompact = action.commandToSend.trim().startsWith("/compact", ignoreCase = true)
                 if (isCompact) {
                     compactingBaselinePct = contextInfo.contextPercent
@@ -1325,7 +1338,7 @@ private fun AiChatView(
                 } else {
                     commandFeedback = action.feedbackText
                 }
-                dispatchPrompt(action.commandToSend, showOptimistic = false)
+                dispatchPrompt(action.commandToSend, showOptimistic = false, onFailed = { if (isCompact) compactingActive = false })
                 scope.launch {
                     delay(900)
                     pollChat()
@@ -1571,7 +1584,11 @@ private fun AiChatView(
             val workingFinished = sawWorking && nowStatus == "idle" &&
                 !isLegacyCompactionInProgress(snap?.statusMessage)
 
-            if (checkpointArrived || pctDropped || workingFinished) {
+            if (harness == AgentHarness.CODEX && nowStatus in setOf("error", "interrupted") && !checkpointArrived) {
+                compactingActive = false
+                break
+            }
+            if (checkpointArrived || (harness != AgentHarness.CODEX && (pctDropped || workingFinished))) {
                 compactingActive = false
                 refreshCapabilities(force = true)
                 commandFeedback = if (compactingBaselinePct >= 0 && nowPct >= 0) {
@@ -1598,7 +1615,7 @@ private fun AiChatView(
     val queuedPrompts = remember(chatSnapshot) {
         chatSnapshot?.queuedPrompts.orEmpty()
     }
-    val queuePaused = liveStatus == "error" ||
+    val queuePaused = liveStatus in setOf("error", "interrupted") ||
         chatSnapshot?.pendingApproval != null ||
         chatSnapshot?.pendingQuestion != null
     val runningActivities = remember(activities) {
@@ -2096,7 +2113,9 @@ private fun AiChatView(
                 )
             }
         }
-        if (activeApproval == null && activeQuestion == null && (liveStatus == "waiting" || liveStatus == "blocked")) {
+        val codexOutcome = harness == AgentHarness.CODEX && liveStatus in setOf("error", "interrupted") &&
+            !displayed?.statusMessage.isNullOrBlank()
+        if (activeApproval == null && activeQuestion == null && (liveStatus == "waiting" || liveStatus == "blocked" || codexOutcome)) {
             // A waiting state alone does not tell us which input the CLI expects.
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -2106,7 +2125,8 @@ private fun AiChatView(
                     text = localized.localizeDaemonStatus(displayed?.statusMessage.orEmpty())
                         .ifBlank { localized.getString(R.string.ai_waiting_for_input) },
                     style = MaterialTheme.typography.labelMedium,
-                    maxLines = 2,
+                    color = if (liveStatus == "error") cs.error else cs.onSurfaceVariant,
+                    maxLines = if (codexOutcome) 4 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
@@ -2648,7 +2668,10 @@ private fun AiChatView(
                                 if (composed.isEmpty()) return@ExpressiveIconButton
                                 sessionManager.updateChatDraft(session.hostId, item.id, "")
                                 sessionManager.clearChatAttachments(session.sessionId, item.id)
-                                dispatchPrompt(composed, showOptimistic = true)
+                                val images = if (harness == AgentHarness.CODEX && "local_image" in contextInfo.supportedControls) {
+                                    atts.filter { it.isImage && !it.isRemoteRef }.map { it.remotePath }
+                                } else emptyList()
+                                dispatchPrompt(composed, showOptimistic = true, images = images)
                             },
                         )
                     }
@@ -3837,8 +3860,9 @@ private fun SingleToolRow(
                     modifier = Modifier.size(16.dp),
                 )
             }
-            if (isDelegatedActivity) {
+            if (isDelegatedActivity || tool.status == "declined") {
                 val stText = when {
+                    tool.status == "declined" -> localized.getString(R.string.ai_declined)
                     isError -> localized.getString(R.string.ai_failed)
                     isRunning -> localized.getString(R.string.ai_running)
                     else -> localized.getString(R.string.ai_completed)

@@ -155,12 +155,23 @@ for line in sys.stdin:
             ans(i, {"data": [{"id": key, "allowed": True} for key in (":workspace", ":read-only", ":danger-full-access")]})
         elif method == "experimentalFeature/list":
             ans(i, {"data": [{"name": "guardian_approval", "enabled": False}]})
+        elif method == "model/list":
+            ans(i, {"data": []})
+        elif method == "collaborationMode/list":
+            ans(i, {"data": [{"mode": "plan"}, {"mode": "default"}]})
+        elif method == "thread/compact/start":
+            ans(i, {})
+            t = {"threadId":p["threadId"], "turnId":"compact-1"}
+            notify("turn/started", {**t, "turn":{"id":"compact-1","status":"inProgress"}})
+            notify("item/completed", {**t, "item":{"id":"compact", "type":"contextCompaction"}})
+            notify("thread/tokenUsage/updated", {**t, "tokenUsage":{"modelContextWindow":100, "last":{"totalTokens":90}}})
+            notify("turn/completed", {**t, "turn":{"id":"compact-1","status":"completed"}})
         elif method == "thread/start":
             tools = [tool["name"] for tool in p.get("dynamicTools", [])]
             ans(
                 i,
                 {
-                    "thread": {"id": "thread-fixture", "cwd": os.getcwd()},
+                    "thread": {"id": "thread-fixture" if p["cwd"]==os.getcwd() else "thread-other", "cwd": p["cwd"]},
                     "model": "test",
                     "modelProvider": "test",
                     "approvalPolicy":"on-request", "approvalsReviewer":"user", "sandbox":{"type":"workspaceWrite"},
@@ -168,7 +179,7 @@ for line in sys.stdin:
             )
         elif method == "turn/start":
             turn = "turn-fixture"
-            tid = "thread-fixture"
+            tid = p["threadId"]
             note([kind, "prompt", "codex"])
             ans(i, {"turn": {"id": turn, "status": "inProgress", "items": []}})
             notify(
@@ -187,6 +198,29 @@ for line in sys.stdin:
                     "delta": "native",
                 },
             )
+            t = {"threadId":tid, "turnId":turn}
+            msg = p["input"][0]["text"]
+            if msg == "stream":
+                assert p["collaborationMode"]["mode"] == "plan"
+                def done(**item):
+                    notify("item/completed", {**t, "item":item})
+                done(type="agentMessage", id="ci-item", text="progress", phase="commentary")
+                notify("item/plan/delta", {**t, "delta":"partial"})
+                done(type="plan", id="plan", text="final plan")
+                done(type="agentMessage", id="final", text="final answer", phase="final_answer")
+                done(type="commandExecution", id="cmd", status="declined")
+                notify("turn/diff/updated", {**t, "diff":"-old\n+new"})
+                notify("thread/tokenUsage/updated", {**t,"tokenUsage":{"modelContextWindow":100, "last":{"totalTokens":80}}})
+                notify("turn/completed", {**t, "turn":{"id":turn,"status":"completed"}})
+                continue
+            if msg == "file approval":
+                request(99, "item/fileChange/requestApproval", {**t,"itemId":"file","reason":None,"startedAtMs":7})
+                continue
+            if msg == "pause":
+                continue
+            if msg == "failed":
+                notify("turn/completed", {**t, "turn":{"id":turn,"status":"failed","error":{"codexErrorInfo":"contextWindowExceeded","message":"DO_NOT_ECHO"}}})
+                continue
             if p["input"][0]["text"] == "consult fixture":
                 assert "termkite_consult" in tools
                 granted = len(p["input"]) == 2
@@ -219,17 +253,22 @@ for line in sys.stdin:
                 })
                 notify("turn/completed", {"threadId": tid, "turn": {"id": turn, "status": "completed"}})
         elif not method and i == 99:
+            notify("item/completed", {"threadId":tid,"turnId":turn,
+                "item":{"id":"ci-item","type":"agentMessage","phase":"final_answer","text":"native"}})
             d = m.get("result", {}).get("decision")
             note([kind, "response", d])
             notify(
                 "turn/completed",
                 {
-                    "threadId": "thread-fixture",
+                    "threadId": tid,
                     "turn": {"id": turn, "status": "completed", "items": []},
                 },
             )
+        elif method == "turn/steer":
+            put({"id":i,"error":{"code":-32601,"message":"unsupported"}})
         elif method == "turn/interrupt":
             ans(i, {})
+            notify("turn/completed", {"threadId":tid, "turn":{"id":turn,"status":"interrupted"}})
         elif method == "thread/unsubscribe":
             ans(i, {"status": "unsubscribed"})
 

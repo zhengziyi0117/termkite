@@ -2925,6 +2925,7 @@ fun ToolCallDetailSheet(
                                     text = when (tool.status.lowercase()) {
                                         "error" -> localized.getString(R.string.ai_error)
                                         "running" -> localized.getString(R.string.ai_running)
+                                        "declined" -> localized.getString(R.string.ai_declined)
                                         "done" -> localized.getString(R.string.ai_completed)
                                         else -> localized.getString(R.string.ai_status_unknown)
                                     },

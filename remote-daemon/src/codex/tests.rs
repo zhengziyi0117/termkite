@@ -7,7 +7,10 @@ use std::{
 };
 
 fn fixture(turn: Turn) -> (Codex, BufReader<ChildStdout>) {
-    let (pipe, out) = Pipe::spawn(Command::new("cat"), Path::new("/")).unwrap();
+    let (pipe, out) = {
+        let _cwd = crate::retire::CWD_LOCK.lock().unwrap();
+        Pipe::spawn(Command::new("cat"), Path::new("/")).unwrap()
+    };
     let state = State {
         thread: "thread-a".into(),
         turn,
@@ -20,7 +23,7 @@ fn fixture(turn: Turn) -> (Codex, BufReader<ChildStdout>) {
                 target: "target-1".into(),
                 hub: Weak::new(),
             },
-            pipe,
+            pipe: daemon::Link::Fixture(pipe),
             st: Mutex::new(state),
         })),
         BufReader::new(out),
@@ -172,10 +175,13 @@ fn interrupt_revokes_waiting_and_new_approvals_before_native_ack() {
 static HISTORY_PEER_TEST: Mutex<()> = Mutex::new(());
 
 fn history_peer(scenario: &str) -> Codex {
+    let _cwd = crate::retire::CWD_LOCK.lock().unwrap();
     let mut cmd = Command::new("python3");
     cmd.args(["-u", "-c", include_str!("history_fixture.py"), scenario]);
     cmd.env_clear();
-    let dir = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .canonicalize()
+        .unwrap();
     connected(
         cmd,
         &dir,
@@ -526,6 +532,67 @@ fn current_subagent_events_share_child_identity() {
     assert_eq!(spawn.call_id, done.call_id);
     assert_eq!(spawn.status, "running");
     assert_eq!(done.status, "done");
+}
+
+#[test]
+fn image_input_uses_the_native_local_image_variant() {
+    let (cx, mut out) = fixture(Turn::Idle);
+    // A synthetic local file is enough to inspect the wire payload. No model runs.
+    let path = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    cx.prompt_with_images("synthetic", std::slice::from_ref(&path))
+        .unwrap();
+    let req = read(&mut out);
+    assert_eq!(
+        req["params"]["input"][1],
+        json!({"type":"localImage","path":path})
+    );
+}
+
+#[test]
+fn unconfirmed_steer_is_not_authorization_to_send_again() {
+    let (cx, mut out) = fixture(Turn::Active("t".into()));
+    let err = cx.steer("synthetic").unwrap_err();
+    assert!(err.starts_with("SEND_AMBIGUOUS:"));
+    let req = read(&mut out);
+    assert_eq!(req["method"], "turn/steer");
+    cx.0.receive(json!({"id":req["id"],"result":{"turnId":"t"}}))
+        .unwrap();
+    let s = cx.0.st.lock().unwrap();
+    assert!(s.calls.is_empty());
+    assert!(matches!(&s.turn,Turn::Active(t) if t=="t"));
+}
+#[test]
+fn elicitation_is_typed_scoped_and_single_use() {
+    let (cx, mut out) = fixture(Turn::Active("t".into()));
+    let mut msg = json!({"id":"e","method":"mcpServer/elicitation/request","params":{
+        "threadId":"thread-a","turnId":"other","mode":"form","serverName":"fixture","message":"Choose",
+        "requestedSchema":{"type":"object","properties":{"count":{"type":"integer","minimum":2},"flag":{"type":"boolean"}},"required":["count","flag"]}}});
+    cx.0.receive(msg.clone()).unwrap();
+    assert_eq!(read(&mut out)["result"]["action"], "decline");
+    msg["params"]["turnId"] = json!("t");
+    cx.0.receive(msg).unwrap();
+    let k = key(&cx);
+    assert!(cx.respond(&k, true).is_err());
+    assert!(cx
+        .answer(&k, Some(&json!({"count":["1"],"flag":["true"]})))
+        .is_err());
+    cx.answer(&k, Some(&json!({"count":["2"],"flag":["false"]})))
+        .unwrap();
+    let reply = read(&mut out);
+    assert_eq!(reply["result"]["content"], json!({"count":2,"flag":false}));
+    assert_eq!(reply["result"]["action"], "accept");
+    assert!(cx.answer(&k, None).is_err());
+    let mut url = json!({"id":42,"method":"mcpServer/elicitation/request","params":{"threadId":"thread-a","turnId":"t","mode":"url","serverName":"fixture","url":"file:///fixture","message":"Confirm"}});
+    cx.0.receive(url.clone()).unwrap();
+    assert_eq!(read(&mut out)["result"]["action"], "decline");
+    url["id"] = json!(43);
+    url["params"]["url"] = json!("https://example.invalid/confirm");
+    cx.0.receive(url).unwrap();
+    cx.answer(&key(&cx), None).unwrap();
+    assert_eq!(read(&mut out)["result"]["action"], "decline");
 }
 
 #[test]

@@ -12,7 +12,7 @@ internal object DaemonUiPolicy {
 
     fun launchable(probe: AiProbeDto): List<String> =
         if (!probe.installed) emptyList() else nativeOrder.filter { it in probe.installedHarnesses } +
-            probe.acpProviders.filter(AgentHarness::isAcpProvider).distinct()
+            probe.acpProviders.filter { AgentHarness.isAcpProvider(it) && it != "acp:codex-acp" }.distinct()
 
     fun supportsContinueLast(harness: String): Boolean =
         harness.isNotBlank() && !harness.equals("claude", ignoreCase = true)
@@ -108,7 +108,7 @@ internal object DaemonUiPolicy {
     fun fullAccessCommand(target: String, thread: String, live: AiChatSnapshotDto?): String? {
         if (target.isBlank() || live?.targetId != target || live.source != "codex_app_server" ||
             live.context.sessionId != thread || !Regex("[A-Za-z0-9_-]{1,256}").matches(thread) ||
-            live.status !in setOf("idle", "done", "error") || live.pendingApproval != null || live.pendingQuestion != null
+            live.status !in setOf("idle", "done", "error", "interrupted") || live.pendingApproval != null || live.pendingQuestion != null
         ) return null
         val mode = picker(live.context, AgentHarness.CODEX).mode ?: return null
         return "/mode full $thread".takeIf { mode.choices.any { it.value == "full" } }
@@ -122,7 +122,7 @@ internal object DaemonUiPolicy {
         if (target.isBlank() || sessionId.isBlank() || live == null || live.targetId != target) return false
         if (live.source != "acp_daemon" || !AcpConfigMemory.supportsDangerousMode(live.agentKind)) return false
         if (live.context.sessionId != sessionId) return false
-        if (live.status !in setOf("idle", "done", "error")) return false
+        if (live.status !in setOf("idle", "done", "error", "interrupted")) return false
         if (live.pendingApproval != null || live.pendingQuestion != null || live.queuedPrompts.isNotEmpty()) return false
         val controls = live.context.supportedControls
         return "reload" in controls && "yolo" in controls
@@ -170,7 +170,9 @@ internal data class SessionControls(
                 else -> mode.choices.any { it.value == args }
             }
             "/permissions", "/approvals" -> mode != null
-            "/plan" -> harness != AgentHarness.CURSOR || args.isNotEmpty() || mode != null
+            "/plan" -> if (harness == AgentHarness.CODEX) "plan" in supported &&
+                args.lowercase() in setOf("", "on", "off")
+                else harness != AgentHarness.CURSOR || args.isNotEmpty() || mode != null
             "/option" -> {
                 val id = args.takeWhile { !it.isWhitespace() }
                 val value = args.drop(id.length).trimStart()
@@ -192,7 +194,8 @@ internal data class SessionControls(
                     }
                 }
             "/resume", "/history", "/conversations" -> "history" in supported
-            "/compact" -> "compact" in supported
+            "/compact" -> "compact" in supported && (harness != AgentHarness.CODEX || args.isEmpty() ||
+                args == "off" || (args.toIntOrNull() ?: 0) in 1..99)
             "/new", "/clear", "/reset" -> "reset" in supported
             else -> true
         }

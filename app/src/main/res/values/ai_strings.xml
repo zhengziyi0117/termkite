@@ -407,4 +407,16 @@
     <string name="ai_handoff_uncertain">Delivery is unconfirmed. Check the destination session before sending again.</string>
     <string name="bot_share">Hand off</string>
     <string name="bot_reply">Send back</string>
+    <string name="ai_declined">Declined</string>
+    <string name="codex_plan_on">Plan mode on for the next turn. Use /plan off to exit.</string>
+    <string name="codex_plan_off">Plan mode off for the next turn</string>
+    <string name="codex_compact_off">Automatic compaction disabled for this session</string>
+    <string name="codex_compact_threshold">Compact after a turn reaches %1$s%% context usage</string>
+    <string name="codex_context_full">Codex context full. Compact or start a new thread.</string>
+    <string name="codex_limit">Codex limit reached. Check usage before retrying.</string>
+    <string name="codex_conn_error">Codex connection failed. Check the host and service.</string>
+    <string name="codex_model_missing">Codex model unavailable. Select another model.</string>
+    <string name="codex_login_error">Codex authentication failed. Check host sign-in.</string>
+    <string name="codex_turn_error">Codex turn failed. Check the session before retrying.</string>
+    <string name="codex_compact_unknown">Codex compaction unconfirmed</string>
 </resources>

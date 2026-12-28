@@ -6,7 +6,7 @@ struct Field {
     other: bool,
     labels: BTreeMap<String, String>,
 }
-pub(super) struct Question(BTreeMap<String, Field>);
+pub(super) struct Question(BTreeMap<String, Field>, Option<elicitation::Form>);
 impl Question {
     fn prepare(key: &str, raw: &Value) -> Option<(Value, Self)> {
         let rows = raw.as_array()?;
@@ -52,7 +52,7 @@ impl Question {
                 return None;
             }
         }
-        Some((dto, Self(fields)))
+        Some((dto, Self(fields, None)))
     }
     fn encode(&self, v: &Value) -> Result<Value, String> {
         let answers = v
@@ -75,7 +75,11 @@ impl Question {
             };
             wire.insert(id.clone(), json!({"answers":[chosen]}));
         }
-        Ok(json!({"answers":wire}))
+        let answers = json!({"answers":wire});
+        if let Some(form) = &self.1 {
+            return form.encode(&answers["answers"]);
+        }
+        Ok(answers)
     }
 }
 impl Core {
@@ -85,12 +89,18 @@ impl Core {
         p: &Value,
         id: &Value,
         same_turn: bool,
+        mcp: bool,
     ) -> Result<(), String> {
-        let empty = || self.send(json!({"id":id,"result":{"answers":{}}}));
+        let empty = || {
+            self.send(
+                json!({"id":id,"result":if mcp{elicitation::decline()}else{json!({"answers":{}})}}),
+            )
+        };
         if !same_turn
-            || !p["itemId"]
-                .as_str()
-                .is_some_and(|v| !v.is_empty() && v.len() <= 256)
+            || !mcp
+                && !p["itemId"]
+                    .as_str()
+                    .is_some_and(|v| !v.is_empty() && v.len() <= 256)
         {
             return empty();
         }
@@ -101,7 +111,16 @@ impl Core {
             return Err("reused Codex callback id".into());
         }
         let key = format!("codex:q:{}:{}", self.sink.target(), next());
-        let Some((mut dto, q)) = Question::prepare(&key, &p["questions"]) else {
+        let prepared = if mcp {
+            elicitation::Form::prepare(p).and_then(|(rows, form)| {
+                let (dto, mut q) = Question::prepare(&key, &rows)?;
+                q.1 = Some(form);
+                Some((dto, q))
+            })
+        } else {
+            Question::prepare(&key, &p["questions"])
+        };
+        let Some((mut dto, q)) = prepared else {
             return empty();
         };
         let turn = p["turnId"].as_str().unwrap().to_owned();
@@ -151,6 +170,7 @@ impl Core {
             && matches!(&s.turn,Turn::Active(t) if t==&p.turn);
         let result = match answer {
             Some(v) if valid => q.encode(v)?,
+            _ if q.1.is_some() => elicitation::decline(),
             _ => json!({"answers":{}}),
         };
         let p = s.pending.remove(key).unwrap();

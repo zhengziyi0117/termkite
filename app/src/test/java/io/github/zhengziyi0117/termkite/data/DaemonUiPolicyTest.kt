@@ -6,8 +6,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DaemonUiPolicyTest {
+    @Test fun codexControlsRequireTheCurrentDaemonCapabilities() {
+        val ctx = Json.decodeFromString<ChatContextInfoDto>("""{"supported_controls":["compact","plan"]}""")
+        val controls = DaemonUiPolicy.picker(ctx, AgentHarness.CODEX)
+        for (value in listOf("/plan", "/plan on", "/plan off", "/compact", "/compact 80", "/compact off")) {
+            assertTrue(controls.permits(value))
+            assertTrue(HarnessCommandAdapter.resolve(AgentHarness.CODEX, value) is HarnessCommandAction.RunSilentControl)
+        }
+        for (value in listOf("/plan xyz", "/compact 0", "/compact 100", "/compact invalid")) {
+            assertFalse(controls.permits(value))
+        }
+        val old = DaemonUiPolicy.picker(ctx.copy(supportedControls = emptyList()), AgentHarness.CODEX)
+        assertFalse(old.permits("/compact"))
+        assertFalse(old.permits("/plan"))
+    }
+
     @Test fun onlyDetectedHarnessesAreSelectable() {
-        val probe = Json.decodeFromString<AiProbeDto>("""{"installed":true,"installed_harnesses":["codex","unsupported"],"acp_providers":["acp:local","codex","acp:local"]}""")
+        val probe = Json.decodeFromString<AiProbeDto>("""{"installed":true,"installed_harnesses":["codex","unsupported"],"acp_providers":["acp:local","codex","acp:local","acp:codex-acp"]}""")
         assertEquals(listOf("codex","acp:local"),DaemonUiPolicy.launchable(probe))
         assertTrue(DaemonUiPolicy.launchable(probe.copy(installed=false)).isEmpty())
         assertTrue(DaemonUiPolicy.launchable(AiProbeDto(installed=true)).isEmpty())

@@ -27,6 +27,13 @@ private val exactDaemonStatusLabels = mapOf(
     "pending approval or question must be resolved first" to
         R.string.ai_pending_approval_or_question_first,
     "too many queued messages" to R.string.ai_too_many_queued_messages,
+    "Codex context full. Compact or start a new thread." to R.string.codex_context_full,
+    "Codex limit reached. Check usage before retrying." to R.string.codex_limit,
+    "Codex connection failed. Check the host and service." to R.string.codex_conn_error,
+    "Codex model unavailable. Select another model." to R.string.codex_model_missing,
+    "Codex authentication failed. Check host sign-in." to R.string.codex_login_error,
+    "Codex turn failed. Check the session before retrying." to R.string.codex_turn_error,
+    "Codex compaction unconfirmed" to R.string.codex_compact_unknown,
     LEGACY_COMPACTION_IN_PROGRESS to R.string.ai_compacting_context,
 )
 

@@ -262,6 +262,9 @@ object HarnessCommandAdapter {
 
             AgentHarness.CODEX -> {
                 when (cmd) {
+                    "/plan" -> return HarnessCommandAction.RunSilentControl(
+                        if (args.equals("off", ignoreCase = true)) "/plan off" else "/plan on", "",
+                    )
                     "/effort" -> return if (args.isBlank()) {
                         HarnessCommandAction.OpenModelPicker
                     } else {
@@ -439,7 +442,8 @@ object HarnessCommandAdapter {
             HarnessSlashSpec("/resume", "历史会话", "从 Codex 历史记录一键恢复", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/permissions", "Codex 权限", "查看或切换当前会话的权限", "原生面板", CommandExecutionMode.NATIVE_PANEL),
             HarnessSlashSpec("/config", "Codex 配置", "查看脱敏后的 config.toml", "原生面板", CommandExecutionMode.NATIVE_PANEL),
-            HarnessSlashSpec("/compact", "压缩上下文", "静默压缩对话释放窗口", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/plan", "规划模式", "开启原生 Plan，输入 /plan off 退出", "会话控制", CommandExecutionMode.SILENT_CONTROL),
+            HarnessSlashSpec("/compact", "压缩上下文", "立即压缩，或用 /compact 80 设置自动压缩百分比", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/new", "新建会话", "开启全新对话，可选附带会话名称", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/clear", "新建对话", "在当前项目开启新对话", "会话控制", CommandExecutionMode.SILENT_CONTROL),
             HarnessSlashSpec("/review", "代码审查", "执行自动化 Code Review", "AI 技能", CommandExecutionMode.PROMPT_TEMPLATE),

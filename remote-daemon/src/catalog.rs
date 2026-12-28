@@ -39,7 +39,6 @@ const PRESETS: &[(&str, &[&str])] = &[
     ("claude-acp", &["claude-agent-acp"]),
     ("cline", &["cline", "--acp"]),
     ("codebuddy-code", &["codebuddy", "--acp"]),
-    ("codex-acp", &["codex-acp"]),
     ("cortex-code", &["cortex", "acp", "serve"]),
     ("corust-agent", &["corust-agent-acp"]),
     ("crow-cli", &["crow-cli", "acp"]),
@@ -135,7 +134,7 @@ fn printable(c: char) -> bool {
 }
 fn valid_entry(id: &str, argv: &[String]) -> bool {
     if !valid_id(id)
-        || matches!(id, "codex" | "agy" | "cursor" | "claude")
+        || matches!(id, "codex" | "codex-acp" | "agy" | "cursor" | "claude")
         || PRESETS.iter().any(|&(name, _)| name == id)
         || !(1..=32).contains(&argv.len())
     {
@@ -546,7 +545,8 @@ mod tests {
     #[test]
     fn native_routing_and_trusted_presets() {
         let f = Fixture::new();
-        assert_eq!(PRESETS.len(), 43);
+        assert_eq!(PRESETS.len(), 42);
+        f.exe("codex-acp");
         let mut all = std::collections::BTreeSet::new();
         for (id, argv) in PRESETS {
             assert!(all.insert(*id) && valid_id(id));
@@ -554,7 +554,7 @@ mod tests {
             f.exe(argv[0]);
         }
         let c = f.catalog();
-        assert_eq!(c.discover().len(), 43);
+        assert_eq!(c.discover().len(), PRESETS.len());
         for (id, argv) in PRESETS {
             let cmd = c.command(&format!("acp:{id}"), false).unwrap();
             assert_eq!(Path::new(cmd.get_program()), f.bin().join(argv[0]));
@@ -562,7 +562,7 @@ mod tests {
         }
         assert!(c.command("codex", false).is_err());
         assert!(c.command("acp:codex", false).is_err());
-        assert!(c.command("acp:codex-acp", false).is_ok());
+        assert!(c.command("acp:codex-acp", false).is_err());
         assert!(c.command("acp:gemini", true).is_err());
         let cmd = c.command("acp:auggie", false).unwrap();
         assert!(cmd

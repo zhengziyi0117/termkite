@@ -49,11 +49,17 @@ impl Session {
     pub fn observe_consult(&mut self, event: &Event) {
         if let Some(c) = self.consult.as_mut() {
             match event {
-                Event::Finished if c.status == "available" => c.status = "unused",
-                Event::Failed | Event::Closed | Event::Finished | Event::Interrupted
+                Event::Finished | Event::CompactStarted if c.status == "available" => {
+                    c.status = "unused"
+                }
+                Event::Failed
+                | Event::TurnError(_)
+                | Event::Closed
+                | Event::Finished
+                | Event::Interrupted
                     if c.active() =>
                 {
-                    c.status = if matches!(event, Event::Failed) {
+                    c.status = if matches!(event, Event::Failed | Event::TurnError(_)) {
                         "failed"
                     } else {
                         "cancelled"

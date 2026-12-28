@@ -3,7 +3,7 @@ import json
 import os
 import sys
 
-scenario = "cli" if sys.argv[1:] == ["app-server", "--stdio"] else sys.argv[1]
+scenario = sys.argv[1]
 cwd = os.getcwd()
 active = None
 methods = []
@@ -38,6 +38,7 @@ for line in sys.stdin:
         else:
             assert p["cursor"]=="more"
             send(i,{"data":[{"name":"guardian_approval","enabled":p["threadId"]!="new-2"}]})
+    elif m=="collaborationMode/list": send(i,{"data":[{"mode":"plan"},{"mode":"default"}]})
     elif m=="model/list":
         send(i,{"data":[{"id":"fixture-model","displayName":"Fixture","supportedReasoningEfforts":[{"reasoningEffort":"high"}],"serviceTiers":[{"id":"priority","name":"Fast"}]}]})
     elif m=="thread/start":

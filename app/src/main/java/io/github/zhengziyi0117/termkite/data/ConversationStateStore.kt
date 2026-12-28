@@ -26,6 +26,7 @@ data class PendingOutgoingMessage(
     val state: OutgoingMessageState = OutgoingMessageState.SENDING,
     val error: String? = null,
     val createdAtMs: Long = System.currentTimeMillis(),
+    val images: List<String> = emptyList(),
 )
 
 object ConversationKeys {
@@ -172,6 +173,7 @@ class ConversationStateStore(
         onAccepted: suspend () -> Unit = {},
         onReconcileRequested: suspend () -> Unit = {},
         onUntrackedFailure: (String) -> Unit = {},
+        images: List<String> = emptyList(),
     ): String? {
         val clean = text.trim()
         if (clean.isEmpty()) return null
@@ -188,6 +190,7 @@ class ConversationStateStore(
                     text = clean,
                     state = OutgoingMessageState.SENDING,
                     createdAtMs = nowMs(),
+                    images = images,
                 )
                 current + (memKey to (current[memKey].orEmpty() + item))
             }

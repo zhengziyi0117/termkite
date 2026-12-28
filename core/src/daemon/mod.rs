@@ -429,6 +429,7 @@ pub(crate) async fn send_input(
     live_cache: &Mutex<DaemonLiveCache>,
     target_id: &str,
     text: &str,
+    images: &[String],
 ) -> Result<(), String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -449,6 +450,7 @@ pub(crate) async fn send_input(
         json!({
             "target_id": target_id,
             "text": trimmed,
+            "images":images,
             "client_msg_id": client_msg_id,
         }),
         Duration::from_secs(20),
