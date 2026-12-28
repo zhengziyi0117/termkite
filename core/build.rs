@@ -5,7 +5,8 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 fn main() {
     println!("cargo:rerun-if-env-changed=TERMKITE_HOST_BUNDLE_DIR");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("host_assets.rs");
-    let mut src = String::from("pub const ASSETS: &[Asset] = &[\n");
+    // One shared allocation keeps the host executables out of inlined copies of the lookup.
+    let mut src = String::from("pub static ASSETS: &[Asset] = &[\n");
     let dir = env::var_os("TERMKITE_HOST_BUNDLE_DIR");
     if env::var("CARGO_CFG_TARGET_OS").unwrap() == "android" && dir.is_none() {
         panic!("Android requires TERMKITE_HOST_BUNDLE_DIR with 2 verified Linux binaries; see remote-daemon packaging docs")

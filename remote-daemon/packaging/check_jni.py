@@ -8,5 +8,6 @@ image=so.read_bytes()
 for key in TARGETS:
     raw=read(inputs/key,MAX)
     require(inspect(raw,key)==(inputs/(key+".sha256")).read_text().strip(), "unexpected payload SHA")
-    require(raw in image, f"{key} absent from packaged JNI")
+    copies = image.count(raw)
+    require(copies == 1, f"expected one {key} payload in packaged JNI, found {copies}")
 print("Verified all Linux host payloads inside the APK's actual JNI library.")

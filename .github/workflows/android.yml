@@ -147,6 +147,8 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           test "$(apkanalyzer manifest application-id "$apk")" = io.github.zhengziyi0117.termkite
           unzip -tq "$apk" lib/arm64-v8a/libtermkite_core.so lib/arm64-v8a/libjni_cb_term.so assets/fonts/JetBrainsMono-Regular.ttf
+          unzip -p "$apk" lib/arm64-v8a/libtermkite_core.so > "$RUNNER_TEMP/packaged.so"
+          python3 remote-daemon/packaging/check_jni.py "$RUNNER_TEMP/packaged.so" "$TERMKITE_HOST_BUNDLE_DIR"
           sha256sum "$apk" | tee "$apk.sha256"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
