@@ -100,7 +100,7 @@
     <string name="home_system_live_notifications">系统与灵动岛</string>
     <string name="home_system_monospace">系统等宽</string>
     <string name="home_tailscale_address">MagicDNS 或 100.x IP</string>
-    <string name="home_tailscale_connect">Tailscale 直连</string>
+    <string name="home_tailscale_connect">输入 Tailscale 地址</string>
     <string name="home_terminal">终端</string>
     <string name="home_terminal_shortcuts">自定义终端快捷键</string>
     <string name="home_unknown_size">未知大小</string>

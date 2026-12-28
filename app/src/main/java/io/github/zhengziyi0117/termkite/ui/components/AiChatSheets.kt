@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,18 +36,12 @@ import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Map
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -108,7 +103,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.zhengziyi0117.termkite.data.AgentHarness
 import io.github.zhengziyi0117.termkite.data.CodexModelChange
 import io.github.zhengziyi0117.termkite.data.CodexModelState
-import io.github.zhengziyi0117.termkite.data.AiPermissionMode
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.CommandExecutionMode
 import io.github.zhengziyi0117.termkite.data.GroupedModelFamily
@@ -327,460 +321,8 @@ fun pickHeadlineQuota(quotas: List<QuotaBucketDto>, activeModel: String): QuotaB
     } ?: quotas.firstOrNull()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ModeControlSheet(
-    agentName: String,
-    currentPermissionMode: String,
-    executionMode: String = currentPermissionMode,
-    negotiatedModeOption: SessionOptionDto? = null,
-    onDismiss: () -> Unit,
-    onSendCommand: (String) -> Unit,
-    onPrefillCommand: (String) -> Unit,
-    onStartNewSessionWithMode: ((AiPermissionMode) -> Unit)? = null,
-) {
-    val localized = LocalResources.current
-    val cs = MaterialTheme.colorScheme
-    val isDark = cs.background.luminance() < 0.5f
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val effectiveCurrentRaw = negotiatedModeOption?.currentValue?.takeIf { it.isNotBlank() } ?: currentPermissionMode
-    val normMode = normalizePermissionModeKey(effectiveCurrentRaw)
-    val isYoloNow = normMode == "yolo"
-    val codex = AgentHarness.fromAgentKind(agentName) == AgentHarness.CODEX
-    val access = if (codex) CodexAccess.from(effectiveCurrentRaw) else null
-    val (badgeIcon, _, _) = if (codex) codexAccessBadge(effectiveCurrentRaw) else permissionModeShortBadge(normMode)
-    val (badge, desc, accent) = if (access != null) {
-        val applied = CodexAccess.from(currentPermissionMode)
-        val title = stringResource(access.title)
-        val detail = if (applied != null && applied != access) {
-            stringResource(R.string.codex_mode_pending, stringResource(applied.title), title)
-        } else stringResource(access.detail)
-        Triple(title, detail, if (access == CodexAccess.Full) cs.error else cs.primary)
-    } else permissionModeDisplay(effectiveCurrentRaw)
-    val lower = agentName.lowercase()
-
-    data class ModeChoiceRow(
-        val id: String,
-        val icon: ImageVector,
-        val title: String,
-        val subtitle: String,
-        val dangerous: Boolean = false,
-    )
-
-    fun buildNegotiatedRow(value: String, displayName: String): ModeChoiceRow {
-        if (codex) CodexAccess.from(value)?.let { mode ->
-            return ModeChoiceRow(
-                value, mode.icon, localized.getString(mode.title), localized.getString(mode.detail),
-                dangerous = mode == CodexAccess.Full,
-            )
-        }
-        val key = normalizePermissionModeKey(value)
-        val fallbackTitle = displayName.trim().ifBlank { value }
-        return when (key) {
-            "agent" -> ModeChoiceRow(
-                id = value,
-                icon = Icons.Outlined.Terminal,
-                title = if (displayName.isNotBlank() && !displayName.equals(value, ignoreCase = true)) displayName else "Agent",
-                subtitle = localized.getString(R.string.ai_can_edit_files_and_run_commands),
-            )
-            "plan" -> ModeChoiceRow(
-                id = value,
-                icon = Icons.Outlined.Map,
-                title = localized.getString(R.string.ai_plan_mode),
-                subtitle = localized.getString(R.string.ai_plan_first_then_act),
-            )
-            "ask" -> ModeChoiceRow(
-                id = value,
-                icon = Icons.Outlined.QuestionAnswer,
-                title = localized.getString(R.string.ai_ask),
-                subtitle = localized.getString(R.string.ai_answers_only_no_file_changes_or_commands),
-            )
-            "accept-edits" -> ModeChoiceRow(
-                id = value,
-                icon = Icons.Outlined.Edit,
-                title = localized.getString(R.string.ai_edit_files_automatically),
-                subtitle = localized.getString(R.string.ai_approve_changes_to_workspace_files_automatically),
-            )
-            "auto" -> ModeChoiceRow(
-                id = value,
-                icon = Icons.Outlined.AutoAwesome,
-                title = localized.getString(R.string.ai_auto_approvals),
-                subtitle = localized.getString(R.string.ai_approve_edits_and_safe_commands_automatically),
-            )
-            "yolo" -> ModeChoiceRow(
-                id = value,
-                icon = Icons.Outlined.Bolt,
-                dangerous = true,
-                title = localized.getString(R.string.ai_dangerous_mode_short),
-                subtitle = localized.getString(R.string.ai_skip_all_approval_prompts),
-            )
-            "default" -> ModeChoiceRow(
-                id = value,
-                icon = Icons.Outlined.Security,
-                title = localized.getString(R.string.ai_standard_approvals),
-                subtitle = localized.getString(R.string.ai_ask_before_each_action),
-            )
-            else -> ModeChoiceRow(
-                id = value,
-                icon = Icons.Rounded.Tune,
-                title = fallbackTitle,
-                subtitle = if (!fallbackTitle.equals(value, ignoreCase = true)) value else "",
-            )
-        }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ListLeadingIcon(badgeIcon, accent)
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = badge,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = cs.onSurface,
-                        maxLines = if (codex) Int.MAX_VALUE else 1,
-                    )
-                    Text(
-                        text = desc,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                        maxLines = if (codex) Int.MAX_VALUE else 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            if (negotiatedModeOption != null && negotiatedModeOption.choices.isNotEmpty()) {
-                val choices = negotiatedModeOption.choices.map { buildNegotiatedRow(it.value, it.name) }
-                Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
-                    choices.forEachIndexed { idx, choice ->
-                        val active = choice.id == negotiatedModeOption.currentValue ||
-                            (negotiatedModeOption.currentValue.isBlank() &&
-                                normMode != "custom" &&
-                                normalizePermissionModeKey(choice.id) == normMode)
-                        ExpressiveGroupedRow(
-                            shape = groupedItemShape(idx, choices.size),
-                            modifier = Modifier.semantics { selected = active },
-                            containerColor = if (active) cs.primaryContainer else cs.surfaceContainer,
-                            onClick = {
-                                onDismiss()
-                                onSendCommand("/mode ${choice.id}")
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                ListLeadingIcon(
-                                    choice.icon,
-                                    when {
-                                        choice.dangerous -> cs.error
-                                        active -> cs.onPrimaryContainer
-                                        else -> cs.onSurfaceVariant
-                                    },
-                                )
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = choice.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                        maxLines = if (codex) Int.MAX_VALUE else 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (choice.subtitle.isNotBlank()) {
-                                        Text(
-                                            text = choice.subtitle,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (active) cs.onPrimaryContainer.copy(alpha = 0.85f) else cs.onSurfaceVariant,
-                                            maxLines = if (codex) Int.MAX_VALUE else 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                if (active) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = cs.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if (isYoloNow) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (isDark) SemanticColors.CoralDarkBg else SemanticColors.CoralLightBg,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = localized.getString(R.string.ai_this_session_skips_approvals_all_tools_and_commands_run),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    )
-                }
-            } else if (lower.contains("cursor")) {
-                val execution = normalizePermissionModeKey(executionMode)
-                val choices = listOf(
-                    ModeChoiceRow(
-                        id = "agent",
-                        icon = Icons.Outlined.Terminal,
-                        title = "Agent",
-                        subtitle = localized.getString(R.string.ai_can_edit_files_and_run_commands),
-                    ),
-                    ModeChoiceRow(
-                        id = "plan",
-                        icon = Icons.Outlined.Map,
-                        title = localized.getString(R.string.ai_plan),
-                        subtitle = localized.getString(R.string.ai_make_a_plan_without_editing_files),
-                    ),
-                    ModeChoiceRow(
-                        id = "ask",
-                        icon = Icons.Outlined.QuestionAnswer,
-                        title = localized.getString(R.string.ai_ask),
-                        subtitle = localized.getString(R.string.ai_answers_only_no_file_changes_or_commands),
-                    ),
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
-                    choices.forEachIndexed { idx, choice ->
-                        val active = execution == choice.id
-                        ExpressiveGroupedRow(
-                            shape = groupedItemShape(idx, choices.size),
-                            containerColor = if (active) cs.primaryContainer else cs.surfaceContainer,
-                            onClick = {
-                                onDismiss()
-                                onSendCommand("/mode ${choice.id}")
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                ListLeadingIcon(choice.icon, if (active) cs.onPrimaryContainer else cs.onSurfaceVariant)
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = choice.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = choice.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (active) cs.onPrimaryContainer.copy(alpha = 0.85f) else cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                    )
-                                }
-                                if (active) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = cs.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if (lower.contains("agy") || lower.contains("antigravity")) {
-                val choices = buildList {
-                    add(
-                        ModeChoiceRow(
-                            id = "default",
-                            icon = Icons.Outlined.Security,
-                            title = localized.getString(R.string.ai_standard_approvals),
-                            subtitle = localized.getString(R.string.ai_ask_before_each_action),
-                        ),
-                    )
-                    if (lower.contains("agy") || lower.contains("antigravity")) {
-                        add(
-                            ModeChoiceRow(
-                                id = "accept-edits",
-                                icon = Icons.Outlined.Edit,
-                                title = localized.getString(R.string.ai_edit_files_automatically),
-                                subtitle = localized.getString(R.string.ai_approve_changes_to_workspace_files_automatically),
-                            ),
-                        )
-                    }
-                    add(
-                        ModeChoiceRow(
-                            id = "auto",
-                            icon = Icons.Outlined.AutoAwesome,
-                            title = localized.getString(R.string.ai_auto_approvals),
-                            subtitle = localized.getString(R.string.ai_approve_edits_and_safe_commands_automatically),
-                        ),
-                    )
-                    add(
-                        ModeChoiceRow(
-                            id = "plan",
-                            icon = Icons.Outlined.Map,
-                            title = localized.getString(R.string.ai_plan_mode),
-                            subtitle = localized.getString(R.string.ai_plan_first_then_act),
-                        ),
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
-                    choices.forEachIndexed { idx, choice ->
-                        val active = normMode == choice.id
-                        ExpressiveGroupedRow(
-                            shape = groupedItemShape(idx, choices.size),
-                            containerColor = if (active) cs.primaryContainer else cs.surfaceContainer,
-                            onClick = {
-                                onDismiss()
-                                onSendCommand("/mode ${choice.id}")
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                ListLeadingIcon(choice.icon, if (active) cs.onPrimaryContainer else cs.onSurfaceVariant)
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = choice.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = choice.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (active) cs.onPrimaryContainer.copy(alpha = 0.85f) else cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                    )
-                                }
-                                if (active) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = cs.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (lower.contains("agy") || lower.contains("antigravity")) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ModeActionPill(
-                        icon = Icons.Outlined.Map,
-                        label = "/plan",
-                        onClick = {
-                            onDismiss()
-                            onPrefillCommand("/plan ")
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ModeActionPill(
-                        icon = Icons.Outlined.Bolt,
-                        label = "/boost",
-                        onClick = {
-                            onDismiss()
-                            onPrefillCommand("/boost ")
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ModeActionPill(
-                        icon = Icons.Outlined.Flag,
-                        label = "/goal",
-                        onClick = {
-                            onDismiss()
-                            onPrefillCommand("/goal ")
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            if (onStartNewSessionWithMode != null) {
-                val targetMode = if (isYoloNow) AiPermissionMode.DEFAULT else AiPermissionMode.YOLO
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = cs.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        ListLeadingIcon(
-                            if (isYoloNow) Icons.Outlined.Security else Icons.Outlined.Bolt,
-                            if (isYoloNow) cs.onSurfaceVariant else cs.error,
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = if (isYoloNow) localized.getString(R.string.ai_new_session_with_standard_approvals) else localized.getString(R.string.ai_new_yolo_session),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = cs.onSurface,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = if (isYoloNow) localized.getString(R.string.ai_start_a_chat_that_asks_before_acting) else localized.getString(R.string.ai_skip_all_approval_prompts),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                onDismiss()
-                                onStartNewSessionWithMode(targetMode)
-                            },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            modifier = Modifier.height(36.dp),
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(localized.getString(R.string.ai_new), maxLines = 1, softWrap = false, fontSize = 12.5.sp)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModeActionPill(
+internal fun ModeActionPill(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
@@ -791,7 +333,7 @@ private fun ModeActionPill(
         shape = CircleShape,
         color = cs.secondaryContainer,
         modifier = modifier
-            .height(40.dp)
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),
     ) {
@@ -1130,10 +672,10 @@ fun ChatContextSheet(
                 }
             }
 
-            // 4. Clean single-line action row
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if ("compact" in contextInfo.supportedControls) ModeActionPill(
                     icon = Icons.Rounded.Compress,
@@ -2561,108 +2103,6 @@ fun SlashCommandSheet(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AttachmentActionSheet(
-    onDismiss: () -> Unit,
-    onPickImage: () -> Unit,
-    onPickLocalFile: () -> Unit,
-    onPickRemoteFile: () -> Unit,
-    onConsult: (() -> Unit)? = null,
-) {
-    val localized = LocalResources.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val count = if (onConsult == null) 3 else 4
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap),
-        ) {
-            Text(
-                text = localized.getString(if (onConsult != null) R.string.bot_consult_actions else R.string.ai_add_attachment),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(bottom = 10.dp),
-            )
-            AttachmentOptionRow(
-                icon = Icons.Outlined.PhotoLibrary,
-                title = localized.getString(R.string.ai_image_or_screenshot),
-                subtitle = localized.getString(R.string.ai_upload_to_the_remote_host_for_ai_analysis),
-                shape = groupedItemShape(0, count),
-                onClick = {
-                    onDismiss()
-                    onPickImage()
-                },
-            )
-            AttachmentOptionRow(
-                icon = Icons.Outlined.UploadFile,
-                title = localized.getString(R.string.ai_local_file),
-                subtitle = localized.getString(R.string.ai_upload_logs_documents_or_code),
-                shape = groupedItemShape(1, count),
-                onClick = {
-                    onDismiss()
-                    onPickLocalFile()
-                },
-            )
-            AttachmentOptionRow(
-                icon = Icons.Outlined.FolderOpen,
-                title = localized.getString(R.string.ai_project_files_path),
-                subtitle = localized.getString(R.string.ai_browse_and_attach_a_remote_file),
-                shape = groupedItemShape(2, count),
-                onClick = {
-                    onDismiss()
-                    onPickRemoteFile()
-                },
-            )
-            if (onConsult != null) {
-                AttachmentOptionRow(
-                    icon = Icons.Outlined.SwapHoriz,
-                    title = localized.getString(R.string.bot_consult_title),
-                    subtitle = localized.getString(R.string.bot_consult_menu_hint),
-                    shape = groupedItemShape(3, count),
-                    onClick = {
-                        onDismiss()
-                        onConsult()
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AttachmentOptionRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    shape: RoundedCornerShape,
-    onClick: () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    ExpressiveGroupedRow(shape = shape, onClick = onClick) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ListLeadingIcon(icon)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
         }
     }

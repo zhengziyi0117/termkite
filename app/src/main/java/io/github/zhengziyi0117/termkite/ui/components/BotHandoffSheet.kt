@@ -230,27 +230,43 @@ internal fun HandoffTarget(item: AiItemDto, modifier: Modifier = Modifier, ready
             modifier = Modifier.padding(top = 2.dp).alpha(if (ready == false) 0.5f else 1f).clearAndSetSemantics { },
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                item.title.ifBlank { brand.displayName },
-                style = MaterialTheme.typography.titleSmall,
-                color = if (ready == false) cs.onSurfaceVariant else cs.onSurface,
-                maxLines = if (ready == null) Int.MAX_VALUE else 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    item.title.ifBlank { brand.displayName },
+                    modifier = Modifier.padding(end = 8.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (ready == false) cs.onSurfaceVariant else cs.onSurface,
+                    maxLines = if (ready == null) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (ready != null) {
+                    Text(
+                        stringResource(when {
+                            ready -> R.string.ai_handoff_ready
+                            item.status == "working" || item.runningActivities > 0 -> R.string.ai_running
+                            item.status == "waiting" -> R.string.ai_waiting_for_input
+                            else -> R.string.ai_handoff_not_ready
+                        }),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (ready) cs.primary else cs.onSurfaceVariant,
+                    )
+                }
+            }
             Text(
                 listOfNotNull(brand.displayName, shortId.takeIf { it.isNotBlank() },
                     if (item.sleeping) stringResource(R.string.bot_sleeping) else null).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant,
             )
-            Text(item.cwd, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-            if (ready != null) {
-                Text(
-                    stringResource(if (ready) R.string.ai_handoff_ready else R.string.ai_handoff_not_ready),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (ready) cs.primary else cs.onSurfaceVariant,
-                )
-            }
+            Text(
+                item.cwd, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                maxLines = if (ready == null) Int.MAX_VALUE else 1,
+                overflow = TextOverflow.MiddleEllipsis,
+            )
         }
     }
 }

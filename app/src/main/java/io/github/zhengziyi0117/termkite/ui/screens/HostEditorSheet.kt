@@ -54,6 +54,7 @@ fun HostEditorSheet(
     initial: HostProfile,
     keys: List<SshKeyEntry>,
     jumpCandidates: List<HostProfile> = emptyList(),
+    editing: Boolean,
     onDismiss: () -> Unit,
     onSave: (HostProfile, connectNow: Boolean) -> Unit,
 ) {
@@ -112,7 +113,7 @@ fun HostEditorSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (initial.host.isBlank()) stringResource(R.string.home_add_host) else stringResource(R.string.home_edit_host),
+                text = stringResource(if (editing) R.string.home_edit_host else R.string.home_add_host),
                 style = MaterialTheme.typography.titleLarge,
             )
 
@@ -133,8 +134,8 @@ fun HostEditorSheet(
                 OutlinedTextField(
                     value = host,
                     onValueChange = { host = it },
-                    label = { Text(stringResource(R.string.home_host_address)) },
-                    placeholder = { Text("192.168.1.10 / box.ts.net") },
+                    label = { Text(stringResource(if (initial.isTailscale) R.string.host_tailnet_address else R.string.home_host_address)) },
+                    placeholder = { Text(if (initial.isTailscale) stringResource(R.string.home_tailscale_address) else "192.168.1.10 / box.ts.net") },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.weight(1f),

@@ -54,7 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /**
  * Material 3 Expressive design tokens & reusable primitives shared across every TermKite screen.
@@ -139,6 +138,7 @@ fun ExpressiveTopBar(
         ) {
             Text(
                 text = title,
+                modifier = Modifier.weight(1f, fill = false),
                 style = MaterialTheme.typography.titleLarge,
                 color = cs.onBackground,
                 maxLines = 1,
@@ -401,41 +401,6 @@ fun <T> ExpressiveSegmentedGroup(
                 }
             }
         }
-    }
-}
-
-/**
- * Tiny M3E status dot + count indicator for top bars (replaces bulky metric dashboards).
- */
-@Composable
-fun ExpressiveMiniStat(
-    dotColor: Color,
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    val cs = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(cs.surfaceContainerHigh)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(dotColor),
-        )
-        Text(
-            text = text,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace,
-            color = cs.onSurface,
-            maxLines = 1,
-        )
     }
 }
 

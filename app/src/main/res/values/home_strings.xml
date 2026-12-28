@@ -101,7 +101,7 @@
     <string name="home_system_live_notifications">System &amp; notifications</string>
     <string name="home_system_monospace">System mono</string>
     <string name="home_tailscale_address">MagicDNS or 100.x IP</string>
-    <string name="home_tailscale_connect">Connect via Tailscale</string>
+    <string name="home_tailscale_connect">Enter a Tailscale address</string>
     <string name="home_terminal">Terminal</string>
     <string name="home_terminal_shortcuts">Customize terminal shortcuts</string>
     <string name="home_unknown_size">Unknown size</string>

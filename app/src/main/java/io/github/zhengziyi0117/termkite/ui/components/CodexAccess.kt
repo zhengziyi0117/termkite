@@ -78,7 +78,7 @@ internal fun CodexFullAccessDialog(host: String, cwd: String, onDismiss: () -> U
 @Composable
 internal fun AcpDangerousModeDialog(
     agentLabel: String,
-    flagName: String,
+    reloading: Boolean,
     host: String,
     cwd: String,
     onDismiss: () -> Unit,
@@ -89,7 +89,10 @@ internal fun AcpDangerousModeDialog(
         title = { Text(stringResource(R.string.ai_dangerous_mode_confirm_title)) },
         text = {
             Text(
-                stringResource(R.string.ai_dangerous_mode_confirm_warning, agentLabel, flagName, host, cwd),
+                stringResource(
+                    if (reloading) R.string.ai_dangerous_mode_confirm_warning else R.string.ai_dangerous_mode_start_warning,
+                    agentLabel, host, cwd,
+                ),
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             )
         },

@@ -3,9 +3,9 @@
     <string name="bot_sleeping">Sleeping</string>
     <string name="bot_consult_actions">Attachments and collaboration</string>
     <string name="bot_consult_title">Collaborate this turn</string>
-    <string name="bot_consult_menu_hint">Let Codex ask one other session for help.</string>
+    <string name="bot_consult_menu_hint">Let Codex ask another chat once.</string>
     <string name="bot_consult_hint">Choose one session on this host. Codex can ask it for help during this turn only.</string>
-    <string name="bot_consult_permission">For this turn only, Codex may send one request to this session. A complete reply returns automatically. Handle approvals in that session. TermKite does not attach chat history or files.</string>
+    <string name="bot_consult_permission">Codex may ask once this turn. The other chat handles approvals and returns its answer automatically. History and files stay here.</string>
     <string name="bot_consult_role">Peer role (optional)</string>
     <string name="bot_consult_role_invalid">Use one line of plain text, up to 256 UTF-8 bytes.</string>
     <string name="bot_consult_task">Task for this Codex session</string>
@@ -25,4 +25,7 @@
     <string name="bot_consult_timeout">Collaboration timed out · No reply returned</string>
     <string name="bot_consult_unused">Codex did not use collaboration this turn</string>
     <string name="bot_consult_unknown">Check collaboration status</string>
+    <string name="bot_pick_reply">Choose a reply to hand off</string>
+    <string name="bot_no_replies">No complete replies yet. Only finished replies can be shared.</string>
+    <string name="bot_check_source">Reconnect and verify this chat before handing off.</string>
 </resources>

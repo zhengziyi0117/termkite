@@ -48,12 +48,10 @@ import io.github.zhengziyi0117.termkite.data.HostListOrder
 import io.github.zhengziyi0117.termkite.data.HostProfile
 import io.github.zhengziyi0117.termkite.nativecore.AiDashboardDto
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
-import io.github.zhengziyi0117.termkite.ui.components.ExpressiveMiniStat
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveSectionHeader
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
-import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
 @Composable
 fun HostsScreen(
@@ -63,7 +61,6 @@ fun HostsScreen(
     connectingHostIds: Set<String>,
     bannerError: String?,
     onClearError: () -> Unit,
-    onAddHost: (prefillHost: String?, tailscale: Boolean) -> Unit,
     onEditHost: (HostProfile) -> Unit,
     onDeleteHost: (HostProfile) -> Unit,
     onConnectHost: (HostProfile) -> Unit,
@@ -79,14 +76,12 @@ fun HostsScreen(
     val cs = MaterialTheme.colorScheme
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var tailscaleQuickOpen by rememberSaveable { mutableStateOf(false) }
-    var importKind by remember { mutableStateOf<HostImportKind?>(null) }
+    var addingHost by rememberSaveable { mutableStateOf(false) }
     var orderOpen by rememberSaveable { mutableStateOf(false) }
 
     val liveSessionsByHost = remember(sessions) {
         sessions.filter { it.connected }.groupBy { it.hostId }
     }
-    val onlineCount = liveSessionsByHost.size
 
     val sortedHosts = remember(hosts, savedHostOrder) { HostListOrder.sorted(hosts, savedHostOrder) }
     val filteredHosts = remember(sortedHosts, searchQuery) {
@@ -105,10 +100,10 @@ fun HostsScreen(
         filteredHosts.filterNot { liveSessionsByHost.containsKey(it.id) }
     }
 
-    importKind?.let { kind ->
-        HostImportDialog(kind, sessions, onDismiss = { importKind = null }) { draft ->
-            importKind = null
-            onEditHost(draft) // Fresh ID; saving and connecting remain separate, explicit actions.
+    if (addingHost) {
+        AddHostSheet(sessions, onDismiss = { addingHost = false }) { draft ->
+            addingHost = false
+            onEditHost(draft)
         }
     }
     if (orderOpen) {
@@ -117,13 +112,6 @@ fun HostsScreen(
             orderOpen = false
         }, onDismiss = { orderOpen = false })
     }
-    if (tailscaleQuickOpen) {
-        TailscaleAddressDialog(onDismiss = { tailscaleQuickOpen = false }) { address ->
-            tailscaleQuickOpen = false
-            onAddHost(address, true)
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -132,14 +120,6 @@ fun HostsScreen(
         // Unified 56dp M3E Top Bar — zero duplicate buttons, icon-first actions
         ExpressiveTopBar(
             title = "TermKite",
-            titleExtra = {
-                if (onlineCount > 0) {
-                    ExpressiveMiniStat(
-                        dotColor = SemanticColors.Emerald,
-                        text = "$onlineCount",
-                    )
-                }
-            },
             actions = {
                 HostListActions(
                     searchOpen = searchOpen,
@@ -147,10 +127,8 @@ fun HostsScreen(
                         searchOpen = !searchOpen
                         if (!searchOpen) searchQuery = ""
                     },
-                    onAdd = { onAddHost(null, false) },
+                    onAdd = { addingHost = true },
                     onKeychain = onOpenKeychain,
-                    onTailscale = { tailscaleQuickOpen = true },
-                    onImport = { importKind = it },
                     onOrder = { orderOpen = true },
                     orderEnabled = hosts.size > 1 || savedHostOrder != null,
                 )
@@ -219,7 +197,7 @@ fun HostsScreen(
                     title = if (searchQuery.isNotBlank()) stringResource(R.string.home_no_host_match) else stringResource(R.string.home_first_host),
                     actionLabel = if (searchQuery.isBlank()) stringResource(R.string.home_new_host) else null,
                     actionIcon = Icons.Rounded.Add,
-                    onAction = if (searchQuery.isBlank()) ({ onAddHost(null, false) }) else null,
+                    onAction = if (searchQuery.isBlank()) ({ addingHost = true }) else null,
                 )
             }
         } else {
@@ -248,18 +226,10 @@ fun HostsScreen(
                             aiItemCount = aiCount,
                             connecting = connectingHostIds.contains(host.id),
                             shape = hostRowShape(idx, onlineHosts.size, columnCount),
-                            onPrimaryTap = {
-                                if (firstLive != null) {
-                                    if (firstLive.ai.installed) onOpenAi(firstLive.sessionId)
-                                    else onOpenTerminal(firstLive.sessionId)
-                                } else {
-                                    onConnectHost(host)
-                                }
-                            },
+                            onConnect = { onConnectHost(host) },
                             onOpenAi = { firstLive?.let { onOpenAi(it.sessionId) } },
                             onOpenSftp = { firstLive?.let { onOpenSftp(it.sessionId) } },
                             onOpenTerminal = { firstLive?.let { onOpenTerminal(it.sessionId) } },
-                            onNewShell = { onConnectHost(host) },
                             onEdit = { onEditHost(host) },
                             onDisconnect = { onDisconnectHost(host.id) },
                             onDelete = { onDeleteHost(host) },
@@ -284,11 +254,10 @@ fun HostsScreen(
                             aiItemCount = 0,
                             connecting = connectingHostIds.contains(host.id),
                             shape = hostRowShape(idx, offlineHosts.size, columnCount),
-                            onPrimaryTap = { onConnectHost(host) },
+                            onConnect = { onConnectHost(host) },
                             onOpenAi = {},
                             onOpenSftp = {},
                             onOpenTerminal = {},
-                            onNewShell = { onConnectHost(host) },
                             onEdit = { onEditHost(host) },
                             onDisconnect = {},
                             onDelete = { onDeleteHost(host) },

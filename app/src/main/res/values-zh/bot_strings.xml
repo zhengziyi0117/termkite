@@ -3,9 +3,9 @@
     <string name="bot_sleeping">已休眠</string>
     <string name="bot_consult_actions">附件与协作</string>
     <string name="bot_consult_title">本轮协作</string>
-    <string name="bot_consult_menu_hint">允许 Codex 向另一个会话求助一次。</string>
+    <string name="bot_consult_menu_hint">让 Codex 向另一个会话求助一次。</string>
     <string name="bot_consult_hint">选择这台主机上的一个会话。仅本轮允许 Codex 向它求助。</string>
-    <string name="bot_consult_permission">仅本轮允许 Codex 向该会话发送一次请求。对方按自己的权限执行，审批在对方会话处理。完整答复会自动回传，不附带历史消息或附件。</string>
+    <string name="bot_consult_permission">仅本轮可求助一次。对方按自己的权限执行并自动回传完整答复，审批在对方会话处理。不附带历史或附件。</string>
     <string name="bot_consult_role">对方职责（选填）</string>
     <string name="bot_consult_role_invalid">职责限单行纯文本，最多 256 个 UTF-8 字节。</string>
     <string name="bot_consult_task">交给当前 Codex 的任务</string>
@@ -25,4 +25,7 @@
     <string name="bot_consult_timeout">协作超时，未回传</string>
     <string name="bot_consult_unused">本轮未使用协作</string>
     <string name="bot_consult_unknown">协作状态待核对</string>
+    <string name="bot_pick_reply">选择要交接的回复</string>
+    <string name="bot_no_replies">暂无可交接的完整回复。请等 Agent 回复完成。</string>
+    <string name="bot_check_source">当前会话尚未确认，请检查连接和会话状态。</string>
 </resources>

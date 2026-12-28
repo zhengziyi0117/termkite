@@ -387,12 +387,6 @@ fun MainShell(
                                 connectingHostIds = connectingHostIds,
                                 bannerError = bannerError,
                                 onClearError = sessionManager::clearError,
-                                onAddHost = { prefillHost, tailscale ->
-                                    editingHost = HostProfile(
-                                        host = prefillHost.orEmpty(),
-                                        isTailscale = tailscale,
-                                    )
-                                },
                                 onEditHost = { editingHost = it },
                                 onDeleteHost = { sessionManager.deleteHost(it.id) },
                                 onConnectHost = { host ->
@@ -532,6 +526,7 @@ fun MainShell(
     editingHost?.let { draft ->
         HostEditorSheet(
             initial = draft,
+            editing = hosts.any { it.id == draft.id },
             keys = keys,
             jumpCandidates = hosts,
             onDismiss = { editingHost = null },

@@ -1,17 +1,6 @@
 package io.github.zhengziyi0117.termkite.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -23,41 +12,41 @@ import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AuthMode
 import io.github.zhengziyi0117.termkite.data.HostProfile
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
+import io.github.zhengziyi0117.termkite.ui.components.ExpressiveLoadingIndicator
 import io.github.zhengziyi0117.termkite.ui.components.ListLeadingIcon
-import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
 
-@OptIn(ExperimentalLayoutApi::class)
+// Padding, leading icon and overflow take 120 dp. Reserve seven title characters before adding shortcuts.
+internal fun inlineHostActions(width: Dp, titleSize: Dp): Int {
+    val remaining = width - 120.dp - titleSize * 7
+    return when {
+        remaining >= 96.dp -> 2
+        remaining >= 48.dp -> 1
+        else -> 0
+    }
+}
+
 @Composable
 internal fun HostRowItem(
     host: HostProfile,
@@ -65,193 +54,125 @@ internal fun HostRowItem(
     aiItemCount: Int,
     connecting: Boolean,
     shape: Shape,
-    onPrimaryTap: () -> Unit,
+    onConnect: () -> Unit,
     onOpenAi: () -> Unit,
     onOpenSftp: () -> Unit,
     onOpenTerminal: () -> Unit,
-    onNewShell: () -> Unit,
     onEdit: () -> Unit,
     onDisconnect: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    var menuOpen by remember { mutableStateOf(false) }
+    val online = liveSession != null
+    val aiFirst = liveSession?.ai?.installed == true
+    val primary = when {
+        !online -> onConnect
+        aiFirst -> onOpenAi
+        else -> onOpenTerminal
+    }
+    val primaryLabel = stringResource(when {
+        !online -> R.string.home_connect
+        aiFirst -> R.string.home_ai_chats
+        else -> R.string.home_terminal
+    })
+    val alternate = if (aiFirst) onOpenTerminal else onOpenAi
+    val alternateIcon = if (aiFirst) Icons.Outlined.Terminal else Icons.Outlined.AutoAwesome
+    val alternateLabel = stringResource(if (aiFirst) R.string.home_terminal else R.string.home_ai_chats)
+    val files = stringResource(R.string.home_files)
+    var menuOpen by remember(host.id, liveSession?.sessionId) { mutableStateOf(false) }
 
     ExpressiveGroupedRow(
         shape = shape,
-        onClick = if (!connecting) onPrimaryTap else null,
+        modifier = Modifier.semantics { if (!connecting) onClick(label = primaryLabel, action = null) },
+        onClick = if (connecting) null else primary,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-        ) {
-            Box(
-                modifier = Modifier.size(width = 36.dp, height = 48.dp).padding(end = 12.dp),
-                contentAlignment = Alignment.Center,
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val titleSize = MaterialTheme.typography.titleMedium.fontSize
+            val slots = inlineHostActions(maxWidth, with(LocalDensity.current) { titleSize.toDp() })
+            val showAlternate = online && slots >= 1
+            val showFiles = online && slots == 2
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (connecting) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = cs.primary)
-                } else {
-                    ListLeadingIcon(Icons.Outlined.Dns)
-                }
-            }
-
-            // Keep all three shortcuts together when a narrow column forces them below the address.
-            FlowRow(Modifier.weight(1f)) {
-                HostDetails(
-                    host = host,
-                    connected = liveSession != null,
-                    connecting = connecting,
-                    modifier = Modifier.weight(1f).widthIn(min = 104.dp).heightIn(min = 48.dp),
-                )
-                if (liveSession != null) {
-                    Row {
-                        Box {
-                            ExpressiveIconButton(
-                                icon = if (liveSession.ai.installed) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome,
-                                contentDescription = stringResource(R.string.home_ai_chats),
-                                size = 48.dp,
-                                onClick = onOpenAi,
-                            )
-                            if (aiItemCount > 0) {
-                                Text(
-                                    text = "$aiItemCount",
-                                    modifier = Modifier.align(Alignment.TopEnd)
-                                        .background(cs.primary, CircleShape)
-                                        .padding(horizontal = 4.dp),
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = cs.onPrimary,
-                                    lineHeight = 12.sp,
-                                )
+                BadgedBox(badge = {
+                    if (aiFirst && aiItemCount > 0) {
+                        Badge(containerColor = cs.primary) { Text(if (aiItemCount > 99) "99+" else "$aiItemCount") }
+                    }
+                }) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (online) cs.primaryContainer else cs.surfaceContainerHigh,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            when {
+                                connecting -> ExpressiveLoadingIndicator(size = 24.dp)
+                                aiFirst -> Icon(Icons.Rounded.AutoAwesome, null)
+                                online -> Icon(Icons.Outlined.Terminal, null)
+                                else -> ListLeadingIcon(Icons.Outlined.Dns)
                             }
                         }
-                        ExpressiveIconButton(
-                            icon = Icons.Outlined.FolderOpen,
-                            contentDescription = stringResource(R.string.home_files),
-                            size = 48.dp,
-                            onClick = onOpenSftp,
+                    }
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp).heightIn(min = 48.dp),
+                    verticalArrangement = Arrangement.Center) {
+                    Text(host.displayTitle, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (host.isTailscale) Icon(painterResource(R.drawable.ic_tailscale), "Tailscale",
+                            modifier = Modifier.size(14.dp), tint = cs.onSurfaceVariant)
+                        Text(
+                            if (connecting) stringResource(R.string.home_connecting) else host.addressLine,
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                         )
-                        ExpressiveIconButton(
-                            icon = Icons.Outlined.Terminal,
-                            contentDescription = stringResource(R.string.home_terminal),
-                            size = 48.dp,
-                            onClick = onOpenTerminal,
+                    }
+                }
+                if (showFiles) ExpressiveIconButton(Icons.Outlined.FolderOpen, files, onOpenSftp, size = 48.dp)
+                if (showAlternate) ExpressiveIconButton(alternateIcon, alternateLabel, alternate, size = 48.dp)
+                Box {
+                    ExpressiveIconButton(
+                        Icons.Rounded.MoreVert, stringResource(R.string.host_tools_for, host.displayTitle),
+                        onClick = { menuOpen = true }, size = 48.dp,
+                    )
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        Row(
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val useKey = host.authMode == AuthMode.KEY
+                            Icon(
+                                if (useKey) Icons.Outlined.Key else Icons.Outlined.Lock,
+                                stringResource(if (useKey) R.string.home_ssh_key else R.string.home_ssh_password),
+                                modifier = Modifier.size(18.dp), tint = cs.onSurfaceVariant,
+                            )
+                            Text(host.addressLine, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        }
+                        @Composable
+                        fun MenuAction(icon: ImageVector, label: String, onSelect: () -> Unit) {
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                leadingIcon = { ListLeadingIcon(icon) },
+                                onClick = { menuOpen = false; onSelect() },
+                            )
+                        }
+                        if (online) {
+                            if (!showFiles) MenuAction(Icons.Outlined.FolderOpen, files, onOpenSftp)
+                            if (!showAlternate) MenuAction(alternateIcon, alternateLabel, alternate)
+                            if (!connecting) MenuAction(Icons.Outlined.Terminal, stringResource(R.string.home_new_terminal), onConnect)
+                            MenuAction(Icons.Outlined.LinkOff, stringResource(R.string.home_disconnect), onDisconnect)
+                        }
+                        MenuAction(Icons.Outlined.Edit, stringResource(R.string.home_edit), onEdit)
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.home_delete), color = cs.error) },
+                            leadingIcon = { ListLeadingIcon(Icons.Rounded.DeleteOutline, tint = cs.error) },
+                            onClick = { menuOpen = false; onDelete() },
                         )
                     }
                 }
             }
-
-            Box {
-                IconButton(
-                    onClick = { menuOpen = true },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = stringResource(R.string.home_more),
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                ) {
-                    if (liveSession != null) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.home_new_terminal)) },
-                            leadingIcon = { ListLeadingIcon(Icons.Outlined.Terminal) },
-                            onClick = {
-                                menuOpen = false
-                                onNewShell()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.home_disconnect)) },
-                            leadingIcon = { ListLeadingIcon(Icons.Outlined.LinkOff) },
-                            onClick = {
-                                menuOpen = false
-                                onDisconnect()
-                            },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.home_edit)) },
-                        leadingIcon = { ListLeadingIcon(Icons.Outlined.Edit) },
-                        onClick = {
-                            menuOpen = false
-                            onEdit()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.home_delete), color = cs.error) },
-                        leadingIcon = { ListLeadingIcon(Icons.Rounded.DeleteOutline, tint = cs.error) },
-                        onClick = {
-                            menuOpen = false
-                            onDelete()
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HostDetails(host: HostProfile, connected: Boolean, connecting: Boolean, modifier: Modifier) {
-    val cs = MaterialTheme.colorScheme
-    val useKey = host.authMode == AuthMode.KEY
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (connected) {
-                Icon(
-                    imageVector = Icons.Rounded.Circle,
-                    contentDescription = stringResource(R.string.home_online),
-                    tint = SemanticColors.Emerald,
-                    modifier = Modifier.size(10.dp),
-                )
-            }
-            Text(
-                text = host.displayTitle,
-                style = MaterialTheme.typography.titleMedium,
-                color = cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (connecting) {
-                Text(
-                    text = stringResource(R.string.home_connecting),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.primary,
-                )
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(
-                imageVector = if (useKey) Icons.Outlined.Key else Icons.Outlined.Lock,
-                contentDescription = stringResource(if (useKey) R.string.home_ssh_key else R.string.home_ssh_password),
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier.size(14.dp),
-            )
-            if (host.isTailscale) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_tailscale),
-                    contentDescription = "Tailscale",
-                    tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            Text(
-                text = host.addressLine,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

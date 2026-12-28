@@ -57,18 +57,16 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -84,7 +82,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -163,10 +160,8 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveGroupedRow
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveIconButton
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveLoadingIndicator
-import io.github.zhengziyi0117.termkite.ui.components.ExpressiveMiniStat
 import io.github.zhengziyi0117.termkite.ui.components.ExpressivePullToRefreshBox
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
-import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveWavyProgress
 import io.github.zhengziyi0117.termkite.ui.components.FullScreenImagePreviewDialog
 import io.github.zhengziyi0117.termkite.ui.components.GitDiffSheet
@@ -249,16 +244,14 @@ fun AiScreen(
 
     val activeConversationKey by sessionManager.activeAiConversationKey.collectAsStateWithLifecycle()
     var cachedOpenedItem by remember(currentSession?.hostId) { mutableStateOf<AiItemDto?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var hostMenuOpen by remember { mutableStateOf(false) }
+    var loading by remember(currentSession?.sessionId, currentSession?.connected) { mutableStateOf(false) }
     var showAccounts by remember(currentSession?.sessionId, currentSession?.connected) { mutableStateOf(false) }
-    var showDiagnostic by remember(currentSession?.sessionId) { mutableStateOf(false) }
     var showNewChatSheet by remember(currentSession?.sessionId) { mutableStateOf(false) }
     var prefillNewChatCwd by remember(currentSession?.sessionId) { mutableStateOf("") }
     var prefillNewChatAgent by remember(currentSession?.sessionId) { mutableStateOf<String?>(null) }
     var prefillNewChatPerm by remember(currentSession?.sessionId) { mutableStateOf<AiPermissionMode?>(null) }
     val context = LocalContext.current
-    var statusBanner by remember { mutableStateOf<String?>(null) }
+    var statusBanner by remember(currentSession?.sessionId) { mutableStateOf<String?>(null) }
 
     val expectedPrefix = currentSession?.let { "${it.sessionId}|" }.orEmpty()
     val persistedItemId = if (expectedPrefix.isNotEmpty()) {
@@ -402,124 +395,46 @@ fun AiScreen(
     val dashboard = dashboards[currentSession.sessionId]
     val probe = currentSession.ai
     val allItems = dashboard?.items.orEmpty()
-    val workingCount = allItems.count { it.status == "working" }
-    val waitingCount = allItems.count { it.status == "waiting" }
+    val canLaunch = DaemonUiPolicy.launchable(probe).isNotEmpty()
+
+    fun refresh() {
+        if (isCurrentReconnecting || loading) return
+        if (!currentSession.connected) {
+            onReconnectSession(currentSession)
+            return
+        }
+        loading = true
+        scope.launch {
+            try {
+                sessionManager.refreshAi(currentSession.sessionId)
+            } finally {
+                loading = false
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(cs.background),
     ) {
-        // Unified single-line 56dp M3E Top Bar (with leading ← back to Hosts + live connection status)
-        Box {
-            ExpressiveTopBar(
-                title = currentHostLabel,
-                leading = {
-                    ExpressiveIconButton(
-                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = localized.getString(R.string.ai_back_to_hosts),
-                        size = 36.dp,
-                        onClick = onOpenHosts,
-                    )
-                },
-                titleExtra = {
-                    Icon(
-                        Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = localized.getString(R.string.daemon_host_menu),
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    ConnectionStatusPill(
-                        connected = currentSession.connected,
-                        reconnecting = isCurrentReconnecting,
-                        hostLabel = localized.getString(R.string.ai_connected),
-                        compact = true,
-                        onClick = if (!currentSession.connected && !isCurrentReconnecting) {
-                            { onReconnectSession(currentSession) }
-                        } else null,
-                    )
-                    if (workingCount > 0) {
-                        ExpressiveMiniStat(SemanticColors.Emerald, "$workingCount")
-                    }
-                    if (waitingCount > 0) {
-                        ExpressiveMiniStat(SemanticColors.Amber, "$waitingCount")
-                    }
-                },
-                onTitleClick = { hostMenuOpen = true },
-                actions = {
-                    ExpressiveIconButton(
-                        icon = Icons.Rounded.Refresh,
-                        contentDescription = if (currentSession.connected) localized.getString(R.string.ai_refresh) else localized.getString(R.string.ai_reconnect),
-                        onClick = {
-                            if (!currentSession.connected) {
-                                onReconnectSession(currentSession)
-                            } else {
-                                scope.launch {
-                                    loading = true
-                                    sessionManager.refreshAi(currentSession.sessionId)
-                                    loading = false
-                                }
-                            }
-                        },
-                    )
-                    if (DaemonUiPolicy.launchable(probe).isNotEmpty()) {
-                        ExpressiveIconButton(
-                            icon = Icons.Rounded.Add,
-                            contentDescription = localized.getString(R.string.ai_new_ai_chat),
-                            containerColor = cs.primaryContainer,
-                            contentColor = cs.onPrimaryContainer,
-                            onClick = {
-                                if (!currentSession.connected) {
-                                    onReconnectSession(currentSession)
-                                    statusBanner = localized.getString(R.string.ai_disconnected_reconnecting)
-                                } else {
-                                    showNewChatSheet = true
-                                }
-                            },
-                        )
-                    }
-                },
-            )
-
-            DropdownMenu(
-                expanded = hostMenuOpen,
-                onDismissRequest = { hostMenuOpen = false },
-            ) {
-                sessionsByHost.forEach { s ->
-                    DropdownMenuItem(
-                        text = {
-                            val stateSuffix = when {
-                                reconnectingHostIds.contains(s.hostId) -> localized.getString(R.string.ai_reconnecting)
-                                s.connected -> ""
-                                else -> localized.getString(R.string.ai_disconnected)
-                            }
-                            Text("${s.label}$stateSuffix")
-                        },
-                        trailingIcon = {
-                            if (s.sessionId == currentSession.sessionId) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                        },
-                        onClick = {
-                            hostMenuOpen = false
-                            onSelectHostSession(s.sessionId)
-                        },
-                    )
+        AiWorkspaceBar(
+            current = currentSession,
+            sessions = sessionsByHost,
+            reconnecting = reconnectingHostIds,
+            onHosts = onOpenHosts,
+            onSelect = onSelectHostSession,
+            onRefresh = ::refresh,
+            onAccounts = if (accountsEnabled) ({ showAccounts = true }) else null,
+            onNewChat = if (!canLaunch) null else ({
+                if (!currentSession.connected) {
+                    onReconnectSession(currentSession)
+                    statusBanner = localized.getString(R.string.ai_disconnected_reconnecting)
+                } else {
+                    showNewChatSheet = true
                 }
-                DropdownMenuItem(
-                    text = { Text(localized.getString(R.string.accounts_title)) },
-                    enabled = accountsEnabled,
-                    onClick = { hostMenuOpen = false; showAccounts = true },
-                )
-                DropdownMenuItem(
-                    text = { Text(localized.getString(R.string.daemon_diagnostic)) },
-                    onClick = { hostMenuOpen = false; showDiagnostic = true },
-                )
-            }
-            if (showDiagnostic) {
-                DaemonDiagnosticDialog(currentSession.connected, currentSession.ai) { showDiagnostic = false }
-            }
-        }
+            }),
+        )
 
         // Non-destructive connection state banner (keeps cached AI session list intact on screen-off drop)
         ConnectionStateBanner(
@@ -562,30 +477,15 @@ fun AiScreen(
             }
         }
 
-        if (DaemonUiPolicy.launchable(probe).isEmpty() && allItems.isEmpty()) {
-            AiSetupCard(
-                session = currentSession,
-                loading = loading,
-                onRetry = {
-                    scope.launch {
-                        loading = true
-                        sessionManager.refreshAi(currentSession.sessionId)
-                        loading = false
-                    }
-                },
-            )
+        if (allItems.isEmpty() && !currentSession.connected) return
+        if (!canLaunch && allItems.isEmpty()) {
+            AiSetupCard(session = currentSession, loading = loading, onRetry = ::refresh)
             return
         }
 
         ExpressivePullToRefreshBox(
             isRefreshing = loading,
-            onRefresh = {
-                scope.launch {
-                    loading = true
-                    sessionManager.refreshAi(currentSession.sessionId)
-                    loading = false
-                }
-            },
+            onRefresh = ::refresh,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -600,9 +500,6 @@ fun AiScreen(
                     ExpressiveEmptyState(
                         icon = Icons.Outlined.AutoAwesome,
                         title = localized.getString(R.string.ai_start_your_first_ai_chat),
-                        actionLabel = localized.getString(R.string.ai_start_chat),
-                        actionIcon = Icons.Rounded.Add,
-                        onAction = { showNewChatSheet = true },
                     )
                 }
             } else {
@@ -635,6 +532,7 @@ fun AiScreen(
                 allItems.mapNotNull { it.cwd.trim().takeIf(String::isNotBlank) }.distinct().take(4)
             }
             NewAiChatSheet(
+                hostAddress = currentSession.address,
                 sessionId = currentSession.sessionId,
                 hostId = currentSession.hostId,
                 probe = currentSession.ai,
@@ -965,6 +863,9 @@ private fun AiChatView(
     } else null
     val consultReady = !sending && !compactingActive && !changingCodexModel && canStartConsult(handoffSource, verifiedSnapshot)
     var botAction by remember(memKey, liveContext.sessionId) { mutableStateOf<BotAction?>(null) }
+    var pickingReply by remember(memKey, liveContext.sessionId) { mutableStateOf(false) }
+    val pickReply: (() -> Unit)? = if (preview) ({ pickingReply = true }) else null
+    val startConsult: (() -> Unit)? = if (consultReady) ({ botAction = BotAction.Consult }) else null
     val picker = remember(liveContext, harness) { DaemonUiPolicy.picker(liveContext, harness) }
     val controls = liveContext.supportedControls
     val negotiatedModeOption = picker.mode
@@ -2582,7 +2483,7 @@ private fun AiChatView(
                     ExpressiveIconButton(
                         icon = Icons.Rounded.Add,
                         contentDescription = localized.getString(
-                            if (consultReady) R.string.bot_consult_actions else R.string.ai_images_and_files,
+                            if (preview) R.string.bot_consult_actions else R.string.ai_images_and_files,
                         ),
                         containerColor = cs.surfaceContainerHighest,
                         contentColor = cs.onSurface,
@@ -2788,6 +2689,9 @@ private fun AiChatView(
             onOpenModelPicker = { showModelSheet = true },
             onOpenModeControl = { showModeSheet = true },
             onOpenContextUsage = { showContextSheet = true },
+            onAccounts = onAccounts,
+            onHandoff = pickReply,
+            onConsult = startConsult,
             onOpenSlashCommands = { showSlashSheet = true },
             onOpenBackgroundActivities = { showActivitySheet = true },
             onOpenGitDiff = { showGitDiffSheet = true },
@@ -3003,11 +2907,10 @@ private fun AiChatView(
         )
     }
     if (confirmAcpDangerous) {
-        val flagName = if (agentName.equals("cursor", ignoreCase = true)) "--force" else "--dangerously-skip-permissions"
         val agentLabel = resolveAgentBrand(agentName).shortTag
         AcpDangerousModeDialog(
             agentLabel = agentLabel,
-            flagName = flagName,
+            reloading = true,
             host = session.address,
             cwd = effectiveCwd,
             onDismiss = { confirmAcpDangerous = false },
@@ -3033,7 +2936,6 @@ private fun AiChatView(
         ModeControlSheet(
             agentName = agentName,
             currentPermissionMode = effectivePermissionMode,
-            executionMode = negotiatedModeOption.currentValue.ifBlank { effectivePermissionMode },
             negotiatedModeOption = negotiatedModeOption,
             onDismiss = { showModeSheet = false },
             onSendCommand = { cmd -> executeHarnessInput(cmd, fromMenuClick = false) },
@@ -3146,10 +3048,22 @@ private fun AiChatView(
             onPickImage = { imagePickerLauncher.launch("image/*") },
             onPickLocalFile = { localFileLauncher.launch(arrayOf("*/*")) },
             onPickRemoteFile = { showRemoteFileSheet = true },
-            onConsult = if (consultReady) ({ botAction = BotAction.Consult }) else null,
+            onHandoff = pickReply,
+            onConsult = startConsult,
         )
     }
 
+    if (pickingReply) {
+        HandoffReplyPicker(
+            source = handoffSource,
+            snapshot = verifiedSnapshot,
+            onDismiss = { pickingReply = false },
+            onPick = {
+                pickingReply = false
+                botAction = BotAction.Share(it, preferred = null)
+            },
+        )
+    }
     if (handoffSource != null) {
         botAction?.let { action ->
             ChatHandoff(
@@ -3704,53 +3618,31 @@ private fun AssistantChatTurn(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (copiedReply) cs.secondaryContainer else Color.Transparent,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable {
-                            clipboard.setText(AnnotatedString(message.text))
-                            copiedReply = true
-                        },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (copiedReply) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = localized.getString(R.string.ai_copy_reply),
-                            tint = if (copiedReply) SemanticColors.Emerald else cs.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = if (copiedReply) localized.getString(R.string.ai_copied) else localized.getString(R.string.ai_copy),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (copiedReply) SemanticColors.Emerald else cs.onSurfaceVariant,
-                        )
-                    }
-                }
+                ExpressiveIconButton(
+                    icon = if (copiedReply) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = localized.getString(if (copiedReply) R.string.ai_copied else R.string.ai_copy_reply),
+                    contentColor = if (copiedReply) SemanticColors.Emerald else cs.onSurfaceVariant,
+                    size = 48.dp,
+                    onClick = {
+                        clipboard.setText(AnnotatedString(message.text))
+                        copiedReply = true
+                    },
+                )
                 if (onShare != null) {
-                    Row(
-                        modifier = Modifier.clip(CircleShape).clickable(onClick = onShare)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    TextButton(
+                        onClick = onShare,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Icon(Icons.Outlined.SwapHoriz, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
-                        Text(
-                            localized.getString(if (returning) R.string.bot_reply else R.string.bot_share),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.primary,
-                        )
+                        Icon(Icons.Outlined.SwapHoriz, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(localized.getString(if (returning) R.string.bot_reply else R.string.bot_share))
                     }
                 }
                 Spacer(Modifier.weight(1f))
                 if (compactTelemetry.isNotEmpty()) {
                     Text(
                         text = compactTelemetry,
+                        overflow = TextOverflow.Ellipsis,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = cs.onSurfaceVariant.copy(alpha = 0.8f),

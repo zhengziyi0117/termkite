@@ -12,6 +12,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import io.github.zhengziyi0117.termkite.R
 import io.github.zhengziyi0117.termkite.data.AccountLogin
@@ -108,7 +111,9 @@ internal fun AiAccountsSheet(
                 IconButton(enabled = data != null, onClick = { scope.launch { load() } }) {
                     Icon(Icons.Rounded.Refresh, stringResource(R.string.workspace_refresh))
                 }
-                TextButton(enabled = !writing, onClick = onDismiss) { Text(stringResource(R.string.workspace_close)) }
+                IconButton(enabled = !writing, onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.workspace_close))
+                }
             }
             val result = data
             if (result == null) {
@@ -173,7 +178,7 @@ private fun AccountList(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    AgentBrandGlyph(tool.tool, size = 24.dp)
+                    AgentBrandGlyph(tool.tool, size = 24.dp, modifier = Modifier.clearAndSetSemantics { })
                     Text(resolveAgentBrand(tool.tool).displayName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     if (!tool.available) Text(stringResource(R.string.accounts_no_cli))
                     else if (tool.tool in setOf("agy", "claude", "codex")) {
@@ -189,24 +194,25 @@ private fun AccountList(
                 val current = selected && tool.applied
                 Surface(
                     shape = groupedItemShape(index, tool.profiles.size),
-                    color = if (current) colors.secondaryContainer else colors.surfaceContainerHigh,
+                    color = if (current) colors.primaryContainer else colors.surfaceContainerHigh,
                 ) {
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(profile.displayName, style = MaterialTheme.typography.titleSmall)
-                            val state = when {
-                                current -> R.string.accounts_current
-                                selected -> R.string.accounts_not_applied
-                                profile.oauth -> R.string.accounts_oauth
-                                else -> R.string.accounts_key
+                            if (selected && !current) {
+                                Text(stringResource(R.string.accounts_not_applied), style = MaterialTheme.typography.bodyMedium)
+                            } else if (!profile.oauth) {
+                                Text(stringResource(R.string.accounts_key), style = MaterialTheme.typography.bodyMedium)
                             }
-                            Text(stringResource(state), style = MaterialTheme.typography.bodySmall)
                         }
-                        if (tool.available && !current && profile.oauth) {
+                        if (current) {
+                            Icon(Icons.Rounded.Check, null)
+                            Text(stringResource(R.string.accounts_current), style = MaterialTheme.typography.labelLarge)
+                        } else if (tool.available && profile.oauth) {
                             TextButton(onClick = { onSwitch(tool, profile) }) { Text(stringResource(R.string.accounts_switch)) }
                         }
                     }

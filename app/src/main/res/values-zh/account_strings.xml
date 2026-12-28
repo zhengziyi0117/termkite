@@ -5,13 +5,12 @@
     <string name="accounts_changed">连接或账号已变化，请刷新后再操作。</string>
     <string name="accounts_unverified">未能确认操作结果，请先刷新核对。保存登录需要可用且已解锁的系统密钥环，账号不能重复。</string>
     <string name="accounts_empty">此 SSH 用户下没有可用的工具或已保存的账号。</string>
-    <string name="accounts_hint">这里显示主机上的默认登录。已有会话可能仍在使用原账号。</string>
+    <string name="accounts_hint">已有对话可能仍使用原账号。</string>
     <string name="accounts_failed">读取账号失败。请检查连接，或在主机运行 aisw doctor。</string>
     <string name="accounts_no_cli">工具不可用</string>
-    <string name="accounts_no_profiles">aisw 暂无已保存的账号</string>
-    <string name="accounts_current">当前默认账号</string>
+    <string name="accounts_no_profiles">暂无已保存的账号</string>
+    <string name="accounts_current">默认</string>
     <string name="accounts_not_applied">已选中，登录状态未核实</string>
-    <string name="accounts_oauth">OAuth</string>
     <string name="accounts_key">API Key · 请在主机管理</string>
     <string name="accounts_switch">切换</string>
     <string name="accounts_switch_title">切换 %1$s 账号？</string>

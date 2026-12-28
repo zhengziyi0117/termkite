@@ -4,11 +4,13 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Difference
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.PendingActions
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Tune
@@ -84,6 +87,9 @@ fun ChatControlSheet(
     onOpenModelPicker: () -> Unit,
     onOpenModeControl: () -> Unit,
     onOpenContextUsage: () -> Unit,
+    onAccounts: (() -> Unit)?,
+    onHandoff: (() -> Unit)?,
+    onConsult: (() -> Unit)?,
     onOpenSlashCommands: () -> Unit,
     onOpenBackgroundActivities: () -> Unit,
     onOpenGitDiff: () -> Unit,
@@ -230,10 +236,10 @@ fun ChatControlSheet(
                 }
             }
 
-            // 3 compact quick-status cards (Model / Mode / Usage)
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (modelPanelLabel != null) QuickStatusTile(
                     icon = Icons.Outlined.Tune,
@@ -268,6 +274,8 @@ fun ChatControlSheet(
                 )
             }
 
+            if (onHandoff != null) CollaborationActions(onHandoff, onConsult, onDismiss)
+
             // Section 1: Session tools
             Column(verticalArrangement = Arrangement.spacedBy(ExpressiveTokens.GroupGap)) {
                 Text(
@@ -282,7 +290,6 @@ fun ChatControlSheet(
                 ControlSheetRow(
                     icon = Icons.Outlined.Code,
                     title = localized.getString(R.string.ai_commands_and_skills_790fec),
-                    subtitle = localized.getString(R.string.ai_browse_slash_commands_and_skills),
                     shape = groupedItemShape(idx++, toolCount),
                     onClick = {
                         onDismiss()
@@ -308,7 +315,6 @@ fun ChatControlSheet(
                 ControlSheetRow(
                     icon = Icons.Outlined.Difference,
                     title = localized.getString(R.string.ai_workspace_changes_diff),
-                    subtitle = localized.getString(R.string.ai_view_git_changes_in_the_current_folder),
                     shape = groupedItemShape(idx++, toolCount),
                     onClick = {
                         onDismiss()
@@ -318,7 +324,6 @@ fun ChatControlSheet(
                 if (canResume) ControlSheetRow(
                     icon = Icons.Outlined.History,
                     title = localized.getString(R.string.ai_resume_a_previous_session),
-                    subtitle = localized.getString(R.string.ai_switch_to_or_resume_an_earlier_chat_in_this_project),
                     shape = groupedItemShape(idx, toolCount),
                     onClick = {
                         onDismiss()
@@ -335,6 +340,13 @@ fun ChatControlSheet(
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(start = 14.dp, bottom = 4.dp),
                 )
+                val count = if (onAccounts != null) 4 else 3
+                if (onAccounts != null) ControlSheetRow(
+                    icon = Icons.Outlined.ManageAccounts,
+                    title = localized.getString(R.string.accounts_title),
+                    shape = groupedItemShape(0, count),
+                    onClick = { onDismiss(); onAccounts() },
+                )
                 ControlSheetRow(
                     icon = if (connected) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
                     iconTint = if (!connected && !reconnecting) cs.error else cs.onSurfaceVariant,
@@ -344,7 +356,7 @@ fun ChatControlSheet(
                         connected -> localized.getString(R.string.ai_ssh_connected_tap_to_reconnect, hostAddress)
                         else -> localized.getString(R.string.ai_ssh_disconnected_tap_to_reconnect)
                     },
-                    shape = groupedItemShape(0, 3),
+                    shape = groupedItemShape(count - 3, count),
                     onClick = {
                         onDismiss()
                         onReconnectHost()
@@ -353,8 +365,7 @@ fun ChatControlSheet(
                 ControlSheetRow(
                     icon = Icons.Outlined.FolderOpen,
                     title = localized.getString(R.string.ai_browse_host_files),
-                    subtitle = localized.getString(R.string.ai_open_sftp_files_on_this_host),
-                    shape = groupedItemShape(1, 3),
+                    shape = groupedItemShape(count - 2, count),
                     onClick = {
                         onDismiss()
                         onOpenHostFiles()
@@ -363,8 +374,7 @@ fun ChatControlSheet(
                 ControlSheetRow(
                     icon = Icons.Outlined.Terminal,
                     title = localized.getString(R.string.ai_open_project_terminal),
-                    subtitle = localized.getString(R.string.ai_open_a_new_ssh_terminal_in_the_project_folder),
-                    shape = groupedItemShape(2, 3),
+                    shape = groupedItemShape(count - 1, count),
                     onClick = {
                         onDismiss()
                         onOpenProjectTerminal()
@@ -427,7 +437,7 @@ private fun QuickStatusTile(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
                     color = cs.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
@@ -443,11 +453,11 @@ private fun QuickStatusTile(
 }
 
 @Composable
-private fun ControlSheetRow(
+internal fun ControlSheetRow(
     icon: ImageVector,
     iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     shape: Shape,
     onClick: () -> Unit,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
@@ -462,6 +472,7 @@ private fun ControlSheetRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 56.dp)
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -473,15 +484,11 @@ private fun ControlSheetRow(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
-                Text(
+                if (subtitle != null) Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Icon(
