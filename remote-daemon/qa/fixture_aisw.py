@@ -4,6 +4,10 @@ import sys
 from pathlib import Path
 
 root = Path.home()
+if sys.argv[1] == "add":
+    assert sys.argv[2:] == ["antigravity", "account-2", "--credential-backend", "system-keyring", "--label", "Example"]
+    (root / "login").write_text(str(Path(sys.argv[0]).resolve()))
+    sys.exit(0)
 state = root / "selected"
 current = state.read_text() if state.exists() else "account-1"
 applied = not (root / "drift").exists()

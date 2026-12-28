@@ -70,6 +70,33 @@ impl RemoteDaemon {
             daemon_path_prefix()
         ))
     }
+    pub(crate) fn account_terminal(&self, args: &[String]) -> Result<String, String> {
+        match args {
+            [action] if action == "install" => {}
+            [action, tool, name, label]
+                if action == "login"
+                    && matches!(tool.as_str(), "agy" | "claude" | "codex")
+                    && name.strip_prefix("account-").is_some_and(|id| {
+                        (1..=5).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+                    })
+                    && label.len() <= 160
+                    && !label.starts_with('-')
+                    && label
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || "._+@-".contains(c)) => {}
+            _ => return Err("Invalid account terminal action".into()),
+        }
+        let argv = args
+            .iter()
+            .map(|s| shell_quote(s))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let command = self.command(&format!("--aisw-terminal {argv}"))?;
+        // Keep the PTY open for diagnostics. Neither PATH nor umask leaks into the login shell.
+        Ok(format!(
+            r#"(umask 077; {command}); exec "${{SHELL:-/bin/sh}}" -l"#
+        ))
+    }
     pub async fn retire_old(&self, h: &Handle<ClientHandler>) {
         if let Ok(cmd) = self.command("--retire-old") {
             let _ = exec_on_handle_status(h, &cmd, Duration::from_secs(10)).await;
@@ -151,19 +178,41 @@ mod tests {
             assert!(platform(s).is_none())
         }
     }
-    #[test]
-    fn retire_old_command_uses_pinned_binary_and_root() {
+    fn fixture_daemon() -> RemoteDaemon {
         static ASSET: Asset = Asset {
             platform: "linux-x86_64",
             sha: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             bytes: b"",
         };
-        let d = RemoteDaemon {
+        RemoteDaemon {
             asset: Ok(&ASSET),
             ensured: Mutex::new(None),
             retire_started: AtomicBool::new(false),
+        }
+    }
+    #[test]
+    fn account_terminal_uses_pinned_binary_and_fixed_actions() {
+        let daemon = fixture_daemon();
+        let run = |args: &[&str]| {
+            daemon.account_terminal(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
         };
-        let cmd = d.command("--retire-old").unwrap();
+        let login = run(&["login", "agy", "account-1", "示例+1@example.org"]).unwrap();
+        assert!(login.contains(r#"/termkite-daemon" --aisw-terminal 'login' 'agy' 'account-1' '示例+1@example.org' --root "#));
+        assert!(login.contains("$HOME/.cargo/bin"));
+        assert!(run(&["login", "codex", "account-2", ""])
+            .unwrap()
+            .contains("'account-2' '' --root"));
+        assert!(run(&["install"])
+            .unwrap()
+            .contains("--aisw-terminal 'install' --root"));
+        assert!(run(&["install", "--force"]).is_err());
+        assert!(run(&["login", "sh", "account-1", ""]).is_err());
+        assert!(run(&["login", "agy", "../a", ""]).is_err());
+        assert!(run(&["login", "claude", "account-1", "$(id)"]).is_err());
+    }
+    #[test]
+    fn retire_old_command_uses_pinned_binary_and_root() {
+        let cmd = fixture_daemon().command("--retire-old").unwrap();
         assert!(cmd.ends_with(concat!(
             r#"exec "$HOME/.local/lib/termkite/managed/rust-v1/"#,
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",

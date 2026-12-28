@@ -17,6 +17,7 @@ data class ConnectRequestDto(
     val rows: Int = 32,
     val cols: Int = 80,
     @SerialName("initial_command") val initialCommand: String? = null,
+    @SerialName("account_terminal") val accountTerminal: List<String>? = null,
     val jump: JumpBindingDto? = null,
     @SerialName("expected_host_key") val expectedHostKey: String? = null,
     @SerialName("trusted_fingerprint") val trustedFingerprint: String? = null,

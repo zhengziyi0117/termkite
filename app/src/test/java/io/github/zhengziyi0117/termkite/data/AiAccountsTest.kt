@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,13 +27,30 @@ class AiAccountsTest {
 
     @Test fun terminalLoginOnlyUsesKnownToolsAndSafeArguments() {
         val login = AccountLogin("agy", "account-2", "示例+2@example.org")
-        assertEquals("aisw add antigravity account-2 --credential-backend system-keyring --label 示例+2@example.org", login.command())
-        assertTrue(login.copy(tool = "codex", label = "").command()!!.endsWith("system-keyring"))
+        assertEquals(listOf("login", "agy", "account-2", "示例+2@example.org"), login.arguments())
+        assertEquals(listOf("login", "codex", "account-2", ""), login.copy(tool = "codex", label = "").arguments())
+        assertEquals(listOf("install"), AccountAction.Install.arguments())
         for (invalid in listOf("x;id", "--set-active", "test\nwhoami", "a b", "\$(id)", "'")) {
-            assertNull(login.copy(label = invalid).command())
-            assertNull(login.copy(name = invalid).command())
-            assertNull(login.copy(tool = invalid).command())
+            assertNull(login.copy(label = invalid).arguments())
+            assertNull(login.copy(name = invalid).arguments())
+            assertNull(login.copy(tool = invalid).arguments())
         }
-        assertNull(login.copy(tool = "gemini").command())
+        assertNull(login.copy(tool = "gemini").arguments())
+    }
+
+    @Test fun accountTerminalRequiresTheSameSessionUserRouteAndKey() {
+        val host = HostProfile(id = "a", host = "studio.example", username = "dev")
+        val source = ActiveSession(9, host.id, "Studio", host.addressLine, "key-a", "studio.example:22")
+        fun matches(live: ActiveSession = source, profile: HostProfile = host, scope: String = source.hostKeyScope,
+                    key: String? = source.verifiedFingerprint) =
+            source.canOpenAccountTerminal(profile, listOf(live), scope, key)
+        assertTrue(matches())
+        assertFalse(matches(source.copy(connected = false)))
+        assertFalse(matches(source.copy(sessionId = 10)))
+        assertFalse(matches(source.copy(verifiedFingerprint = "key-b")))
+        assertFalse(matches(profile = host.copy(username = "other")))
+        assertFalse(matches(scope = "jump:other"))
+        assertFalse(matches(key = null))
+        assertFalse(matches(key = "key-b"))
     }
 }

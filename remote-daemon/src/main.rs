@@ -90,6 +90,15 @@ fn tick_loop(hub: &Arc<Hub>) {
 }
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args.first().is_some_and(|v| v == "--aisw-terminal") {
+        let [action @ .., flag, root] = &args[1..] else {
+            return Err(USAGE.into());
+        };
+        if flag != "--root" || !std::path::Path::new(root).is_absolute() {
+            return Err(USAGE.into());
+        }
+        return aisw::terminal(action);
+    }
     if args.first().is_some_and(|v| v == "--forward-loopback") {
         if !(args.len() == 2
             || args.len() == 4

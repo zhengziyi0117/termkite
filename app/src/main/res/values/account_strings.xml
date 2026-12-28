@@ -1,12 +1,18 @@
 <resources>
     <string name="accounts_title">AI accounts</string>
-    <string name="accounts_missing">Install aisw for this SSH user and refresh. With Cargo installed, run\n\ncargo install aisw --version 0.3.14 --locked</string>
+    <string name="accounts_install_hint">Install aisw on this host to manage AI accounts.</string>
+    <string name="accounts_install">Install aisw</string>
+    <string name="accounts_install_title">Install aisw 0.3.14?</string>
+    <string name="accounts_install_confirm">Cargo will download and install aisw in ~/.cargo/bin in a new terminal on %1$s. No PATH changes are needed. Return here and refresh when it finishes.</string>
+    <string name="accounts_install_terminal">Install in terminal</string>
+    <string name="accounts_missing">Neither aisw nor Cargo is available to this SSH user. Install either one on the host, then refresh.</string>
+    <string name="accounts_unsafe">Check permissions on aisw and its installation folders. The file must be executable. Other users must not have write access.</string>
     <string name="accounts_busy">The tool or account manager is busy. Refresh after the task finishes.</string>
     <string name="accounts_changed">The connection or account list changed. Refresh before continuing.</string>
     <string name="accounts_unverified">Could not confirm the change. Refresh before retrying. Saving a login requires an unlocked keyring and a unique account.</string>
     <string name="accounts_empty">No supported CLI or saved account found for this SSH user.</string>
     <string name="accounts_hint">Existing chats may keep their previous accounts.</string>
-    <string name="accounts_failed">Could not read accounts. Check the connection and run aisw doctor on the host.</string>
+    <string name="accounts_failed">Could not read accounts. Check the SSH connection and the aisw version on this host.</string>
     <string name="accounts_no_cli">CLI unavailable</string>
     <string name="accounts_no_profiles">No saved accounts</string>
     <string name="accounts_current">Default</string>

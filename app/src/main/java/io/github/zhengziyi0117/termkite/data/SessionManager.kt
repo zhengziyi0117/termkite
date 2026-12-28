@@ -720,6 +720,7 @@ class SessionManager(private val context: Context) {
         initialCommand: String?,
         approvedFingerprint: String?,
         approvedScope: String? = null,
+        account: AccountTerminal? = null,
         onConnected: (ActiveSession) -> Unit,
     ) {
         if (_connectingHostIds.value.contains(profile.id) && initialCommand == null && approvedFingerprint == null) return
@@ -730,7 +731,7 @@ class SessionManager(private val context: Context) {
             val keyEntry = profile.keyId?.let { id -> _keys.value.find { it.id == id } }
             val privateKey = keyEntry?.privateKeyPem ?: profile.privateKeyInline
             val passphrase = keyEntry?.passphrase?.ifEmpty { profile.passphrase } ?: profile.passphrase
-            val cmd = initialCommand ?: profile.startupCommand.trim().ifEmpty { null }
+            val cmd = if (account == null) initialCommand ?: profile.startupCommand.trim().ifEmpty { null } else null
             val port = if (profile.port <= 0) 22 else profile.port
             val route = resolveJumpRoute(profile, _hosts.value, _sessions.value).getOrElse {
                 _connectingHostIds.update { ids -> ids - profile.id }
@@ -744,6 +745,11 @@ class SessionManager(private val context: Context) {
                 return@launch
             }
             val expectedHostKey = _trustedHostKeys.value[hostPortKey]?.fingerprint
+            if (account != null && !account.source.canOpenAccountTerminal(profile, _sessions.value, hostPortKey, expectedHostKey)) {
+                _connectingHostIds.update { it - profile.id }
+                _bannerError.value = context.getString(io.github.zhengziyi0117.termkite.R.string.accounts_changed)
+                return@launch
+            }
 
             val request = ConnectRequestDto(
                 host = profile.host.trim(),
@@ -756,6 +762,7 @@ class SessionManager(private val context: Context) {
                 rows = 32,
                 cols = 80,
                 initialCommand = cmd,
+                accountTerminal = account?.arguments,
                 jump = route.binding,
                 expectedHostKey = expectedHostKey,
                 trustedFingerprint = approvedFingerprint,
@@ -821,7 +828,10 @@ class SessionManager(private val context: Context) {
                 withContext(Dispatchers.Main) { onConnected(session) }
             }.onFailure { err ->
                 val hostKeyPrompt = RustBridge.parseHostKeyVerifyError(err.message)
-                if (hostKeyPrompt != null) {
+                if (hostKeyPrompt != null && account != null) {
+                    // Never resume an install or sign-in after a host key change.
+                    _bannerError.value = context.getString(io.github.zhengziyi0117.termkite.R.string.accounts_changed)
+                } else if (hostKeyPrompt != null) {
                     _pendingHostKeyPrompt.value = PendingHostKeyPrompt(
                         profile = profile,
                         initialCommand = initialCommand,
@@ -1162,15 +1172,15 @@ class SessionManager(private val context: Context) {
         }
     }
 
-    internal fun openAccountLogin(session: ActiveSession, login: AccountLogin, onOpened: () -> Unit): Boolean {
+    internal fun openAccountTerminal(session: ActiveSession, action: AccountAction, onOpened: () -> Unit): Boolean {
         val host = _hosts.value.singleOrNull { it.id == session.hostId && it.addressLine == session.address }
             ?: return false
-        if (_sessions.value.none { it.sessionId == session.sessionId && it.connected && it.hostId == host.id }) return false
+        if (host.id in _connectingHostIds.value) return false
         val route = resolveJumpRoute(host, _hosts.value, _sessions.value).getOrNull() ?: return false
-        if (route.trustScope != session.hostKeyScope || session.verifiedFingerprint.isBlank() ||
-            _trustedHostKeys.value[route.trustScope]?.fingerprint != session.verifiedFingerprint) return false
-        val command = login.command() ?: return false
-        connect(host, initialCommand = command) { onOpened() }
+        val key = _trustedHostKeys.value[route.trustScope]?.fingerprint
+        if (!session.canOpenAccountTerminal(host, _sessions.value, route.trustScope, key)) return false
+        val account = AccountTerminal(session, action.arguments() ?: return false)
+        connectInternal(host, initialCommand = null, approvedFingerprint = null, account = account) { onOpened() }
         return true
     }
 

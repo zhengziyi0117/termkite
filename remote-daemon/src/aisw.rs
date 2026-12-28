@@ -1,5 +1,8 @@
 //! AISW's machine interface owns the credential store. Only return display metadata.
-use crate::{capture::capture, catalog::aisw_command};
+use crate::{
+    capture::capture,
+    catalog::{aisw, Aisw},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{sync::Mutex, time::Duration};
@@ -65,8 +68,48 @@ fn valid_label(s: &str) -> bool {
         })
 }
 
+/// Foreground PTY only. Installing software and interactive sign-in are never RPC actions.
+pub(crate) fn terminal(args: &[String]) -> Result<(), String> {
+    let mut cmd = match args {
+        [install] if install == "install" => match aisw() {
+            Aisw::Installable(cargo) => cargo,
+            Aisw::Ready(_) => return Err("aisw is already installed. Refresh AI accounts.".into()),
+            _ => return Err("Check Cargo and permissions on ~/.cargo/bin.".into()),
+        },
+        [login, tool, name, label]
+            if login == "login"
+                && valid_name(name)
+                && valid_label(label)
+                && !label.starts_with('-') =>
+        {
+            let cli = match tool.as_str() {
+                "agy" => "antigravity",
+                "codex" | "claude" => tool,
+                _ => return Err(INVALID.into()),
+            };
+            let Aisw::Ready(mut cmd) = aisw() else {
+                return Err("aisw unavailable. Refresh AI accounts.".into());
+            };
+            cmd.args(["add", cli, name, "--credential-backend", "system-keyring"]);
+            if !label.is_empty() {
+                cmd.args(["--label", label]);
+            }
+            cmd
+        }
+        _ => return Err(INVALID.into()),
+    };
+    if cmd.status().is_ok_and(|s| s.success()) {
+        println!("Return to AI accounts and refresh.");
+        Ok(())
+    } else {
+        Err("Check the terminal output before trying again.".into())
+    }
+}
+
 fn run(args: &[&str], seconds: u64) -> Result<Value, &'static str> {
-    let mut cmd = aisw_command().ok_or("missing")?;
+    let Aisw::Ready(mut cmd) = aisw() else {
+        return Err("missing");
+    };
     cmd.arg("--non-interactive").args(args).arg("--json");
     let bytes = capture(&mut cmd, 256 * 1024, Duration::from_secs(seconds))?;
     serde_json::from_slice(&bytes).map_err(|_| INVALID)
@@ -140,8 +183,11 @@ pub fn handle(params: &Value, busy: impl FnOnce(&str) -> bool) -> Result<Value, 
     let Ok(_lock) = LOCK.try_lock() else {
         return Ok(json!({"state":"busy"}));
     };
-    if aisw_command().is_none() {
-        return Ok(json!({"state":"missing"}));
+    match aisw() {
+        Aisw::Ready(_) => {}
+        Aisw::Installable(_) => return Ok(json!({"state":"installable"})),
+        Aisw::Missing => return Ok(json!({"state":"missing"})),
+        Aisw::Unsafe => return Ok(json!({"state":"unsafe"})),
     }
     let (tool, name, label, previous) = match req {
         Request::List {} => return Ok(json!({"state":"ok", "tools":read()?})),

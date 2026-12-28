@@ -69,6 +69,8 @@ pub struct ConnectRequest {
     pub cols: u16,
     #[serde(default)]
     pub initial_command: Option<String>,
+    #[serde(default)]
+    pub account_terminal: Option<Vec<String>>,
     /// Previously trusted SHA-256 host key fingerprint (`SHA256:...`) for host:port.
     #[serde(default)]
     pub expected_host_key: Option<String>,
@@ -366,20 +368,37 @@ impl SessionRegistry {
             )
             .await
             .map_err(|e| format!("Failed to request PTY: {e}"))?;
-        channel
-            .request_shell(false)
-            .await
-            .map_err(|e| format!("Failed to start login shell: {e}"))?;
-
-        if let Some(cmd) = req
-            .initial_command
-            .as_deref()
-            .map(str::trim)
-            .filter(|c| !c.is_empty())
-        {
-            let line = format!("{cmd}\n");
-            let _ = channel.data(line.as_bytes()).await;
-        }
+        let account_daemon = if let Some(args) = &req.account_terminal {
+            if req.initial_command.is_some()
+                || req.trusted_fingerprint.is_some()
+                || req.expected_host_key.as_deref() != Some(&verified_fingerprint)
+            {
+                return Err("Account terminal requires the original verified host".into());
+            }
+            let daemon = RemoteDaemon::detect(&handle).await;
+            let command = daemon.account_terminal(args)?;
+            daemon.verify(&handle, false).await?;
+            channel
+                .exec(true, command)
+                .await
+                .map_err(|e| format!("Failed to start account terminal: {e}"))?;
+            Some(daemon)
+        } else {
+            channel
+                .request_shell(false)
+                .await
+                .map_err(|e| format!("Failed to start login shell: {e}"))?;
+            if let Some(cmd) = req
+                .initial_command
+                .as_deref()
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+            {
+                let line = format!("{cmd}\n");
+                let _ = channel.data(line.as_bytes()).await;
+            }
+            None
+        };
 
         let session_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let raw_output = Arc::new(Mutex::new(VecDeque::with_capacity(16 * 1024)));
@@ -449,7 +468,10 @@ impl SessionRegistry {
         });
 
         // Probe Ai right away over a separate exec channel (non-fatal if probe fails).
-        let daemon_ensured = Arc::new(RemoteDaemon::detect(&handle).await);
+        let daemon_ensured = Arc::new(match account_daemon {
+            Some(daemon) => daemon,
+            None => RemoteDaemon::detect(&handle).await,
+        });
         let ai = daemon_ensured.probe(&handle, false).await;
         let session = Arc::new(ActiveSession {
             verified_fingerprint: verified_fingerprint.clone(),
