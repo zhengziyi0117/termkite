@@ -29,7 +29,7 @@ class AiAccountsTest {
         val login = AccountLogin("agy", "account-2", "示例+2@example.org")
         assertEquals(listOf("login", "agy", "account-2", "示例+2@example.org"), login.arguments())
         assertEquals(listOf("login", "codex", "account-2", ""), login.copy(tool = "codex", label = "").arguments())
-        assertEquals(listOf("install"), AccountAction.Install.arguments())
+        assertNull(login.copy(tool = "install").arguments())
         for (invalid in listOf("x;id", "--set-active", "test\nwhoami", "a b", "\$(id)", "'")) {
             assertNull(login.copy(label = invalid).arguments())
             assertNull(login.copy(name = invalid).arguments())

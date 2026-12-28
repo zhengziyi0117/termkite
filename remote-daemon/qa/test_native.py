@@ -26,8 +26,9 @@ class RustQA(unittest.TestCase):
             os.environ,
             PATH=str(self.bin),
             HOME=str(self.base),
-            CARGO_HOME=str(self.base / "cargo home"),
-            CARGO_INSTALL_ROOT=str(self.base / "cargo install"),
+            AISW_HOME=str(self.base / "account store"),
+            DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(self.base / "no-bus"),
+            GEMINI_FORCE_ENCRYPTED_FILE_STORAGE="false",
             TK_QA_TRACE=str(self.trace),
         )
         for name in ("agy", "codex", "claude"):
@@ -108,78 +109,73 @@ class RustQA(unittest.TestCase):
         self.assertNotIn("error", v, v)
         return v["result"]
 
-    def install_fake_aisw(self, folder):
-        folder.mkdir(parents=True, exist_ok=True)
-        exe = folder / "aisw"
-        exe.write_text("#!" + sys.executable + "\n" + Path(__file__).with_name("fixture_aisw.py").read_text())
-        exe.chmod(0o700)
-        return exe
-
-    def test_aisw_cargo_paths_without_shell_setup(self):
-        for root in (self.base / ".cargo", Path(self.env["CARGO_HOME"]), Path(self.env["CARGO_INSTALL_ROOT"])):
-            with self.subTest(root=root):
-                exe = self.install_fake_aisw(root / "bin")
-                self.assertEqual(self.rpc("aisw", action="list")["state"], "ok")
-                login = subprocess.run(self.argv("--aisw-terminal", "login", "agy", "account-2", "Example"),
-                                       env=self.env, capture_output=True, timeout=5)
-                self.assertEqual(login.returncode, 0, login.stderr)
-                self.assertEqual((self.base / "login").read_text(), str(exe.resolve()))
-                (self.base / "login").unlink()
-                exe.unlink()
-
-    def test_aisw_install_requires_confirmation_and_does_not_overwrite(self):
-        cargo = self.bin / "cargo"
-        cargo.write_text("#!" + sys.executable + "\nimport sys, pathlib\n"
-                         "home = pathlib.Path.home()\n"
-                         "assert sys.argv[1:] == ['install','aisw','--version','0.3.14','--locked','--root',str(home / '.cargo')]\n"
-                         "(home / 'installed').touch()\n")
-        cargo.chmod(0o700)
-        marker = self.base / "installed"
-        self.assertEqual(self.rpc("aisw", action="list")["state"], "installable")
-        self.assertIn("error", self.request("aisw", action="install"))
-        self.assertFalse(marker.exists())
-        def install(*extra):
-            return subprocess.run(self.argv("--aisw-terminal", "install", *extra), env=self.env,
-                                  capture_output=True, timeout=5)
-        self.assertNotEqual(install("--force").returncode, 0)
-        self.assertFalse(marker.exists())
-        self.assertEqual(install().returncode, 0)
-        self.assertTrue(marker.exists())
-        marker.unlink()
-        exe = self.install_fake_aisw(self.base / ".cargo/bin")
-        self.assertEqual(self.rpc("aisw", action="list")["state"], "ok")
-        install()
-        self.assertFalse(marker.exists())
-        exe.chmod(0o777)
-        self.assertEqual(self.rpc("aisw", action="list")["state"], "unsafe")
-        self.assertNotEqual(install().returncode, 0)
-        self.assertFalse(marker.exists())
-
-    def test_aisw_explicit_profiles_switch_and_verify(self):
-        self.install_fake_aisw(self.bin)
+    def test_accounts_without_aisw_cargo_or_shell_setup(self):
         result = self.rpc("aisw", action="list")
-        self.assertNotIn("PRIVATE", json.dumps(result))
-        tool, = result["tools"]
-        self.assertTrue(tool["applied"])
+        self.assertEqual(result["state"], "ok")
+        self.assertTrue({"agy", "codex", "claude"} <= {t["tool"] for t in result["tools"] if t["available"]})
+        self.assertTrue(all(not t["profiles"] for t in result["tools"]))
+        for name in ("aisw", "cargo"):
+            os.link(self.bin / "agy", self.bin / name)
+        self.assertEqual(self.rpc("aisw", action="list"), result)
+        self.assertIn("error", self.request("aisw", action="install"))
+        for args in (["install"], ["login", "agy", "../bad", ""], ["login", "sh", "name", ""]):
+            p = subprocess.run(self.argv("--aisw-terminal", *args), env=self.env, capture_output=True, timeout=5)
+            self.assertNotEqual(p.returncode, 0)
+        self.assertFalse(Path(self.env["AISW_HOME"]).exists())
+        self.assertFalse((self.base / ".aisw").exists())
+        self.assertEqual(self.rows(), [])
+
+    def test_accounts_use_existing_profiles_and_verify_live_state(self):
+        # The real library switches isolated, inert JSON markers. No login, tokens or keyring.
+        os.link(self.bin / "agy", self.bin / "gemini")
+        store = Path(self.env["AISW_HOME"])
+        store.mkdir(mode=0o700)
+        config = store / "config.json"
+        def profile(label, auth="o_auth"):
+            return dict(added_at="2026-01-01T00:00:00Z", auth_method=auth, label=label)
+        saved = {"account-1": profile(None), "account-2": profile("Example"), "key": profile(None, "api_key")}
+        data = dict(version=1, active={"gemini": "account-1"},
+                    profiles=dict(gemini=saved, codex={}, claude={}),
+                    settings=dict(backup_on_switch=True, max_backups=10))
+        config.write_text(json.dumps(data))
+        marker = store / "profiles/gemini/account-2/oauth_creds.json"
+        marker.parent.mkdir(parents=True, mode=0o700)
+        marker.write_text('{"fixture":"PRIVATE"}')
+        marker.chmod(0o600)
+        def gemini(result):
+            self.assertNotIn("PRIVATE", json.dumps(result))
+            return next(t for t in result["tools"] if t["tool"] == "gemini")
+        tool = gemini(self.rpc("aisw", action="list"))
+        self.assertFalse(tool["applied"])
         self.assertEqual(tool["profiles"][0]["label"], "")
-        switch = dict(action="switch", tool="agy", name="account-2", label="Example", previous="account-1")
+        switch = dict(action="switch", tool="gemini", name="account-2", label="Example", previous="account-1")
         for changes in (dict(tool="unknown"), dict(name="--all"), dict(name="../bad"), dict(extra=True)):
             self.assertIn("error", self.request("aisw", **(switch | changes)))
         for changes in (dict(label="stale"), dict(previous="another"), dict(name="key", label="")):
             self.assertEqual(self.rpc("aisw", **(switch | changes))["state"], "changed")
-        self.assertFalse((self.base / "writes").exists())
+        self.assertEqual(json.loads(config.read_text()), data)
+        self.assertFalse((self.base / ".gemini").exists())
         result = self.rpc("aisw", **switch)
         self.assertEqual(result["state"], "ok")
-        self.assertEqual(result["tools"][0]["active"], "account-2")
-        saved = self.rpc("aisw", action="import", tool="agy", name="account-3", label="Third")
-        self.assertEqual(saved["tools"][0]["active"], "account-3")
-        (self.base / "drift").touch()
-        (self.base / "lost").touch()
-        result = self.rpc("aisw", **(switch | dict(previous="account-3")))
-        self.assertEqual(result["state"], "unverified")
-        self.assertNotIn("PRIVATE", json.dumps(result))
-        self.assertFalse(result["tools"][0]["applied"])
-        self.assertEqual((self.base / "writes").read_text().splitlines(), ["use", "add", "use"])
+        self.assertEqual(gemini(result)["active"], "account-2")
+        self.assertTrue(gemini(result)["applied"])
+        live = self.base / ".gemini" / marker.name
+        self.assertEqual(live.read_bytes(), marker.read_bytes())
+        live.unlink()
+        self.assertFalse(gemini(self.rpc("aisw", action="list"))["applied"])
+        saved["account-2"]["label"] = "invalid\u202eabc"
+        config.write_text(json.dumps(data))
+        self.assertIn("error", self.request("aisw", action="list"))
+        self.assertEqual(self.rows(), [])
+
+    def test_account_import_refuses_busy_agent(self):
+        tid = self.create("agy")
+        self.prompt(tid, "permission", "account-busy")
+        req = self.until(tid, lambda x: x.get("pending_approval"))["pending_approval"]["request_id"]
+        result = self.rpc("aisw", action="import", tool="agy", name="account-1", label="Example")
+        self.assertEqual(result["state"], "busy")
+        self.assertFalse(Path(self.env["AISW_HOME"]).exists())
+        self.assertTrue(self.approve(tid, req, "deny")["result"]["delivered"])
 
     def rows(self):
         return [json.loads(line) for line in self.trace.read_text().splitlines()]

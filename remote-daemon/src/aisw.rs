@@ -1,13 +1,12 @@
-//! AISW's machine interface owns the credential store. Only return display metadata.
-use crate::{
-    capture::capture,
-    catalog::{aisw, Aisw},
-};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::{sync::Mutex, time::Duration};
+//! Only display metadata crosses SSH. The host account library owns all credentials.
+mod worker;
+pub(crate) use worker::{run_worker, terminal};
 
-const TOOLS: &[&str] = &["agy", "codex", "claude", "gemini"];
+use crate::capture::capture;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{env, process::Command, sync::Mutex, time::Duration};
+
 const INVALID: &str = "invalid AISW data";
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -38,7 +37,7 @@ enum Request {
     },
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Tool {
     tool: String,
     available: bool,
@@ -47,7 +46,7 @@ struct Tool {
     profiles: Vec<Profile>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct Profile {
     name: String,
     label: String,
@@ -55,10 +54,7 @@ struct Profile {
 }
 
 fn valid_name(s: &str) -> bool {
-    (1..=32).contains(&s.len())
-        && !s.starts_with('-')
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    !s.starts_with('-') && aisw_core::profile::validate_profile_name(s).is_ok()
 }
 
 fn valid_label(s: &str) -> bool {
@@ -68,114 +64,60 @@ fn valid_label(s: &str) -> bool {
         })
 }
 
-/// Foreground PTY only. Installing software and interactive sign-in are never RPC actions.
-pub(crate) fn terminal(args: &[String]) -> Result<(), String> {
-    let mut cmd = match args {
-        [install] if install == "install" => match aisw() {
-            Aisw::Installable(cargo) => cargo,
-            Aisw::Ready(_) => return Err("aisw is already installed. Refresh AI accounts.".into()),
-            _ => return Err("Check Cargo and permissions on ~/.cargo/bin.".into()),
-        },
-        [login, tool, name, label]
-            if login == "login"
-                && valid_name(name)
-                && valid_label(label)
-                && !label.starts_with('-') =>
-        {
-            let cli = match tool.as_str() {
-                "agy" => "antigravity",
-                "codex" | "claude" => tool,
-                _ => return Err(INVALID.into()),
-            };
-            let Aisw::Ready(mut cmd) = aisw() else {
-                return Err("aisw unavailable. Refresh AI accounts.".into());
-            };
-            cmd.args(["add", cli, name, "--credential-backend", "system-keyring"]);
-            if !label.is_empty() {
-                cmd.args(["--label", label]);
-            }
-            cmd
-        }
-        _ => return Err(INVALID.into()),
-    };
-    if cmd.status().is_ok_and(|s| s.success()) {
-        println!("Return to AI accounts and refresh.");
-        Ok(())
-    } else {
-        Err("Check the terminal output before trying again.".into())
+fn run<T: DeserializeOwned>(args: &[&str], seconds: u64) -> Result<T, &'static str> {
+    let mut cmd = Command::new(env::current_exe().map_err(|_| INVALID)?);
+    cmd.arg("--account-worker").args(args);
+    if args != ["list"] {
+        // Status otherwise runs every installed provider with --version, even on a refresh.
+        cmd.env("PATH", "/dev/null");
     }
-}
-
-fn run(args: &[&str], seconds: u64) -> Result<Value, &'static str> {
-    let Aisw::Ready(mut cmd) = aisw() else {
-        return Err("missing");
-    };
-    cmd.arg("--non-interactive").args(args).arg("--json");
     let bytes = capture(&mut cmd, 256 * 1024, Duration::from_secs(seconds))?;
     serde_json::from_slice(&bytes).map_err(|_| INVALID)
 }
 
-fn inventory(list: &Value, status: &Value) -> Result<Vec<Tool>, &'static str> {
-    let rows = status.as_array().ok_or(INVALID)?;
-    if !list.is_object()
-        || !rows
-            .iter()
-            .any(|r| r["tool"].as_str().is_some_and(|id| TOOLS.contains(&id)))
-    {
-        return Err(INVALID);
-    }
-    let mut tools = Vec::new();
-    for &id in TOOLS {
-        let mut matching = rows.iter().filter(|s| s["tool"] == id);
-        let Some(row) = matching.next() else { continue };
-        let available = row["binary_found"].as_bool().ok_or(INVALID)?;
-        let group = &list[id];
-        let accounts = group["profiles"].as_array().ok_or(INVALID)?;
-        if matching.next().is_some()
-            || group.get("active").is_none()
-            || group.get("active") != row.get("active_profile")
-            || accounts.len() > 128
-        {
+fn apply_status(tools: &mut [Tool], rows: &[Value]) -> Result<(), &'static str> {
+    for tool in tools {
+        let mut matching = rows.iter().filter(|row| row["tool"] == tool.tool);
+        let row = matching.next().ok_or(INVALID)?;
+        let expected = if tool.active.is_empty() {
+            Value::Null
+        } else {
+            json!(tool.active)
+        };
+        if matching.next().is_some() || row.get("active_profile") != Some(&expected) {
             return Err(INVALID);
         }
-        let mut profiles: Vec<Profile> = Vec::new();
-        for p in accounts {
-            let name = p["name"]
-                .as_str()
-                .filter(|n| valid_name(n))
-                .ok_or(INVALID)?;
-            let label = p["label"].as_str().unwrap_or_default();
-            if !valid_label(label) || profiles.iter().any(|v| v.name == name) {
-                return Err(INVALID);
-            }
-            profiles.push(Profile {
-                name: name.into(),
-                label: label.into(),
-                oauth: p["auth"] == "oauth",
-            });
-        }
-        let active = match &group["active"] {
-            Value::Null => String::new(),
-            Value::String(s) if profiles.iter().any(|p| &p.name == s) => s.clone(),
-            _ => return Err(INVALID),
-        };
-        if available || !profiles.is_empty() {
-            tools.push(Tool {
-                tool: id.into(),
-                available,
-                applied: !active.is_empty()
-                    && row["active_profile_applied"] == true
-                    && row["credentials_present"] == true,
-                active,
-                profiles,
-            });
-        }
+        tool.applied = !tool.active.is_empty()
+            && row["active_profile_applied"] == true
+            && row["credentials_present"] == true;
+    }
+    Ok(())
+}
+
+fn read() -> Result<Vec<Tool>, &'static str> {
+    let mut tools: Vec<Tool> = run(&["list"], 4)?;
+    if tools.iter().any(|t| !t.active.is_empty()) {
+        apply_status(&mut tools, &run::<Vec<Value>>(&["status"], 12)?)?;
     }
     Ok(tools)
 }
 
-fn read() -> Result<Vec<Tool>, &'static str> {
-    inventory(&run(&["list"], 4)?, &run(&["status"], 12)?)
+fn acknowledged(v: &Value, tool: &str, name: &str, switch: bool) -> bool {
+    if v["ok"] != true {
+        return false;
+    }
+    let result = &v["result"];
+    if switch {
+        v["command"] == "use"
+            && result["active"][tool] == name
+            && result["live_match"][tool] == true
+    } else {
+        v["command"] == "add"
+            && result["tool"] == tool
+            && result["profile"] == name
+            && result["credential_backend"] == "system_keyring"
+            && result["active"] == true
+    }
 }
 
 pub fn handle(params: &Value, busy: impl FnOnce(&str) -> bool) -> Result<Value, String> {
@@ -183,12 +125,6 @@ pub fn handle(params: &Value, busy: impl FnOnce(&str) -> bool) -> Result<Value, 
     let Ok(_lock) = LOCK.try_lock() else {
         return Ok(json!({"state":"busy"}));
     };
-    match aisw() {
-        Aisw::Ready(_) => {}
-        Aisw::Installable(_) => return Ok(json!({"state":"installable"})),
-        Aisw::Missing => return Ok(json!({"state":"missing"})),
-        Aisw::Unsafe => return Ok(json!({"state":"unsafe"})),
-    }
     let (tool, name, label, previous) = match req {
         Request::List {} => return Ok(json!({"state":"ok", "tools":read()?})),
         Request::Switch {
@@ -199,76 +135,37 @@ pub fn handle(params: &Value, busy: impl FnOnce(&str) -> bool) -> Result<Value, 
         } => (tool, name, label, Some(previous)),
         Request::Import { tool, name, label } => (tool, name, label, None),
     };
-    if !TOOLS.contains(&tool.as_str()) || !valid_name(&name) || !valid_label(&label) {
+    if worker::client(&tool).is_err()
+        || !valid_name(&name)
+        || !valid_label(&label)
+        || (previous.is_none() && (tool == "gemini" || label.starts_with('-')))
+    {
         return Err(INVALID.into());
     }
-    let cli = if tool == "agy" { "antigravity" } else { &tool };
-    let result = if let Some(previous) = previous {
-        // Check the confirmation against a fresh inventory before touching shared auth.
-        let list = run(&["list"], 4)?;
-        let group = &list[&tool];
-        let current = if previous.is_empty() {
-            Value::Null
-        } else {
-            json!(previous)
-        };
-        let mut targets = group["profiles"]
-            .as_array()
-            .ok_or(INVALID)?
-            .iter()
-            .filter(|p| p["name"] == name);
-        let Some(p) = targets.next() else {
-            return Ok(json!({"state":"changed"}));
-        };
-        if targets.next().is_some()
-            || group.get("active") != Some(&current)
-            || p["auth"] != "oauth"
-            || p["label"].as_str().unwrap_or_default() != label
-        {
-            return Ok(json!({"state":"changed"}));
-        }
-        if busy(&tool) {
-            return Ok(json!({"state":"busy"}));
-        }
-        run(&["use", cli, &name], 15).is_ok_and(|v| {
-            v["ok"] == true
-                && v["command"] == "use"
-                && v["result"]["active"][&tool] == name
-                && v["result"]["live_match"][&tool] == true
-        })
-    } else {
-        // Never accept AISW's default file backend or allow overwrite on import.
-        if tool == "gemini" {
-            return Err(INVALID.into());
-        }
-        if busy(&tool) {
-            return Ok(json!({"state":"busy"}));
-        }
-        run(
-            &[
-                "add",
-                cli,
-                &name,
-                "--from-live",
-                "--credential-backend",
-                "system-keyring",
-                "--label",
-                &label,
-            ],
-            10,
-        )
-        .is_ok_and(|v| {
-            v["ok"] == true
-                && v["command"] == "add"
-                && v["result"]["tool"] == tool
-                && v["result"]["profile"] == name
-                && v["result"]["credential_backend"] == "system_keyring"
-                && v["result"]["active"] == true
-        })
+    // Recheck the user's confirmation against the current host before touching shared auth.
+    let tools: Vec<Tool> = run(&["list"], 4)?;
+    let Some(group) = tools.iter().find(|t| t.tool == tool && t.available) else {
+        return Ok(json!({"state":"changed"}));
     };
-    // A failed or lost acknowledgement must not trigger another write.
+    let target = group.profiles.iter().find(|p| p.name == name);
+    let confirmed = match &previous {
+        Some(old) => group.active == *old && target.is_some_and(|p| p.oauth && p.label == label),
+        None => target.is_none(),
+    };
+    if !confirmed {
+        return Ok(json!({"state":"changed"}));
+    }
+    if busy(&tool) {
+        return Ok(json!({"state":"busy"}));
+    }
+    let reply = if previous.is_some() {
+        run::<Value>(&["use", &tool, &name], 15)
+    } else {
+        run::<Value>(&["import", &tool, &name, &label], 10)
+    };
+    // Always re-read on a lost acknowledgement, never repeat a write.
     let tools = read()?;
-    let verified = result
+    let verified = reply.is_ok_and(|v| acknowledged(&v, &tool, &name, previous.is_some()))
         && tools
             .iter()
             .any(|t| t.tool == tool && t.active == name && t.applied);
@@ -280,21 +177,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reports_only_verified_defaults_and_rejects_ambiguous_inventory() {
-        let mut list =
-            json!({"agy":{"active":"a","profiles":[{"name":"a","auth":"oauth","label":null}]}});
-        let mut status = json!([{"tool":"agy","binary_found":true,"active_profile":"a","credentials_present":true}]);
-        assert!(!inventory(&list, &status).unwrap()[0].applied);
-        status[0]["active_profile_applied"] = json!(true);
-        assert!(inventory(&list, &status).unwrap()[0].applied);
-        status[0]["active_profile"] = json!("b");
-        assert!(inventory(&list, &status).is_err());
-        status[0]["active_profile"] = json!("a");
-        list["agy"]["profiles"][0]["label"] = json!("spoof\u{202e}abc");
-        assert!(inventory(&list, &status).is_err());
-        list["agy"]["profiles"] = json!([{"name":"a"}, {"name":"a"}]);
-        assert!(inventory(&list, &status).is_err());
+    fn rejects_unverified_defaults_and_ambiguous_inventory() {
+        let mut tools = [Tool {
+            tool: "agy".into(),
+            available: true,
+            active: "a".into(),
+            applied: false,
+            profiles: vec![],
+        }];
+        let mut row = json!({"tool":"agy","active_profile":"a","credentials_present":true});
+        apply_status(&mut tools, &[row.clone()]).unwrap();
+        assert!(!tools[0].applied);
+        row["active_profile_applied"] = json!(true);
+        apply_status(&mut tools, &[row.clone()]).unwrap();
+        assert!(tools[0].applied);
+        assert!(apply_status(&mut tools, &[row.clone(), row.clone()]).is_err());
+        row["active_profile"] = json!("b");
+        assert!(apply_status(&mut tools, &[row]).is_err());
         assert!(matches_harness("agy", "acp:antigravity-acp"));
         assert!(!matches_harness("agy", "acp:unrelated"));
+    }
+
+    #[test]
+    fn requires_matching_acknowledgement_and_secure_storage() {
+        let mut add = json!({"ok":true,"command":"add","result":{"tool":"agy","profile":"a","credential_backend":"system_keyring","active":true}});
+        assert!(acknowledged(&add, "agy", "a", false));
+        assert!(!acknowledged(&add, "agy", "other", false));
+        add["result"]["credential_backend"] = json!("file");
+        assert!(!acknowledged(&add, "agy", "a", false));
+        let mut switch = json!({"ok":true,"command":"use","result":{"active":{"agy":"a"},"live_match":{"agy":true}}});
+        assert!(acknowledged(&switch, "agy", "a", true));
+        switch["result"]["live_match"]["agy"] = json!(false);
+        assert!(!acknowledged(&switch, "agy", "a", true));
+        assert!(!acknowledged(&Value::Null, "agy", "a", true));
     }
 }

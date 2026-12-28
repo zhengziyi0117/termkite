@@ -42,7 +42,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import io.github.zhengziyi0117.termkite.R
-import io.github.zhengziyi0117.termkite.data.AccountAction
 import io.github.zhengziyi0117.termkite.data.AccountLogin
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.SessionManager
@@ -72,7 +71,6 @@ internal fun AiAccountsSheet(
     val scope = rememberCoroutineScope()
     var data by remember { mutableStateOf<AiAccountsDto?>(null) }
     var writing by remember { mutableStateOf(false) }
-    var confirmInstall by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf<AccountToolDto?>(null) }
     var target by remember { mutableStateOf<Pair<AccountToolDto, AccountProfileDto>?>(null) }
 
@@ -89,10 +87,6 @@ internal fun AiAccountsSheet(
         adding = null
         target = null
         scope.launch { load(request) }
-    }
-    fun openTerminal(action: AccountAction) {
-        if (manager.openAccountTerminal(session, action, onTerminal)) onDismiss()
-        else data = AiAccountsDto("changed")
     }
     LaunchedEffect(Unit) { load() }
 
@@ -127,38 +121,17 @@ internal fun AiAccountsSheet(
             } else {
                 AccountList(
                     result,
-                    onInstall = { confirmInstall = true },
                     onAdd = { adding = it },
                     onSwitch = { tool, profile -> target = tool to profile },
                 )
             }
         }
     }
-    if (confirmInstall && data?.state == "installable") {
-        AlertDialog(
-            onDismissRequest = { confirmInstall = false },
-            title = { Text(stringResource(R.string.accounts_install_title)) },
-            text = {
-                Text(
-                    stringResource(R.string.accounts_install_confirm, session.address),
-                    Modifier.verticalScroll(rememberScrollState()),
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    confirmInstall = false
-                    openTerminal(AccountAction.Install)
-                }) { Text(stringResource(R.string.accounts_install_terminal)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmInstall = false }) { Text(stringResource(R.string.workspace_cancel)) }
-            },
-        )
-    }
     adding?.let { tool ->
         AddAccountDialog(tool, onDismiss = { adding = null }, onImport = { submit(it.importRequest()) }) { login ->
             adding = null
-            openTerminal(login)
+            if (manager.openAccountTerminal(session, login, onTerminal)) onDismiss()
+            else data = AiAccountsDto("changed")
         }
     }
     target?.let { (tool, profile) ->
@@ -177,15 +150,11 @@ internal fun AiAccountsSheet(
 @Composable
 private fun AccountList(
     data: AiAccountsDto,
-    onInstall: () -> Unit,
     onAdd: (AccountToolDto) -> Unit,
     onSwitch: (AccountToolDto, AccountProfileDto) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val message = when (data.state) {
-        "installable" -> R.string.accounts_install_hint
-        "unsafe" -> R.string.accounts_unsafe
-        "missing" -> R.string.accounts_missing
         "busy" -> R.string.accounts_busy
         "changed" -> R.string.accounts_changed
         "unverified" -> R.string.accounts_unverified
@@ -200,13 +169,10 @@ private fun AccountList(
             SelectionContainer {
                 Text(
                     stringResource(message),
-                    color = if (data.state == "ok" || data.state == "installable") colors.onSurfaceVariant else colors.error,
+                    color = if (data.state == "ok") colors.onSurfaceVariant else colors.error,
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-        }
-        if (data.state == "installable") {
-            item { Button(onClick = onInstall) { Text(stringResource(R.string.accounts_install)) } }
         }
         data.tools.forEach { tool ->
             item {

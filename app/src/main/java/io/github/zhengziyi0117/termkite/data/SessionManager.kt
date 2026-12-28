@@ -1172,14 +1172,14 @@ class SessionManager(private val context: Context) {
         }
     }
 
-    internal fun openAccountTerminal(session: ActiveSession, action: AccountAction, onOpened: () -> Unit): Boolean {
+    internal fun openAccountTerminal(session: ActiveSession, login: AccountLogin, onOpened: () -> Unit): Boolean {
         val host = _hosts.value.singleOrNull { it.id == session.hostId && it.addressLine == session.address }
             ?: return false
         if (host.id in _connectingHostIds.value) return false
         val route = resolveJumpRoute(host, _hosts.value, _sessions.value).getOrNull() ?: return false
         val key = _trustedHostKeys.value[route.trustScope]?.fingerprint
         if (!session.canOpenAccountTerminal(host, _sessions.value, route.trustScope, key)) return false
-        val account = AccountTerminal(session, action.arguments() ?: return false)
+        val account = AccountTerminal(session, login.arguments() ?: return false)
         connectInternal(host, initialCommand = null, approvedFingerprint = null, account = account) { onOpened() }
         return true
     }

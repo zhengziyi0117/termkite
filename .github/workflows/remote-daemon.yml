@@ -29,6 +29,12 @@ jobs:
       - name: Build trusted checkout for this runner's physical architecture
         run: |
           rustup target add "$TARGET"
+          # The Linux keyring backend builds vendored libdbus into the static host binary.
+          if ! command -v musl-gcc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends musl-tools
+          fi
+          export "CC_${TARGET//-/_}=musl-gcc"
           cargo fmt --check
           cargo test --locked --target "$TARGET"
           cargo build --locked --release --target "$TARGET"

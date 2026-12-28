@@ -72,7 +72,6 @@ impl RemoteDaemon {
     }
     pub(crate) fn account_terminal(&self, args: &[String]) -> Result<String, String> {
         match args {
-            [action] if action == "install" => {}
             [action, tool, name, label]
                 if action == "login"
                     && matches!(tool.as_str(), "agy" | "claude" | "codex")
@@ -202,9 +201,7 @@ mod tests {
         assert!(run(&["login", "codex", "account-2", ""])
             .unwrap()
             .contains("'account-2' '' --root"));
-        assert!(run(&["install"])
-            .unwrap()
-            .contains("--aisw-terminal 'install' --root"));
+        assert!(run(&["install"]).is_err());
         assert!(run(&["install", "--force"]).is_err());
         assert!(run(&["login", "sh", "account-1", ""]).is_err());
         assert!(run(&["login", "agy", "../a", ""]).is_err());

@@ -19,14 +19,6 @@ internal fun AccountToolDto.switchRequest(profile: AccountProfileDto) = buildJso
     put("label", profile.label)
 }.toString()
 
-internal sealed interface AccountAction {
-    fun arguments(): List<String>?
-
-    data object Install : AccountAction {
-        override fun arguments() = listOf("install")
-    }
-}
-
 internal data class AccountTerminal(val source: ActiveSession, val arguments: List<String>)
 
 internal fun ActiveSession.canOpenAccountTerminal(
@@ -39,7 +31,7 @@ internal fun ActiveSession.canOpenAccountTerminal(
     live.any { it.sessionId == sessionId && it.connected && it.hostId == hostId && it.address == address &&
         it.verifiedFingerprint == verifiedFingerprint && it.hostKeyScope == scope }
 
-internal data class AccountLogin(val tool: String, val name: String, val label: String) : AccountAction {
+internal data class AccountLogin(val tool: String, val name: String, val label: String) {
     fun importRequest() = buildJsonObject {
         put("action", "import")
         put("tool", tool)
@@ -47,7 +39,7 @@ internal data class AccountLogin(val tool: String, val name: String, val label: 
         put("label", label.ifBlank { name })
     }.toString()
 
-    override fun arguments(): List<String>? {
+    fun arguments(): List<String>? {
         if (tool !in setOf("agy", "claude", "codex")) return null
         if (!name.matches(Regex("account-[0-9]{1,5}")) || !validAccountLabel(label)) return null
         return listOf("login", tool, name, label)

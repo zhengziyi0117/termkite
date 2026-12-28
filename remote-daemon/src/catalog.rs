@@ -477,71 +477,14 @@ pub(crate) fn probe() -> (Vec<&'static str>, Vec<String>, bool) {
     (found, acp, invalid)
 }
 
-pub(crate) enum Aisw {
-    Ready(Command),
-    Installable(Command),
-    Missing,
-    Unsafe,
-}
-
-/// Query, switching and foreground login must all use the same trusted search path.
-pub(crate) fn aisw() -> Aisw {
-    let mut catalog = Catalog::local(true);
-    let mut blocked = false;
-    for key in ["CARGO_INSTALL_ROOT", "CARGO_HOME"] {
-        let Some(root) = env::var_os(key).map(PathBuf::from) else {
-            continue;
-        };
-        let bin = root.join("bin");
-        if !bin.is_absolute() {
-            continue;
-        }
-        if let Some(path) = checked_path(&bin, true).filter(|p| env::join_paths([p]).is_ok()) {
-            if !catalog.path.contains(&path) {
-                catalog.path.push(path);
-            }
-        } else if bin.join("aisw").symlink_metadata().is_ok() {
-            blocked = true;
-        }
-    }
-    if let Some(cmd) = catalog.base_command(&["aisw"]) {
-        return Aisw::Ready(cmd);
-    }
-    if blocked
-        || catalog
-            .path
-            .iter()
-            .any(|p| p.join("aisw").symlink_metadata().is_ok())
-    {
-        return Aisw::Unsafe;
-    }
-    let Some(home) = env::var_os("HOME").map(PathBuf::from) else {
-        return Aisw::Missing;
-    };
-    let root = home.join(".cargo");
-    if checked_path(&home, true).is_none()
-        || [&root, &root.join("bin")]
-            .iter()
-            .any(|p| p.symlink_metadata().is_ok() && checked_path(p, true).is_none())
-    {
-        return Aisw::Unsafe;
-    }
-    let Some(mut cargo) = catalog.base_command(&["cargo"]) else {
-        return Aisw::Missing;
-    };
-    // Use a known per-user destination, even when the interactive shell has another install.root.
-    cargo
-        .current_dir(home)
-        .args([
-            "install",
-            "aisw",
-            "--version",
-            "0.3.14",
-            "--locked",
-            "--root",
-        ])
-        .arg(root);
-    Aisw::Installable(cargo)
+/// Put the validated installation first when the account library resolves the native login CLI.
+pub(crate) fn account_path(name: &str) -> Option<std::ffi::OsString> {
+    let catalog = Catalog::local(true);
+    let (_, invocation) = catalog.installed(name)?;
+    env::join_paths(
+        std::iter::once(invocation.parent()?).chain(catalog.path.iter().map(PathBuf::as_path)),
+    )
+    .ok()
 }
 
 /// Fixed inventory tool only. ACP configuration cannot supply the binary or args.

@@ -1,18 +1,11 @@
 <resources>
     <string name="accounts_title">AI 账号</string>
-    <string name="accounts_install_hint">管理 AI 账号需要在这台主机安装 aisw。</string>
-    <string name="accounts_install">安装 aisw</string>
-    <string name="accounts_install_title">安装 aisw 0.3.14？</string>
-    <string name="accounts_install_confirm">将在 %1$s 的新终端中用 Cargo 下载并安装到 ~/.cargo/bin。无需修改 PATH。安装完成后，回到这里刷新。</string>
-    <string name="accounts_install_terminal">在终端安装</string>
-    <string name="accounts_missing">当前 SSH 用户找不到 aisw 或 Cargo。请在主机安装其中一个后刷新。</string>
-    <string name="accounts_unsafe">请检查 aisw 和安装目录的权限。程序须可执行，文件和目录不能允许其他用户写入。</string>
     <string name="accounts_busy">工具或账号管理器正在忙，请在任务结束后刷新。</string>
     <string name="accounts_changed">连接或账号已变化，请刷新后再操作。</string>
     <string name="accounts_unverified">未能确认操作结果，请先刷新核对。保存登录需要可用且已解锁的系统密钥环，账号不能重复。</string>
     <string name="accounts_empty">此 SSH 用户下没有可用的工具或已保存的账号。</string>
     <string name="accounts_hint">已有对话可能仍使用原账号。</string>
-    <string name="accounts_failed">读取账号失败。请检查 SSH 连接和主机上的 aisw 版本。</string>
+    <string name="accounts_failed">读取账号失败。请检查 SSH 连接和主机账号配置。</string>
     <string name="accounts_no_cli">工具不可用</string>
     <string name="accounts_no_profiles">暂无已保存的账号</string>
     <string name="accounts_current">默认</string>
@@ -23,7 +16,7 @@
     <string name="accounts_confirm">将 %1$s 的默认账号切换为 %2$s？此操作会更改共享登录。如需保留当前账号，请先保存。切换后请新建对话。</string>
     <string name="accounts_add">添加账号</string>
     <string name="accounts_add_title">添加 %1$s 账号</string>
-    <string name="accounts_add_hint">可以保存当前登录，或在新终端通过 aisw 登录其他账号。登录后退出工具，回到这里刷新。两种方式都需要主机系统密钥环。</string>
+    <string name="accounts_add_hint">两种方式都需要主机密钥环已解锁。在终端登录后，退出工具并回到这里刷新。</string>
     <string name="accounts_label">邮箱或备注（选填）</string>
     <string name="accounts_label_error">请输入字母、汉字、数字或 @ . _ + -，最长 80 个字符，不能以短横线开头。</string>
     <string name="accounts_import">保存当前登录</string>
