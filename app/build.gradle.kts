@@ -108,6 +108,7 @@ dependencies {
     implementation("com.mikepenz:multiplatform-markdown-renderer-code:0.35.0")
     implementation("com.mikepenz:multiplatform-markdown-renderer-coil3:0.35.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.1.0")
+    implementation("io.coil-kt.coil3:coil-svg:3.1.0")
     implementation("net.engawapg.lib:zoomable:2.8.0")
 
     // Rosemoe Sora Editor (VS Code-grade mobile code viewer & editor), Compose Shimmer, and native JLaTeXMath

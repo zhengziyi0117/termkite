@@ -20,7 +20,7 @@ use crate::agents::{AiChatSnapshot, AiDashboard, ApprovalDecisionResult};
 use crate::daemon::deployment::RemoteDaemon;
 use crate::daemon::probe::AiProbeResult;
 use crate::daemon::{self, protocol::DaemonLiveCache};
-use crate::sftp::{self, SftpDirListing, SftpFileContent, SftpWriteResult};
+use crate::sftp::{self, SftpDirListing, SftpFileContent, SftpPreviewFile, SftpWriteResult};
 
 const MAX_RAW_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -914,6 +914,18 @@ impl SessionRegistry {
         let session = self.get(session_id)?;
         let client = self.get_sftp(&session).await?;
         sftp::download_file(&client, remote_path, local_path).await
+    }
+
+    pub async fn sftp_download_preview(
+        &self,
+        session_id: u64,
+        remote_path: &str,
+        local_path: &str,
+        max_bytes: u64,
+    ) -> Result<SftpPreviewFile, String> {
+        let session = self.get(session_id)?;
+        let client = self.get_sftp(&session).await?;
+        sftp::download_preview_file(&client, remote_path, local_path, max_bytes).await
     }
 
     pub async fn sftp_upload_file(

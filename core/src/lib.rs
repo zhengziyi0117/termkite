@@ -722,6 +722,33 @@ pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBrid
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSftpDownloadPreview(
+    mut env: JNIEnv,
+    _class: JClass,
+    session_id: jlong,
+    remote_path: JString,
+    local_path: JString,
+    max_bytes: jlong,
+) -> jstring {
+    let json = match (
+        get_string(&mut env, &remote_path),
+        get_string(&mut env, &local_path),
+    ) {
+        (Ok(r), Ok(l)) => match runtime().block_on(registry().sftp_download_preview(
+            session_id as u64,
+            &r,
+            &l,
+            max_bytes.max(0) as u64,
+        )) {
+            Ok(preview) => ok_json(preview),
+            Err(e) => err_json(e),
+        },
+        (Err(e), _) | (_, Err(e)) => err_json(e),
+    };
+    to_jstring(&mut env, &json)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_github_zhengziyi0117_termkite_nativecore_RustBridge_nativeSftpUploadFile(
     mut env: JNIEnv,
     _class: JClass,

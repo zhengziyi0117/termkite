@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.CheckBox
@@ -108,10 +109,13 @@ import io.github.zhengziyi0117.termkite.data.BatchPlan
 import io.github.zhengziyi0117.termkite.data.ActiveSession
 import io.github.zhengziyi0117.termkite.data.AppPreferences
 import io.github.zhengziyi0117.termkite.data.RemoteFileEditorController
+import io.github.zhengziyi0117.termkite.data.RemotePreviewRoute
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.data.TerminalFontFamily
+import io.github.zhengziyi0117.termkite.data.classifyPreviewRouteByName
 import io.github.zhengziyi0117.termkite.nativecore.SftpEntryDto
 import io.github.zhengziyi0117.termkite.nativecore.SftpFileContentDto
+import io.github.zhengziyi0117.termkite.ui.components.BinaryFilePreviewFallback
 import io.github.zhengziyi0117.termkite.ui.components.ConnectionStateBanner
 import io.github.zhengziyi0117.termkite.ui.components.ConnectionStatusPill
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveEmptyState
@@ -123,9 +127,12 @@ import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTokens
 import io.github.zhengziyi0117.termkite.ui.components.ExpressiveTopBar
 import io.github.zhengziyi0117.termkite.ui.components.ListLeadingIcon
 import io.github.zhengziyi0117.termkite.ui.components.MarkdownMessage
+import io.github.zhengziyi0117.termkite.ui.components.PdfPreviewPane
 import io.github.zhengziyi0117.termkite.ui.components.ShimmerListSkeleton
 import io.github.zhengziyi0117.termkite.ui.components.SoraCodeViewerEditor
+import io.github.zhengziyi0117.termkite.ui.components.SvgPreviewPane
 import io.github.zhengziyi0117.termkite.ui.components.groupedItemShape
+import io.github.zhengziyi0117.termkite.ui.components.rememberRemoteBinaryPreviewState
 import io.github.zhengziyi0117.termkite.ui.components.rememberSoraEditorController
 import io.github.zhengziyi0117.termkite.ui.components.remoteFileIcon
 import io.github.zhengziyi0117.termkite.ui.theme.SemanticColors
@@ -925,15 +932,11 @@ private fun SftpFileViewerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val editorController = rememberSoraEditorController()
 
-    val fileExt = remember(entry.name) {
-        entry.name.substringAfterLast('.', "").lowercase()
+    val previewRoute = remember(entry.name) {
+        classifyPreviewRouteByName(entry.name)
     }
-    val isImageExt = remember(fileExt) {
-        fileExt in setOf("png", "jpg", "jpeg", "webp", "gif")
-    }
-    val isMarkdownExt = remember(fileExt) {
-        fileExt in setOf("md", "markdown", "mdx")
-    }
+    val isMarkdownExt = previewRoute == RemotePreviewRoute.MARKDOWN
+    val isDirectBinaryRoute = previewRoute == RemotePreviewRoute.PDF || previewRoute == RemotePreviewRoute.IMAGE
 
     val fileEditor = remember(sessionId, entry.path) {
         RemoteFileEditorController(
@@ -944,13 +947,26 @@ private fun SftpFileViewerSheet(
         )
     }
     val editorUi by fileEditor.state.collectAsStateWithLifecycle()
+    val (binaryPreview, openExternally) = rememberRemoteBinaryPreviewState(
+        sessionId = sessionId,
+        remotePath = entry.path,
+        initialRoute = previewRoute,
+        loadedContent = editorUi.content,
+        sessionManager = sessionManager,
+    )
 
-    var imageLoading by remember(entry.path) { mutableStateOf(isImageExt) }
-    var previewBitmap by remember(entry.path) { mutableStateOf<Bitmap?>(null) }
-    var imageError by remember(entry.path) { mutableStateOf<String?>(null) }
+    val isSvgContent = previewRoute == RemotePreviewRoute.SVG ||
+        editorUi.content?.detectedKind == "svg"
     var markdownPreview by remember(entry.path) { mutableStateOf(isMarkdownExt) }
+    var svgPreview by remember(entry.path) { mutableStateOf(previewRoute == RemotePreviewRoute.SVG) }
     var searchOpen by remember(entry.path) { mutableStateOf(false) }
     var wordWrap by remember(entry.path) { mutableStateOf(false) }
+
+    LaunchedEffect(editorUi.content?.detectedKind) {
+        if (editorUi.content?.detectedKind == "svg" && !editorUi.editMode) {
+            svgPreview = true
+        }
+    }
 
     val termTheme = remember(preferences.terminalThemeId) { TerminalThemes.byId(preferences.terminalThemeId) }
     val termBg = Color(termTheme.background)
@@ -968,25 +984,30 @@ private fun SftpFileViewerSheet(
     }
 
     LaunchedEffect(sessionId, entry.path) {
-        if (isImageExt) {
-            imageLoading = true
-            previewBitmap = null
-            imageError = null
-            sessionManager.sftpLoadImagePreview(sessionId, entry.path)
-                .onSuccess { bmp -> previewBitmap = bmp }
-                .onFailure { err -> imageError = err.message ?: resources.getString(R.string.workspace_load_image_failed) }
-            imageLoading = false
-        } else {
+        if (!isDirectBinaryRoute) {
             fileEditor.load()
         }
     }
 
-    val isLoading = if (isImageExt) imageLoading else editorUi.loading
-    val readError = if (isImageExt) imageError else editorUi.readError
     val fileContent = editorUi.content
+    val isLoading = if (isDirectBinaryRoute || binaryPreview.promotedToBinary) {
+        binaryPreview.loading
+    } else {
+        editorUi.loading
+    }
+    val readError = if (isDirectBinaryRoute || binaryPreview.promotedToBinary) {
+        binaryPreview.error
+    } else {
+        editorUi.readError
+    }
     val editMode = editorUi.editMode
     val saving = editorUi.saving
     val rawText = if (editMode) editorUi.draftText else fileContent?.content.orEmpty()
+    val effectiveMime = binaryPreview.stagedMimeType.ifBlank { fileContent?.mimeType.orEmpty() }
+    val displaySize = fileContent?.size
+        ?: binaryPreview.stagedSizeBytes.takeIf { it > 0L }
+        ?: entry.size
+    val visualPreviewActive = (markdownPreview || (isSvgContent && svgPreview)) && !editMode
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1013,7 +1034,7 @@ private fun SftpFileViewerSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${entry.path} · ${formatFileSize(fileContent?.size ?: entry.size)}",
+                        text = "${entry.path} · ${formatFileSize(displaySize)}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = cs.onSurfaceVariant,
@@ -1022,7 +1043,7 @@ private fun SftpFileViewerSheet(
                     )
                 }
                 val content = fileContent
-                if (content != null && !content.isBinary) {
+                if (content != null && !content.isBinary && !binaryPreview.hasInlineMedia) {
                     if (isMarkdownExt && !editMode) {
                         ExpressiveIconButton(
                             icon = if (markdownPreview) Icons.Rounded.Code else Icons.Outlined.Visibility,
@@ -1033,8 +1054,18 @@ private fun SftpFileViewerSheet(
                             iconSize = 18.dp,
                             onClick = { markdownPreview = !markdownPreview },
                         )
+                    } else if (isSvgContent && !editMode) {
+                        ExpressiveIconButton(
+                            icon = if (svgPreview) Icons.Rounded.Code else Icons.Outlined.Visibility,
+                            contentDescription = if (svgPreview) stringResource(R.string.workspace_view_source) else stringResource(R.string.workspace_svg_preview),
+                            containerColor = if (svgPreview) cs.secondaryContainer else Color.Transparent,
+                            contentColor = if (svgPreview) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { svgPreview = !svgPreview },
+                        )
                     }
-                    if (!markdownPreview) {
+                    if (!visualPreviewActive) {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Search,
                             contentDescription = stringResource(R.string.workspace_find),
@@ -1071,7 +1102,7 @@ private fun SftpFileViewerSheet(
                         )
                     }
                 }
-                if (editorUi.canEdit) {
+                if (editorUi.canEdit && !binaryPreview.hasInlineMedia) {
                     if (editMode) {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Save,
@@ -1098,12 +1129,13 @@ private fun SftpFileViewerSheet(
                             iconSize = 18.dp,
                             onClick = {
                                 markdownPreview = false
+                                svgPreview = false
                                 fileEditor.enterEditMode()
                             },
                         )
                     }
                 }
-                if (content != null && !content.isBinary) {
+                if (content != null && !content.isBinary && !binaryPreview.hasInlineMedia) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.ContentCopy,
                         contentDescription = stringResource(R.string.workspace_copy),
@@ -1117,6 +1149,16 @@ private fun SftpFileViewerSheet(
                             }
                             clipboard.setText(AnnotatedString(latest))
                         },
+                    )
+                }
+                if (binaryPreview.hasInlineMedia) {
+                    ExpressiveIconButton(
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = stringResource(R.string.workspace_open_with_other_app),
+                        enabled = !binaryPreview.openingExternal,
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        onClick = { openExternally(effectiveMime) },
                     )
                 }
                 ExpressiveIconButton(
@@ -1169,8 +1211,30 @@ private fun SftpFileViewerSheet(
                 readError != null -> {
                     Text(readError.orEmpty(), color = cs.error, style = MaterialTheme.typography.bodyMedium)
                 }
-                previewBitmap != null -> {
-                    val bmp = previewBitmap
+                binaryPreview.stagedPdf != null -> {
+                    val staged = binaryPreview.stagedPdf
+                    if (staged != null) {
+                        if (!binaryPreview.externalError.isNullOrBlank()) {
+                            Text(
+                                text = binaryPreview.externalError.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.error,
+                            )
+                        }
+                        PdfPreviewPane(
+                            file = staged.file,
+                            fileName = entry.name,
+                            onOpenExternally = { openExternally("application/pdf") },
+                            onDownload = onDownload,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(bottom = 14.dp),
+                        )
+                    }
+                }
+                binaryPreview.previewBitmap != null -> {
+                    val bmp = binaryPreview.previewBitmap
                     if (bmp != null) {
                         val zoomState = rememberZoomState()
                         Surface(
@@ -1193,13 +1257,28 @@ private fun SftpFileViewerSheet(
                         }
                     }
                 }
-                fileContent?.isBinary == true -> {
-                    ExpressiveEmptyState(
-                        icon = remoteFileIcon(entry.name, entry.isDir),
-                        title = stringResource(R.string.workspace_binary_file, formatFileSize(entry.size)),
-                        actionLabel = stringResource(R.string.workspace_download_local),
-                        actionIcon = Icons.Outlined.Download,
-                        onAction = onDownload,
+                fileContent?.isBinary == true || binaryPreview.stagedFallback != null -> {
+                    BinaryFilePreviewFallback(
+                        sizeLabel = formatFileSize(displaySize),
+                        mimeType = effectiveMime,
+                        openingExternal = binaryPreview.openingExternal,
+                        externalError = binaryPreview.externalError,
+                        onOpenExternally = { openExternally(effectiveMime) },
+                        onDownload = onDownload,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(bottom = 14.dp),
+                    )
+                }
+                isSvgContent && svgPreview && !editMode -> {
+                    SvgPreviewPane(
+                        svgContent = rawText,
+                        fileName = entry.name,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(bottom = 14.dp),
                     )
                 }
                 markdownPreview && !editMode -> {

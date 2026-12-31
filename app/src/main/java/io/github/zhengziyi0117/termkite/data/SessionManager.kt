@@ -1261,10 +1261,40 @@ class SessionManager(private val context: Context) {
             runCatching {
                 val temp = File.createTempFile("sftp_img_", ".tmp", context.cacheDir)
                 try {
-                    RustBridge.sftpDownloadFile(sessionId, remotePath, temp.absolutePath).getOrThrow()
+                    RustBridge.sftpDownloadPreview(
+                        sessionId,
+                        remotePath,
+                        temp.absolutePath,
+                        RemotePreviewLimits.IMAGE_MAX_BYTES,
+                    ).getOrThrow()
                     decodeSafeThumbnail(temp, 1440) ?: error("无法解码远端图片")
                 } finally {
                     temp.delete()
+                }
+            }
+        }
+
+    suspend fun sftpStagePreviewFile(
+        sessionId: Long,
+        remotePath: String,
+        maxBytes: Long = RemotePreviewLimits.PDF_MAX_BYTES,
+        bucket: String = "inline",
+    ): Result<StagedRemotePreview> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                RemotePreviewCache.pruneStaleFiles(context)
+                val target = RemotePreviewCache.allocateStagedFile(context, remotePath, bucket)
+                try {
+                    val meta = RustBridge.sftpDownloadPreview(
+                        sessionId = sessionId,
+                        remotePath = remotePath,
+                        localPath = target.absolutePath,
+                        maxBytes = maxBytes,
+                    ).getOrThrow()
+                    StagedRemotePreview(file = target, meta = meta)
+                } catch (e: Throwable) {
+                    RemotePreviewCache.deleteStagedFile(context, target)
+                    throw e
                 }
             }
         }

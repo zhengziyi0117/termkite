@@ -39,6 +39,18 @@ pub struct SftpFileContent {
     pub modified_sec: u64,
     pub is_symlink: bool,
     pub is_lossy_utf8: bool,
+    pub detected_kind: String,
+    pub mime_type: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SftpPreviewFile {
+    pub path: String,
+    pub local_path: String,
+    pub size: u64,
+    pub modified_sec: u64,
+    pub kind: String,
+    pub mime_type: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -169,6 +181,7 @@ pub async fn read_text(
     }
 
     let (content, is_binary, is_lossy_utf8) = decode_remote_text_bytes(&buf);
+    let (detected_kind, mime_type) = detect_file_preview_kind(path, &buf);
     let truncated = total_size > buf.len() as u64;
 
     Ok(SftpFileContent {
@@ -180,6 +193,8 @@ pub async fn read_text(
         modified_sec,
         is_symlink,
         is_lossy_utf8,
+        detected_kind: detected_kind.to_owned(),
+        mime_type: mime_type.to_owned(),
     })
 }
 
@@ -409,6 +424,245 @@ pub async fn download_file(
     Ok(bytes)
 }
 
+pub async fn download_preview_file(
+    sftp: &SftpSession,
+    remote_path: &str,
+    local_path: &str,
+    max_bytes: u64,
+) -> Result<SftpPreviewFile, String> {
+    let limit = max_bytes.clamp(64 * 1024, 100 * 1024 * 1024);
+    let meta = sftp
+        .metadata(remote_path)
+        .await
+        .map_err(|e| format!("Cannot stat `{remote_path}`: {e}"))?;
+    if meta.is_dir() {
+        return Err("目录不支持文件预览".to_owned());
+    }
+    let expected_size = meta.size.unwrap_or(0);
+    let modified_sec = u64::from(meta.mtime.unwrap_or(0));
+    if expected_size > limit {
+        return Err(format!(
+            "文件过大（{}），超过预览上限（{}），请直接下载到本地查看",
+            format_preview_size(expected_size),
+            format_preview_size(limit)
+        ));
+    }
+
+    let mut remote = sftp
+        .open(remote_path)
+        .await
+        .map_err(|e| format!("Cannot open remote `{remote_path}`: {e}"))?;
+    let mut local = tokio::fs::File::create(local_path)
+        .await
+        .map_err(|e| format!("Cannot create local `{local_path}`: {e}"))?;
+
+    let mut total: u64 = 0;
+    let mut header = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 32 * 1024];
+
+    let copy_res: Result<(), String> = async {
+        loop {
+            let n = remote
+                .read(&mut chunk)
+                .await
+                .map_err(|e| format!("Download failed: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            total = total.saturating_add(n as u64);
+            if total > limit {
+                return Err(format!(
+                    "文件传输超过预览上限（{}），已中止预览，请直接下载到本地查看",
+                    format_preview_size(limit)
+                ));
+            }
+            if header.len() < 4096 {
+                let take = (4096 - header.len()).min(n);
+                header.extend_from_slice(&chunk[..take]);
+            }
+            local
+                .write_all(&chunk[..n])
+                .await
+                .map_err(|e| format!("Write local preview failed: {e}"))?;
+        }
+        local
+            .flush()
+            .await
+            .map_err(|e| format!("Flush failed: {e}"))?;
+        Ok(())
+    }
+    .await;
+
+    drop(local);
+    if let Err(err) = copy_res {
+        let _ = tokio::fs::remove_file(local_path).await;
+        return Err(err);
+    }
+
+    let (kind, mime_type) = detect_file_preview_kind(remote_path, &header);
+    Ok(SftpPreviewFile {
+        path: remote_path.to_owned(),
+        local_path: local_path.to_owned(),
+        size: total,
+        modified_sec,
+        kind: kind.to_owned(),
+        mime_type: mime_type.to_owned(),
+    })
+}
+
+pub fn detect_file_preview_kind(path: &str, header: &[u8]) -> (&'static str, &'static str) {
+    let sniff = &header[..header.len().min(4096)];
+
+    // PDF: "%PDF-" anywhere within the first 1024 bytes (per PDF spec).
+    let pdf_window = &sniff[..sniff.len().min(1024)];
+    if pdf_window.windows(5).any(|w| w == b"%PDF-") {
+        return ("pdf", "application/pdf");
+    }
+
+    // Raster image magic signatures.
+    if sniff.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return ("image", "image/png");
+    }
+    if sniff.len() >= 3 && sniff[0] == 0xFF && sniff[1] == 0xD8 && sniff[2] == 0xFF {
+        return ("image", "image/jpeg");
+    }
+    if sniff.starts_with(b"GIF87a") || sniff.starts_with(b"GIF89a") {
+        return ("image", "image/gif");
+    }
+    if sniff.len() >= 12 && &sniff[0..4] == b"RIFF" && &sniff[8..12] == b"WEBP" {
+        return ("image", "image/webp");
+    }
+    if sniff.len() >= 2 && &sniff[0..2] == b"BM" {
+        return ("image", "image/bmp");
+    }
+    if sniff.len() >= 12 && &sniff[4..8] == b"ftyp" {
+        match &sniff[8..12] {
+            b"avif" | b"avis" => return ("image", "image/avif"),
+            b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" => {
+                return ("image", "image/heif");
+            }
+            _ => {}
+        }
+    }
+
+    // SVG vector XML detection.
+    if looks_like_svg(sniff) {
+        return ("svg", "image/svg+xml");
+    }
+
+    let ext = extract_lowercase_ext(path);
+    let is_binary = sniff.contains(&0u8);
+    if is_binary {
+        return ("binary", mime_type_for_extension(&ext, true));
+    }
+    if ext == "svg" {
+        return ("svg", "image/svg+xml");
+    }
+    ("text", mime_type_for_extension(&ext, false))
+}
+
+fn looks_like_svg(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.contains(&0u8) {
+        return false;
+    }
+    let stripped = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let text = match std::str::from_utf8(stripped) {
+        Ok(s) => s,
+        Err(err) => match std::str::from_utf8(&stripped[..err.valid_up_to()]) {
+            Ok(s) if !s.is_empty() => s,
+            _ => return false,
+        },
+    };
+    let trimmed = text.trim_start();
+    if !(trimmed.starts_with('<')) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(idx) = lower.find("<svg") {
+        let after = lower.as_bytes().get(idx + 4).copied();
+        let valid_tag_boundary = matches!(after, None | Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/'));
+        if valid_tag_boundary {
+            let prefix = &lower[..idx];
+            if prefix.is_empty()
+                || prefix.starts_with("<?xml")
+                || prefix.starts_with("<!doctype svg")
+                || prefix.starts_with("<!--")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn extract_lowercase_ext(path: &str) -> String {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    match file_name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && !ext.is_empty() => ext.to_ascii_lowercase(),
+        _ => String::new(),
+    }
+}
+
+fn mime_type_for_extension(ext: &str, is_binary: bool) -> &'static str {
+    match ext {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "heic" | "heif" => "image/heif",
+        "avif" => "image/avif",
+        "svg" => "image/svg+xml",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "odp" => "application/vnd.oasis.opendocument.presentation",
+        "epub" => "application/epub+zip",
+        "mp4" | "m4v" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "ogg" => "audio/ogg",
+        "aac" => "audio/aac",
+        "zip" => "application/zip",
+        "tar" => "application/x-tar",
+        "gz" | "tgz" => "application/gzip",
+        "xz" => "application/x-xz",
+        "bz2" => "application/x-bzip2",
+        "7z" => "application/x-7z-compressed",
+        "rar" => "application/vnd.rar",
+        "apk" => "application/vnd.android.package-archive",
+        "md" | "markdown" | "mdx" => "text/markdown",
+        "html" | "htm" => "text/html",
+        "json" => "application/json",
+        "xml" => "application/xml",
+        "csv" => "text/csv",
+        _ if is_binary => "application/octet-stream",
+        _ => "text/plain",
+    }
+}
+
+fn format_preview_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
 pub async fn upload_file(
     sftp: &SftpSession,
     local_path: &str,
@@ -527,6 +781,56 @@ mod tests {
         assert_eq!(
             payload,
             vec![0, 0, 0, 2, b'/', b'a', 0, 0, 0, 3, b'/', b'b', b'c']
+        );
+    }
+
+    #[test]
+    fn detects_preview_kinds_from_magic_bytes_and_extensions() {
+        assert_eq!(
+            detect_file_preview_kind("/tmp/report", b"%PDF-1.7\n%\xe2\xe3\xcf\xd3"),
+            ("pdf", "application/pdf")
+        );
+        assert_eq!(
+            detect_file_preview_kind("/tmp/offset.bin", b"junk%PDF-1.4\n"),
+            ("pdf", "application/pdf")
+        );
+        assert_eq!(
+            detect_file_preview_kind("/tmp/shot", b"\x89PNG\r\n\x1a\n\x00\x00"),
+            ("image", "image/png")
+        );
+        assert_eq!(
+            detect_file_preview_kind("/tmp/photo.dat", b"\xFF\xD8\xFF\xE0\x00\x10JFIF"),
+            ("image", "image/jpeg")
+        );
+        assert_eq!(
+            detect_file_preview_kind("/tmp/anim", b"RIFF\x12\x34\x00\x00WEBP"),
+            ("image", "image/webp")
+        );
+        assert_eq!(
+            detect_file_preview_kind(
+                "/tmp/icon.svg",
+                b"<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"
+            ),
+            ("svg", "image/svg+xml")
+        );
+        assert_eq!(
+            detect_file_preview_kind("/tmp/spec.docx", b"PK\x03\x04\x00\x00"),
+            (
+                "binary",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            )
+        );
+        assert_eq!(
+            detect_file_preview_kind("/tmp/clip.mp4", b"\x00\x00\x00\x18ftypisom"),
+            ("binary", "video/mp4")
+        );
+        assert_eq!(
+            detect_file_preview_kind("/tmp/readme.md", b"# Hello\nworld\n"),
+            ("text", "text/markdown")
+        );
+        assert_eq!(
+            detect_file_preview_kind("/tmp/fake.pdf", b"<html><body>404</body></html>"),
+            ("text", "application/pdf")
         );
     }
 }

@@ -7,6 +7,7 @@ import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.rounded.Folder
 import org.junit.Assert.assertEquals
@@ -23,6 +24,7 @@ class RemoteFileIconTest {
         assertEquals(Icons.Outlined.Code, remoteFileIcon("app.test.ts", false))
         assertEquals(Icons.Outlined.Terminal, remoteFileIcon("start.SH", false))
         assertEquals(Icons.Outlined.DataObject, remoteFileIcon(".env", false))
+        assertEquals(Icons.Outlined.PictureAsPdf, remoteFileIcon("report.PDF", false))
         assertEquals(Icons.Outlined.Image, remoteFileIcon("cover.PnG", false))
         assertEquals(Icons.Outlined.Description, remoteFileIcon("README.md", false))
         assertEquals(Icons.Outlined.FolderZip, remoteFileIcon("data.tar.gz", false))

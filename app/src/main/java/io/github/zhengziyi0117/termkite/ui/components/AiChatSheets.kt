@@ -111,6 +111,8 @@ import io.github.zhengziyi0117.termkite.data.HarnessSlashSpec
 import io.github.zhengziyi0117.termkite.data.MessageTelemetryFormatter
 import io.github.zhengziyi0117.termkite.data.ModelCatalogGrouper
 import io.github.zhengziyi0117.termkite.data.RemoteFileEditorController
+import io.github.zhengziyi0117.termkite.data.RemotePreviewRoute
+import io.github.zhengziyi0117.termkite.data.classifyPreviewRouteByName
 import io.github.zhengziyi0117.termkite.data.SessionManager
 import io.github.zhengziyi0117.termkite.nativecore.ChatContextInfoDto
 import io.github.zhengziyi0117.termkite.nativecore.ChatToolCallDto
@@ -2464,15 +2466,11 @@ fun ChatRemoteFileViewerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val editorController = rememberSoraEditorController()
 
-    val fileExt = remember(fileLink.path) {
-        fileLink.path.substringAfterLast('.', "").lowercase()
+    val previewRoute = remember(fileLink.path) {
+        classifyPreviewRouteByName(fileLink.path)
     }
-    val isImageExt = remember(fileExt) {
-        fileExt in setOf("png", "jpg", "jpeg", "webp", "gif")
-    }
-    val isMarkdownExt = remember(fileExt) {
-        fileExt in setOf("md", "markdown", "mdx")
-    }
+    val isMarkdownExt = previewRoute == RemotePreviewRoute.MARKDOWN
+    val isDirectBinaryRoute = previewRoute == RemotePreviewRoute.PDF || previewRoute == RemotePreviewRoute.IMAGE
 
     val fileEditor = remember(sessionId, fileLink.path) {
         RemoteFileEditorController(
@@ -2483,38 +2481,58 @@ fun ChatRemoteFileViewerSheet(
         )
     }
     val editorUi by fileEditor.state.collectAsStateWithLifecycle()
+    val (binaryPreview, openExternally) = rememberRemoteBinaryPreviewState(
+        sessionId = sessionId,
+        remotePath = fileLink.path,
+        initialRoute = previewRoute,
+        loadedContent = editorUi.content,
+        sessionManager = sessionManager,
+    )
 
-    var imageLoading by remember(fileLink.path) { mutableStateOf(isImageExt) }
-    var imageError by remember(fileLink.path) { mutableStateOf<String?>(null) }
-    var previewBitmap by remember(fileLink.path) { mutableStateOf<Bitmap?>(null) }
+    val isSvgContent = previewRoute == RemotePreviewRoute.SVG ||
+        editorUi.content?.detectedKind == "svg"
     var markdownPreview by remember(fileLink.path) { mutableStateOf(isMarkdownExt && fileLink.startLine == null) }
+    var svgPreview by remember(fileLink.path) { mutableStateOf(previewRoute == RemotePreviewRoute.SVG && fileLink.startLine == null) }
     var searchOpen by remember(fileLink.path) { mutableStateOf(false) }
     var wordWrap by remember(fileLink.path) { mutableStateOf(false) }
     var copyToast by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(editorUi.content?.detectedKind) {
+        if (editorUi.content?.detectedKind == "svg" && fileLink.startLine == null && !editorUi.editMode) {
+            svgPreview = true
+        }
+    }
+
     LaunchedEffect(sessionId, fileLink.path) {
         copyToast = null
-        if (isImageExt) {
-            imageLoading = true
-            imageError = null
-            previewBitmap = null
-            sessionManager.sftpLoadImagePreview(sessionId, fileLink.path)
-                .onSuccess { bmp -> previewBitmap = bmp }
-                .onFailure { err -> imageError = err.message ?: localized.getString(R.string.ai_could_not_load_image) }
-            imageLoading = false
-        } else {
+        if (!isDirectBinaryRoute) {
             fileEditor.load()
         }
     }
 
-    val isLoading = if (isImageExt) imageLoading else editorUi.loading
-    val readError = if (isImageExt) imageError else editorUi.readError
     val loadedContent = editorUi.content
-    val isBinary = isImageExt || loadedContent?.isBinary == true
-    val fileSize = loadedContent?.size ?: 0L
+    val isLoading = if (isDirectBinaryRoute || binaryPreview.promotedToBinary) {
+        binaryPreview.loading
+    } else {
+        editorUi.loading
+    }
+    val readError = if (isDirectBinaryRoute || binaryPreview.promotedToBinary) {
+        binaryPreview.error
+    } else {
+        editorUi.readError
+    }
+    val isBinary = isDirectBinaryRoute ||
+        binaryPreview.hasInlineMedia ||
+        binaryPreview.stagedFallback != null ||
+        loadedContent?.isBinary == true
+    val fileSize = loadedContent?.size
+        ?: binaryPreview.stagedSizeBytes.takeIf { it > 0L }
+        ?: 0L
+    val effectiveMime = binaryPreview.stagedMimeType.ifBlank { loadedContent?.mimeType.orEmpty() }
     val editMode = editorUi.editMode
     val saving = editorUi.saving
     val textContent = if (editMode) editorUi.draftText else loadedContent?.content.orEmpty()
+    val visualPreviewActive = (markdownPreview || (isSvgContent && svgPreview)) && !editMode
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2573,7 +2591,7 @@ fun ChatRemoteFileViewerSheet(
                     )
                 }
 
-                if (!isImageExt && !isBinary && loadedContent != null) {
+                if (!isBinary && loadedContent != null) {
                     if (isMarkdownExt && !editMode) {
                         ExpressiveIconButton(
                             icon = if (markdownPreview) Icons.Rounded.Code else Icons.Outlined.Visibility,
@@ -2584,8 +2602,18 @@ fun ChatRemoteFileViewerSheet(
                             iconSize = 18.dp,
                             onClick = { markdownPreview = !markdownPreview },
                         )
+                    } else if (isSvgContent && !editMode) {
+                        ExpressiveIconButton(
+                            icon = if (svgPreview) Icons.Rounded.Code else Icons.Outlined.Visibility,
+                            contentDescription = if (svgPreview) localized.getString(R.string.ai_view_source) else localized.getString(R.string.workspace_svg_preview),
+                            containerColor = if (svgPreview) cs.secondaryContainer else Color.Transparent,
+                            contentColor = if (svgPreview) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { svgPreview = !svgPreview },
+                        )
                     }
-                    if (!markdownPreview) {
+                    if (!visualPreviewActive) {
                         ExpressiveIconButton(
                             icon = Icons.Rounded.Search,
                             contentDescription = localized.getString(R.string.ai_find),
@@ -2641,7 +2669,17 @@ fun ChatRemoteFileViewerSheet(
                         },
                     )
                 }
-                if (!isImageExt && !isBinary && loadedContent != null) {
+                if (binaryPreview.hasInlineMedia) {
+                    ExpressiveIconButton(
+                        icon = Icons.Rounded.OpenInNew,
+                        contentDescription = localized.getString(R.string.workspace_open_with_other_app),
+                        enabled = !binaryPreview.openingExternal,
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        onClick = { openExternally(effectiveMime) },
+                    )
+                }
+                if (!isBinary && loadedContent != null) {
                     ExpressiveIconButton(
                         icon = Icons.Rounded.ContentCopy,
                         contentDescription = localized.getString(R.string.ai_copy),
@@ -2683,6 +2721,7 @@ fun ChatRemoteFileViewerSheet(
                                 iconSize = 18.dp,
                                 onClick = {
                                     markdownPreview = false
+                                    svgPreview = false
                                     copyToast = null
                                     fileEditor.enterEditMode()
                                 },
@@ -2752,8 +2791,29 @@ fun ChatRemoteFileViewerSheet(
                     }
                 }
 
-                previewBitmap != null -> {
-                    val bmp = previewBitmap
+                binaryPreview.stagedPdf != null -> {
+                    val staged = binaryPreview.stagedPdf
+                    if (staged != null) {
+                        if (!binaryPreview.externalError.isNullOrBlank()) {
+                            Text(
+                                text = binaryPreview.externalError.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.error,
+                            )
+                        }
+                        PdfPreviewPane(
+                            file = staged.file,
+                            fileName = fileLink.fileName,
+                            onOpenExternally = { openExternally("application/pdf") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        )
+                    }
+                }
+
+                binaryPreview.previewBitmap != null -> {
+                    val bmp = binaryPreview.previewBitmap
                     if (bmp != null) {
                         val zoomState = rememberZoomState()
                         Surface(
@@ -2777,18 +2837,26 @@ fun ChatRemoteFileViewerSheet(
                 }
 
                 isBinary -> {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = cs.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = localized.getString(R.string.ai_binary_file, formatByteSize(fileSize)),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(14.dp),
-                        )
-                    }
+                    BinaryFilePreviewFallback(
+                        sizeLabel = formatByteSize(fileSize),
+                        mimeType = effectiveMime,
+                        openingExternal = binaryPreview.openingExternal,
+                        externalError = binaryPreview.externalError,
+                        onOpenExternally = { openExternally(effectiveMime) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    )
+                }
+
+                isSvgContent && svgPreview && !editMode -> {
+                    SvgPreviewPane(
+                        svgContent = textContent,
+                        fileName = fileLink.fileName,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    )
                 }
 
                 markdownPreview && !editMode -> {

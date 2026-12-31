@@ -416,6 +416,18 @@ data class SftpFileContentDto(
     @SerialName("modified_sec") val modifiedSec: Long = 0L,
     @SerialName("is_symlink") val isSymlink: Boolean = false,
     @SerialName("is_lossy_utf8") val isLossyUtf8: Boolean = false,
+    @SerialName("detected_kind") val detectedKind: String = "",
+    @SerialName("mime_type") val mimeType: String = "",
+)
+
+@Serializable
+data class SftpPreviewFileDto(
+    val path: String = "",
+    @SerialName("local_path") val localPath: String = "",
+    val size: Long = 0L,
+    @SerialName("modified_sec") val modifiedSec: Long = 0L,
+    val kind: String = "",
+    @SerialName("mime_type") val mimeType: String = "",
 )
 
 @Serializable
@@ -596,6 +608,14 @@ object RustBridge {
 
     @JvmStatic
     private external fun nativeSftpDownloadFile(sessionId: Long, remotePath: String, localPath: String): String
+
+    @JvmStatic
+    private external fun nativeSftpDownloadPreview(
+        sessionId: Long,
+        remotePath: String,
+        localPath: String,
+        maxBytes: Long,
+    ): String
 
     @JvmStatic
     private external fun nativeSftpUploadFile(sessionId: Long, localPath: String, remotePath: String): String
@@ -779,6 +799,17 @@ object RustBridge {
 
     fun sftpDownloadFile(sessionId: Long, remotePath: String, localPath: String): Result<Long> =
         decodeResult(nativeSftpDownloadFile(sessionId, remotePath, localPath), "Failed to download file")
+
+    fun sftpDownloadPreview(
+        sessionId: Long,
+        remotePath: String,
+        localPath: String,
+        maxBytes: Long,
+    ): Result<SftpPreviewFileDto> =
+        decodeResult(
+            nativeSftpDownloadPreview(sessionId, remotePath, localPath, maxBytes),
+            "Failed to download preview file",
+        )
 
     fun sftpUploadFile(sessionId: Long, localPath: String, remotePath: String): Result<Long> =
         decodeResult(nativeSftpUploadFile(sessionId, localPath, remotePath), "Failed to upload file")
